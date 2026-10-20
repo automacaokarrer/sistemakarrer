@@ -1,0 +1,209 @@
+/* Cabeçalhos de modal alinhados ao menu institucional. */
+.modal-card-with-header {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.modal-card-with-header > .modal-card-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 21px 28px 19px;
+  background: #292929;
+  color: #fff;
+}
+
+.modal-card-header .modal-mark {
+  flex: 0 0 auto;
+  border: 1px solid rgb(212 165 55 / 55%);
+  background: #3a3a3a;
+  color: #d4a537;
+}
+
+.modal-card-header-copy {
+  min-width: 0;
+}
+
+.modal-card-header h2 {
+  margin: 0 0 5px;
+  color: #fff;
+  font: 600 22px/1.2 "Montserrat", sans-serif;
+}
+
+.modal-card-header p {
+  margin: 0;
+  color: #d1ccc4;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.modal-card-with-header .modal-close {
+  position: static;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  margin: 0 0 0 auto;
+  background: transparent;
+  color: #e7e2d9;
+}
+
+.modal-card-with-header .modal-close:hover {
+  background: rgb(255 255 255 / 12%);
+  color: #fff;
+}
+
+.modal-card-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 30px;
+}
+
+.modal-card-with-header.danger .modal-card-header .modal-mark {
+  border-color: #a74038;
+  background: #4a2b2b;
+  color: #efaaa4;
+}
+
+.action-modal.modal-card-with-header {
+  padding: 0;
+}
+
+.action-modal.modal-card-with-header > .action-modal-heading {
+  margin: 0;
+  padding: 21px 30px 19px;
+  background: #292929;
+}
+
+.action-modal.modal-card-with-header > .action-modal-heading .modal-mark {
+  border-color: rgb(212 165 55 / 55%);
+  background: #3a3a3a;
+  color: #d4a537;
+}
+
+.action-modal.modal-card-with-header > .action-modal-heading h2 {
+  color: #fff;
+}
+
+.action-modal.modal-card-with-header > .action-modal-heading p {
+  color: #d1ccc4;
+}
+
+.action-modal-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 30px 30px;
+}
+
+.publication-modal > .publication-modal-heading {
+  position: relative;
+  padding: 25px 62px 18px 29px;
+  border-bottom-color: #414141;
+  background: #292929;
+  color: #fff;
+}
+
+.publication-modal-heading h2 {
+  color: #fff;
+}
+
+.publication-modal-heading p {
+  color: #d1ccc4;
+}
+
+.publication-modal-heading .eyebrow {
+  color: #d4a537;
+}
+
+.publication-modal .modal-close {
+  top: 17px;
+  right: 17px;
+  background: transparent;
+  color: #e7e2d9;
+}
+
+.publication-modal .modal-close:hover {
+  background: rgb(255 255 255 / 12%);
+  color: #fff;
+}
+
+.process-form-modal > header,
+.process-detail-modal > header {
+  border-bottom-color: #414141;
+  background: #292929;
+  color: #fff;
+}
+
+.process-form-modal > header h2,
+.process-detail-modal > header h2 {
+  color: #fff;
+}
+
+.process-form-modal > header p,
+.process-detail-modal > header p {
+  color: #d1ccc4;
+}
+
+.process-form-modal > header .eyebrow {
+  color: #d4a537;
+}
+
+.process-form-modal > header .icon-button,
+.process-detail-modal > header .icon-button {
+  border-color: #5b5b5b;
+  background: transparent;
+  color: #e7e2d9;
+}
+
+.process-form-modal > header .icon-button:hover,
+.process-detail-modal > header .icon-button:hover {
+  border-color: #d4a537;
+  background: rgb(255 255 255 / 10%);
+  color: #fff;
+}
+
+.calendar-event-modal > header,
+.calendar-event-modal-rich > header {
+  background: #292929;
+}
+
+.task-alert-modal > header,
+.task-alert-modal > header.task-alert-header-critical {
+  background: #292929;
+  color: #fff;
+}
+
+.task-alert-modal > header span,
+.task-alert-header-critical > div:nth-child(2) > span {
+  color: #d4a537;
+}
+
+.task-alert-modal > header p,
+.task-alert-header-critical > div:nth-child(2) > p {
+  color: #d1ccc4;
+}
+
+.task-alert-header-icon,
+.task-alert-header-critical .task-alert-header-icon {
+  border-color: rgb(212 165 55 / 55%);
+  background: #3a3a3a;
+  color: #d4a537;
+}
+
+@media (max-width: 767px) {
+  .modal-card-with-header > .modal-card-header,
+  .action-modal.modal-card-with-header > .action-modal-heading {
+    padding: 17px 18px 16px;
+  }
+
+  .modal-card-body,
+  .action-modal-body {
+    padding: 22px 18px 24px;
+  }
+
+  .publication-modal > .publication-modal-heading {
+    padding: 21px 52px 16px 20px;
+  }
+}

@@ -5,6 +5,9 @@ import "./styles.css";
 import "./mobile.css";
 import "./polish.css";
 import "./tags.css";
+import "./publications.css";
+import "./processes.css";
+import "./modal-theme.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

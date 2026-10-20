@@ -208,6 +208,22 @@ export async function getZApiHealth(env: AppEnv): Promise<Response> {
       SUM(CASE WHEN outcome = 'timeout' THEN 1 ELSE 0 END) AS timeouts
     FROM zapi_delivery_logs WHERE created_at >= datetime('now', '-24 hours')`)
     .first<{ total: number; accepted: number; failures: number; timeouts: number }>();
+  const operationMetrics = await env.DB.prepare(`SELECT operation,
+      COUNT(*) AS total,
+      SUM(CASE WHEN outcome = 'accepted' THEN 1 ELSE 0 END) AS accepted,
+      SUM(CASE WHEN outcome IN ('provider_rejected', 'timeout', 'network_error') THEN 1 ELSE 0 END) AS failures,
+      SUM(CASE WHEN outcome = 'timeout' THEN 1 ELSE 0 END) AS timeouts
+    FROM zapi_delivery_logs
+    WHERE created_at >= datetime('now', '-24 hours')
+    GROUP BY operation
+    ORDER BY operation`)
+    .all<{ operation: string; total: number; accepted: number; failures: number; timeouts: number }>();
+  const byOperation = Object.fromEntries((operationMetrics.results ?? []).map((row) => [row.operation, {
+    requests: Number(row.total ?? 0),
+    accepted: Number(row.accepted ?? 0),
+    failures: Number(row.failures ?? 0),
+    timeouts: Number(row.timeouts ?? 0),
+  }]));
   return json({
     ok: connected && smartphoneConnected,
     checkedAt,
@@ -221,6 +237,7 @@ export async function getZApiHealth(env: AppEnv): Promise<Response> {
       failures: Number(metrics?.failures ?? 0),
       timeouts: Number(metrics?.timeouts ?? 0),
     },
+    byOperation,
   }, { status: connected && smartphoneConnected ? 200 : 503 });
 }
 

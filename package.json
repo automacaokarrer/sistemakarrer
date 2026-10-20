@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",
+    "cf-fetch-socks": "^0.1.2",
     "lucide-react": "latest",
     "openai": "^7.15.0",
     "react": "latest",

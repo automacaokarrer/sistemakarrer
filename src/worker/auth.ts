@@ -164,7 +164,10 @@ export async function authStatus(request: Request, env: AppEnv) {
   return {
     setupRequired: Number(row?.userCount ?? 0) === 0,
     user,
-    features: { googleDrive: Boolean(env.GOOGLE_SERVICE_ACCOUNT_EMAIL && env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY && env.GOOGLE_DRIVE_FOLDER_ID) },
+    features: { googleDrive: Boolean(
+      env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET && env.GOOGLE_OAUTH_REFRESH_TOKEN
+        || env.GOOGLE_SERVICE_ACCOUNT_EMAIL && env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY && env.GOOGLE_DRIVE_FOLDER_ID,
+    ) },
   };
 }
 

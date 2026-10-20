@@ -67,6 +67,12 @@ async function mockDashboard(
       url: requestUrl.searchParams.get("url"), title: "Documento compartilhado", description: "Confira o documento enviado pelo cliente.", siteName: "Adobe Acrobat",
     };
     else if (path === "/api/settings/users") body = { users };
+    else if (/\/api\/leads\/[^/]+\/stage$/.test(path) && route.request().method() === "PATCH") {
+      const conversationId = path.split("/").at(-2)!;
+      const input = route.request().postDataJSON() as { stage: string };
+      conversationOverrides.set(conversationId, { ...(conversationOverrides.get(conversationId) ?? {}), stage: input.stage });
+      body = { ok: true, stage: input.stage };
+    }
     else if (/\/api\/conversations\/[^/]+\/read$/.test(path) && route.request().method() === "POST") {
       const conversationId = path.split("/").at(-2)!;
       conversationOverrides.set(conversationId, { ...(conversationOverrides.get(conversationId) ?? {}), unreadCount: 0, waitingSince: null, serviceStatus: "in_progress", assigneeId: user.id, assigneeName: user.name });
@@ -195,11 +201,15 @@ test("painel principal abre todos os módulos autorizados", async ({ page }, tes
   await page.getByRole("button", { name: "Status do atendimento" }).click();
   await page.getByRole("option", { name: "Aguardando cliente" }).click();
   await expect(page.locator(".conversation-service-status")).toContainText("Aguardando cliente");
+  await page.getByRole("button", { name: "Classificar lead" }).click();
+  await expect(page.getByRole("dialog", { name: "Classificar lead" })).toBeVisible();
+  await page.getByRole("dialog", { name: "Classificar lead" }).getByRole("button", { name: "Contrato assinado" }).click();
+  await page.getByRole("dialog", { name: "Classificar lead" }).getByRole("button", { name: "Salvar classificação" }).click();
+  await expect(page.getByRole("button", { name: "Classificar lead" })).toContainText("Contrato assinado");
   if (testInfo.project.name === "mobile") await page.getByRole("button", { name: "Voltar às conversas" }).click();
   await page.getByRole("button", { name: "Minhas" }).click();
   await expect(page.getByRole("button", { name: /Maria Oliveira/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Todas" }).click();
-
   await page.getByRole("button", { name: "Leads" }).click();
   await expect(page.getByRole("heading", { name: "Leads", exact: true })).toBeVisible();
   await expect(page.getByText("(92) 99999-9999")).toBeVisible();

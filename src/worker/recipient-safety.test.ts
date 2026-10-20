@@ -38,4 +38,8 @@ describe("assertSameWhatsAppRecipient", () => {
     expect(callbackMatchesRecipient("5592984078295", "12345678901@lid", "559284078295", "65998849469@lid")).toBe(false);
     expect(callbackMatchesRecipient("5592984078295", "559284078296", "559284078295", "65998849469@lid")).toBe(false);
   });
+
+  it("não acusa divergência quando a Z-API retorna um LID ainda não vinculado", () => {
+    expect(callbackMatchesRecipient("559184586206", "148962501779598@lid", "559184586206", null)).toBe(true);
+  });
 });

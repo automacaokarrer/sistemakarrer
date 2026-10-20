@@ -1,17 +1,30 @@
 import {
   ArrowLeft,
+  AlertTriangle,
+  Archive,
+  ArchiveRestore,
   Bot,
+  Bell,
+  BriefcaseBusiness,
+  CalendarDays,
   Check,
   CheckCheck,
+  CheckCircle2,
+  ChevronRight,
   ChevronDown,
   CircleUserRound,
   Clock3,
   Download,
+  Eye,
   FileText,
+  Folder,
+  Gavel,
+  HardDrive,
   Image,
   LoaderCircle,
   LogOut,
   KeyRound,
+  ListTodo,
   Mail,
   MessageCircle,
   MessageSquare,
@@ -22,6 +35,7 @@ import {
   Play,
   Plus,
   Search,
+  RefreshCw,
   Send,
   Settings,
   ShieldCheck,
@@ -30,17 +44,20 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { ClipboardEvent, FocusEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ClipboardEvent, FocusEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, formatResponseDuration, formatTime, initials } from "./api";
-import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AuthStatus, Classification, Contact, Conversation, LeadAttendant, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ServiceStatus, User } from "./types";
+import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, initials } from "./api";
+import { leadStageLabel, leadStageOptions, leadStageValue } from "./types";
+import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ServiceStatus, Task, TaskPriority, TaskStatus, User, ZApiHealth } from "./types";
 import { TeamChat } from "./TeamChat";
+import { PublicationsPage } from "./PublicationsPage";
+import { ProcessesPage } from "./ProcessesPage";
 import { playNotificationSound, primeNotificationSound } from "./notification-sound";
 
-type View = "chat" | "leads" | "clients" | "lead" | "settings" | "activity";
+type View = "chat" | "leads" | "clients" | "processes" | "drive" | "calendar" | "tasks" | "publications" | "lead" | "settings" | "activity";
 type PendingAttachment = { id: string; file: File; kind: "image" | "audio" | "document"; previewUrl: string | null; duration?: number };
 type LinkPreviewData = { url: string; title: string; description: string | null; siteName: string };
-type ConversationFilter = "all" | "mine" | "unassigned" | "unread" | "hot";
+type ConversationFilter = "all" | "mine" | "unassigned" | "unread" | "hot" | "archived";
 type ConversationSort = "recent" | "waiting";
 
 const classificationLabel: Record<Classification, string> = { hot: "Quente", warm: "Morno", cold: "Frio" };
@@ -51,6 +68,25 @@ const activationRequiresPassword = new URLSearchParams(location.search).get("inv
 const urlPattern = /https?:\/\/[^\s<>]+/gi;
 const trailingUrlPunctuation = /[),.!?;:]+$/;
 const linkPreviewCache = new Map<string, Promise<LinkPreviewData | null>>();
+const dashboardViews = new Set<View>(["chat", "leads", "clients", "processes", "drive", "calendar", "tasks", "publications", "settings", "activity"]);
+
+function canAccessDashboardView(view: View, user: User): boolean {
+  if (view === "chat") return user.permissions.chat;
+  if (view === "leads") return user.permissions.leads;
+  if (view === "clients") return user.permissions.clients;
+  if (view === "processes") return user.permissions.clients || user.permissions.leads || user.role === "admin";
+  if (view === "drive") return user.role === "admin";
+  if (view === "calendar" || view === "tasks") return user.permissions.chat || user.permissions.leads;
+  if (view === "publications") return user.permissions.leads || user.role === "admin";
+  return user.role === "admin";
+}
+
+function initialDashboardView(user: User, fallback: View): View {
+  const requested = new URLSearchParams(location.search).get("view") as View | null;
+  if (requested === "lead") return user.permissions.leads && new URLSearchParams(location.search).has("conversation") ? "lead" : "leads";
+  if (!requested || !dashboardViews.has(requested) || !canAccessDashboardView(requested, user)) return fallback;
+  return requested;
+}
 
 function formatBrazilianPhone(value: string): string {
   if (/@lid$/i.test(value.trim())) return "Identificador privado do WhatsApp";
@@ -204,10 +240,14 @@ function AuthScreen({ setupRequired, onAuthenticated }: { setupRequired: boolean
 
 function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: boolean; onLogout: () => void }) {
   const firstView: View = user.permissions.chat ? "chat" : user.permissions.leads ? "leads" : user.permissions.clients ? "clients" : user.role === "admin" ? "settings" : "chat";
-  const [view, setView] = useState<View>(firstView);
+  const [view, setView] = useState<View>(() => initialDashboardView(user, firstView));
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    const params = new URLSearchParams(location.search);
+    return params.get("view") === "lead" ? params.get("conversation") : null;
+  });
+  const [clientEditId, setClientEditId] = useState<string | null>(null);
   const [teamChatOpen, setTeamChatOpen] = useState(false);
   const [teamUnread, setTeamUnread] = useState(0);
   const [teamMentions, setTeamMentions] = useState(0);
@@ -223,11 +263,21 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
       const sequence = ++reloadSequence.current;
       if (!conversationsLoaded.current) setLoading(true);
       try {
-        const conversationData = await api<{ conversations: Conversation[] }>("/api/conversations");
+        const loaded: Conversation[] = [];
+        let before: string | null = null;
+        for (let page = 0; page < 100; page += 1) {
+          const params = new URLSearchParams({ limit: "100" });
+          if (before) params.set("before", before);
+          const conversationData = await api<{ conversations: Conversation[]; hasMore?: boolean; nextCursor?: string | null }>(`/api/conversations?${params.toString()}`);
+          loaded.push(...conversationData.conversations);
+          const nextCursor = conversationData.nextCursor ?? null;
+          if (!conversationData.hasMore || !nextCursor || nextCursor === before) break;
+          before = nextCursor;
+        }
         if (sequence === reloadSequence.current) {
           conversationsLoaded.current = true;
-          setConversations(conversationData.conversations);
-          setSelectedId((current) => current && conversationData.conversations.some((conversation) => conversation.id === current) ? current : null);
+          setConversations(loaded);
+          setSelectedId((current) => current && loaded.some((conversation) => conversation.id === current) ? current : null);
         }
       } finally {
         setLoading(false);
@@ -337,7 +387,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", ping); };
   }, [view]);
   useEffect(() => {
-    if (view === "clients") void loadContacts();
+    if (view === "clients" || view === "drive" || view === "calendar" || view === "tasks") void loadContacts();
   }, [loadContacts, view]);
   const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
 
@@ -355,8 +405,13 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     onLogout();
   }
 
-  function navigate(next: View) {
+  function navigate(next: View, conversationId?: string | null) {
     setView(next);
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set("view", next);
+    if (next === "lead" && conversationId) nextUrl.searchParams.set("conversation", conversationId);
+    else nextUrl.searchParams.delete("conversation");
+    window.history.replaceState({ ...window.history.state, view: next }, "", nextUrl);
   }
 
   return (
@@ -364,16 +419,132 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
       <Sidebar view={view} user={user} unread={conversations.reduce((sum, item) => sum + item.unreadCount, 0)} teamUnread={teamUnread} teamMentions={teamMentions} teamChatOpen={teamChatOpen} onTeamChat={() => setTeamChatOpen((current) => !current)} onNavigate={navigate} onLogout={logout} />
       <main className="workspace">
         {loading ? <div className="page-loader"><LoaderCircle className="spin" /> Carregando atendimento...</div> : null}
-        {view === "chat" && user.permissions.chat && <ChatPage currentUser={user} conversations={conversations} selected={selected} onSelect={setSelectedId} onOpenLead={() => setView("lead")} onRefresh={reloadConversations} />}
-        {view === "leads" && user.permissions.leads && <LeadsPage currentUserId={user.id} conversations={conversations} onOpen={(id) => { setSelectedId(id); setView("lead"); }} onRefresh={reloadConversations} />}
-        {view === "lead" && user.permissions.leads && <LeadDetail conversation={selected} onBack={() => setView("leads")} onChat={() => user.permissions.chat && setView("chat")} onRefresh={reloadConversations} />}
-        {view === "clients" && user.permissions.clients && <ClientsPage contacts={contacts} googleDrive={googleDrive} onRefresh={refreshClients} />}
+        {view === "chat" && user.permissions.chat && <ChatPage currentUser={user} conversations={conversations} selected={selected} onSelect={setSelectedId} onOpenLead={() => selected ? navigate("lead", selected.id) : navigate("lead")} onRefresh={reloadConversations} />}
+        {view === "leads" && user.permissions.leads && <LeadsPage currentUserId={user.id} conversations={conversations} onOpen={(id) => { setSelectedId(id); navigate("lead", id); }} onRefresh={reloadConversations} />}
+        {view === "lead" && user.permissions.leads && <LeadDetail conversation={selected} onBack={() => navigate("leads")} onChat={() => user.permissions.chat && navigate("chat")} onEdit={() => { if (selected) { setClientEditId(selected.contactId); navigate("clients"); } }} canEdit={user.permissions.clients} onRefresh={reloadConversations} />}
+        {view === "clients" && user.permissions.clients && <ClientsPage contacts={contacts} googleDrive={googleDrive} canManageDrive={user.role === "admin"} initialSelectedId={clientEditId} onRefresh={refreshClients} />}
+        {view === "processes" && (user.permissions.clients || user.permissions.leads || user.role === "admin") && <ProcessesPage currentUser={user} />}
+        {view === "drive" && user.role === "admin" && <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => navigate("clients")} />}
+        {view === "calendar" && (user.permissions.chat || user.permissions.leads) && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
+        {view === "tasks" && (user.permissions.chat || user.permissions.leads) && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
+        {view === "publications" && (user.permissions.leads || user.role === "admin") && <PublicationsPage currentUser={user} />}
         {view === "settings" && user.role === "admin" && <SettingsPage currentUser={user} />}
         {view === "activity" && user.role === "admin" && <ActivityPage />}
       </main>
       <TeamChat user={user} open={teamChatOpen} onClose={() => setTeamChatOpen(false)} onCounts={updateTeamCounts} />
+      <TaskAlertPopup user={user} onOpenTasks={() => navigate("tasks")} />
     </div>
   );
+}
+
+function taskIsPending(task: Task): boolean {
+  return task.status === "todo" || task.status === "in_progress";
+}
+
+function taskIsCritical(task: Task): boolean {
+  if (!taskIsPending(task)) return false;
+  if (task.priority === "urgent") return true;
+  if (!task.dueAt) return false;
+  const dueAt = new Date(task.dueAt).getTime();
+  return Number.isFinite(dueAt) && dueAt - Date.now() <= 72 * 60 * 60 * 1000;
+}
+
+function taskDueLabel(task: Task): string {
+  if (!task.dueAt) return "Sem prazo definido";
+  const dueAt = new Date(task.dueAt);
+  if (Number.isNaN(dueAt.getTime())) return "Prazo não informado";
+  return `Prazo final: ${dueAt.toLocaleDateString("pt-BR", { timeZone: "America/Manaus", day: "2-digit", month: "2-digit", year: "numeric" })} às ${dueAt.toLocaleTimeString("pt-BR", { timeZone: "America/Manaus", hour: "2-digit", minute: "2-digit" })}`;
+}
+
+function taskDueBadge(task: Task): string {
+  if (!task.dueAt) return "Sem prazo";
+  const difference = new Date(task.dueAt).getTime() - Date.now();
+  if (!Number.isFinite(difference)) return "Sem prazo";
+  if (difference < 0) {
+    const days = Math.max(1, Math.ceil(Math.abs(difference) / 86400000));
+    return `${days}d atraso`;
+  }
+  if (difference < 86400000) return "Vence hoje";
+  const days = Math.ceil(difference / 86400000);
+  return `Vence em ${days}d`;
+}
+
+function TaskAlertPopup({ user, onOpenTasks }: { user: User; onOpenTasks: () => void }) {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [open, setOpen] = useState(false);
+  const deferredFingerprint = useRef("");
+  const storageKey = `karrer.task-alert.ack.${user.id}`;
+  const canLoad = user.permissions.chat || user.permissions.leads;
+  const load = useCallback(async () => {
+    if (!canLoad) return;
+    try {
+      const result = await api<{ tasks: Task[] }>("/api/tasks?mine=1&limit=50");
+      const pending = result.tasks.filter(taskIsPending);
+      const critical = pending.filter(taskIsCritical);
+      setTasks(pending);
+      if (!critical.length) {
+        setOpen(false);
+        return;
+      }
+      const fingerprint = critical.map((task) => `${task.id}:${task.status}:${task.dueAt ?? ""}`).join("|");
+      const acknowledged = window.localStorage.getItem(storageKey);
+      if (acknowledged !== fingerprint && deferredFingerprint.current !== fingerprint) setOpen(true);
+    } catch {
+      // O alerta não deve bloquear o uso do sistema quando a consulta falhar.
+    }
+  }, [canLoad, storageKey]);
+
+  useEffect(() => {
+    if (!canLoad) return;
+    void load();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 60_000);
+    const refresh = () => void load();
+    window.addEventListener("karrer:tasks-updated", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("karrer:tasks-updated", refresh); };
+  }, [canLoad, load]);
+
+  if (!canLoad || !tasks.length) return null;
+  const criticalTasks = tasks.filter(taskIsCritical);
+  const overdueCount = criticalTasks.filter((task) => task.dueAt && new Date(task.dueAt).getTime() < Date.now()).length;
+  const visibleTasks = [...tasks].sort((left, right) => Number(taskIsCritical(right)) - Number(taskIsCritical(left))).slice(0, 5);
+  const fingerprint = criticalTasks.map((task) => `${task.id}:${task.status}:${task.dueAt ?? ""}`).join("|");
+  function closeForLater() {
+    deferredFingerprint.current = fingerprint;
+    setOpen(false);
+  }
+  function acknowledge() {
+    window.localStorage.setItem(storageKey, fingerprint);
+    deferredFingerprint.current = fingerprint;
+    setOpen(false);
+  }
+  function openTaskPage() {
+    setOpen(false);
+    onOpenTasks();
+  }
+
+  return <>
+    <button type="button" className={`task-alert-launcher${criticalTasks.length ? " task-alert-launcher-critical" : ""}`} onClick={() => setOpen(true)} aria-label="Abrir minhas tarefas e prazos">
+      <Bell size={17} /><span>{criticalTasks.length || tasks.length}</span>
+    </button>
+    {open && <div className="task-alert-backdrop" onMouseDown={(event) => event.target === event.currentTarget && closeForLater()}>
+      <section className="task-alert-modal" role="dialog" aria-modal="true" aria-label="Minhas tarefas e prazos">
+        <header className={criticalTasks.length ? "task-alert-header-critical" : ""}>
+          <div className="task-alert-header-icon">{criticalTasks.length ? <AlertTriangle size={21} /> : <Bell size={20} />}</div>
+          <div><span>{criticalTasks.length ? "Atenção urgente" : "Minhas tarefas"}</span><h2>{criticalTasks.length ? `${criticalTasks.length} ${criticalTasks.length === 1 ? "tarefa" : "tarefas"} com prazo crítico` : `${tasks.length} tarefas pendentes`}</h2><p>{overdueCount ? `${overdueCount} já ${overdueCount === 1 ? "vencida" : "vencidas"} — ação imediata necessária` : "Confira suas tarefas e prazos."}</p></div>
+          <button type="button" className="task-alert-close" onClick={closeForLater} aria-label="Fechar">×</button>
+        </header>
+        <div className="task-alert-list">
+          {visibleTasks.map((task) => <button type="button" className={`task-alert-item${taskIsCritical(task) ? " task-alert-item-critical" : ""}`} key={task.id} onClick={openTaskPage}>
+            <span className="task-alert-item-icon">{taskIsCritical(task) ? <AlertTriangle size={15} /> : <ListTodo size={15} />}</span>
+            <span className="task-alert-item-copy"><strong>{task.title}</strong><small>{taskDueLabel(task)}</small></span>
+            <span className={`task-alert-badge${taskIsCritical(task) ? " task-alert-badge-critical" : ""}`}>{taskDueBadge(task)}</span><ChevronRight size={16} />
+          </button>)}
+          {tasks.length > visibleTasks.length && <button type="button" className="task-alert-more" onClick={openTaskPage}>Ver todas as {tasks.length} tarefas</button>}
+        </div>
+        <footer className="task-alert-actions"><button type="button" className="outline" onClick={closeForLater}>Ver depois</button><button type="button" className="primary" onClick={acknowledge}>Entendido — vou resolver</button></footer>
+      </section>
+    </div>}
+  </>;
 }
 
 function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, onTeamChat, onNavigate, onLogout }: { view: View; user: User; unread: number; teamUnread: number; teamMentions: number; teamChatOpen: boolean; onTeamChat: () => void; onNavigate: (view: View) => void; onLogout: () => Promise<void> }) {
@@ -381,6 +552,11 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
     { id: "chat", label: "Chat de atendimento", icon: MessageCircle, allowed: user.permissions.chat },
     { id: "leads", label: "Leads", icon: Users, allowed: user.permissions.leads },
     { id: "clients", label: "Cadastro de clientes", icon: Plus, allowed: user.permissions.clients },
+    { id: "processes", label: "Processos", icon: BriefcaseBusiness, allowed: user.permissions.clients || user.permissions.leads || user.role === "admin" },
+    { id: "drive", label: "Google Drive", icon: HardDrive, allowed: user.role === "admin" },
+    { id: "calendar", label: "Agenda", icon: CalendarDays, allowed: user.permissions.chat || user.permissions.leads },
+    { id: "tasks", label: "Tarefas", icon: ListTodo, allowed: user.permissions.chat || user.permissions.leads },
+    { id: "publications", label: "Intimações", icon: Gavel, allowed: user.permissions.leads || user.role === "admin" },
   ];
   const items = allItems.filter((item) => item.allowed);
   return (
@@ -440,15 +616,18 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
       setActionError(reason instanceof Error ? reason.message : "Não foi possível direcionar o atendimento.");
     } finally { setAssigning(false); }
   }
-  async function updateStatus(status: ServiceStatus) {
-    if (!selected || updatingStatus || status === selected.serviceStatus) return;
+  async function updateStatusFlow(status: ServiceStatus, stage: LeadStage | null, forwardToLegalTeam = false) {
+    if (!selected || updatingStatus) return;
+    const currentStage = leadStageValue(selected.stage);
+    if (status === selected.serviceStatus && (stage === null || stage === currentStage) && !forwardToLegalTeam) return;
     setUpdatingStatus(true);
     setActionError("");
     try {
-      await api(`/api/conversations/${selected.id}/status`, { method: "PATCH", body: JSON.stringify({ status }) });
+      await api(`/api/conversations/${selected.id}/status`, { method: "PATCH", body: JSON.stringify({ status, ...(stage ? { stage } : {}) }) });
+      if (forwardToLegalTeam) await api(`/api/conversations/${selected.id}/legal-forward`, { method: "POST" });
       await onRefresh();
     } catch (reason) {
-      setActionError(reason instanceof Error ? reason.message : "Não foi possível atualizar o status.");
+      setActionError(reason instanceof Error ? reason.message : "Não foi possível atualizar o status e a etapa do lead.");
     } finally { setUpdatingStatus(false); }
   }
   async function toggleLuna() {
@@ -464,14 +643,26 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
       setActionError(reason instanceof Error ? reason.message : "Não foi possível alterar o atendimento da Luna.");
     } finally { setUpdatingLuna(false); }
   }
+  async function archiveConversation(archived: boolean) {
+    if (!selected) return;
+    setActionError("");
+    try {
+      await api(`/api/conversations/${selected.id}/archive`, { method: "PATCH", body: JSON.stringify({ archived }) });
+      await onRefresh();
+      onSelect(null);
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : "Não foi possível atualizar o arquivamento da conversa.");
+    }
+  }
   useEffect(() => setActionError(""), [selected?.id]);
   const filtered = conversations.filter((item) => {
-    const matchesFilter = filter === "all"
+    const matchesArchive = filter === "archived" ? item.archived : !item.archived;
+    const matchesFilter = filter === "archived" || filter === "all"
       || (filter === "mine" && item.assigneeId === currentUser.id)
       || (filter === "unassigned" && !item.assigneeId)
       || (filter === "unread" && item.unreadCount > 0)
       || (filter === "hot" && item.classification === "hot");
-    return matchesFilter && `${item.name} ${item.phone}`.toLowerCase().includes(search.toLowerCase());
+    return matchesArchive && matchesFilter && `${item.name} ${item.phone}`.toLowerCase().includes(search.toLowerCase());
   }).sort((left, right) => {
     if (sort !== "waiting") return 0;
     if (left.waitingSince && right.waitingSince) return new Date(left.waitingSince).getTime() - new Date(right.waitingSince).getTime();
@@ -482,7 +673,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
   return (
     <section className="chat-layout">
       <div className="conversation-list">
-        <header><h1>Conversas</h1><span>{conversations.reduce((sum, item) => sum + item.unreadCount, 0)} não lidas</span></header>
+        <header><h1>Conversas</h1><span>{conversations.filter((item) => !item.archived).reduce((sum, item) => sum + item.unreadCount, 0)} não lidas</span></header>
         <SearchBox value={search} onChange={setSearch} placeholder="Buscar por nome ou telefone" />
         <div className="chips">
           <Chip active={filter === "all"} onClick={() => setFilter("all")}>Todas</Chip>
@@ -490,6 +681,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
           <Chip active={filter === "unassigned"} onClick={() => setFilter("unassigned")}>Não atribuídas</Chip>
           <Chip active={filter === "unread"} onClick={() => setFilter("unread")}>Não lidas</Chip>
           <Chip active={filter === "hot"} onClick={() => setFilter("hot")}>Quentes</Chip>
+          <Chip active={filter === "archived"} onClick={() => setFilter("archived")}>Arquivadas</Chip>
         </div>
         <label className="conversation-sort"><span>Ordenar</span><select aria-label="Ordenar conversas" value={sort} onChange={(event) => setSort(event.target.value as ConversationSort)}><option value="recent">Mais recentes</option><option value="waiting">Maior espera</option></select><ChevronDown size={14} /></label>
         <div className="conversation-scroll">
@@ -497,12 +689,12 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
           {filtered.length === 0 && <div className="conversation-empty"><span><MessageCircle size={19} /></span><strong>Nenhuma conversa</strong><p>{search || filter !== "all" ? "Tente alterar os filtros ou a busca." : "As novas conversas do WhatsApp aparecerão aqui."}</p></div>}
         </div>
       </div>
-      {selected ? <ConversationPanel key={selected.id} conversation={selected} attendants={attendants} canAssign={currentUser.permissions.chat} canManageLuna={currentUser.role === "admin"} assigning={assigning} updatingStatus={updatingStatus} updatingLuna={updatingLuna} actionError={actionError} onAssign={assign} onStatus={updateStatus} onToggleLuna={toggleLuna} onBack={() => onSelect(null)} onOpenLead={onOpenLead} onRefresh={onRefresh} /> : <div className="chat-welcome"><div className="welcome-mark"><MessageCircle size={28} /></div><span className="eyebrow">Central de atendimento</span><h2>Suas conversas em um só lugar</h2><p>Selecione um contato ao lado para visualizar o histórico e continuar o atendimento.</p><div className="welcome-features"><span><CheckCheck size={16} /> Histórico organizado</span><span><Users size={16} /> Leads integrados</span><span><ShieldCheck size={16} /> Dados protegidos</span></div><small><i /> Aguardando novas mensagens</small></div>}
+      {selected ? <ConversationPanel key={selected.id} conversation={selected} attendants={attendants} canAssign={currentUser.permissions.chat} canManageLuna={currentUser.role === "admin"} assigning={assigning} updatingStatus={updatingStatus} updatingLuna={updatingLuna} actionError={actionError} onAssign={assign} onStatusFlow={updateStatusFlow} onToggleLuna={toggleLuna} onBack={() => onSelect(null)} onOpenLead={onOpenLead} onRefresh={onRefresh} onArchive={archiveConversation} /> : <div className="chat-welcome"><div className="welcome-mark"><MessageCircle size={28} /></div><span className="eyebrow">Central de atendimento</span><h2>Suas conversas em um só lugar</h2><p>Selecione um contato ao lado para visualizar o histórico e continuar o atendimento.</p><div className="welcome-features"><span><CheckCheck size={16} /> Histórico organizado</span><span><Users size={16} /> Leads integrados</span><span><ShieldCheck size={16} /> Dados protegidos</span></div><small><i /> Aguardando novas mensagens</small></div>}
     </section>
   );
 }
 
-function ConversationPanel({ conversation, attendants, canAssign, canManageLuna, assigning, updatingStatus, updatingLuna, actionError, onAssign, onStatus, onToggleLuna, onBack, onOpenLead, onRefresh }: { conversation: Conversation; attendants: Array<{ id: string; name: string }>; canAssign: boolean; canManageLuna: boolean; assigning: boolean; updatingStatus: boolean; updatingLuna: boolean; actionError: string; onAssign: (userId: string) => Promise<void>; onStatus: (status: ServiceStatus) => Promise<void>; onToggleLuna: () => Promise<void>; onBack: () => void; onOpenLead: () => void; onRefresh: () => Promise<void> }) {
+function ConversationPanel({ conversation, attendants, canAssign, canManageLuna, assigning, updatingStatus, updatingLuna, actionError, onAssign, onStatusFlow, onToggleLuna, onBack, onOpenLead, onRefresh, onArchive }: { conversation: Conversation; attendants: Array<{ id: string; name: string }>; canAssign: boolean; canManageLuna: boolean; assigning: boolean; updatingStatus: boolean; updatingLuna: boolean; actionError: string; onAssign: (userId: string) => Promise<void>; onStatusFlow: (status: ServiceStatus, stage: LeadStage | null, forwardToLegalTeam?: boolean) => Promise<void>; onToggleLuna: () => Promise<void>; onBack: () => void; onOpenLead: () => void; onRefresh: () => Promise<void>; onArchive: (archived: boolean) => Promise<void> }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(false);
@@ -513,12 +705,18 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [recording, setRecording] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
-  const [openImage, setOpenImage] = useState<{ url: string; alt: string; downloadUrl: string } | null>(null);
+  const [openImage, setOpenImage] = useState<{ url: string; alt: string; downloadUrl?: string } | null>(null);
   const [sendError, setSendError] = useState("");
   const [tagData, setTagData] = useState<{ tags: LeadTag[]; history: LeadTagHistory[] }>({ tags: [], history: [] });
   const [tagModal, setTagModal] = useState(false);
   const [tagBusy, setTagBusy] = useState<string | null>(null);
   const [tagError, setTagError] = useState("");
+  const [statusFlowModal, setStatusFlowModal] = useState(false);
+  const [statusDraft, setStatusDraft] = useState<ServiceStatus>(conversation.serviceStatus);
+  const [leadStageDraft, setLeadStageDraft] = useState<LeadStage | "">(leadStageValue(conversation.stage) ?? "");
+  const [forwardToLegalDraft, setForwardToLegalDraft] = useState(false);
+  const [statusFlowError, setStatusFlowError] = useState("");
+  const [statusFlowSaving, setStatusFlowSaving] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const loadingOlderRef = useRef(false);
@@ -590,6 +788,13 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
 
   useEffect(() => void loadMessages(), [loadMessages]);
   useEffect(() => { setTagModal(false); setTagError(""); void loadTags().catch(() => setTagData({ tags: [], history: [] })); }, [loadTags]);
+  useEffect(() => {
+    setStatusFlowModal(false);
+    setStatusFlowError("");
+    setStatusDraft(conversation.serviceStatus);
+    setLeadStageDraft(leadStageValue(conversation.stage) ?? "");
+    setForwardToLegalDraft(false);
+  }, [conversation.id, conversation.serviceStatus, conversation.stage]);
   useEffect(() => {
     const refresh = () => void syncRecentMessages().catch(() => undefined);
     document.addEventListener("visibilitychange", refresh);
@@ -695,6 +900,18 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
     } catch (reason) {
       setTagError(reason instanceof Error ? reason.message : "Não foi possível atualizar a etiqueta.");
     } finally { setTagBusy(null); }
+  }
+
+  async function saveStatusFlow() {
+    if (statusFlowSaving) return;
+    setStatusFlowSaving(true);
+    setStatusFlowError("");
+    try {
+      await onStatusFlow(statusDraft, leadStageDraft || null, leadStageDraft === "contract_signed" && forwardToLegalDraft);
+      setStatusFlowModal(false);
+    } catch (reason) {
+      setStatusFlowError(reason instanceof Error ? reason.message : "Não foi possível atualizar o status e a etapa do lead.");
+    } finally { setStatusFlowSaving(false); }
   }
 
   async function sendMessage(event: FormEvent) {
@@ -841,17 +1058,23 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
   const displayName = conversationDisplayName(conversation);
 
   return (
-    <div className={`conversation-panel ${tagModal ? "modal-open" : ""}`}>
+    <div className={`conversation-panel ${tagModal || statusFlowModal ? "modal-open" : ""}`}>
       <header className="chat-header">
         <button className="mobile-back" aria-label="Voltar às conversas" onClick={onBack}><ArrowLeft size={20} /></button>
-        <Avatar name={displayName} imageUrl={conversation.avatarUrl} online={conversation.online} />
+        <Avatar name={displayName} imageUrl={conversation.avatarUrl} online={conversation.online} onClick={() => setOpenImage({ url: conversation.avatarUrl, alt: `Foto de ${displayName}`, downloadUrl: undefined })} />
         <div className="chat-contact"><div className="chat-contact-title"><h2>{displayName}</h2><button type="button" className="tag-button" aria-label="Gerenciar etiquetas" title="Gerenciar etiquetas" onClick={() => setTagModal(true)}><Tag size={15} /></button></div><p>{conversation.online ? <em>Online</em> : conversation.lastSeenAt ? `Visto por último ${new Date(conversation.lastSeenAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "Visto por último indisponível"} <ClassificationBadge value={conversation.classification} /></p>{tagData.tags.some((tag) => tag.selected) && <div className="chat-tag-strip" aria-label="Etiquetas ativas">{tagData.tags.filter((tag) => tag.selected).slice(0, 3).map((tag) => <span className="chat-tag" style={{ backgroundColor: tag.color }} key={tag.id}>{tag.name}</span>)}{tagData.tags.filter((tag) => tag.selected).length > 3 && <span className="chat-tag-more">+{tagData.tags.filter((tag) => tag.selected).length - 3}</span>}</div>}</div>
         <div className={`chat-routing-controls ${canManageLuna ? "with-luna" : "solo"}`}>
-          <CompactSelect className={`service-status-picker ${conversation.serviceStatus}`} label="Status do atendimento" value={conversation.serviceStatus} disabled={updatingStatus} options={Object.entries(serviceStatusLabel).map(([value, label]) => ({ value, label }))} onChange={(value) => void onStatus(value as ServiceStatus)} />
+          <div className={`compact-select service-status-picker status-flow-trigger ${conversation.serviceStatus} ${statusFlowModal ? "open" : ""}`}>
+            <button type="button" className="compact-select-trigger" aria-label="Status do atendimento" aria-haspopup="dialog" aria-expanded={statusFlowModal} disabled={updatingStatus} onClick={() => { setStatusDraft(conversation.serviceStatus); setLeadStageDraft(leadStageValue(conversation.stage) ?? ""); setForwardToLegalDraft(false); setStatusFlowError(""); setStatusFlowModal(true); }}>
+              <span className="compact-select-copy"><small>Status</small><strong>{updatingStatus ? "Salvando..." : leadStageValue(conversation.stage) ? leadStageLabel(conversation.stage) : serviceStatusLabel[conversation.serviceStatus]}</strong><em>{leadStageValue(conversation.stage) ? serviceStatusLabel[conversation.serviceStatus] : leadStageLabel(conversation.stage)}</em></span>
+              <ChevronDown className="compact-select-chevron" size={15} />
+            </button>
+          </div>
           {canAssign && <CompactSelect className="assignee-picker" label="Direcionar atendimento" value={conversation.assigneeId ?? ""} disabled={assigning} icon={<Users size={15} />} options={[{ value: "", label: "Não atribuído" }, ...attendants.map((attendant) => ({ value: attendant.id, label: attendant.name }))]} onChange={(value) => void onAssign(value)} />}
           {canManageLuna && <button type="button" className={`luna-control ${conversation.lunaAutonomousEnabled ? "active" : ""}`} aria-pressed={conversation.lunaAutonomousEnabled} aria-label={conversation.lunaAutonomousEnabled ? "Desativar atendimento da Luna" : "Ativar atendimento da Luna"} disabled={updatingLuna || (!conversation.lunaAutonomousEnabled && conversation.serviceStatus === "resolved")} onClick={() => void onToggleLuna()}><Bot size={16} /><span>{updatingLuna ? "Aguarde" : conversation.lunaAutonomousEnabled ? "Luna ativa" : "Ativar Luna"}</span></button>}
         </div>
         <button className="primary" onClick={onOpenLead}>Ver ficha do lead</button>
+        <button type="button" className="outline chat-archive-button" onClick={() => void onArchive(!conversation.archived)} title={conversation.archived ? "Retirar dos arquivados" : "Arquivar conversa"}><span>{conversation.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}</span>{conversation.archived ? "Desarquivar" : "Arquivar"}</button>
         {actionError && <div className="chat-action-error" role="alert">{actionError}</div>}
       </header>
       <div ref={messagesRef} className="messages" onScroll={(event) => { if (event.currentTarget.scrollTop < 120) void loadOlderMessages(); }}>
@@ -893,13 +1116,18 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
         <button type={text.trim() && !recording ? "submit" : "button"} className={`send-button ${recording ? "recording" : ""}`} disabled={sending} onClick={text.trim() && !recording ? undefined : (event) => { event.preventDefault(); void toggleRecording(); }} aria-label={recording ? "Parar gravação" : text.trim() ? "Enviar" : "Gravar áudio"}>{recording ? <Mic size={19} /> : text.trim() ? <Send size={19} /> : <Mic size={19} />}</button>
       </form>
       {openImage && <div className="image-lightbox" role="dialog" aria-modal="true" aria-label="Imagem em tamanho completo" onMouseDown={(event) => event.target === event.currentTarget && setOpenImage(null)}>
-        <a className="image-lightbox-download" href={openImage.downloadUrl} download><Download size={18} /> Baixar imagem</a>
+        {openImage.downloadUrl && <a className="image-lightbox-download" href={openImage.downloadUrl} download><Download size={18} /> Baixar imagem</a>}
         <button type="button" className="image-lightbox-close" aria-label="Fechar imagem" onClick={() => setOpenImage(null)}><X size={22} /></button>
         <img src={openImage.url} alt={openImage.alt} />
       </div>}
       {tagModal && <Modal title="Etiquetas do lead" subtitle="Organize o atendimento. Toda alteração fica registrada no histórico." onClose={() => setTagModal(false)}><div className="tag-manager"><div className="tag-manager-grid">{tagData.tags.map((tag) => <button type="button" className="tag-choice" aria-pressed={tag.selected} disabled={Boolean(tagBusy)} onClick={() => void toggleTag(tag)} key={tag.id}><i style={{ backgroundColor: tag.color }} />{tag.name}{tag.selected && <Check size={13} />}</button>)}</div>{tagError && <p className="tag-manager-error" role="alert">{tagError}</p>}<h3>Histórico de alterações</h3><div className="tag-history">{tagData.history.map((entry) => <div className="tag-history-item" key={entry.id}><i style={{ backgroundColor: entry.color }} /><span><strong>{entry.name}</strong><small>{entry.action === "added" ? "Adicionada" : "Removida"} por {entry.actorName}</small></span><time>{new Date(entry.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</time></div>)}{!tagData.history.length && <p className="tag-history-empty">Nenhuma alteração registrada.</p>}</div></div></Modal>}
+      {statusFlowModal && <Modal className="status-flow-modal" title="Status do atendimento" subtitle="Atualize o andamento da conversa e a etapa do lead no mesmo lugar. As alterações serão refletidas no Chat e na ficha do lead." onClose={() => { if (!statusFlowSaving) setStatusFlowModal(false); }}><div className="status-flow-manager"><section className="status-flow-group"><header><div><span>Status da conversa</span><small>Indica em que ponto está o atendimento no Chat.</small></div><strong>{serviceStatusLabel[statusDraft]}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Status da conversa">{Object.entries(serviceStatusLabel).map(([value, label]) => <button type="button" key={value} className={statusDraft === value ? "selected" : ""} aria-pressed={statusDraft === value} onClick={() => { setStatusDraft(value as ServiceStatus); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{label}</span>{statusDraft === value && <Check size={16} />}</button>)}</div></section><section className="status-flow-group"><header><div><span>Etapa do lead</span><small>Essa etapa será atualizada no cadastro e exibida junto do status.</small></div><strong>{leadStageLabel(leadStageDraft)}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Etapa do lead"><button type="button" className={!leadStageDraft ? "selected" : ""} aria-pressed={!leadStageDraft} onClick={() => { setLeadStageDraft(""); setForwardToLegalDraft(false); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Não classificado</span>{!leadStageDraft && <Check size={16} />}</button>{leadStageOptions.map((option) => <button type="button" key={option.value} className={leadStageDraft === option.value ? "selected" : ""} aria-pressed={leadStageDraft === option.value} onClick={() => { setLeadStageDraft(option.value); setForwardToLegalDraft(false); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{option.label}</span>{leadStageDraft === option.value && <Check size={16} />}</button>)}</div></section>{leadStageDraft === "contract_signed" && <section className="status-flow-group"><header><div><span>Próximo passo</span><small>Cria a tarefa e avisa a Dra. Kariny pelo WhatsApp institucional.</small></div><strong>{forwardToLegalDraft ? "Encaminhar para Jurídico" : "Não encaminhar"}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Encaminhamento jurídico"><button type="button" className={forwardToLegalDraft ? "selected" : ""} aria-pressed={forwardToLegalDraft} onClick={() => { setForwardToLegalDraft((current) => !current); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Encaminhar para a equipe jurídica dar entrada no processo</span>{forwardToLegalDraft && <Check size={16} />}</button></div></section>}{statusFlowError && <p className="tag-manager-error" role="alert">{statusFlowError}</p>}<div className="modal-actions"><button type="button" className="outline" onClick={() => setStatusFlowModal(false)} disabled={statusFlowSaving}>Cancelar</button><button type="button" className="primary" onClick={() => void saveStatusFlow()} disabled={statusFlowSaving}>{statusFlowSaving ? "Salvando..." : "Salvar status"}</button></div></div></Modal>}
     </div>
   );
+}
+
+function MediaActionLinks({ mediaUrl, downloadUrl, fileName, onPreview }: { mediaUrl: string; downloadUrl: string; fileName: string; onPreview?: () => void }) {
+  return <div className="media-action-links">{onPreview ? <button type="button" className="outline" onClick={onPreview}><Eye size={14} /> Visualizar</button> : <a className="outline" href={mediaUrl} target="_blank" rel="noopener noreferrer"><Eye size={14} /> Abrir</a>}<a className="outline" href={downloadUrl} download={fileName}><Download size={14} /> Baixar</a></div>;
 }
 
 function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; onImageOpen: (image: { url: string; alt: string; downloadUrl: string }) => void; onUpdated: (message: Message) => void }) {
@@ -908,10 +1136,10 @@ function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState<"edit" | "delete" | null>(null);
   const [actionError, setActionError] = useState("");
-  const mediaUrl = message.mediaKey ? `/api/media/${encodeURIComponent(message.mediaKey)}` : null;
+  const mediaUrl = message.mediaKey ? `/api/files/${encodeURIComponent(message.mediaKey)}` : null;
   const imageAlt = message.body ?? "Imagem enviada";
-  const imageFileName = message.fileName?.trim() || `imagem-${message.id}`;
-  const imageDownloadUrl = mediaUrl ? `${mediaUrl}?download=1&filename=${encodeURIComponent(imageFileName)}` : null;
+  const mediaFileName = message.fileName?.trim() || `${message.type}-${message.id}`;
+  const mediaDownloadUrl = mediaUrl ? `${mediaUrl}?download=1&filename=${encodeURIComponent(mediaFileName)}` : null;
 
   useEffect(() => {
     if (message.deletedAt) { setEditing(false); setConfirmDelete(false); }
@@ -950,9 +1178,11 @@ function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; 
     <div className={`message-row ${message.direction}`}>
       <div className={`bubble ${message.type}`}>
         {message.deletedAt ? <p className="message-deleted">Mensagem apagada</p> : <>
-          {message.type === "image" && (mediaUrl && imageDownloadUrl ? <button type="button" className="message-image-link" aria-label="Abrir imagem em tamanho completo" title="Abrir imagem" onClick={() => onImageOpen({ url: mediaUrl, alt: imageAlt, downloadUrl: imageDownloadUrl })}><img className="message-image" src={mediaUrl} alt={imageAlt} /></button> : <div className="media-placeholder"><Image /></div>)}
+          {message.type === "image" && (mediaUrl ? <button type="button" className="message-image-link" aria-label="Abrir imagem em tamanho completo" title="Abrir imagem" onClick={() => onImageOpen({ url: mediaUrl, alt: imageAlt, downloadUrl: mediaDownloadUrl! })}><img className="message-image" src={mediaUrl} alt={imageAlt} /></button> : <div className="media-placeholder"><Image /></div>)}
           {message.type === "audio" && (mediaUrl ? <audio className="message-audio" controls preload="metadata" src={mediaUrl} /> : <div className="audio-player"><Mic size={18} /><span /><small>{message.duration ? `${message.duration}s` : "Áudio"}</small></div>)}
-          {message.type === "document" && <a className="document-message" href={mediaUrl ?? undefined} target="_blank" rel="noreferrer"><FileText /><span><strong>{message.fileName ?? message.body ?? "Documento"}</strong><small>Abrir documento</small></span></a>}
+          {message.type === "video" && (mediaUrl ? <video className="message-video" controls preload="metadata" src={mediaUrl} /> : <div className="media-placeholder"><FileText /></div>)}
+          {message.type === "document" && <div className="document-message"><FileText /><span><strong>{message.fileName ?? message.body ?? "Documento"}</strong><small>Arquivo recebido</small></span></div>}
+          {mediaUrl && mediaDownloadUrl && <MediaActionLinks mediaUrl={mediaUrl} downloadUrl={mediaDownloadUrl} fileName={mediaFileName} onPreview={message.type === "image" ? () => onImageOpen({ url: mediaUrl, alt: imageAlt, downloadUrl: mediaDownloadUrl }) : undefined} />}
           {editing ? <form className="message-edit-form" onSubmit={(event) => void saveEdit(event)}>
             <textarea aria-label="Editar mensagem" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={10_000} rows={3} disabled={Boolean(busy)} autoFocus />
             <div><button type="button" onClick={() => { setEditing(false); setActionError(""); }} disabled={Boolean(busy)}>Cancelar</button><button type="submit" disabled={Boolean(busy) || !draft.trim()}>{busy === "edit" ? "Salvando..." : "Salvar edição"}</button></div>
@@ -1026,7 +1256,7 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
   const leadsPerPage = 20;
   const [filter, setFilter] = useState<"all" | Classification>("all");
   const [search, setSearch] = useState("");
-  const [period, setPeriod] = useState<"7" | "30" | "90" | "all">("30");
+  const [period, setPeriod] = useState<"7" | "30" | "90" | "all">("all");
   const [attendant, setAttendant] = useState("all");
   const [entryTime, setEntryTime] = useState<"all" | "morning" | "afternoon" | "evening">("all");
   const [page, setPage] = useState(1);
@@ -1104,7 +1334,7 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
     const cell = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
     const rows = [
       ["Nome", "Telefone", "Classificação", "Etapa", "Último contato", "Responsável"],
-      ...leads.map((lead) => [lead.name, formatBrazilianPhone(lead.phone), classificationLabel[lead.classification], lead.stage, lead.lastMessageAt ? new Date(lead.lastMessageAt).toLocaleString("pt-BR") : "", lead.assigneeName ?? "Não atribuído"]),
+      ...leads.map((lead) => [lead.name, formatBrazilianPhone(lead.phone), classificationLabel[lead.classification], leadStageLabel(lead.stage), lead.lastMessageAt ? new Date(lead.lastMessageAt).toLocaleString("pt-BR") : "", lead.assigneeName ?? "Não atribuído"]),
     ];
     const blob = new Blob(["\ufeff", rows.map((row) => row.map(cell).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1152,7 +1382,7 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
       <div className="leads-table">
         <div className="table-toolbar"><div className="chips"><Chip active={filter === "all"} onClick={() => setFilter("all")}>Todos</Chip>{(["hot", "warm", "cold"] as Classification[]).map((value) => <Chip key={value} active={filter === value} onClick={() => setFilter(value)}>{classificationLabel[value]}s</Chip>)}</div><SearchBox value={search} onChange={setSearch} placeholder="Buscar lead" /></div>
         <div className="lead-row lead-head"><span>Nome</span><span>Telefone</span><span>Classificação</span><span>Etapa</span><span>Último contato</span><span>Responsável</span><span /></div>
-        {visibleLeads.map((lead) => <div className="lead-row" key={lead.id} onDoubleClick={() => onOpen(lead.id)}><span className="person"><Avatar name={lead.name} size="xs" /><strong>{lead.name}</strong></span><span data-label="Telefone">{formatBrazilianPhone(lead.phone)}</span><span data-label="Classificação"><select aria-label={`Classificação de ${lead.name}`} className={`classification-select ${lead.classification}`} value={lead.classification} onChange={(event) => void updateClassification(lead.id, event.target.value as Classification)}><option value="hot">Quente</option><option value="warm">Morno</option><option value="cold">Frio</option></select></span><span data-label="Etapa">{lead.stage}</span><span data-label="Último contato">{formatTime(lead.lastMessageAt)}</span><span data-label="Responsável">{lead.assigneeName ?? "Não atribuído"}</span><button aria-label={`Abrir ficha de ${lead.name}`} onClick={() => onOpen(lead.id)}>Abrir ficha <span>→</span></button></div>)}
+        {visibleLeads.map((lead) => <div className="lead-row" key={lead.id} onDoubleClick={() => onOpen(lead.id)}><span className="person"><Avatar name={lead.name} size="xs" /><strong>{lead.name}</strong></span><span data-label="Telefone">{formatBrazilianPhone(lead.phone)}</span><span data-label="Classificação"><select aria-label={`Classificação de ${lead.name}`} className={`classification-select ${lead.classification}`} value={lead.classification} onChange={(event) => void updateClassification(lead.id, event.target.value as Classification)}><option value="hot">Quente</option><option value="warm">Morno</option><option value="cold">Frio</option></select></span><span data-label="Etapa">{leadStageLabel(lead.stage)}</span><span data-label="Último contato">{formatTime(lead.lastMessageAt)}</span><span data-label="Responsável">{lead.assigneeName ?? "Não atribuído"}</span><button aria-label={`Abrir ficha de ${lead.name}`} onClick={() => onOpen(lead.id)}>Abrir ficha <span>→</span></button></div>)}
         {leads.length === 0 && <Empty text={search || filter !== "all" || attendant !== "all" || entryTime !== "all" ? "Nenhum lead corresponde aos filtros." : "Nenhum lead neste período."} />}
         {leads.length > 0 && <nav className="leads-pagination" aria-label="Paginação de leads">
           <span>Mostrando {firstLeadIndex + 1}–{Math.min(firstLeadIndex + leadsPerPage, leads.length)} de {leads.length} leads</span>
@@ -1173,27 +1403,1083 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
   );
 }
 
-function LeadDetail({ conversation, onBack, onChat, onRefresh }: { conversation: Conversation | null; onBack: () => void; onChat: () => void; onRefresh: () => Promise<void> }) {
+function LeadDetail({ conversation, onBack, onChat, onEdit, canEdit, onRefresh }: { conversation: Conversation | null; onBack: () => void; onChat: () => void; onEdit: () => void; canEdit: boolean; onRefresh: () => Promise<void> }) {
+  const [tab, setTab] = useState<"history" | "media" | "notes" | "timeline">("history");
   const [messages, setMessages] = useState<Message[]>([]);
+  const [notes, setNotes] = useState<ConversationNote[]>([]);
+  const [timeline, setTimeline] = useState<ConversationTimelineEntry[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [note, setNote] = useState("");
-  useEffect(() => { if (conversation) void api<{ messages: Message[] }>(`/api/conversations/${conversation.id}/messages?limit=100`).then((data) => setMessages(data.messages)); }, [conversation]);
+  const [notice, setNotice] = useState("");
+  const [preview, setPreview] = useState<{ url: string; name: string; mime: string } | null>(null);
+  const historyRef = useRef<HTMLDivElement>(null);
+  const conversationId = conversation?.id ?? null;
+
+  const mergeMessages = useCallback((current: Message[], incoming: Message[]) => {
+    const merged = new Map(current.map((message) => [message.id, message]));
+    incoming.forEach((message) => merged.set(message.id, message));
+    return [...merged.values()].sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime());
+  }, []);
+
+  const loadLatestMessages = useCallback(async () => {
+    if (!conversationId) return;
+    const data = await api<{ messages: Message[]; hasMore: boolean; nextCursor: string | null }>(`/api/conversations/${conversationId}/messages?limit=40`);
+    setMessages((current) => mergeMessages(current, data.messages));
+    setHasMore((current) => current || data.hasMore);
+    if (!nextCursor) setNextCursor(data.nextCursor);
+  }, [conversationId, mergeMessages, nextCursor]);
+
+  const loadOlderMessages = useCallback(async () => {
+    if (!conversationId || !nextCursor || loadingMore) return;
+    const panel = historyRef.current;
+    const oldHeight = panel?.scrollHeight ?? 0;
+    const oldTop = panel?.scrollTop ?? 0;
+    setLoadingMore(true);
+    try {
+      const data = await api<{ messages: Message[]; hasMore: boolean; nextCursor: string | null }>(`/api/conversations/${conversationId}/messages?limit=40&before=${encodeURIComponent(nextCursor)}`);
+      setMessages((current) => mergeMessages(current, data.messages));
+      setHasMore(data.hasMore);
+      setNextCursor(data.nextCursor);
+      requestAnimationFrame(() => { if (panel) panel.scrollTop = oldTop + panel.scrollHeight - oldHeight; });
+    } catch (reason) { setNotice(reason instanceof Error ? reason.message : "Não foi possível carregar mensagens anteriores."); }
+    finally { setLoadingMore(false); }
+  }, [conversationId, loadingMore, mergeMessages, nextCursor]);
+
+  useEffect(() => {
+    let active = true;
+    setMessages([]); setNotes([]); setTimeline([]); setNextCursor(null); setHasMore(false); setNotice("");
+    if (!conversationId) return () => { active = false; };
+    setLoading(true);
+    Promise.all([
+      api<{ messages: Message[]; hasMore: boolean; nextCursor: string | null }>(`/api/conversations/${conversationId}/messages?limit=40`),
+      api<{ notes: ConversationNote[] }>(`/api/conversations/${conversationId}/notes`),
+      api<{ timeline: ConversationTimelineEntry[] }>(`/api/conversations/${conversationId}/timeline`),
+    ]).then(([messageData, noteData, timelineData]) => {
+      if (!active) return;
+      setMessages(messageData.messages); setHasMore(messageData.hasMore); setNextCursor(messageData.nextCursor);
+      setNotes(noteData.notes); setTimeline(timelineData.timeline);
+    }).catch((reason) => { if (active) setNotice(reason instanceof Error ? reason.message : "Não foi possível carregar a ficha do lead."); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    const refresh = () => { if (document.visibilityState === "visible") void loadLatestMessages().catch(() => undefined); };
+    const timer = window.setInterval(refresh, 15_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [conversationId, loadLatestMessages]);
+
   if (!conversation) return <Empty text="Selecione um lead." large />;
   const current = conversation;
   const displayName = conversationDisplayName(conversation);
   async function classify(value: Classification) { await api(`/api/leads/${current.id}/classification`, { method: "PATCH", body: JSON.stringify({ classification: value }) }); await onRefresh(); }
-  async function saveNote() { if (!note.trim()) return; await api(`/api/conversations/${current.id}/notes`, { method: "POST", body: JSON.stringify({ body: note.trim() }) }); setNote(""); }
+  async function saveNote() {
+    const body = note.trim(); if (!body) return;
+    try {
+      await api(`/api/conversations/${current.id}/notes`, { method: "POST", body: JSON.stringify({ body }) });
+      const data = await api<{ notes: ConversationNote[] }>(`/api/conversations/${current.id}/notes`);
+      setNotes(data.notes); setNote(""); setTab("notes"); setNotice("Nota salva.");
+    } catch (reason) { setNotice(reason instanceof Error ? reason.message : "Não foi possível salvar a nota."); }
+  }
+  const mediaMessages = messages.filter((message) => message.type !== "text");
+  function messageMediaUrl(message: Message): string | null { return message.mediaKey ? `/api/files/${encodeURIComponent(message.mediaKey)}` : null; }
+  function openMessagePreview(message: Message) {
+    const url = messageMediaUrl(message);
+    if (!url) { setNotice("Esta mensagem não possui um arquivo disponível para visualização."); return; }
+    setPreview({ url, name: message.fileName ?? (message.type === "image" ? "Imagem" : message.type === "audio" ? "Áudio" : message.type === "video" ? "Vídeo" : "Documento"), mime: message.type === "image" ? "image/*" : message.type === "audio" ? "audio/*" : message.type === "video" ? "video/*" : "application/pdf" });
+  }
+  const timelineLabel: Record<string, string> = { "conversation.assign": "Atendimento atribuído", "conversation.status.update": "Status do atendimento atualizado", "conversation.flow.update": "Status e etapa atualizados", "lead.stage.update": "Etapa do lead atualizada", "lead.classification.update": "Classificação atualizada", "note.create": "Nota interna adicionada", "message.send": "Mensagem enviada", "message.edit": "Mensagem editada", "message.delete_for_everyone": "Mensagem apagada" };
   return (
     <section className="page detail-page">
-      <header className="lead-hero"><button onClick={onBack}><ArrowLeft size={17} /> Leads</button><Avatar name={displayName} /><div><h1>{displayName}</h1><p>{formatBrazilianPhone(conversation.phone)} · <em>{conversation.online ? "Online" : "Offline"}</em> · Origem: WhatsApp</p></div><button className="primary" onClick={onChat}>Abrir chat</button><button className="outline">Editar cadastro</button></header>
-      <div className="detail-grid"><div className="card history-card"><div className="tabs"><button className="active">Histórico da conversa</button><button>Mídias e documentos</button><button>Anotações</button><button>Linha do tempo</button></div><div className="history-list">{messages.map((message) => <div key={message.id}><time>{new Date(message.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</time><p><strong>{message.direction === "inbound" ? displayName.split(" ")[0] : "Karrer"}</strong> — {message.deletedAt ? "Mensagem apagada" : message.type === "text" ? message.body : `${message.type === "audio" ? "Áudio" : message.type === "image" ? "Imagem" : "Documento"}${message.body ? ` · ${message.body}` : ""}`}{message.editedAt && !message.deletedAt ? " (editada)" : ""}</p></div>)}</div><footer>Histórico somente leitura · para responder, abra o chat.</footer></div>
+      <header className="lead-hero"><button onClick={onBack}><ArrowLeft size={17} /> Leads</button><Avatar name={displayName} /><div><h1>{displayName}</h1><p>{formatBrazilianPhone(conversation.phone)} · <em>{conversation.online ? "Online" : "Offline"}</em> · Origem: WhatsApp</p></div><button className="primary" onClick={onChat}>Abrir chat</button>{canEdit ? <button className="outline" onClick={onEdit}>Editar cadastro</button> : <button className="outline" disabled title="Você não tem permissão para editar o cadastro">Editar cadastro</button>}</header>
+      <div className="detail-grid"><div className="card history-card"><div className="tabs" role="tablist" aria-label="Detalhes do lead">
+        {([ ["history", "Histórico da conversa"], ["media", "Mídias e documentos"], ["notes", "Anotações"], ["timeline", "Linha do tempo"] ] as const).map(([value, label]) => <button key={value} role="tab" aria-selected={tab === value} className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>)}
+      </div>
+        <div ref={historyRef} className={`history-list detail-tab-${tab}`} onScroll={(event) => { if (event.currentTarget.scrollTop < 90 && hasMore && !loadingMore) void loadOlderMessages(); }}>
+          {tab === "history" && <>{hasMore && <button className="history-load-more" onClick={() => void loadOlderMessages()} disabled={loadingMore}>{loadingMore ? "Carregando mensagens anteriores..." : "Carregar mensagens anteriores"}</button>}{loading && !messages.length ? <div className="detail-loading"><LoaderCircle className="spin" size={18} /> Carregando histórico...</div> : messages.map((message) => <div className="history-message" key={message.id}><time>{new Date(message.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</time><p><strong>{message.direction === "inbound" ? displayName.split(" ")[0] : "Karrer"}</strong> — {message.deletedAt ? "Mensagem apagada" : message.type === "text" ? message.body : `${message.type === "audio" ? "Áudio" : message.type === "image" ? "Imagem" : message.type === "video" ? "Vídeo" : "Documento"}${message.fileName ? ` · ${message.fileName}` : message.body ? ` · ${message.body}` : ""}`}{message.editedAt && !message.deletedAt ? " (editada)" : ""}</p></div>)}{!loading && !messages.length && <Empty text="Nenhuma mensagem registrada nesta conversa." />}</>}
+          {tab === "media" && <>{mediaMessages.map((message) => { const mediaUrl = messageMediaUrl(message); const label = message.type === "audio" ? "Áudio" : message.type === "image" ? "Imagem" : message.type === "video" ? "Vídeo" : "Documento"; const fileName = message.fileName?.trim() || `${message.type}-${message.id}`; const downloadUrl = mediaUrl ? `${mediaUrl}?download=1&filename=${encodeURIComponent(fileName)}` : null; return <article className="detail-media-item" key={message.id}><time>{formatTime(message.createdAt)}</time><div className="detail-media-preview">{message.type === "image" && mediaUrl ? <img src={mediaUrl} alt={message.fileName ?? "Imagem da conversa"} /> : message.type === "audio" && mediaUrl ? <audio controls preload="metadata" src={mediaUrl} /> : message.type === "video" && mediaUrl ? <video controls preload="metadata" src={mediaUrl} /> : <span className="detail-media-icon"><FileText size={20} /></span>}</div><span><strong>{message.direction === "inbound" ? displayName.split(" ")[0] : "Karrer"}</strong><small>{label}{message.fileName ? ` · ${message.fileName}` : ""}{message.body ? ` · ${message.body}` : ""}</small></span>{mediaUrl && downloadUrl && <MediaActionLinks mediaUrl={mediaUrl} downloadUrl={downloadUrl} fileName={fileName} onPreview={() => openMessagePreview(message)} />}</article>; })}{!mediaMessages.length && <Empty text="Nenhuma mídia ou documento nesta conversa." />}</>}
+          {tab === "notes" && <>{notes.map((item) => <article className="detail-note" key={item.id}><p>{item.body}</p><footer>{item.authorName} · {formatTime(item.createdAt)}</footer></article>)}{!notes.length && <Empty text="Nenhuma anotação interna registrada." />}</>}
+          {tab === "timeline" && <>{timeline.map((item) => <article className="detail-timeline-item" key={item.id}><i /><div><strong>{timelineLabel[item.action] ?? item.action}</strong><small>{item.actorName} · {formatTime(item.createdAt)}</small></div></article>)}{!timeline.length && <Empty text="Nenhum evento registrado nesta conversa." />}</>}
+        </div>{notice && <div className="detail-notice" role="status">{notice}</div>}<footer>Dados reais do atendimento · atualiza automaticamente a cada 15 segundos.</footer></div>
         <aside className="detail-aside"><div className="classification-card"><span className="eyebrow">Classificação</span><div className="segmented">{(["hot", "warm", "cold"] as Classification[]).map((value) => <button key={value} className={conversation.classification === value ? value : ""} onClick={() => void classify(value)}>{classificationLabel[value]}</button>)}</div><p><span>Pontuação</span><strong>{conversation.score} / 100</strong></p><progress max="100" value={conversation.score} /><ul><li>Respondeu em menos de 5 min</li><li>Enviou documentação</li><li>Interações recentes</li><li className="pending">Contrato de honorários pendente</li></ul></div><div className="card data-card"><span className="eyebrow">Dados do cliente</span><dl><dt>Telefone</dt><dd>{formatBrazilianPhone(conversation.phone)}</dd><dt>Banco</dt><dd>{conversation.bank ?? "Não informado"}</dd><dt>Etapa</dt><dd><strong>{conversation.stage}</strong></dd><dt>Responsável</dt><dd>{conversation.assigneeName ?? "Não atribuído"}</dd></dl></div><div className="card notes-card"><span className="eyebrow">Anotações internas</span><textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Adicionar nota..." /><button className="primary" onClick={() => void saveNote()}>Salvar nota</button></div></aside></div>
+      {preview && <Modal title={`Pré-visualização · ${preview.name}`} subtitle="Arquivo protegido do histórico desta conversa." onClose={() => setPreview(null)}><div className="detail-preview-modal">{preview.mime.startsWith("image/") ? <img src={preview.url} alt={preview.name} /> : preview.mime.startsWith("audio/") ? <audio controls autoPlay src={preview.url} /> : <iframe title={`Pré-visualização de ${preview.name}`} src={preview.url} />}</div></Modal>}
     </section>
   );
 }
 
-function ClientsPage({ contacts, googleDrive, onRefresh }: { contacts: Contact[]; googleDrive: boolean; onRefresh: () => Promise<void> }) {
+function localDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+}
+
+function calendarFieldValue(date: Date): string {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+}
+
+function CalendarListPage({ contacts, conversations }: { contacts: Contact[]; conversations: Conversation[] }) {
+  const initialStart = new Date(); initialStart.setDate(1); initialStart.setHours(0, 0, 0, 0);
+  const [month, setMonth] = useState(initialStart);
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [selectedContactId, setSelectedContactId] = useState("");
+  const [selectedConversationId, setSelectedConversationId] = useState("");
+  const range = useMemo(() => {
+    const from = new Date(month.getFullYear(), month.getMonth(), 1);
+    const to = new Date(month.getFullYear(), month.getMonth() + 1, 1);
+    return { from: from.toISOString(), to: to.toISOString() };
+  }, [month]);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await api<{ events: CalendarEvent[] }>(`/api/calendar/events?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
+      setEvents(result.events.map(calendarEventPresentation));
+    } finally { setLoading(false); }
+  }, [range]);
+  useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar a agenda.", tone: "error" })); }, [load]);
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setNotice(null);
+    const form = new FormData(event.currentTarget);
+    try {
+      await api("/api/calendar/events", { method: "POST", body: JSON.stringify({ title: form.get("title"), description: form.get("description"), location: form.get("location"), startsAt: new Date(String(form.get("startsAt"))).toISOString(), endsAt: new Date(String(form.get("endsAt"))).toISOString(), contactId: selectedContactId || null, conversationId: selectedConversationId || null }) });
+      event.currentTarget.reset(); setSelectedContactId(""); setSelectedConversationId(""); setShowForm(false); await load();
+      setNotice({ message: "Compromisso salvo na agenda da Karrer.", tone: "success" });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível salvar o compromisso.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+  async function remove(item: CalendarEvent) {
+    if (!window.confirm(`Excluir “${item.title}” da agenda?`)) return;
+    try { await api(`/api/calendar/events/${encodeURIComponent(item.id)}`, { method: "DELETE" }); await load(); setNotice({ message: "Compromisso excluído.", tone: "success" }); }
+    catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir o compromisso.", tone: "error" }); }
+  }
+  const monthLabel = month.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Agenda institucional</span><h1>Agenda da Karrer</h1><p>Compromissos sincronizados com a agenda principal do Google.</p></div><div className="planning-actions"><button className="outline" onClick={() => setMonth(initialStart)}>Hoje</button><button className="primary" onClick={() => setShowForm((value) => !value)}><Plus size={15} /> Novo compromisso</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="planning-toolbar"><button className="icon-button" onClick={() => setMonth((value) => new Date(value.getFullYear(), value.getMonth() - 1, 1))} aria-label="Mês anterior">‹</button><strong>{monthLabel}</strong><button className="icon-button" onClick={() => setMonth((value) => new Date(value.getFullYear(), value.getMonth() + 1, 1))} aria-label="Próximo mês">›</button><button className="outline" onClick={() => void load()}>Atualizar</button></div>{showForm && <form className="card planning-form" onSubmit={create}><div className="planning-form-heading"><CalendarDays size={20} /><div><strong>Novo compromisso</strong><small>Será salvo diretamente no Google Calendar institucional.</small></div></div><div className="planning-form-grid"><label>Título<input name="title" required placeholder="Ex.: Reunião com cliente" /></label><label>Local ou link<input name="location" placeholder="Escritório, Meet ou endereço" /></label><label>Início<input name="startsAt" type="datetime-local" defaultValue={calendarFieldValue(new Date(Date.now() + 3600000))} required /></label><label>Fim<input name="endsAt" type="datetime-local" defaultValue={calendarFieldValue(new Date(Date.now() + 7200000))} required /></label><label>Cliente<select value={selectedContactId} onChange={(event) => setSelectedContactId(event.target.value)}><option value="">Sem vínculo</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select></label><label>Conversa/Lead<select value={selectedConversationId} onChange={(event) => setSelectedConversationId(event.target.value)}><option value="">Sem vínculo</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.name}</option>)}</select></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Pauta, documentos ou observações" /></label></div><div className="form-actions"><button type="button" className="outline" onClick={() => setShowForm(false)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Salvando..." : "Salvar compromisso"}</button></div></form>}<div className="card planning-list">{loading ? <div className="empty"><LoaderCircle className="spin" size={18} /> Carregando agenda...</div> : events.length === 0 ? <Empty text="Nenhum compromisso neste período." /> : events.map((item) => <article className="planning-event" key={item.id}><div className="planning-event-date"><strong>{new Date(item.startsAt).toLocaleDateString("pt-BR", { day: "2-digit" })}</strong><span>{new Date(item.startsAt).toLocaleDateString("pt-BR", { weekday: "short" })}</span></div><div className="planning-event-copy"><strong>{item.title}</strong><span>{localDateTime(item.startsAt)} · {localDateTime(item.endsAt)}</span>{item.location && <small>{item.location}</small>}{item.contactId && <em>Cliente vinculado</em>}</div><div className="planning-event-actions">{item.htmlLink && <button className="icon-button" title="Abrir no Google Calendar" onClick={() => window.open(item.htmlLink!, "_blank", "noopener,noreferrer")}><CalendarDays size={15} /></button>}<button className="icon-button danger" title="Excluir" onClick={() => void remove(item)}><Trash2 size={15} /></button></div></article>)}</div></section>;
+}
+
+void CalendarListPage;
+
+function calendarDateKey(value: Date): string {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function CalendarPageLegacy({ contacts, conversations }: { contacts: Contact[]; conversations: Conversation[] }) {
+  const initialStart = new Date();
+  initialStart.setDate(1);
+  initialStart.setHours(0, 0, 0, 0);
+  const [month, setMonth] = useState(initialStart);
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [selectedContactId, setSelectedContactId] = useState("");
+  const [selectedConversationId, setSelectedConversationId] = useState("");
+  const [draftStartAt, setDraftStartAt] = useState(() => calendarFieldValue(new Date(Date.now() + 3600000)));
+  const [draftEndAt, setDraftEndAt] = useState(() => calendarFieldValue(new Date(Date.now() + 7200000)));
+  const gridDays = useMemo(() => {
+    const first = new Date(month.getFullYear(), month.getMonth(), 1);
+    const start = new Date(first);
+    start.setDate(first.getDate() - first.getDay());
+    return Array.from({ length: 42 }, (_, index) => {
+      const day = new Date(start);
+      day.setDate(start.getDate() + index);
+      return day;
+    });
+  }, [month]);
+  const range = useMemo(() => {
+    const from = new Date(gridDays[0]);
+    const to = new Date(gridDays[gridDays.length - 1]);
+    to.setDate(to.getDate() + 1);
+    return { from: from.toISOString(), to: to.toISOString() };
+  }, [gridDays]);
+  const eventsByDay = useMemo(() => {
+    const grouped = new Map<string, CalendarEvent[]>();
+    events.forEach((item) => {
+      const key = calendarDateKey(new Date(item.startsAt));
+      grouped.set(key, [...(grouped.get(key) ?? []), item]);
+    });
+    grouped.forEach((items) => items.sort((left, right) => left.startsAt.localeCompare(right.startsAt)));
+    return grouped;
+  }, [events]);
+  const monthLabel = month.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  const todayKey = calendarDateKey(new Date());
+  const weekdays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await api<{ events: CalendarEvent[] }>(`/api/calendar/events?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
+      setEvents(result.events.map(calendarEventPresentation));
+    } finally { setLoading(false); }
+  }, [range]);
+  useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar a agenda.", tone: "error" })); }, [load]);
+  function openNewForDay(day: Date) {
+    const start = new Date(day);
+    start.setHours(9, 0, 0, 0);
+    const end = new Date(start);
+    end.setHours(10, 0, 0, 0);
+    setDraftStartAt(calendarFieldValue(start));
+    setDraftEndAt(calendarFieldValue(end));
+    setShowForm(true);
+  }
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setNotice(null);
+    const form = new FormData(event.currentTarget);
+    try {
+      await api("/api/calendar/events", { method: "POST", body: JSON.stringify({ title: form.get("title"), description: form.get("description"), location: form.get("location"), startsAt: new Date(String(form.get("startsAt"))).toISOString(), endsAt: new Date(String(form.get("endsAt"))).toISOString(), contactId: selectedContactId || null, conversationId: selectedConversationId || null }) });
+      setShowForm(false); setSelectedContactId(""); setSelectedConversationId(""); await load();
+      setNotice({ message: "Compromisso salvo na agenda da Karrer.", tone: "success" });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível salvar o compromisso.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+  async function remove(item: CalendarEvent) {
+    if (!window.confirm(`Excluir “${item.title}” da agenda?`)) return;
+    try { await api(`/api/calendar/events/${encodeURIComponent(item.id)}`, { method: "DELETE" }); await load(); setNotice({ message: "Compromisso excluído.", tone: "success" }); }
+    catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir o compromisso.", tone: "error" }); }
+  }
+    return <section className="page planning-page calendar-page"><header className="planning-hero"><div><span className="eyebrow">Agenda institucional</span><h1>Agenda da Karrer</h1><p>Visualização mensal sincronizada com a agenda principal do Google.</p></div><div className="planning-actions"><button className="outline" onClick={() => setMonth(initialStart)}>Hoje</button><button className="primary" onClick={() => openNewForDay(new Date())}><Plus size={15} /> Novo compromisso</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="planning-toolbar calendar-month-toolbar"><button className="icon-button" onClick={() => setMonth((value) => new Date(value.getFullYear(), value.getMonth() - 1, 1))} aria-label="Mês anterior">‹</button><strong>{monthLabel}</strong><button className="icon-button" onClick={() => setMonth((value) => new Date(value.getFullYear(), value.getMonth() + 1, 1))} aria-label="Próximo mês">›</button><button className="outline" onClick={() => void load()}><RefreshCw size={13} /> Atualizar</button><span className="calendar-event-count">{events.length} {events.length === 1 ? "compromisso" : "compromissos"}</span></div>{showForm && <form className="card planning-form" onSubmit={create}><div className="planning-form-heading"><CalendarDays size={20} /><div><strong>Novo compromisso</strong><small>Será salvo diretamente no Google Calendar institucional.</small></div></div><div className="planning-form-grid"><label>Título<input name="title" required placeholder="Ex.: Reunião com cliente" /></label><label>Local ou link<input name="location" placeholder="Escritório, Meet ou endereço" /></label><label>Início<input name="startsAt" type="datetime-local" value={draftStartAt} onChange={(event) => setDraftStartAt(event.target.value)} required /></label><label>Fim<input name="endsAt" type="datetime-local" value={draftEndAt} onChange={(event) => setDraftEndAt(event.target.value)} required /></label><label>Cliente<select value={selectedContactId} onChange={(event) => setSelectedContactId(event.target.value)}><option value="">Sem vínculo</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select></label><label>Conversa/Lead<select value={selectedConversationId} onChange={(event) => setSelectedConversationId(event.target.value)}><option value="">Sem vínculo</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.name}</option>)}</select></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Pauta, documentos ou observações" /></label></div><div className="form-actions"><button type="button" className="outline" onClick={() => setShowForm(false)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Salvando..." : "Salvar compromisso"}</button></div></form>}<div className="card calendar-shell"><div className="calendar-grid-scroll"><div className="calendar-weekdays">{weekdays.map((weekday) => <span key={weekday}>{weekday}</span>)}</div><div className="calendar-grid">{loading ? <div className="calendar-loading"><LoaderCircle className="spin" size={20} /> Carregando agenda...</div> : gridDays.map((day) => { const key = calendarDateKey(day); const dayEvents = eventsByDay.get(key) ?? []; const isCurrentMonth = day.getMonth() === month.getMonth(); const isToday = key === todayKey; return <article className={`calendar-day${isCurrentMonth ? "" : " calendar-day-muted"}${isToday ? " calendar-day-today" : ""}`} key={key}><button type="button" className={`calendar-day-number${isToday ? " is-today" : ""}`} onClick={() => openNewForDay(day)} aria-label={`Criar compromisso em ${day.toLocaleDateString("pt-BR")}`}>{day.getDate()}</button><div className="calendar-day-events">{dayEvents.slice(0, 4).map((item) => <div className="calendar-event-row" key={item.id}><button type="button" className="calendar-event-open" onClick={() => setSelectedEvent(item)} title={item.title}><span>{item.allDay ? "Dia inteiro" : new Date(item.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span><strong>{item.title}</strong></button><button type="button" className="calendar-event-remove" onClick={() => void remove(item)} aria-label={`Excluir ${item.title}`}>×</button></div>)}{dayEvents.length > 4 && <span className="calendar-more">+{dayEvents.length - 4} mais</span>}</div></article>; })}</div></div></div>{selectedEvent && <CalendarEventModal event={selectedEvent} onClose={() => setSelectedEvent(null)} onDelete={() => void remove(selectedEvent)} />}</section>;
+}
+
+void CalendarPageLegacy;
+
+const calendarDeadlineLabels: Record<string, string> = {
+  availability: "Disponibilização",
+  publication: "Publicação",
+  start: "Início da contagem",
+  ideal: "Meta ideal",
+  critical: "Prazo fatal",
+  legal: "Prazo legal",
+};
+
+function calendarDeadlineLabel(kind: string | null | undefined): string {
+  return (kind && calendarDeadlineLabels[kind]) || "Prazo sugerido";
+}
+function calendarEventPresentation(event: CalendarEvent): CalendarEvent {
+  const fatalPrefix = "PRAZO FATAL PARA ENTREGA · ";
+  const missingPrefix = "PRAZO NÃO INFORMADO — AÇÃO IMEDIATA · ";
+  const isPendingSuggestion = event.source === "suggestion" && event.suggestionStatus === "pending";
+  if (isPendingSuggestion && event.deadlineKind === "critical" && !event.title.startsWith(fatalPrefix)) {
+    return { ...event, title: fatalPrefix + event.title };
+  }
+  const missingDeadline = isPendingSuggestion && event.deadlineKind === "publication" && !event.idealDeadlineOn && !event.criticalDeadlineOn && !event.legalDeadlineOn;
+  if (missingDeadline && !event.title.startsWith(missingPrefix)) {
+    const warning = "A publicação não trouxe um prazo identificável. O advogado deve conferir o teor oficial e agir rapidamente; a agenda não inventou uma data fatal.";
+    return { ...event, title: missingPrefix + event.title, description: [warning, event.description].filter(Boolean).join("\n") };
+  }
+  return event;
+}
+
+const calendarAdministrativeDeadlineKinds = new Set(["availability", "publication", "start"]);
+const calendarOperationalDeadlineKinds = new Set(["critical", "legal", "ideal"]);
+
+function calendarEventShouldShowInGrid(event: CalendarEvent, publicationsWithDeadline: ReadonlySet<string>): boolean {
+  if (event.source !== "suggestion" || event.suggestionStatus !== "pending") return true;
+  if (event.deadlineKind === "publication") return Boolean(event.publicationId) && !publicationsWithDeadline.has(event.publicationId as string);
+  return !calendarAdministrativeDeadlineKinds.has(event.deadlineKind ?? "");
+}
+
+// A grade representa cada intimacao pela data fatal operacional.
+// A meta ideal continua no detalhe, mas nunca substitui o prazo fatal.
+const calendarDeadlinePriority: Record<string, number> = { critical: 0, legal: 1, ideal: 2 };
+
+function calendarGridEvents(events: CalendarEvent[]): CalendarEvent[] {
+  const grouped = new Map<string, CalendarEvent>();
+  const publicationsWithDeadline = new Set(events.filter((event) => event.publicationId && calendarOperationalDeadlineKinds.has(event.deadlineKind ?? "")).map((event) => event.publicationId as string));
+  for (const event of events.filter((item) => calendarEventShouldShowInGrid(item, publicationsWithDeadline))) {
+    const isPendingSuggestion = event.source === "suggestion" && event.suggestionStatus === "pending";
+    const key = isPendingSuggestion && event.publicationId ? `publication:${event.publicationId}` : `event:${event.id}`;
+    const current = grouped.get(key);
+    if (!current) {
+      grouped.set(key, event);
+      continue;
+    }
+    const currentPriority = calendarDeadlinePriority[current.deadlineKind ?? ""] ?? 50;
+    const eventPriority = calendarDeadlinePriority[event.deadlineKind ?? ""] ?? 50;
+    if (eventPriority < currentPriority || (eventPriority === currentPriority && event.startsAt < current.startsAt)) grouped.set(key, event);
+  }
+  return [...grouped.values()];
+}
+
+function CalendarPage({ contacts, conversations, currentUser }: { contacts: Contact[]; conversations: Conversation[]; currentUser: User }) {
+  const initialStart = new Date();
+  initialStart.setDate(1);
+  initialStart.setHours(0, 0, 0, 0);
+  const [month, setMonth] = useState(initialStart);
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
+  const [expandedDay, setExpandedDay] = useState<{ day: Date; events: CalendarEvent[] } | null>(null);
+  const [attendants, setAttendants] = useState<Array<{ id: string; name: string }>>([]);
+  const [showForm, setShowForm] = useState(false);
+  const [selectedContactId, setSelectedContactId] = useState("");
+  const [selectedConversationId, setSelectedConversationId] = useState("");
+  const [selectedAssigneeId, setSelectedAssigneeId] = useState(currentUser.id);
+  const [draftStartAt, setDraftStartAt] = useState(() => calendarFieldValue(new Date(Date.now() + 3600000)));
+  const [draftEndAt, setDraftEndAt] = useState(() => calendarFieldValue(new Date(Date.now() + 7200000)));
+  const gridDays = useMemo(() => {
+    const first = new Date(month.getFullYear(), month.getMonth(), 1);
+    const start = new Date(first);
+    start.setDate(first.getDate() - first.getDay());
+    return Array.from({ length: 42 }, (_, index) => {
+      const day = new Date(start);
+      day.setDate(start.getDate() + index);
+      return day;
+    });
+  }, [month]);
+  const range = useMemo(() => {
+    const from = new Date(gridDays[0]);
+    const to = new Date(gridDays[gridDays.length - 1]);
+    to.setDate(to.getDate() + 1);
+    return { from: from.toISOString(), to: to.toISOString() };
+  }, [gridDays]);
+  const eventsByDay = useMemo(() => {
+    const grouped = new Map<string, CalendarEvent[]>();
+    calendarGridEvents(events).forEach((item) => {
+      const key = calendarDateKey(new Date(item.startsAt));
+      grouped.set(key, [...(grouped.get(key) ?? []), item]);
+    });
+    grouped.forEach((items) => items.sort((left, right) => left.startsAt.localeCompare(right.startsAt)));
+    return grouped;
+  }, [events]);
+  const visibleGridEvents = useMemo(() => calendarGridEvents(events), [events]);
+  const monthLabel = month.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  const todayKey = calendarDateKey(new Date());
+  const weekdays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sab"];
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await api<{ events: CalendarEvent[] }>(`/api/calendar/events?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
+      setEvents(result.events.map(calendarEventPresentation));
+    } finally { setLoading(false); }
+  }, [range]);
+  useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Nao foi possivel carregar a agenda.", tone: "error" })); }, [load]);
+  useEffect(() => {
+    void api<{ attendants: Array<{ id: string; name: string }> }>("/api/chat/attendants")
+      .catch(() => api<{ attendants: Array<{ id: string; name: string }> }>("/api/leads/attendants"))
+      .then((result) => setAttendants(result.attendants))
+      .catch(() => setAttendants([]));
+  }, []);
+  function openNewForDay(day: Date) {
+    const start = new Date(day);
+    start.setHours(9, 0, 0, 0);
+    const end = new Date(start);
+    end.setHours(10, 0, 0, 0);
+    setDraftStartAt(calendarFieldValue(start));
+    setDraftEndAt(calendarFieldValue(end));
+    setShowForm(true);
+  }
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setNotice(null);
+    const form = new FormData(event.currentTarget);
+    try {
+      await api("/api/calendar/events", { method: "POST", body: JSON.stringify({ title: form.get("title"), description: form.get("description"), location: form.get("location"), startsAt: new Date(String(form.get("startsAt"))).toISOString(), endsAt: new Date(String(form.get("endsAt"))).toISOString(), contactId: selectedContactId || null, conversationId: selectedConversationId || null, assigneeId: selectedAssigneeId || null }) });
+      setShowForm(false); setSelectedContactId(""); setSelectedConversationId(""); setSelectedAssigneeId(currentUser.id); await load();
+      setNotice({ message: "Compromisso salvo na agenda da Karrer.", tone: "success" });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Nao foi possivel salvar o compromisso.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+  async function remove(item: CalendarEvent) {
+    if (!window.confirm(`Excluir \u201c${item.title}\u201d da agenda?`)) return;
+    try { await api(`/api/calendar/events/${encodeURIComponent(item.id)}`, { method: "DELETE" }); await load(); setSelectedEvent(null); setNotice({ message: "Compromisso excluido.", tone: "success" }); }
+    catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Nao foi possivel excluir o compromisso.", tone: "error" }); }
+  }
+  async function confirmSuggestion(item: CalendarEvent) {
+    if (!item.suggestionId) return;
+    setBusy(true); setNotice(null);
+    try {
+      await api(`/api/calendar/suggestions/${encodeURIComponent(item.suggestionId)}/confirm`, { method: "POST" });
+      await load(); setSelectedEvent(null); setNotice({ message: "Prazo confirmado e lancado na agenda institucional.", tone: "success" });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Nao foi possivel confirmar o prazo.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+  async function rejectSuggestion(item: CalendarEvent) {
+    if (!item.suggestionId || !window.confirm("Recusar esta sugestao de prazo?")) return;
+    setBusy(true); setNotice(null);
+    try {
+      await api(`/api/calendar/suggestions/${encodeURIComponent(item.suggestionId)}/reject`, { method: "POST" });
+      await load(); setSelectedEvent(null); setNotice({ message: "Sugestao recusada.", tone: "success" });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Nao foi possivel recusar a sugestao.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+  async function updateSuggestion(item: CalendarEvent, changes: { title: string; description: string; startsOn: string }) {
+    if (!item.suggestionId) return;
+    const result = await api<{ suggestion: { title: string; description: string | null; startsOn: string; endsOn: string } }>(`/api/calendar/suggestions/${encodeURIComponent(item.suggestionId)}`, { method: "PATCH", body: JSON.stringify(changes) });
+    await load();
+    setSelectedEvent((current) => current && current.id === item.id ? { ...current, title: result.suggestion.title, description: result.suggestion.description, startsAt: `${result.suggestion.startsOn}T12:00:00.000Z`, endsAt: `${result.suggestion.endsOn}T12:00:00.000Z` } : current);
+    setNotice({ message: "Sugestao de prazo atualizada.", tone: "success" });
+  }
+  async function updateAssignee(item: CalendarEvent, assigneeId: string) {
+    await api(`/api/calendar/events/${encodeURIComponent(item.id)}`, { method: "PATCH", body: JSON.stringify({ assigneeId: assigneeId || null }) });
+    const attendant = attendants.find((person) => person.id === assigneeId);
+    await load();
+    setSelectedEvent((current) => current && current.id === item.id ? { ...current, responsibleId: assigneeId || null, responsibleName: attendant?.name ?? null } : current);
+    setNotice({ message: "Responsavel do compromisso atualizado.", tone: "success" });
+  }
+  return <section className="page planning-page calendar-page">
+    <header className="planning-hero"><div><span className="eyebrow">Agenda institucional</span><h1>Agenda da Karrer</h1><p>Datas oficiais e prazos sugeridos aguardam confirmacao do advogado.</p></div><div className="planning-actions"><button className="outline" onClick={() => setMonth(initialStart)}>Hoje</button><button className="primary" onClick={() => openNewForDay(new Date())}><Plus size={15} /> Novo compromisso</button></div></header>
+    {notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}
+    <div className="planning-toolbar calendar-month-toolbar"><button className="icon-button" onClick={() => setMonth((value) => new Date(value.getFullYear(), value.getMonth() - 1, 1))} aria-label="Mes anterior">&#8249;</button><strong>{monthLabel}</strong><button className="icon-button" onClick={() => setMonth((value) => new Date(value.getFullYear(), value.getMonth() + 1, 1))} aria-label="Proximo mes">&#8250;</button><button className="outline" onClick={() => void load()}><RefreshCw size={13} /> Atualizar</button><span className="calendar-event-count">{visibleGridEvents.length} {visibleGridEvents.length === 1 ? "intimação" : "intimações"}</span></div>
+    <div className="calendar-agenda-note"><CalendarDays size={15} /><div><strong>Agenda organizada por intimação</strong><small>Cada cartão é marcado pelo prazo fatal. A meta ideal fica como referência no detalhe, junto da disponibilização, publicação e início da contagem.</small></div></div>
+    {showForm && <form className="card planning-form" onSubmit={create}><div className="planning-form-heading"><CalendarDays size={20} /><div><strong>Novo compromisso</strong><small>Salvo diretamente no Google Calendar institucional.</small></div></div><div className="planning-form-grid"><label>Titulo<input name="title" required placeholder="Ex.: Reuniao com cliente" /></label><label>Local ou link<input name="location" placeholder="Escritorio, Meet ou endereco" /></label><label>Inicio<input name="startsAt" type="datetime-local" value={draftStartAt} onChange={(event) => setDraftStartAt(event.target.value)} required /></label><label>Fim<input name="endsAt" type="datetime-local" value={draftEndAt} onChange={(event) => setDraftEndAt(event.target.value)} required /></label><label>Cliente<select value={selectedContactId} onChange={(event) => setSelectedContactId(event.target.value)}><option value="">Sem vinculo</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select></label><label>Conversa/Lead<select value={selectedConversationId} onChange={(event) => setSelectedConversationId(event.target.value)}><option value="">Sem vinculo</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.name}</option>)}</select></label><label>Responsavel<select value={selectedAssigneeId} onChange={(event) => setSelectedAssigneeId(event.target.value)}>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label className="planning-form-wide">Descricao<textarea name="description" placeholder="Pauta, documentos ou observacoes" /></label></div><div className="form-actions"><button type="button" className="outline" onClick={() => setShowForm(false)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Salvando..." : "Salvar compromisso"}</button></div></form>}
+    <div className="card calendar-shell"><div className="calendar-grid-scroll"><div className="calendar-weekdays">{weekdays.map((weekday) => <span key={weekday}>{weekday}</span>)}</div><div className="calendar-grid">{loading ? <div className="calendar-loading"><LoaderCircle className="spin" size={20} /> Carregando agenda...</div> : gridDays.map((day) => { const key = calendarDateKey(day); const dayEvents = eventsByDay.get(key) ?? []; const isCurrentMonth = day.getMonth() === month.getMonth(); const isToday = key === todayKey; return <article className={`calendar-day${isCurrentMonth ? "" : " calendar-day-muted"}${isToday ? " calendar-day-today" : ""}`} key={key}><button type="button" className={`calendar-day-number${isToday ? " is-today" : ""}`} onClick={() => openNewForDay(day)} aria-label={`Criar compromisso em ${day.toLocaleDateString("pt-BR")}`}>{day.getDate()}</button><div className="calendar-day-events">{dayEvents.slice(0, 4).map((item) => { const suggestion = item.source === "suggestion"; return <div className={`calendar-event-row${suggestion ? ` calendar-event-suggestion calendar-event-${item.deadlineKind ?? "source"}` : ""}`} key={item.id}><button type="button" className="calendar-event-open" onClick={() => setSelectedEvent(item)} title={item.title}><span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(item.deadlineKind)}` : item.allDay ? "Dia inteiro" : new Date(item.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span><strong>{item.title}</strong></button>{suggestion ? <button type="button" className="calendar-event-confirm" onClick={() => void confirmSuggestion(item)} aria-label={`Confirmar ${item.title}`} title="Confirmar na agenda" disabled={busy}><Check size={12} /></button> : <button type="button" className="calendar-event-remove" onClick={() => void remove(item)} aria-label={`Excluir ${item.title}`}>×</button>}</div>; })}{dayEvents.length > 4 && <button type="button" className="calendar-more" onClick={() => setExpandedDay({ day, events: dayEvents })}>+{dayEvents.length - 4} mais</button>}</div></article>; })}</div></div></div>
+    {selectedEvent && <CalendarEventModal event={selectedEvent} attendants={attendants} onClose={() => setSelectedEvent(null)} onDelete={() => void remove(selectedEvent)} onConfirm={() => void confirmSuggestion(selectedEvent)} onReject={() => void rejectSuggestion(selectedEvent)} onUpdate={(changes) => updateSuggestion(selectedEvent, changes)} onUpdateAssignee={(assigneeId) => updateAssignee(selectedEvent, assigneeId)} />}
+    {expandedDay && <CalendarDayEventsModal day={expandedDay.day} events={expandedDay.events} onClose={() => setExpandedDay(null)} onSelect={(event) => { setExpandedDay(null); setSelectedEvent(event); }} />}
+  </section>;
+}
+
+function CalendarEventModalLegacy({ event, onClose, onDelete }: { event: CalendarEvent; onClose: () => void; onDelete: () => void }) {
+  const isPublication = event.eventType === "Intimação" || Boolean(event.publicationId);
+  const status = event.status === "completed" ? "Concluída" : event.status === "action_started" ? "Providência iniciada" : "Pendente";
+  return <div className="calendar-event-modal-backdrop" onMouseDown={(mouseEvent) => mouseEvent.target === mouseEvent.currentTarget && onClose()}><section className="calendar-event-modal" role="dialog" aria-modal="true" aria-label={`Detalhes de ${event.title}`}><header><div className="calendar-event-modal-icon"><CalendarDays size={19} /></div><div><h2>{event.title}</h2><p>{formatCalendarEventDate(event)}</p></div><button className="calendar-event-modal-close" onClick={onClose} aria-label="Fechar"><X size={19} /></button></header><div className="calendar-event-modal-actions"><span className="calendar-event-status">{status}</span>{event.htmlLink && <button className="outline" onClick={() => window.open(event.htmlLink!, "_blank", "noopener,noreferrer")}>Abrir no Google</button>}<button className="danger-button" onClick={onDelete}><Trash2 size={14} /> Excluir</button></div><div className="calendar-event-modal-body"><div className="calendar-event-info-grid"><div><span>Tipo</span><strong>{isPublication ? "Intimação" : "Compromisso"}</strong></div><div><span>Status</span><strong>{status}</strong></div><div><span>Data</span><strong>{new Date(event.startsAt).toLocaleDateString("pt-BR")}</strong></div><div><span>Horário</span><strong>{event.allDay ? "Dia inteiro" : `${new Date(event.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}–${new Date(event.endsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`}</strong><small>Manaus (AMT)</small></div></div>{event.description && <section className="calendar-event-detail-block"><span>Relato / descrição</span><p>{event.description}</p></section>}{isPublication && <section className="calendar-event-detail-block calendar-event-publication-block"><span>Processo vinculado</span><p>{event.cnjNumber ?? event.processTitle ?? "Processo não identificado"}</p>{event.tribunal && <small>{event.tribunal}{event.courtBody ? ` · ${event.courtBody}` : ""}</small>}</section>}{(event.lawyerNames || event.assignedUserName) && <section className="calendar-event-detail-block"><span>Responsáveis</span><p>{event.lawyerNames ?? event.assignedUserName}</p>{event.assignedUserName && event.lawyerNames && <small>Responsável interno: {event.assignedUserName}</small>}</section>}<section className="calendar-event-detail-block"><span>Registro</span><small>Criado em: {new Date(event.createdAt).toLocaleString("pt-BR")}</small><small>Atualizado em: {new Date(event.updatedAt).toLocaleString("pt-BR")}</small></section></div></section></div>;
+}
+
+void CalendarEventModalLegacy;
+
+function CalendarDayEventsModal({ day, events, onClose, onSelect }: {
+  day: Date;
+  events: CalendarEvent[];
+  onClose: () => void;
+  onSelect: (event: CalendarEvent) => void;
+}) {
+  return <div className="calendar-event-modal-backdrop" onMouseDown={(mouseEvent) => mouseEvent.target === mouseEvent.currentTarget && onClose()}>
+    <section className="calendar-event-modal calendar-day-events-modal" role="dialog" aria-modal="true" aria-label={`Eventos de ${day.toLocaleDateString("pt-BR")}`}>
+      <header><div className="calendar-event-modal-icon"><CalendarDays size={19} /></div><div><span className="calendar-event-modal-kicker">Agenda</span><h2>Eventos do dia</h2><p>{day.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" })}</p></div><button className="calendar-event-modal-close" onClick={onClose} aria-label="Fechar"><X size={19} /></button></header>
+      <div className="calendar-day-events-list">
+        {events.map((event) => {
+          const suggestion = event.source === "suggestion";
+          return <button type="button" className="calendar-day-event-detail" key={event.id} onClick={() => onSelect(event)}>
+            <span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(event.deadlineKind)}` : event.allDay ? "Dia inteiro" : new Date(event.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
+            <strong>{event.title}</strong>
+            <small>{event.publicationId ? "Intimação vinculada" : "Compromisso"}</small>
+          </button>;
+        })}
+      </div>
+    </section>
+  </div>;
+}
+
+void CalendarDayEventsModal;
+
+function CalendarEventModalOld({ event, onClose, onDelete, onConfirm, onReject }: { event: CalendarEvent; onClose: () => void; onDelete: () => void; onConfirm?: () => void; onReject?: () => void }) {
+  const isSuggestion = event.source === "suggestion";
+  const isPublication = Boolean(event.publicationId) || event.eventType === "Intimação";
+  const status = isSuggestion ? "Aguardando confirmacao" : event.status === "completed" ? "Concluida" : event.status === "action_started" ? "Providencia iniciada" : "Pendente";
+  return <div className="calendar-event-modal-backdrop" onMouseDown={(mouseEvent) => mouseEvent.target === mouseEvent.currentTarget && onClose()}>
+    <section className="calendar-event-modal" role="dialog" aria-modal="true" aria-label={`Detalhes de ${event.title}`}>
+      <header><div className="calendar-event-modal-icon"><CalendarDays size={19} /></div><div><h2>{event.title}</h2><p>{formatCalendarEventDate(event)}</p></div><button className="calendar-event-modal-close" onClick={onClose} aria-label="Fechar"><X size={19} /></button></header>
+      <div className="calendar-event-modal-actions">
+        <span className={`calendar-event-status${isSuggestion ? " calendar-event-status-suggestion" : ""}`}>{status}</span>
+        {isSuggestion ? <><button className="primary" onClick={onConfirm}><Check size={14} /> Confirmar na agenda</button><button className="outline" onClick={onReject}>Recusar sugestao</button></> : <>{event.htmlLink && <button className="outline" onClick={() => window.open(event.htmlLink!, "_blank", "noopener,noreferrer")}>Abrir no Google</button>}<button className="danger-button" onClick={onDelete}><Trash2 size={14} /> Excluir</button></>}
+      </div>
+      <div className="calendar-event-modal-body"><div className="calendar-event-info-grid">
+        <div><span>Tipo</span><strong>{isSuggestion ? calendarDeadlineLabel(event.deadlineKind) : isPublication ? "Intimação" : "Compromisso"}</strong></div>
+        <div><span>Status</span><strong>{status}</strong></div>
+        <div><span>Data</span><strong>{new Date(event.startsAt).toLocaleDateString("pt-BR")}</strong></div>
+        <div><span>Horario</span><strong>{event.allDay ? "Dia inteiro" : `${new Date(event.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}-${new Date(event.endsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`}</strong><small>Manaus (AMT)</small></div>
+      </div>{isSuggestion && <section className="calendar-event-detail-block calendar-event-suggestion-note"><span>Conferencia juridica</span><p>Este prazo foi extraido da intimacao e aguarda a confirmacao do advogado. A confirmacao cria o evento definitivo na agenda institucional.</p></section>}{event.description && <section className="calendar-event-detail-block"><span>Relato / descricao</span><p>{event.description}</p></section>}{isPublication && <section className="calendar-event-detail-block calendar-event-publication-block"><span>Processo vinculado</span><p>{event.cnjNumber ?? event.processTitle ?? "Processo nao identificado"}</p>{event.tribunal && <small>{event.tribunal}{event.courtBody ? ` · ${event.courtBody}` : ""}</small>}</section>}{(event.lawyerNames || event.assignedUserName) && <section className="calendar-event-detail-block"><span>Responsaveis</span><p>{event.lawyerNames ?? event.assignedUserName}</p>{event.assignedUserName && event.lawyerNames && <small>Responsavel interno: {event.assignedUserName}</small>}</section>}<section className="calendar-event-detail-block"><span>Registro</span><small>{isSuggestion ? "Gerado a partir da Central de Intimacoes." : `Criado em: ${new Date(event.createdAt).toLocaleString("pt-BR")}`}</small><small>Atualizado em: {new Date(event.updatedAt).toLocaleString("pt-BR")}</small></section></div>
+    </section>
+  </div>;
+}
+
+void CalendarEventModalOld;
+
+type CalendarSuggestionChanges = { title: string; description: string; startsOn: string };
+type CalendarSummary = { subject?: string; whatHappened?: string; determination?: string; suggestedAction?: string; risk?: string };
+
+type CalendarProcessParty = {
+  id: string | null;
+  name: string;
+  role: string | null;
+  document: string | null;
+  email: string | null;
+  phone: string | null;
+};
+
+const calendarPartyLabels: Record<string, string> = {
+  client: "Cliente",
+  active: "Polo ativo",
+  passive: "Polo passivo",
+  third_party: "Terceiro",
+  representative: "Representante",
+  other: "Outra parte",
+};
+
+function calendarPartyString(record: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (value && typeof value === "object") {
+      const nested = value as Record<string, unknown>;
+      const nestedName = nested.name ?? nested.nome ?? nested.nomeCompleto;
+      if (typeof nestedName === "string" && nestedName.trim()) return nestedName.trim();
+    }
+  }
+  return null;
+}
+
+function calendarPartyRole(value: string | null): string | null {
+  if (!value) return null;
+  const normalized = value.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (normalized.includes("cliente")) return "client";
+  if (normalized.includes("ativo") || normalized.includes("autor") || normalized.includes("requerente")) return "active";
+  if (normalized.includes("passivo") || normalized.includes("reu") || normalized.includes("requerido")) return "passive";
+  if (normalized.includes("terceiro")) return "third_party";
+  if (normalized.includes("represent")) return "representative";
+  return value;
+}
+
+function calendarProcessParties(event: CalendarEvent): CalendarProcessParty[] {
+  if (!event.processPartiesJson) return [];
+  try {
+    const parsed = JSON.parse(event.processPartiesJson) as unknown;
+    const items = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object"
+        ? Object.values(parsed as Record<string, unknown>).find((value) => Array.isArray(value)) ?? [parsed]
+        : [];
+    return items.flatMap((item) => {
+      if (typeof item === "string" && item.trim()) return [{ id: null, name: item.trim(), role: null, document: null, email: null, phone: null }];
+      if (!item || typeof item !== "object") return [];
+      const record = item as Record<string, unknown>;
+      const name = calendarPartyString(record, ["name", "nome", "nomeParte", "partyName", "parte", "pessoa"]);
+      if (!name) return [];
+      return [{
+        id: typeof record.id === "string" ? record.id : null,
+        name,
+        role: calendarPartyRole(calendarPartyString(record, ["role", "tipo", "type", "polo", "papel"])),
+        document: calendarPartyString(record, ["document", "documento", "cpf", "cnpj", "cpfCnpj"]),
+        email: calendarPartyString(record, ["email", "eMail"]),
+        phone: calendarPartyString(record, ["phone", "telefone", "celular"]),
+      }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function calendarSummary(event: CalendarEvent): CalendarSummary {
+  if (!event.summaryJson) return {};
+  try {
+    const parsed = JSON.parse(event.summaryJson) as CalendarSummary;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function calendarDateInput(value: string): string {
+  return value.slice(0, 10);
+}
+
+function formatCalendarPublicationDate(value: string | null | undefined): string {
+  if (!value) return "Não informada";
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isNaN(date.getTime()) ? "Não informada" : date.toLocaleDateString("pt-BR");
+}
+
+function CalendarEventModal({ event, attendants, onClose, onDelete, onConfirm, onReject, onUpdate, onUpdateAssignee }: {
+  event: CalendarEvent;
+  attendants?: Array<{ id: string; name: string }>;
+  onClose: () => void;
+  onDelete: () => void;
+  onConfirm?: () => void;
+  onReject?: () => void;
+  onUpdate?: (changes: CalendarSuggestionChanges) => Promise<void>;
+  onUpdateAssignee?: (assigneeId: string) => Promise<void>;
+}) {
+  attendants = attendants ?? [];
+  const isSuggestion = event.source === "suggestion";
+  const isPublication = Boolean(event.publicationId) || event.eventType === "Intimação";
+  const missingDeadline = isPublication && !event.idealDeadlineOn && !event.criticalDeadlineOn && !event.legalDeadlineOn;
+  const summary = calendarSummary(event);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [editingAssignee, setEditingAssignee] = useState(false);
+  const [assigneeDraft, setAssigneeDraft] = useState(event.responsibleId ?? "");
+  const [savingAssignee, setSavingAssignee] = useState(false);
+  const [assigneeNotice, setAssigneeNotice] = useState<string | null>(null);
+  const [taskOpen, setTaskOpen] = useState(false);
+  const [taskBusy, setTaskBusy] = useState(false);
+  const [taskNotice, setTaskNotice] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState(event.title);
+  const [editDescription, setEditDescription] = useState(event.description ?? "");
+  const [editDate, setEditDate] = useState(calendarDateInput(event.startsAt));
+  const defaultTaskTitle = `Analisar ${event.classification ?? event.communicationType ?? "intimação"}${event.cnjNumber ? ` · ${event.cnjNumber}` : ""}`;
+  const defaultTaskDescription = summary.suggestedAction ?? event.suggestedAction ?? "Conferir a intimação, validar o prazo e registrar a providência necessária.";
+  const status = isSuggestion ? "Aguardando confirmação" : event.status === "completed" ? "Concluída" : event.status === "action_started" ? "Providência iniciada" : "Pendente";
+  const subject = summary.subject ?? event.classification ?? event.communicationType ?? "Intimação";
+  const tribunalLabel = [event.tribunal, event.courtBody].filter(Boolean).join(" · ") || "Não informado";
+  const responsibleLabel = event.lawyerNames ?? event.assignedUserName ?? "Não definido";
+  const processParties = isPublication ? calendarProcessParties(event) : [];
+  const nextActionTitle = missingDeadline ? "Conferir o teor oficial imediatamente" : isSuggestion ? "Confirmar o prazo fatal" : "Acompanhar a providência";
+  const nextActionDescription = missingDeadline
+    ? "A publicação não trouxe prazo identificável. Confira a fonte oficial, confirme a obrigação e registre a data correta antes de agir."
+    : summary.suggestedAction ?? event.suggestedAction ?? "Validar o prazo e registrar a providência necessária.";
+
+  async function saveChanges(formEvent: FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault();
+    if (!onUpdate || !event.suggestionId) return;
+    setSaving(true);
+    try {
+      await onUpdate({ title: editTitle.trim(), description: editDescription.trim(), startsOn: editDate });
+      setEditing(false);
+    } catch (reason) {
+      setTaskNotice(reason instanceof Error ? reason.message : "Não foi possível salvar as alterações.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveAssignee() {
+    if (!onUpdateAssignee) return;
+    setSavingAssignee(true);
+    setAssigneeNotice(null);
+    try {
+      await onUpdateAssignee(assigneeDraft);
+      setEditingAssignee(false);
+    } catch (reason) {
+      setAssigneeNotice(reason instanceof Error ? reason.message : "Não foi possível salvar o responsável.");
+    } finally {
+      setSavingAssignee(false);
+    }
+  }
+
+  async function createTask(formEvent: FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault();
+    setTaskBusy(true);
+    setTaskNotice(null);
+    const form = new FormData(formEvent.currentTarget);
+    const dueOn = String(form.get("dueOn") ?? "").trim();
+    const dueAt = dueOn ? new Date(`${dueOn}T09:00:00-04:00`).toISOString() : null;
+    const payload = {
+      title: form.get("title"),
+      description: form.get("description"),
+      priority: form.get("priority"),
+      assigneeId: form.get("assigneeId") || null,
+      dueAt,
+    };
+    try {
+      const endpoint = event.publicationId ? `/api/publications/${encodeURIComponent(event.publicationId)}/tasks` : "/api/tasks";
+      await api(endpoint, { method: "POST", body: JSON.stringify(event.publicationId ? payload : { ...payload, processId: event.processId ?? null }) });
+      setTaskNotice("Tarefa criada e vinculada à página de tarefas.");
+      setTaskOpen(false);
+      window.dispatchEvent(new Event("karrer:tasks-updated"));
+    } catch (reason) {
+      setTaskNotice(reason instanceof Error ? reason.message : "Não foi possível criar a tarefa.");
+    } finally {
+      setTaskBusy(false);
+    }
+  }
+
+  return <div className="calendar-event-modal-backdrop" onMouseDown={(mouseEvent) => mouseEvent.target === mouseEvent.currentTarget && onClose()}>
+    <section className="calendar-event-modal calendar-event-modal-rich" role="dialog" aria-modal="true" aria-label={`Detalhes de ${event.title}`}>
+      <header>
+        <div className="calendar-event-modal-icon"><CalendarDays size={19} /></div>
+        <div><span className="calendar-event-modal-kicker">{isSuggestion ? calendarDeadlineLabel(event.deadlineKind) : isPublication ? "Intimação" : "Compromisso"}</span><h2>{event.title}</h2><p>{formatCalendarEventDate(event)}</p></div>
+        <button className="calendar-event-modal-close" onClick={onClose} aria-label="Fechar"><X size={19} /></button>
+      </header>
+      <div className="calendar-event-modal-actions">
+        <span className={`calendar-event-status${isSuggestion ? " calendar-event-status-suggestion" : ""}`}>{status}</span>
+        {isSuggestion ? <><button className="primary" onClick={onConfirm}><Check size={14} /> Confirmar prazo fatal</button><button className="outline" onClick={onReject}>Recusar sugestão</button>{onUpdate && <button className="outline" onClick={() => setEditing((value) => !value)}><Pencil size={14} /> {editing ? "Fechar edição" : "Editar"}</button>}</> : <>{event.htmlLink && <button className="outline" onClick={() => window.open(event.htmlLink!, "_blank", "noopener,noreferrer")}>Abrir no Google</button>}<button className="danger-button" onClick={onDelete}><Trash2 size={14} /> Excluir</button></>}
+      </div>
+      <div className="calendar-event-modal-body">
+         {isPublication && <section className="calendar-publication-dates" aria-label="Datas da publicação"><div className="calendar-event-section-heading"><CalendarDays size={15} /><div><strong>Datas da publicação</strong><small>Prazos calculados com base na publicação oficial do DJEN.</small></div></div><div className="calendar-publication-date-list"><div><span>Data da publicação</span><strong>{formatCalendarPublicationDate(event.publishedOn)}</strong></div><div><span>Prazo ideal</span><strong>{formatCalendarPublicationDate(event.idealDeadlineOn)}</strong></div><div><span>Prazo fatal</span><strong>{formatCalendarPublicationDate(event.criticalDeadlineOn)}</strong></div></div></section>}
+        {isPublication && <p className="calendar-deadline-spacing-note">A meta ideal é calculada pelo menos 5 dias úteis antes do prazo fatal.</p>}
+        {missingDeadline && <section className="calendar-event-detail-block calendar-event-missing-deadline" role="alert"><span>Prazo não informado</span><p>A publicação não trouxe um prazo identificável. O advogado deve conferir o teor oficial e agir rapidamente; não há data fatal segura para marcar.</p></section>}
+        {isPublication && <section className={`calendar-event-action-card${missingDeadline ? " is-missing" : ""}`}><div className="calendar-event-action-icon">{missingDeadline ? <AlertTriangle size={18} /> : <CheckCircle2 size={18} />}</div><div><span>Próxima ação recomendada</span><strong>{nextActionTitle}</strong><p>{nextActionDescription}</p></div></section>}
+        {taskNotice && <div className="calendar-event-inline-notice" role="status">{taskNotice}</div>}
+        {editing && <form className="calendar-event-edit" onSubmit={(formEvent) => void saveChanges(formEvent)}>
+          <div className="calendar-event-section-heading"><Pencil size={15} /><strong>Editar sugestão de prazo</strong></div>
+          <label>Título do evento<input value={editTitle} onChange={(inputEvent) => setEditTitle(inputEvent.target.value)} required maxLength={240} /></label>
+          <label>Data sugerida<input type="date" value={editDate} onChange={(inputEvent) => setEditDate(inputEvent.target.value)} required /></label>
+          <label>Observação<textarea value={editDescription} onChange={(inputEvent) => setEditDescription(inputEvent.target.value)} rows={4} maxLength={4000} /></label>
+          <div className="calendar-event-form-actions"><button type="button" className="outline" onClick={() => setEditing(false)}>Cancelar</button><button className="primary" disabled={saving}>{saving ? "Salvando..." : "Salvar alterações"}</button></div>
+        </form>}
+        <div className="calendar-event-info-grid">
+          <div><span>O que é</span><strong>{event.classification ?? event.communicationType ?? (isSuggestion ? calendarDeadlineLabel(event.deadlineKind) : "Compromisso")}</strong><small>{event.communicationType ?? "Ato processual"}</small></div>
+          <div><span>Status</span><strong>{status}</strong><small>{event.suggestionStatus === "pending" ? "Aguardando conferência jurídica" : "Registro da agenda"}</small></div>
+          <div><span>Data do evento</span><strong>{new Date(event.startsAt).toLocaleDateString("pt-BR")}</strong><small>{event.allDay ? "Dia inteiro" : `${new Date(event.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · Manaus (AMT)`}</small></div>
+          <div><span>Datas da intimação</span><strong>Disponibilização: {event.availableOn ? new Date(`${event.availableOn}T12:00:00`).toLocaleDateString("pt-BR") : "não informada"}</strong><small>Publicação: {event.publishedOn ? new Date(`${event.publishedOn}T12:00:00`).toLocaleDateString("pt-BR") : "não informada"}</small><small>Início da contagem: {formatCalendarPublicationDate(event.startDeadlineOn)}</small></div>
+        </div>
+        {!isSuggestion && <section className="calendar-event-detail-block calendar-event-assignee-block">
+          <span>Responsável pelo compromisso</span>
+          {editingAssignee ? <div className="calendar-event-assignee-edit">
+            <select value={assigneeDraft} onChange={(inputEvent) => setAssigneeDraft(inputEvent.target.value)}>
+              <option value="">Sem responsável</option>
+              {attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}
+            </select>
+            <div className="calendar-event-form-actions">
+              <button type="button" className="outline" onClick={() => { setEditingAssignee(false); setAssigneeDraft(event.responsibleId ?? ""); }}>Cancelar</button>
+              <button type="button" className="primary" disabled={savingAssignee} onClick={() => void saveAssignee()}>{savingAssignee ? "Salvando..." : "Salvar"}</button>
+            </div>
+          </div> : <div className="calendar-event-assignee-display">
+            <strong>{event.responsibleName ?? "Não definido"}</strong>
+            {onUpdateAssignee && <button type="button" className="outline" onClick={() => setEditingAssignee(true)}><Pencil size={14} /> Trocar</button>}
+          </div>}
+          {assigneeNotice && <p className="calendar-event-inline-notice" role="alert">{assigneeNotice}</p>}
+        </section>}
+        {isPublication && <section className="calendar-event-context-card"><div className="calendar-event-context-heading"><div><span>Contexto da intimação</span><strong>Informações essenciais para conferência</strong></div><span className="calendar-event-context-source">DJEN / CNJ</span></div><div className="calendar-event-context-grid"><div><span>Processo</span><strong>{event.cnjNumber ?? event.processTitle ?? "Não identificado"}</strong></div><div><span>Tribunal / órgão</span><strong>{tribunalLabel}</strong></div><div><span>Comunicação</span><strong>{event.communicationType ?? "Não informada"}</strong></div><div><span>Responsável</span><strong>{responsibleLabel}</strong></div></div></section>}
+        {isPublication && <section className="calendar-event-parties-card"><div className="calendar-event-parties-heading"><div><span>Partes envolvidas</span><strong>Participantes vinculados ao processo ou à publicação</strong></div><span className="calendar-event-parties-count">{processParties.length} {processParties.length === 1 ? "parte" : "partes"}</span></div>{processParties.length ? <div className="calendar-event-party-list">{processParties.map((party, index) => <div className="calendar-event-party-row" key={party.id ?? `${party.role ?? "parte"}-${party.name}-${index}`}><div className="calendar-event-party-avatar" aria-hidden="true">{party.name.charAt(0).toUpperCase()}</div><div><strong>{party.name}</strong><span>{party.role ? calendarPartyLabels[party.role] ?? party.role : "Parte do processo"}</span></div>{(party.document || party.email || party.phone) && <small>{[party.document, party.email, party.phone].filter(Boolean).join(" · ")}</small>}</div>)}</div> : <p className="calendar-event-parties-empty">A publicação não trouxe partes identificáveis e ainda não há partes cadastradas no processo vinculado. Confira o processo e cadastre os participantes para exibi-los aqui.</p>}</section>}
+        {isSuggestion && <section className="calendar-event-detail-block calendar-event-suggestion-note"><span>Conferência jurídica</span><p>A data marcada neste cartão é o prazo fatal operacional. A meta ideal é apenas uma referência anterior. Confirme o prazo para criar o evento definitivo na agenda institucional.</p></section>}
+        {isPublication && <section className="calendar-event-detail-block calendar-event-publication-block"><span>Sobre a intimação</span><strong className="calendar-event-subject">{subject}</strong>{summary.whatHappened && <><small>O que aconteceu</small><p>{summary.whatHappened}</p></>}{summary.determination && <><small>O que foi determinado</small><p>{summary.determination}</p></>}{(summary.suggestedAction ?? event.suggestedAction) && <><small>Providência sugerida</small><p>{summary.suggestedAction ?? event.suggestedAction}</p></>}</section>}
+        {isPublication && summary.risk && <section className="calendar-event-detail-block calendar-event-risk-block"><span>Risco / ponto de atenção</span><p>{summary.risk}</p></section>}
+        {event.description && <section className="calendar-event-detail-block"><span>Observação do prazo</span><p>{event.description}</p></section>}
+        {isPublication && <section className="calendar-event-detail-block calendar-event-process-block"><span>Processo vinculado</span><p>{event.cnjNumber ?? event.processTitle ?? "Processo não identificado"}</p>{event.processTitle && event.cnjNumber && <small>{event.processTitle}</small>}{event.tribunal && <small>{event.tribunal}{event.courtBody ? ` · ${event.courtBody}` : ""}</small>}</section>}
+        {(event.lawyerNames || event.assignedUserName) && <section className="calendar-event-detail-block"><span>Responsáveis</span><p>{event.lawyerNames ?? event.assignedUserName}</p>{event.assignedUserName && event.lawyerNames && <small>Responsável interno: {event.assignedUserName}</small>}</section>}
+        {isPublication && <section className="calendar-event-source-block"><div><FileText size={15} /><strong>Publicação original</strong></div>{event.officialUrl && <a href={event.officialUrl} target="_blank" rel="noreferrer">Abrir fonte oficial</a>}{event.originalText && <details><summary>Ver teor integral</summary><pre>{event.originalText}</pre></details>}</section>}
+        {isPublication && <section className="calendar-event-task-block"><div className="calendar-event-section-heading"><ListTodo size={15} /><div><strong>Criar tarefa</strong><small>A tarefa será vinculada a esta intimação e aparecerá em Tarefas.</small></div></div>{!taskOpen ? <button className="outline calendar-event-task-trigger" onClick={() => setTaskOpen(true)}><Plus size={14} /> Nova tarefa relacionada</button> : <form className="calendar-event-task-form" onSubmit={(formEvent) => void createTask(formEvent)}><label>Título<input name="title" defaultValue={defaultTaskTitle} required /></label><label>Responsável<select name="assigneeId" defaultValue={event.assignedUserId ?? ""}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal"><option value="low">Baixa</option><option value="normal">Normal</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label><label>Prazo da tarefa<input name="dueOn" type="date" defaultValue={calendarDateInput(event.startsAt)} /></label><label className="calendar-event-form-wide">Descrição<textarea name="description" defaultValue={defaultTaskDescription} rows={3} /></label><div className="calendar-event-form-actions"><button type="button" className="outline" onClick={() => setTaskOpen(false)}>Cancelar</button><button className="primary" disabled={taskBusy}>{taskBusy ? "Criando..." : "Criar tarefa"}</button></div></form>}</section>}
+        <section className="calendar-event-detail-block"><span>Registro</span><small>{isSuggestion ? "Gerado a partir da Central de Intimações." : `Criado em: ${new Date(event.createdAt).toLocaleString("pt-BR")}`}</small><small>Atualizado em: {new Date(event.updatedAt).toLocaleString("pt-BR")}</small></section>
+      </div>
+    </section>
+  </div>;
+}
+
+function formatCalendarEventDate(event: CalendarEvent): string {
+  const date = new Date(event.startsAt).toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
+  if (event.allDay) return date;
+  return `${date} · ${new Date(event.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+const taskStatusLabels: Record<TaskStatus, string> = { todo: "A fazer", in_progress: "Em andamento", done: "Concluída", cancelled: "Cancelada" };
+const taskPriorityLabels: Record<TaskPriority, string> = { low: "Baixa", normal: "Normal", high: "Alta", urgent: "Urgente" };
+const taskStatuses: TaskStatus[] = ["todo", "in_progress", "done", "cancelled"];
+type TaskPagination = { page: number; limit: number; total: number; pages: number };
+type TaskColumn = { tasks: Task[]; pagination: TaskPagination };
+const emptyTaskColumns = (): Record<TaskStatus, TaskColumn> => Object.fromEntries(taskStatuses.map((status) => [status, { tasks: [], pagination: { page: 1, limit: 20, total: 0, pages: 0 } }])) as unknown as Record<TaskStatus, TaskColumn>;
+
+function TasksPageLegacy({ contacts, conversations, currentUser }: { contacts: Contact[]; conversations: Conversation[]; currentUser: User }) {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [attendants, setAttendants] = useState<Array<{ id: string; name: string }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [taskResult, attendantResult] = await Promise.all([
+        api<{ tasks: Task[] }>("/api/tasks"),
+        api<{ attendants: Array<{ id: string; name: string }> }>(currentUser.permissions.chat ? "/api/chat/attendants" : "/api/leads/attendants"),
+      ]);
+      setTasks(taskResult.tasks); setAttendants(attendantResult.attendants);
+    } finally { setLoading(false); }
+  }, [currentUser.permissions.chat]);
+  useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar as tarefas.", tone: "error" })); }, [load]);
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setNotice(null);
+    const form = new FormData(event.currentTarget);
+    try { await api("/api/tasks", { method: "POST", body: JSON.stringify(Object.fromEntries(form.entries())) }); event.currentTarget.reset(); await load(); setNotice({ message: "Demanda encaminhada para a equipe.", tone: "success" }); }
+    catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível criar a tarefa.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+  async function updateStatus(task: Task, status: TaskStatus) { try { await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "PATCH", body: JSON.stringify({ status }) }); await load(); } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível atualizar a tarefa.", tone: "error" }); } }
+  async function remove(task: Task) { if (!window.confirm(`Excluir a tarefa “${task.title}”?`)) return; try { await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" }); await load(); } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir a tarefa.", tone: "error" }); } }
+  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Operação da equipe</span><h1>Tarefas e demandas</h1><p>Encaminhe pendências diretamente para um responsável, lead ou conversa.</p></div><div className="planning-actions"><button className="outline" onClick={() => void load()}>Atualizar</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<form className="card task-form" onSubmit={create}><div className="planning-form-heading"><ListTodo size={20} /><div><strong>Nova demanda</strong><small>Use o vínculo para manter a tarefa no contexto do atendimento.</small></div></div><div className="planning-form-grid"><label>Título<input name="title" required placeholder="Ex.: Conferir contrato e retornar ao cliente" /></label><label>Responsável<select name="assigneeId" defaultValue={currentUser.id}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal">{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label><label>Cliente<select name="contactId"><option value="">Sem vínculo</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select></label><label>Conversa/Lead<select name="conversationId"><option value="">Sem vínculo</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.name}</option>)}</select></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Detalhes da demanda" /></label></div><div className="form-actions"><button className="primary" disabled={busy}>{busy ? "Encaminhando..." : "Criar tarefa"}</button></div></form><div className="task-board">{loading ? <div className="card empty"><LoaderCircle className="spin" size={18} /> Carregando tarefas...</div> : tasks.length === 0 ? <div className="card"><Empty text="Nenhuma tarefa cadastrada." /></div> : (Object.keys(taskStatusLabels) as TaskStatus[]).map((status) => <section className="task-column" key={status}><header><h2>{taskStatusLabels[status]}</h2><span>{tasks.filter((task) => task.status === status).length}</span></header>{tasks.filter((task) => task.status === status).map((task) => <article className={`card task-card priority-${task.priority}`} key={task.id}><div className="task-card-top"><span>{taskPriorityLabels[task.priority]}</span><button title="Excluir tarefa" onClick={() => void remove(task)}><Trash2 size={14} /></button></div><strong>{task.title}</strong>{task.description && <p>{task.description}</p>}<small>{task.contactName ? `${task.contactName} · ${task.contactPhone ?? "Telefone indisponível"}` : task.contactPhone ?? (task.conversationId ? "Conversa vinculada" : "Sem vínculo")}</small><footer><span>{task.assigneeName ?? "Sem responsável"}</span>{task.dueAt && <time>{localDateTime(task.dueAt)}</time>}</footer><div className="task-card-actions">{status !== "todo" && <button onClick={() => void updateStatus(task, "todo")}>A fazer</button>}{status !== "in_progress" && <button onClick={() => void updateStatus(task, "in_progress")}>Em andamento</button>}{status !== "done" && <button onClick={() => void updateStatus(task, "done")}><CheckCircle2 size={13} /> Concluir</button>}</div></article>)}</section>)}</div></section>;
+}
+
+void TasksPageLegacy;
+
+function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact[]; conversations: Conversation[]; currentUser: User }) {
+  const [columns, setColumns] = useState<Record<TaskStatus, TaskColumn>>(emptyTaskColumns);
+  const [attendants, setAttendants] = useState<Array<{ id: string; name: string }>>([]);
+  const [columnPages, setColumnPages] = useState<Record<TaskStatus, number>>({ todo: 1, in_progress: 1, done: 1, cancelled: 1 });
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [taskResults, attendantResult] = await Promise.all([
+        Promise.all(taskStatuses.map(async (status) => {
+          const params = new URLSearchParams({ status, page: String(columnPages[status]), limit: "20" });
+          const result = await api<{ tasks: Task[]; pagination: TaskPagination }>(`/api/tasks?${params.toString()}`);
+          return [status, result] as const;
+        })),
+        api<{ attendants: Array<{ id: string; name: string }> }>(currentUser.permissions.chat ? "/api/chat/attendants" : "/api/leads/attendants"),
+      ]);
+      const nextColumns = emptyTaskColumns();
+      for (const [status, result] of taskResults) nextColumns[status] = result;
+      setColumns(nextColumns);
+      setAttendants(attendantResult.attendants);
+    } finally { setLoading(false); }
+  }, [columnPages, currentUser.permissions.chat]);
+  useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar as tarefas.", tone: "error" })); }, [load]);
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setNotice(null);
+    const form = new FormData(event.currentTarget);
+    try { await api("/api/tasks", { method: "POST", body: JSON.stringify(Object.fromEntries(form.entries())) }); window.dispatchEvent(new Event("karrer:tasks-updated")); event.currentTarget.reset(); if (columnPages.todo === 1) await load(); else setColumnPages((current) => ({ ...current, todo: 1 })); setNotice({ message: "Demanda encaminhada para a equipe.", tone: "success" }); }
+    catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível criar a tarefa.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+  async function updateStatus(task: Task, status: TaskStatus) {
+    try {
+      await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      const sourcePage = columnPages[task.status];
+      const sourceColumn = columns[task.status];
+      const nextPages = { ...columnPages, [task.status]: sourcePage > 1 && sourceColumn.tasks.length === 1 ? sourcePage - 1 : sourcePage, [status]: 1 };
+      const changedPage = taskStatuses.some((item) => nextPages[item] !== columnPages[item]);
+      setColumnPages(nextPages);
+      if (!changedPage) await load();
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível atualizar a tarefa.", tone: "error" }); }
+  }
+  async function remove(task: Task) {
+    if (!window.confirm(`Excluir a tarefa “${task.title}”?`)) return;
+    try {
+      await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" });
+      const sourcePage = columnPages[task.status];
+      const sourceColumn = columns[task.status];
+      const nextPage = sourcePage > 1 && sourceColumn.tasks.length === 1 ? sourcePage - 1 : sourcePage;
+      if (nextPage !== sourcePage) setColumnPages((current) => ({ ...current, [task.status]: nextPage })); else await load();
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir a tarefa.", tone: "error" }); }
+  }
+  const taskProgress = (status: TaskStatus) => status === "todo" ? 15 : status === "in_progress" ? 55 : 100;
+  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Operação da equipe</span><h1>Tarefas e demandas</h1><p>Encaminhe pendências diretamente para um responsável, lead ou conversa.</p></div><div className="planning-actions"><button className="outline" onClick={() => void load()}>Atualizar</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<form className="card task-form" onSubmit={create}><div className="planning-form-heading"><ListTodo size={20} /><div><strong>Nova demanda</strong><small>Use o vínculo para manter a tarefa no contexto do atendimento.</small></div></div><div className="planning-form-grid"><label>Título<input name="title" required placeholder="Ex.: Conferir contrato e retornar ao cliente" /></label><label>Responsável<select name="assigneeId" defaultValue={currentUser.id}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal">{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label><label>Cliente<select name="contactId"><option value="">Sem vínculo</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select></label><label>Conversa/Lead<select name="conversationId"><option value="">Sem vínculo</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.name}</option>)}</select></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Detalhes da demanda" /></label></div><div className="form-actions"><button className="primary" disabled={busy}>{busy ? "Encaminhando..." : "Criar tarefa"}</button></div></form><div className="task-board">{loading ? <div className="card empty"><LoaderCircle className="spin" size={18} /> Carregando tarefas...</div> : taskStatuses.map((status) => { const column = columns[status]; const columnTasks = column.tasks; return <section className="task-column" key={status}><header><h2>{taskStatusLabels[status]}</h2><span>{column.pagination.total}</span></header>{columnTasks.length === 0 ? <Empty text="Nenhuma tarefa nesta etapa." /> : columnTasks.map((task) => <article className={`card task-card priority-${task.priority}`} key={task.id}><div className="task-card-top"><span>{taskPriorityLabels[task.priority]}</span><button title="Excluir tarefa" onClick={() => void remove(task)}><Trash2 size={14} /></button></div><strong>{task.title}</strong><div className="task-progress" aria-label={`Progresso: ${taskProgress(task.status)}%`}><span style={{ width: `${taskProgress(task.status)}%` }} /></div>{task.description && <p>{task.description}</p>}<small>{task.contactName ? `${task.contactName} · ${task.contactPhone ?? "Telefone indisponível"}` : task.contactPhone ?? (task.conversationId ? "Conversa vinculada" : "Sem vínculo")}</small><footer><span>{task.assigneeName ?? "Sem responsável"}</span>{task.dueAt && <time>{localDateTime(task.dueAt)}</time>}</footer><div className="task-card-actions">{status !== "todo" && <button onClick={() => void updateStatus(task, "todo")}>A fazer</button>}{status !== "in_progress" && <button onClick={() => void updateStatus(task, "in_progress")}>Em andamento</button>}{status !== "done" && <button onClick={() => void updateStatus(task, "done")}><CheckCircle2 size={13} /> Concluir</button>}</div></article>)}{column.pagination.pages > 1 && <nav className="task-pagination" aria-label={`Paginação de ${taskStatusLabels[status]}`}><span>Página {column.pagination.page} de {column.pagination.pages}</span><div><button type="button" className="outline" disabled={column.pagination.page <= 1} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] - 1 }))}>Anterior</button><button type="button" className="outline" disabled={column.pagination.page >= column.pagination.pages} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] + 1 }))}>Próxima</button></div></nav>}</section>; })}</div></section>;
+}
+
+function formatDocumentSize(size: number | null): string {
+  if (!size || size < 1) return "Tamanho indisponível";
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1).replace(".", ",")} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+}
+
+const DRIVE_SYNC_STORAGE_KEY = "karrer-drive-sync-event";
+
+function publishDriveChange() {
+  try { window.localStorage.setItem(DRIVE_SYNC_STORAGE_KEY, String(Date.now())); } catch { /* armazenamento local pode estar bloqueado */ }
+}
+
+function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; googleDrive: boolean; onBack: () => void }) {
+  const [files, setFiles] = useState<DriveBrowserFile[]>([]);
+  const [parentId, setParentId] = useState("root");
+  const [folderTrail, setFolderTrail] = useState<Array<{ id: string; name: string }>>([{ id: "root", name: "Meu Drive" }]);
   const [search, setSearch] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [allFiles, setAllFiles] = useState(false);
+  const [contactId, setContactId] = useState("");
+  const [nextPageToken, setNextPageToken] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const [preview, setPreview] = useState<DrivePreview | null>(null);
+  const load = useCallback(async (append = false, token: string | null = null) => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ parentId, ...(appliedSearch ? { search: appliedSearch } : {}), ...(allFiles ? { all: "1" } : {}) });
+      if (token) params.set("pageToken", token);
+      const result = await api<{ files: DriveBrowserFile[]; nextPageToken: string | null }>(`/api/drive/files?${params}`);
+      const ordered = [...result.files].sort((left, right) => Number(right.isFolder) - Number(left.isFolder) || left.name.localeCompare(right.name, "pt-BR", { sensitivity: "base" }));
+      setFiles((current) => append ? [...current, ...ordered] : ordered);
+      setNextPageToken(result.nextPageToken);
+    } finally { setLoading(false); }
+  }, [allFiles, appliedSearch, parentId]);
+  useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar o Drive.", tone: "error" })); }, [load]);
+  useEffect(() => {
+    const onDriveChange = (event: StorageEvent) => {
+      if (event.key !== DRIVE_SYNC_STORAGE_KEY || document.visibilityState !== "visible") return;
+      void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível atualizar o Drive.", tone: "error" }));
+    };
+    window.addEventListener("storage", onDriveChange);
+    return () => window.removeEventListener("storage", onDriveChange);
+  }, [load]);
+  useEffect(() => {
+    if (!googleDrive) return;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let heartbeatTimer: number | null = null;
+    let awaitingPong = false;
+    let stopped = false;
+    const clearHeartbeat = () => {
+      if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+      awaitingPong = false;
+    };
+    const refreshAfterChange = () => {
+      if (document.visibilityState !== "visible") return;
+      void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível sincronizar o Drive.", tone: "error" }));
+    };
+    const connect = () => {
+      if (stopped || socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
+      const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(`${protocol}//${location.host}/api/drive/ws`);
+      socket.onopen = () => {
+        clearHeartbeat();
+        heartbeatTimer = window.setInterval(() => {
+          if (socket?.readyState !== WebSocket.OPEN) return;
+          if (awaitingPong) { socket.close(4000, "heartbeat timeout"); return; }
+          awaitingPong = true;
+          socket.send("ping");
+        }, 25_000);
+      };
+      socket.onmessage = (event) => {
+        if (event.data === "pong") { awaitingPong = false; return; }
+        try {
+          const data = JSON.parse(event.data) as { type?: string };
+          if (data.type === "drive.changed") refreshAfterChange();
+        } catch { /* mensagens de controle sÃ£o ignoradas */ }
+      };
+      socket.onclose = () => {
+        clearHeartbeat();
+        socket = null;
+        if (!stopped) reconnectTimer = window.setTimeout(connect, 1_500);
+      };
+    };
+    const reconnectWhenVisible = () => { if (document.visibilityState === "visible") connect(); };
+    connect();
+    document.addEventListener("visibilitychange", reconnectWhenVisible);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", reconnectWhenVisible);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      clearHeartbeat();
+      socket?.close(1000, "drive panel closed");
+    };
+  }, [googleDrive, load]);
+  function openFolder(file: DriveBrowserFile) { if (!file.isFolder) return; setParentId(file.id); setFolderTrail((current) => [...current, { id: file.id, name: file.name }]); setAppliedSearch(""); setSearch(""); setNextPageToken(null); }
+  function goBack() { setParentId("root"); setFolderTrail([{ id: "root", name: "Meu Drive" }]); setAppliedSearch(""); setSearch(""); setNextPageToken(null); }
+  function goToFolder(index: number) { const folder = folderTrail[index]; if (!folder) return; setParentId(folder.id); setFolderTrail((current) => current.slice(0, index + 1)); setAppliedSearch(""); setSearch(""); setNextPageToken(null); }
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = event.currentTarget.elements.namedItem("files");
+    const selected = input instanceof HTMLInputElement ? [...(input.files ?? [])] : [];
+    if (!selected.length) return;
+    setBusy(true); setNotice(null);
+    try {
+      const form = new FormData(); selected.forEach((file) => form.append("files", file));
+      const uploadParams = new URLSearchParams();
+      if (parentId !== "root") uploadParams.set("parentId", parentId);
+      if (contactId) uploadParams.set("contactId", contactId);
+      const params = uploadParams.toString() ? `?${uploadParams}` : "";
+      await api(`/api/drive/files${params}`, { method: "POST", body: form });
+      event.currentTarget.reset(); await load(); publishDriveChange(); setNotice({ message: `${selected.length} arquivo(s) enviado(s) ao Google Drive.`, tone: "success" });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível enviar os arquivos.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+  async function download(file: DriveBrowserFile) {
+    try {
+      downloadFile(`/api/drive/files/${encodeURIComponent(file.id)}/download?filename=${encodeURIComponent(file.name)}`, file.name);
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível baixar o arquivo.", tone: "error" }); }
+  }
+  async function rename(file: DriveBrowserFile) {
+    const name = window.prompt("Novo nome", file.name)?.trim(); if (!name || name === file.name) return;
+    try { await api(`/api/drive/files/${encodeURIComponent(file.id)}`, { method: "PATCH", body: JSON.stringify({ name }) }); await load(); publishDriveChange(); setNotice({ message: "Arquivo renomeado.", tone: "success" }); }
+    catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível renomear o arquivo.", tone: "error" }); }
+  }
+  async function remove(file: DriveBrowserFile) {
+    if (!window.confirm(`Excluir “${file.name}” do Google Drive?`)) return;
+    try { await api(`/api/drive/files/${encodeURIComponent(file.id)}`, { method: "DELETE" }); await load(); publishDriveChange(); setNotice({ message: "Arquivo excluído do Google Drive.", tone: "success" }); }
+    catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir o arquivo.", tone: "error" }); }
+  }
+  async function previewDriveFile(file: DriveBrowserFile) {
+    const mime = file.mimeType.toLowerCase();
+    const mode = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio" : mime === "application/pdf" ? "pdf" : null;
+    if (!mode) { if (file.webUrl) window.open(file.webUrl, "_blank", "noopener,noreferrer"); else setNotice({ message: "Este tipo de arquivo deve ser aberto pelo Google Drive.", tone: "error" }); return; }
+    try {
+      const blob = await downloadApi(`/api/drive/files/${encodeURIComponent(file.id)}/download`);
+      if (preview) URL.revokeObjectURL(preview.url);
+      setPreview({ file, url: URL.createObjectURL(blob), mode });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível visualizar o arquivo.", tone: "error" }); }
+  }
+  function closeDrivePreview() { if (preview) URL.revokeObjectURL(preview.url); setPreview(null); }
+  function refreshDrive() { setNotice(null); void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível atualizar o Drive.", tone: "error" })); }
+  if (googleDrive) return <DriveBrowserGrid files={files} contacts={contacts} contactId={contactId} onContactChange={setContactId} parentId={parentId} folderTrail={folderTrail} search={search} allFiles={allFiles} nextPageToken={nextPageToken} loading={loading} busy={busy} notice={notice} preview={preview} onBack={onBack} onUpload={upload} onSearch={setSearch} onSearchSubmit={(event) => { event.preventDefault(); setAppliedSearch(search.trim()); setNextPageToken(null); }} onToggleAll={(value) => { setAllFiles(value); setNextPageToken(null); }} onRefresh={refreshDrive} onGoBack={goBack} onGoToFolder={goToFolder} onOpenFolder={openFolder} onLoadMore={() => { if (nextPageToken) void load(true, nextPageToken); }} onDownload={(file) => void download(file)} onPreview={(file) => void previewDriveFile(file)} onRename={(file) => void rename(file)} onRemove={(file) => void remove(file)} onClosePreview={closeDrivePreview} />;
+  if (!googleDrive) return <section className="page documents-page"><div className="page-heading"><div><span className="eyebrow">Armazenamento</span><h1>Drive completo</h1><p>O Google Drive ainda aguarda configuração.</p></div><button className="outline" onClick={onBack}>Cadastro de clientes</button></div><div className="card documents-disabled"><FileText size={28} /><h2>Drive aguardando configuração</h2><p>Conecte a conta institucional para acessar os arquivos.</p></div></section>;
+  return <section className="page documents-page drive-browser-page"><header className="documents-hero drive-browser-hero"><div><span className="eyebrow">Google Drive institucional</span><h1>Drive completo</h1><p>{allFiles ? "Pesquisa em todos os arquivos acessíveis pela conta Karrer." : parentId === "root" ? "Arquivos na raiz do Drive." : "Arquivos da pasta selecionada."}</p></div><div className="documents-hero-actions"><button className="outline" onClick={onBack}>Cadastro</button><form className="documents-upload" onSubmit={upload}><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Enviar arquivos"}<input name="files" type="file" multiple disabled={busy} /></label><button className="primary" disabled={busy}>Salvar</button></form></div></header><div className="drive-location"><div className="drive-breadcrumb">{folderTrail.map((folder, index) => <span className="drive-breadcrumb-segment" key={folder.id}>{index > 0 && <span>/</span>}<button type="button" className={index === folderTrail.length - 1 ? "current" : ""} onClick={() => goToFolder(index)}>{index === 0 && <HardDrive size={14} />}{folder.name}</button></span>)}</div>{parentId !== "root" && <button className="outline drive-back" onClick={goBack}><ArrowLeft size={14} /> Voltar à raiz</button>}</div><div className="documents-toolbar drive-browser-toolbar"><form className="search-box" onSubmit={(event) => { event.preventDefault(); setAppliedSearch(search.trim()); setNextPageToken(null); }}><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar no Drive" aria-label="Buscar no Drive" /></form><label className="drive-search-all"><input type="checkbox" checked={allFiles} onChange={(event) => { setAllFiles(event.target.checked); setNextPageToken(null); }} /> Todo o Drive</label></div>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="card documents-table drive-files-table"><div className="documents-table-head drive-files-head"><span>Arquivo</span><span>Tipo</span><span>Atualizado</span><span>Ações</span></div>{loading && !files.length ? <div className="empty"><LoaderCircle className="spin" size={18} /> Carregando Drive...</div> : files.map((file) => <div className={`documents-row drive-file-row ${file.isFolder ? "is-folder" : ""}`} key={file.id}><div className="document-name drive-item-name">{file.isFolder ? <Folder className="drive-folder-icon" size={19} /> : <FileText size={18} />}<span>{file.isFolder ? <button type="button" className="drive-folder-link" onClick={() => openFolder(file)}>{file.name}</button> : <strong>{file.name}</strong>}<small>{file.mimeType} · {formatDocumentSize(file.fileSize)}</small></span></div><span>{file.isFolder ? "Pasta" : "Arquivo"}</span><time>{formatTime(file.modifiedAt)}</time><div className="document-actions">{!file.isFolder && <button className="icon-button" title="Baixar" aria-label={`Baixar ${file.name}`} onClick={() => void download(file)}><Download size={15} /></button>}<button className="icon-button" title="Renomear" aria-label={`Renomear ${file.name}`} onClick={() => void rename(file)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${file.name}`} onClick={() => void remove(file)}><Trash2 size={15} /></button></div></div>)}{!loading && !files.length && <Empty text={appliedSearch ? "Nenhum arquivo corresponde à busca." : "Nenhum arquivo nesta localização."} />}</div>{nextPageToken && <button className="outline load-more" onClick={() => void load(true, nextPageToken)}>Carregar mais arquivos</button>}</section>;
+}
+
+type DrivePreview = { file: DriveBrowserFile; url: string; mode: "image" | "audio" | "pdf" };
+
+function DriveBrowserGrid({
+  files, contacts, contactId, onContactChange, parentId, folderTrail, search, allFiles, nextPageToken, loading, busy, notice, preview,
+  onBack, onUpload, onSearch, onSearchSubmit, onToggleAll, onRefresh, onGoBack, onGoToFolder, onOpenFolder,
+  onLoadMore, onDownload, onPreview, onRename, onRemove, onClosePreview,
+}: {
+  files: DriveBrowserFile[]; contacts: Contact[]; contactId: string; onContactChange: (value: string) => void; parentId: string; folderTrail: Array<{ id: string; name: string }>; search: string; allFiles: boolean; nextPageToken: string | null; loading: boolean; busy: boolean; notice: { message: string; tone: "success" | "error" } | null; preview: DrivePreview | null;
+  onBack: () => void; onUpload: (event: FormEvent<HTMLFormElement>) => void; onSearch: (value: string) => void; onSearchSubmit: (event: FormEvent<HTMLFormElement>) => void; onToggleAll: (value: boolean) => void; onRefresh: () => void; onGoBack: () => void; onGoToFolder: (index: number) => void; onOpenFolder: (file: DriveBrowserFile) => void; onLoadMore: () => void; onDownload: (file: DriveBrowserFile) => void; onPreview: (file: DriveBrowserFile) => void; onRename: (file: DriveBrowserFile) => void; onRemove: (file: DriveBrowserFile) => void; onClosePreview: () => void;
+}) {
+  const folders = files.filter((file) => file.isFolder);
+  const documents = files.filter((file) => !file.isFolder);
+  return <section className="page documents-page drive-workspace"><header className="drive-management-head"><div><span className="eyebrow">Gestão de documentos</span><h1>Google Drive</h1><p>Acesso compartilhado com o escritório</p></div><div className="drive-management-actions"><span className="drive-connected"><i /> Google Drive conectado</span><form className="documents-upload" onSubmit={onUpload}><select className="drive-client-select" value={contactId} onChange={(event) => onContactChange(event.target.value)} aria-label="Vincular documentos ao cliente"><option value="">Sem vínculo com cliente</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Novo documento"}<input name="files" type="file" multiple disabled={busy} /></label><button className="primary" disabled={busy}>Salvar</button></form></div></header><div className="drive-summary"><strong>{folders.length}</strong><span>Pastas nesta localização</span><b /> <strong>{documents.length}</strong><span>Arquivos</span></div><div className="drive-workspace-tabs"><button className="active"><HardDrive size={15} /> Google Drive</button><button type="button" onClick={onBack}><FileText size={15} /> Documentos do CRM</button></div><div className="drive-browser-toolbar drive-management-toolbar"><div className="drive-location"><div className="drive-breadcrumb">{folderTrail.map((folder, index) => <span className="drive-breadcrumb-segment" key={folder.id}>{index > 0 && <span>/</span>}<button type="button" className={index === folderTrail.length - 1 ? "current" : ""} onClick={() => onGoToFolder(index)}>{index === 0 && <HardDrive size={14} />}{folder.name}</button></span>)}</div>{parentId !== "root" && <button className="outline drive-back" onClick={onGoBack}><ArrowLeft size={14} /> Voltar</button>}</div><div className="drive-toolbar-actions"><form className="search-box" onSubmit={onSearchSubmit}><Search size={15} /><input value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Buscar no Drive..." aria-label="Buscar no Drive" /></form><button type="button" className="icon-button" title="Atualizar" aria-label="Atualizar Drive" onClick={onRefresh}><RefreshCw size={16} /></button><label className="drive-search-all"><input type="checkbox" checked={allFiles} onChange={(event) => onToggleAll(event.target.checked)} /> Todo o Drive</label></div></div>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}{loading && !files.length ? <div className="card drive-loading"><LoaderCircle className="spin" size={18} /> Carregando arquivos...</div> : <>{folders.length > 0 && <section className="drive-folder-section"><header><h2>Pastas recentes</h2><span>{folders.length} pastas</span></header><div className="drive-folder-grid">{folders.map((file) => <article className="drive-folder-card" key={file.id}><button type="button" className="drive-folder-open" onClick={() => onOpenFolder(file)}><span className="drive-folder-card-icon"><Folder size={22} /></span><strong>{file.name}</strong><small>Pasta</small></button><div className="drive-folder-actions"><button type="button" title="Renomear pasta" aria-label={`Renomear ${file.name}`} onClick={() => onRename(file)}><Pencil size={14} /></button><button type="button" title="Excluir pasta" aria-label={`Excluir ${file.name}`} onClick={() => onRemove(file)}><Trash2 size={14} /></button></div></article>)}</div></section>}{documents.length > 0 && <section className="drive-document-section"><header><h2>Arquivos</h2><span>{documents.length} arquivos</span></header><div className="card documents-table drive-files-table"><div className="documents-table-head drive-files-head"><span>Arquivo</span><span>Tipo</span><span>Atualizado</span><span>Ações</span></div>{documents.map((file) => <div className="documents-row drive-file-row" key={file.id}><div className="document-name drive-item-name"><FileText size={18} /><span><strong>{file.name}</strong><small>{file.mimeType} · {formatDocumentSize(file.fileSize)}</small></span></div><span>Arquivo</span><time>{formatTime(file.modifiedAt)}</time><div className="document-actions"><button className="icon-button" title="Visualizar" aria-label={`Visualizar ${file.name}`} onClick={() => onPreview(file)}><Eye size={15} /></button><button className="icon-button" title="Baixar" aria-label={`Baixar ${file.name}`} onClick={() => onDownload(file)}><Download size={15} /></button><button className="icon-button" title="Renomear" aria-label={`Renomear ${file.name}`} onClick={() => onRename(file)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${file.name}`} onClick={() => onRemove(file)}><Trash2 size={15} /></button></div></div>)}</div></section>}{!folders.length && !documents.length && <div className="card documents-table"><Empty text={search ? "Nenhum arquivo corresponde à busca." : "Nenhuma pasta ou arquivo nesta localização."} /></div>}</>}{nextPageToken && <button className="outline load-more" onClick={onLoadMore}>Carregar mais arquivos</button>}{preview && <Modal title={`Pré-visualização · ${preview.file.name}`} subtitle="Arquivo protegido do Google Drive." onClose={onClosePreview}><div className="drive-preview-modal">{preview.mode === "image" ? <img src={preview.url} alt={preview.file.name} /> : preview.mode === "audio" ? <audio controls autoPlay src={preview.url} /> : <iframe title={`Pré-visualização de ${preview.file.name}`} src={preview.url} />}</div></Modal>}</section>;
+}
+
+function DocumentsPanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; googleDrive: boolean; onBack: () => void }) {
+  const [documents, setDocuments] = useState<ContactDocument[]>([]);
+  const [search, setSearch] = useState("");
+  const [selectedContactId, setSelectedContactId] = useState(contacts[0]?.id ?? "");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await api<{ documents: ContactDocument[] }>("/api/documents");
+      setDocuments(result.documents);
+    } finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar os documentos.", tone: "error" })); }, [load]);
+  useEffect(() => { if (!selectedContactId && contacts[0]) setSelectedContactId(contacts[0].id); }, [contacts, selectedContactId]);
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = event.currentTarget.elements.namedItem("documents");
+    const files = input instanceof HTMLInputElement ? [...(input.files ?? [])] : [];
+    if (!selectedContactId || !files.length) return;
+    setBusy(true); setNotice(null);
+    try {
+      const form = new FormData();
+      files.forEach((file) => form.append("documents", file));
+      await api(`/api/contacts/${selectedContactId}/documents`, { method: "POST", body: form });
+      publishDriveChange();
+      event.currentTarget.reset();
+      await load();
+      setNotice({ message: `${files.length} documento(s) enviado(s) ao Google Drive.`, tone: "success" });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível enviar os documentos.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+  async function download(document: ContactDocument) {
+    try {
+      downloadFile(`/api/documents/${encodeURIComponent(document.id)}/download`, document.fileName);
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível baixar o documento.", tone: "error" }); }
+  }
+  async function rename(document: ContactDocument) {
+    const name = window.prompt("Novo nome do documento", document.fileName)?.trim();
+    if (!name || name === document.fileName) return;
+    try {
+      await api(`/api/documents/${encodeURIComponent(document.id)}`, { method: "PATCH", body: JSON.stringify({ name }) });
+      await load();
+      setNotice({ message: "Documento renomeado no Google Drive.", tone: "success" });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível renomear o documento.", tone: "error" }); }
+  }
+  async function remove(document: ContactDocument) {
+    if (!window.confirm(`Excluir “${document.fileName}” do Google Drive?`)) return;
+    try {
+      await api(`/api/documents/${encodeURIComponent(document.id)}`, { method: "DELETE" });
+      await load();
+      setNotice({ message: "Documento excluído do Google Drive.", tone: "success" });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir o documento.", tone: "error" }); }
+  }
+  const normalizedSearch = search.trim().toLocaleLowerCase("pt-BR");
+  const visible = documents.filter((item) => !normalizedSearch || `${item.fileName} ${item.contactName ?? ""} ${item.contactPhone}`.toLocaleLowerCase("pt-BR").includes(normalizedSearch));
+  if (!googleDrive) return <section className="page documents-page"><div className="page-heading"><div><span className="eyebrow">Armazenamento</span><h1>Documentos</h1><p>O Google Drive institucional ainda aguarda configuração.</p></div><button className="outline" onClick={onBack}>Cadastro de clientes</button></div><div className="card documents-disabled"><FileText size={28} /><h2>Drive aguardando o administrador</h2><p>Quando os três secrets institucionais estiverem configurados, os documentos poderão ser enviados para a pasta controlada pela Karrer.</p></div></section>;
+  return <section className="page documents-page"><header className="documents-hero"><div><span className="eyebrow">Google Drive institucional</span><h1>Documentos</h1><p>Arquivos vinculados aos clientes, com catálogo no CRM.</p></div><div className="documents-hero-actions"><button className="outline" onClick={onBack}>Cadastro</button><form className="documents-upload" onSubmit={upload}><select value={selectedContactId} onChange={(event) => setSelectedContactId(event.target.value)} disabled={!contacts.length || busy} aria-label="Cliente do documento"><option value="">Selecione o cliente</option>{contacts.map((contact) => <option value={contact.id} key={contact.id}>{contact.name ?? contact.phone}</option>)}</select><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Enviar documentos"}<input name="documents" type="file" multiple disabled={!selectedContactId || busy} /></label><button className="primary" disabled={!selectedContactId || busy}>Salvar</button></form></div></header><div className="documents-toolbar"><div><strong>{documents.length}</strong> arquivos sincronizados</div><div className="search-box"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar arquivo ou cliente" /></div></div>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="card documents-table"><div className="documents-table-head"><span>Arquivo</span><span>Cliente</span><span>Atualizado</span><span>Ações</span></div>{loading ? <div className="empty"><LoaderCircle className="spin" size={18} /> Carregando documentos...</div> : visible.map((item) => <div className="documents-row" key={item.id}><div className="document-name"><FileText size={18} /><span><strong>{item.fileName}</strong><small>{item.mimeType} · {formatDocumentSize(item.fileSize)}</small></span></div><span>{item.contactName ?? item.contactPhone}</span><time>{formatTime(item.updatedAt || item.createdAt)}</time><div className="document-actions"><button className="icon-button" title="Baixar" aria-label={`Baixar ${item.fileName}`} onClick={() => void download(item)}><Download size={15} /></button><button className="icon-button" title="Renomear" aria-label={`Renomear ${item.fileName}`} onClick={() => void rename(item)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${item.fileName}`} onClick={() => void remove(item)}><Trash2 size={15} /></button></div></div>)}{!loading && !visible.length && <Empty text={search ? "Nenhum documento corresponde à busca." : "Nenhum documento enviado ao Drive."} />}</div></section>;
+}
+
+function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId = null, onRefresh }: { contacts: Contact[]; googleDrive: boolean; canManageDrive: boolean; initialSelectedId?: string | null; onRefresh: () => Promise<void> }) {
+  const [section, setSection] = useState<"clients" | "documents" | "drive">("clients");
+  const [search, setSearch] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [busy, setBusy] = useState(false);
   const [cepStatus, setCepStatus] = useState("");
   const [clientNotice, setClientNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
@@ -1204,6 +2490,11 @@ function ClientsPage({ contacts, googleDrive, onRefresh }: { contacts: Contact[]
   const completeContacts = contacts.filter((contact) => contact.profileComplete).length;
   const pendingContacts = contacts.length - completeContacts;
   const bankContacts = contacts.filter((contact) => Boolean(contact.bank)).length;
+  useEffect(() => { if (initialSelectedId) setSelectedId(initialSelectedId); }, [initialSelectedId]);
+  useEffect(() => {
+    const field = formRef.current?.elements.namedItem("bank");
+    if (field instanceof HTMLInputElement) field.value = selected?.bank ?? "";
+  }, [selected]);
   function edit(contact: Contact) {
     setSelectedId(contact.id); setClientNotice(null); setCepStatus(""); setDocumentCount(0);
     requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -1242,6 +2533,7 @@ function ClientsPage({ contacts, googleDrive, onRefresh }: { contacts: Contact[]
         try {
           const upload = new FormData(); documents.forEach((file) => upload.append("documents", file));
           await api(`/api/contacts/${contact.id}/documents`, { method: "POST", body: upload });
+          publishDriveChange();
           setDocumentCount(0);
           const fileInput = form.elements.namedItem("documents");
           if (fileInput instanceof HTMLInputElement) fileInput.value = "";
@@ -1254,8 +2546,10 @@ function ClientsPage({ contacts, googleDrive, onRefresh }: { contacts: Contact[]
     } catch (reason) { setClientNotice({ message: reason instanceof Error ? reason.message : "Não foi possível salvar o cliente.", tone: "error" }); }
     finally { setBusy(false); }
   }
+  if (section === "documents") return <DocumentsPanel contacts={contacts} googleDrive={googleDrive} onBack={() => setSection("clients")} />;
+  if (section === "drive" && canManageDrive) return <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => setSection("clients")} />;
   return (
-    <section className="page clients-page"><header className="clients-hero"><div><h1>Cadastro de clientes</h1><p>WhatsApp vinculado às conversas <span>{contacts.length} contatos</span></p></div><SearchBox value={search} onChange={setSearch} placeholder="Buscar cliente" /></header><div className="clients-kpis"><Kpi label="Total de clientes" value={contacts.length} detail="Base consolidada" /><Kpi label="Cadastros completos" value={completeContacts} detail="Dados conferidos" /><Kpi label="Pendentes" value={pendingContacts} detail="Aguardam informações" /><Kpi label="Com banco informado" value={bankContacts} detail="Prontos para triagem" /></div><div className="clients-grid"><form key={selected?.id ?? "new"} ref={formRef} className="card client-form" onSubmit={submit}><div className="form-title"><CircleUserRound size={32} /><div><h2>{selected ? "Editar cliente" : "Novo cliente"}</h2><p>{selected ? `Alterando cadastro de ${selected.name ?? selected.phone}` : "Campos com * são obrigatórios"}</p></div></div><span className="eyebrow">Dados pessoais</span><div className="form-grid"><Field label={selected ? "Nome completo" : "Nome completo *"} name="name" defaultValue={selected?.name ?? ""} autoComplete="name" required={!selected} /><Field label="WhatsApp *" name="phone" defaultValue={selected?.phone ?? ""} inputMode="tel" autoComplete="tel" placeholder="5592999999999" required /><Field label={selected ? "CPF" : "CPF *"} name="cpf" defaultValue={selected?.cpf ?? ""} inputMode="numeric" placeholder="000.000.000-00" required={!selected} /><Field label="RG" name="rg" defaultValue={selected?.rg ?? ""} /><Field label="Órgão emissor" name="rgIssuer" defaultValue={selected?.rgIssuer ?? ""} /><Field label="Data de nascimento" name="birthDate" defaultValue={selected?.birthDate ?? ""} type="date" /><Field label="E-mail" name="email" defaultValue={selected?.email ?? ""} type="email" autoComplete="email" /></div><span className="eyebrow">Endereço</span><div className="form-grid address"><Field label="CEP" name="postalCode" defaultValue={selected?.postalCode ?? ""} inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" maxLength={9} onBlur={fillAddress} /><Field label="Logradouro, bairro e número" name="addressLine" defaultValue={selected?.addressLine ?? ""} autoComplete="street-address" /><Field label="Cidade" name="city" defaultValue={selected?.city ?? ""} autoComplete="address-level2" /><Field label="UF" name="state" defaultValue={selected?.state ?? ""} autoComplete="address-level1" maxLength={2} /></div>{cepStatus && <small className="cep-status" aria-live="polite">{cepStatus}</small>}<span className="eyebrow">Atendimento</span><div className="form-grid thirds"><Field label="Banco / Financeira" name="bank" defaultValue={selected?.bank ?? ""} /><label>Classificação<select name="classification" defaultValue={selected?.classification ?? "warm"}><option value="hot">Quente</option><option value="warm">Morno</option><option value="cold">Frio</option></select></label><Field label="CCB" name="ccb" defaultValue={selected?.ccb ?? ""} /></div>{googleDrive ? <label className="dropzone"><Paperclip /> <span>{documentCount ? `${documentCount} documento(s) selecionado(s)` : "Selecionar documentos para salvar no Google Drive"}</span><input name="documents" type="file" multiple onChange={(event) => setDocumentCount(event.target.files?.length ?? 0)} /></label> : <div className="dropzone drive-pending"><Paperclip /> <span>Google Drive aguardando configuração do administrador</span></div>}{clientNotice && <div className={`client-notice ${clientNotice.tone}`} role="status">{clientNotice.message}</div>}<div className="form-actions">{selected ? <button type="button" className="outline" disabled={busy} onClick={newClient}>Novo cliente</button> : <button type="reset" className="outline" onClick={() => { setCepStatus(""); setClientNotice(null); setDocumentCount(0); }}>Limpar formulário</button>}<button className="primary" disabled={busy}>{busy ? "Salvando..." : selected ? "Salvar alterações" : "Salvar cliente"}</button></div></form><aside className="card recent-card"><header><div><span>Base de clientes</span><h2>Clientes</h2></div><strong>{visible.length}</strong></header><p className="recent-hint">Selecione um cliente para editar seus dados.</p><div className="recent-list">{visible.map((contact) => <button type="button" className={`recent-person ${selectedId === contact.id ? "selected" : ""}`} aria-label={`Editar ${contact.name ?? contact.phone}`} aria-pressed={selectedId === contact.id} key={contact.id} onClick={() => edit(contact)}><Avatar name={contact.name} size="xs" /><span><strong>{contact.name ?? contact.phone}</strong><small>{contact.bank ?? "Sem banco informado"}</small></span><i title={contact.profileComplete ? "Cadastro completo" : "Cadastro pendente"} className={contact.profileComplete ? "complete" : ""} /></button>)}{visible.length === 0 && <Empty text={search ? "Nenhum cliente corresponde à busca." : "Nenhum cliente cadastrado."} />}</div><div className="pending-box"><strong>{pendingContacts} contatos pendentes de cadastro</strong><span>Chegaram pelo WhatsApp sem ficha completa.</span></div></aside></div></section>
+    <section className="page clients-page"><header className="clients-hero"><div><h1>Cadastro de clientes</h1><p>WhatsApp vinculado às conversas <span>{contacts.length} contatos</span></p></div><div className="clients-hero-actions"><button className="outline" onClick={() => setSection("documents")}><FileText size={15} /> Documentos</button>{canManageDrive && <button className="outline" onClick={() => setSection("drive")}><FileText size={15} /> Drive completo</button>}<SearchBox value={search} onChange={setSearch} placeholder="Buscar cliente" /></div></header><div className="clients-kpis"><Kpi label="Total de clientes" value={contacts.length} detail="Base consolidada" /><Kpi label="Cadastros completos" value={completeContacts} detail="Dados conferidos" /><Kpi label="Pendentes" value={pendingContacts} detail="Aguardam informações" /><Kpi label="Com banco informado" value={bankContacts} detail="Prontos para triagem" /></div><div className="clients-grid"><form key={selected?.id ?? "new"} ref={formRef} className="card client-form" onSubmit={submit}><div className="form-title"><CircleUserRound size={32} /><div><h2>{selected ? "Editar cliente" : "Novo cliente"}</h2><p>{selected ? `Alterando cadastro de ${selected.name ?? selected.phone}` : "Campos com * são obrigatórios"}</p></div></div><span className="eyebrow">Dados pessoais</span><div className="form-grid"><Field label={selected ? "Nome completo" : "Nome completo *"} name="name" defaultValue={selected?.name ?? ""} autoComplete="name" required={!selected} /><Field label="WhatsApp *" name="phone" defaultValue={selected?.phone ?? ""} inputMode="tel" autoComplete="tel" placeholder="5592999999999" required /><Field label={selected ? "CPF" : "CPF *"} name="cpf" defaultValue={selected?.cpf ?? ""} inputMode="numeric" placeholder="000.000.000-00" required={!selected} /><Field label="RG" name="rg" defaultValue={selected?.rg ?? ""} /><Field label="Órgão emissor" name="rgIssuer" defaultValue={selected?.rgIssuer ?? ""} /><Field label="Data de nascimento" name="birthDate" defaultValue={selected?.birthDate ?? ""} type="date" /><Field label="E-mail" name="email" defaultValue={selected?.email ?? ""} type="email" autoComplete="email" /></div><span className="eyebrow">Endereço</span><div className="form-grid address"><Field label="CEP" name="postalCode" defaultValue={selected?.postalCode ?? ""} inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" maxLength={9} onBlur={fillAddress} /><Field label="Logradouro, bairro e número" name="addressLine" defaultValue={selected?.addressLine ?? ""} autoComplete="street-address" /><Field label="Cidade" name="city" defaultValue={selected?.city ?? ""} autoComplete="address-level2" /><Field label="UF" name="state" defaultValue={selected?.state ?? ""} autoComplete="address-level1" maxLength={2} /></div>{cepStatus && <small className="cep-status" aria-live="polite">{cepStatus}</small>}<span className="eyebrow">Atendimento</span><div className="form-grid thirds"><Field label="Banco / Financeira" name="bank" defaultValue={selected?.bank ?? ""} /><label>Classificação<select name="classification" defaultValue={selected?.classification ?? "warm"}><option value="hot">Quente</option><option value="warm">Morno</option><option value="cold">Frio</option></select></label><Field label="CCB" name="ccb" defaultValue={selected?.ccb ?? ""} /><label>Etapa do lead<select name="leadStage" defaultValue={leadStageValue(selected?.leadStage) ?? ""}><option value="">Não classificado</option>{leadStageOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label></div>{googleDrive ? <label className="dropzone"><Paperclip /> <span>{documentCount ? `${documentCount} documento(s) selecionado(s)` : "Selecionar documentos para salvar no Google Drive"}</span><input name="documents" type="file" multiple onChange={(event) => setDocumentCount(event.target.files?.length ?? 0)} /></label> : <div className="dropzone drive-pending"><Paperclip /> <span>Google Drive aguardando configuração do administrador</span></div>}{clientNotice && <div className={`client-notice ${clientNotice.tone}`} role="status">{clientNotice.message}</div>}<div className="form-actions">{selected ? <button type="button" className="outline" disabled={busy} onClick={newClient}>Novo cliente</button> : <button type="reset" className="outline" onClick={() => { setCepStatus(""); setClientNotice(null); setDocumentCount(0); }}>Limpar formulário</button>}<button className="primary" disabled={busy}>{busy ? "Salvando..." : selected ? "Salvar alterações" : "Salvar cliente"}</button></div></form><aside className="card recent-card"><header><div><span>Base de clientes</span><h2>Clientes</h2></div><strong>{visible.length}</strong></header><p className="recent-hint">Selecione um cliente para editar seus dados.</p><div className="recent-list">{visible.map((contact) => <button type="button" className={`recent-person ${selectedId === contact.id ? "selected" : ""}`} aria-label={`Editar ${contact.name ?? contact.phone}`} aria-pressed={selectedId === contact.id} key={contact.id} onClick={() => edit(contact)}><Avatar name={contact.name} size="xs" /><span><strong>{contact.name ?? contact.phone}</strong><small>{leadStageLabel(contact.leadStage)} · {contact.bank ?? "Sem banco informado"}</small></span><i title={contact.profileComplete ? "Cadastro completo" : "Cadastro pendente"} className={contact.profileComplete ? "complete" : ""} /></button>)}{visible.length === 0 && <Empty text={search ? "Nenhum cliente corresponde à busca." : "Nenhum cliente cadastrado."} />}</div><div className="pending-box"><strong>{pendingContacts} contatos pendentes de cadastro</strong><span>Chegaram pelo WhatsApp sem ficha completa.</span></div></aside></div></section>
   );
 }
 
@@ -1365,6 +2659,8 @@ function accessRoleLabel(role: User["role"]): string {
 function SettingsPage({ currentUser }: { currentUser: User }) {
   const canManageUsers = currentUser.role === "admin";
   const [users, setUsers] = useState<ManagedUser[]>([]);
+  const [zapiHealth, setZapiHealth] = useState<ZApiHealth | null>(null);
+  const [zapiHealthError, setZapiHealthError] = useState("");
   const [modal, setModal] = useState<SettingsModal>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -1374,13 +2670,37 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
     const data = await api<{ users: ManagedUser[] }>("/api/settings/users");
     setUsers(data.users);
   }, []);
+  const loadZapiHealth = useCallback(async () => {
+    try {
+      const data = await api<ZApiHealth>("/api/settings/zapi-health");
+      setZapiHealth({
+        ok: data.ok === true,
+        checkedAt: data.checkedAt ?? new Date().toISOString(),
+        connected: data.connected === true,
+        smartphoneConnected: data.smartphoneConnected === true,
+        statusCode: typeof data.statusCode === "number" ? data.statusCode : null,
+        errorCode: data.errorCode ?? null,
+        last24h: data.last24h ?? { requests: 0, accepted: 0, failures: 0, timeouts: 0 },
+        byOperation: data.byOperation ?? {},
+      });
+      setZapiHealthError("");
+    } catch (reason) {
+      setZapiHealth(null);
+      setZapiHealthError(reason instanceof Error ? reason.message : "Não foi possível consultar a Z-API.");
+    }
+  }, []);
   useEffect(() => {
     void loadUsers();
-    const refresh = () => { if (document.visibilityState === "visible") void loadUsers(); };
+    void loadZapiHealth();
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      void loadUsers();
+      void loadZapiHealth();
+    };
     const timer = window.setInterval(refresh, 2 * 60 * 1000);
     document.addEventListener("visibilitychange", refresh);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [loadUsers]);
+  }, [loadUsers, loadZapiHealth]);
 
   function open(next: SettingsModal) { setError(""); setNotice(""); setModal(next); }
   async function updateAccess(user: ManagedUser, patch: { active?: boolean; permission?: keyof Permissions; role?: "manager" | "attendant" }) {
@@ -1426,6 +2746,7 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
       <div className="card security-card"><Avatar name={currentUser.name} imageUrl={currentUser.avatarUrl} /><div><span className="eyebrow">Minha conta</span><h2>{currentUser.name}</h2><p>{currentUser.email} · {accessRoleLabel(currentUser.role)}</p></div><button className="outline" onClick={() => open({ kind: "password" })}><KeyRound size={16} /> Alterar minha senha</button></div>
       <div className="card access-summary"><span className="eyebrow">Equipe</span><strong>{users.filter((user) => user.active).length}</strong><p>usuários ativos</p><small>{users.length} contas cadastradas</small></div>
     </div>
+    <div className="card zapi-health-card"><header><div><span className="eyebrow">Integração operacional</span><h2>Saúde da Z-API</h2><p>Consulta somente leitura; nenhum envio é disparado por esta tela.</p></div>{zapiHealth && <span className={`zapi-health-pill ${zapiHealth.ok ? "ok" : "warning"}`}><i />{zapiHealth.ok ? "Conectada" : "Atenção"}</span>}</header>{zapiHealth ? <><div className="zapi-health-summary"><div><strong>{zapiHealth.last24h.requests}</strong><span>requisições em 24h</span></div><div><strong>{zapiHealth.last24h.accepted}</strong><span>aceitas</span></div><div><strong>{zapiHealth.last24h.failures}</strong><span>falhas</span></div><div><strong>{zapiHealth.last24h.timeouts}</strong><span>timeouts</span></div></div>{Object.keys(zapiHealth.byOperation).length > 0 && <div className="zapi-health-operations"><strong>Por operação</strong>{Object.entries(zapiHealth.byOperation).map(([operation, metric]) => <div className="zapi-health-operation" key={operation}><span>{operation}</span><small>{metric.requests} chamadas · {metric.failures} falhas · {metric.timeouts} timeouts</small></div>)}</div>}</> : <p className="zapi-health-empty">{zapiHealthError || "Carregando diagnóstico da integração..."}</p>}</div>
     <div className="card online-team"><header><div><span className="eyebrow">Presença agora</span><h2>Equipe online</h2></div><strong>{users.filter((user) => user.online).length}</strong></header><div className="online-team-list">{users.filter((user) => user.online).map((user) => <button type="button" key={user.id} onClick={() => open({ kind: "profile", user })}><Avatar name={user.name} imageUrl={user.avatarUrl} size="sm" online /><span><strong>{user.name}</strong><small>{user.professionalRole ?? "Equipe Karrer"}{user.instagram ? ` · ${user.instagram}` : ""}</small></span></button>)}{!users.some((user) => user.online) && <p>Nenhum usuário online neste momento.</p>}</div></div>
     <div className="card users-card"><div className="users-card-head"><div><h2>Usuários e permissões</h2><p>{canManageUsers ? "Somente você, como administrador mestre, pode alterar funções e acessos. As mudanças são validadas pela API." : "Você está em modo de consulta. Somente o administrador mestre pode alterar funções e acessos."}</p></div></div>
       <div className="users-table users-table-head"><span>Usuário</span><span>Status</span><span>Função</span>{accessLabels.map(({ key, label }) => <span key={key}>{label}</span>)}<span>Ações</span></div>
@@ -1477,9 +2798,9 @@ function AudioPreview({ src, recordedDuration }: { src: string; recordedDuration
   </div>;
 }
 
-function Modal({ title, subtitle, tone, onClose, children }: { title: string; subtitle: string; tone?: "danger"; onClose: () => void; children: React.ReactNode }) {
+function Modal({ title, subtitle, tone, className, onClose, children }: { title: string; subtitle: string; tone?: "danger"; className?: string; onClose: () => void; children: React.ReactNode }) {
   useEffect(() => { const close = (event: KeyboardEvent) => event.key === "Escape" && onClose(); addEventListener("keydown", close); return () => removeEventListener("keydown", close); }, [onClose]);
-  return createPortal(<div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className={`modal-card ${tone ?? ""}`} role="dialog" aria-modal="true" aria-label={title}><button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button><div className="modal-mark">{tone === "danger" ? <Trash2 /> : <ShieldCheck />}</div><h2>{title}</h2><p>{subtitle}</p>{children}</section></div>, document.body);
+  return createPortal(<div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className={`modal-card modal-card-with-header ${tone ?? ""} ${className ?? ""}`} role="dialog" aria-modal="true" aria-label={title}><header className="modal-card-header"><div className="modal-mark">{tone === "danger" ? <Trash2 /> : <ShieldCheck />}</div><div className="modal-card-header-copy"><h2>{title}</h2><p>{subtitle}</p></div><button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header><div className="modal-card-body">{children}</div></section></div>, document.body);
 }
 
 function formatWaitingTime(waitingSince: string, now: number): string {
@@ -1493,10 +2814,11 @@ function formatWaitingTime(waitingSince: string, now: number): string {
 
 function ConversationRow({ conversation, active, now, onClick }: { conversation: Conversation; active: boolean; now: number; onClick: () => void }) {
   const displayName = conversationDisplayName(conversation);
-  return <button className={`conversation-row ${active ? "active" : ""}`} onClick={onClick}><Avatar name={displayName} imageUrl={conversation.avatarUrl} online={conversation.online} size="sm" /><span><strong>{displayName}</strong><small>{conversation.lastMessageType === "audio" ? "Áudio" : conversation.lastMessage ?? conversation.stage}</small><span className="conversation-meta"><em className={`conversation-service-status ${conversation.serviceStatus}`}>{serviceStatusLabel[conversation.serviceStatus]}</em>{conversation.lunaAutonomousEnabled && <em className="conversation-luna"><Bot size={11} />Luna ativa</em>}{conversation.waitingSince && <em className="conversation-waiting"><Clock3 size={11} />Aguardando há {formatWaitingTime(conversation.waitingSince, now)}</em>}{conversation.assigneeName && <em className="conversation-assignee"><i />{conversation.assigneeName} atendendo</em>}</span></span><time>{formatTime(conversation.lastMessageAt)}{conversation.unreadCount > 0 && <b aria-label={`${conversation.unreadCount} ${conversation.unreadCount === 1 ? "mensagem não lida" : "mensagens não lidas"}`}>{conversation.unreadCount}</b>}</time></button>;
+  const stage = leadStageValue(conversation.stage);
+  return <button className={`conversation-row ${active ? "active" : ""}`} onClick={onClick}><Avatar name={displayName} imageUrl={conversation.avatarUrl} online={conversation.online} size="sm" /><span><strong>{displayName}</strong><small>{conversation.lastMessageType === "audio" ? "Áudio" : conversation.lastMessage ?? leadStageLabel(conversation.stage)}</small><span className="conversation-meta"><em className={`conversation-service-status ${conversation.serviceStatus}`}>{serviceStatusLabel[conversation.serviceStatus]}</em>{stage && <em className="conversation-lead-stage">{leadStageLabel(stage)}</em>}{conversation.lunaAutonomousEnabled && <em className="conversation-luna"><Bot size={11} />Luna ativa</em>}{conversation.waitingSince && <em className="conversation-waiting"><Clock3 size={11} />Aguardando há {formatWaitingTime(conversation.waitingSince, now)}</em>}{conversation.assigneeName && <em className="conversation-assignee"><i />{conversation.assigneeName} atendendo</em>}</span></span><time>{formatTime(conversation.lastMessageAt)}{conversation.unreadCount > 0 && <b aria-label={`${conversation.unreadCount} ${conversation.unreadCount === 1 ? "mensagem não lida" : "mensagens não lidas"}`}>{conversation.unreadCount}</b>}</time></button>;
 }
 function Brand() { return <div className="brand"><img src="/karrer-logo.png" alt="Karrer & Advogados" /></div>; }
-function Avatar({ name, imageUrl, online, size = "md" }: { name: string | null; imageUrl?: string | null; online?: boolean; size?: "xs" | "sm" | "md" }) { const [failed, setFailed] = useState(false); useEffect(() => setFailed(false), [imageUrl]); return <div className={`avatar ${size}`}>{imageUrl && !failed ? <img src={imageUrl} alt={`Foto de ${name ?? "usuário"}`} loading="lazy" onError={() => setFailed(true)} /> : initials(name)}{online && <i />}</div>; }
+function Avatar({ name, imageUrl, online, size = "md", onClick }: { name: string | null; imageUrl?: string | null; online?: boolean; size?: "xs" | "sm" | "md"; onClick?: () => void }) { const [failed, setFailed] = useState(false); useEffect(() => setFailed(false), [imageUrl]); const content = <>{imageUrl && !failed ? <img src={imageUrl} alt={`Foto de ${name ?? "usuário"}`} loading="lazy" onError={() => setFailed(true)} /> : initials(name)}{online && <i />}</>; return onClick ? <button type="button" className={`avatar avatar-button ${size}`} aria-label={`Abrir foto de ${name ?? "usuário"}`} onClick={onClick}>{content}</button> : <div className={`avatar ${size}`}>{content}</div>; }
 function ClassificationBadge({ value }: { value: Classification }) { return <span className={`badge ${value}`}>Lead {classificationLabel[value].toLowerCase()}</span>; }
 function CompactSelect({ className, label, value, options, disabled, icon, onChange }: { className: string; label: string; value: string; options: Array<{ value: string; label: string }>; disabled?: boolean; icon?: React.ReactNode; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);

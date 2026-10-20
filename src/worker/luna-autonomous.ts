@@ -3,6 +3,7 @@ import { LunaServiceError, runLunaAgent } from "./luna-agent-service";
 import { saveAnalysis } from "./luna-memory";
 import { recordLunaRun } from "./luna-observability";
 import { conversationExcerpt, lunaInputTypeForMessage, type PassiveMessage, type RecentMessageRow } from "./luna-passive";
+import { weekendKeyForManaus } from "./luna-weekend";
 import type { ValidatedLunaRequest } from "./luna-types";
 import type { MessageRow } from "./repository";
 import { INBOX_ROOM } from "./realtime";
@@ -22,7 +23,11 @@ export function autonomousRepliesEnabled(env: Pick<AppEnv, "LUNA_AUTONOMOUS_ENAB
 }
 
 export function shouldReplyAutonomously(message: PassiveMessage, conversation: Pick<AutonomousConversationRow, "assigneeId" | "serviceStatus" | "lunaAutonomousEnabled">): boolean {
-  return message.direction === "inbound" && Boolean(conversation.lunaAutonomousEnabled) && !conversation.assigneeId && conversation.serviceStatus !== "resolved";
+  return message.direction === "inbound"
+    && !weekendKeyForManaus(new Date(message.createdAt))
+    && Boolean(conversation.lunaAutonomousEnabled)
+    && !conversation.assigneeId
+    && conversation.serviceStatus !== "resolved";
 }
 
 export function buildAutonomousLunaInput(message: PassiveMessage, clientId: string, recentMessages: RecentMessageRow[], firstReply: boolean): ValidatedLunaRequest {

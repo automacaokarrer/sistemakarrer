@@ -1,6 +1,25 @@
 export type Classification = "hot" | "warm" | "cold";
 export type ServiceStatus = "new" | "in_progress" | "waiting_customer" | "resolved";
 
+export const leadStageOptions = [
+  { value: "documentation_received", label: "Documentação recebida" },
+  { value: "awaiting_contract", label: "Aguardando contrato" },
+  { value: "awaiting_declaration", label: "Aguardando declaração" },
+  { value: "contract_received", label: "Contrato recebido" },
+  { value: "contract_signed", label: "Contrato assinado" },
+  { value: "not_viable", label: "Sem viabilidade" },
+] as const;
+
+export type LeadStage = typeof leadStageOptions[number]["value"];
+
+export function leadStageValue(value: string | null | undefined): LeadStage | null {
+  return leadStageOptions.some((option) => option.value === value) ? value as LeadStage : null;
+}
+
+export function leadStageLabel(value: string | null | undefined): string {
+  return leadStageOptions.find((option) => option.value === value)?.label ?? "Não classificado";
+}
+
 export interface User {
   id: string;
   name: string;
@@ -42,6 +61,27 @@ export interface AuthStatus {
   features: { googleDrive: boolean };
 }
 
+export interface ZApiHealth {
+  ok: boolean;
+  checkedAt: string;
+  connected: boolean;
+  smartphoneConnected: boolean;
+  statusCode: number | null;
+  errorCode: string | null;
+  last24h: {
+    requests: number;
+    accepted: number;
+    failures: number;
+    timeouts: number;
+  };
+  byOperation: Record<string, {
+    requests: number;
+    accepted: number;
+    failures: number;
+    timeouts: number;
+  }>;
+}
+
 export interface Conversation {
   id: string;
   contactId: string;
@@ -67,6 +107,7 @@ export interface Conversation {
   firstResponderId: string | null;
   firstResponderName: string | null;
   lunaAutonomousEnabled: boolean;
+  archived: boolean;
 }
 
 export interface Message {
@@ -85,6 +126,25 @@ export interface Message {
   canEdit?: boolean;
   canDelete?: boolean;
   recipientMismatch?: boolean;
+}
+
+export interface ConversationNote {
+  id: string;
+  conversationId: string;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+  authorName: string;
+}
+
+export interface ConversationTimelineEntry {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  metadataJson: string | null;
+  createdAt: string;
+  actorName: string;
 }
 
 export interface LeadTag {
@@ -123,7 +183,261 @@ export interface Contact {
   ccb: string | null;
   profileComplete: boolean;
   classification: Classification | null;
+  leadStage: string | null;
   createdAt: string;
+}
+
+export interface ContactDocument {
+  id: string;
+  contactId: string;
+  contactName: string | null;
+  contactPhone: string;
+  driveFileId: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number | null;
+  webUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+  syncStatus: "pending" | "synced" | "failed" | "local_only";
+  syncLastError: string | null;
+}
+
+export interface DriveBrowserFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  fileSize: number | null;
+  webUrl: string | null;
+  modifiedAt: string | null;
+  parents: string[];
+  iconUrl: string | null;
+  isFolder: boolean;
+}
+
+export interface CalendarEvent {
+  id: string;
+  googleEventId: string;
+  calendarId: string;
+  processId: string | null;
+  contactId: string | null;
+  conversationId: string | null;
+  title: string;
+  description: string | null;
+  location: string | null;
+  startsAt: string;
+  endsAt: string;
+  allDay: boolean | number;
+  htmlLink: string | null;
+  eventType?: "Intimação" | "Compromisso";
+  status?: string | null;
+  publicationId?: string | null;
+  cnjNumber?: string | null;
+  tribunal?: string | null;
+  courtBody?: string | null;
+  communicationType?: string | null;
+  classification?: string | null;
+  availableOn?: string | null;
+  publishedOn?: string | null;
+  startDeadlineOn?: string | null;
+  idealDeadlineOn?: string | null;
+  criticalDeadlineOn?: string | null;
+  legalDeadlineOn?: string | null;
+  officialUrl?: string | null;
+  originalText?: string | null;
+  summaryJson?: string | null;
+  suggestedAction?: string | null;
+  lawyerNames?: string | null;
+  assignedUserId?: string | null;
+  assignedUserName?: string | null;
+  responsibleId?: string | null;
+  responsibleName?: string | null;
+  processTitle?: string | null;
+  processPartiesJson?: string | null;
+  source?: "google" | "suggestion";
+  suggestionId?: string | null;
+  deadlineId?: string | null;
+  deadlineKind?: "availability" | "publication" | "start" | "ideal" | "critical" | "legal" | null;
+  suggestionStatus?: "pending" | "confirmed" | "rejected" | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ProcessStatus = "active" | "archived" | "closed";
+export type ProcessNature = "judicial" | "administrative";
+
+export interface ProcessSummary {
+  id: string;
+  internalCode: string;
+  normalizedCnj: string | null;
+  cnjNumber: string | null;
+  protocolNumber: string | null;
+  title: string;
+  nature: ProcessNature;
+  legalArea: string | null;
+  actionGroup: string | null;
+  actionType: string | null;
+  subject: string | null;
+  phase: string | null;
+  stage: string | null;
+  situation: string | null;
+  court: string | null;
+  branch: string | null;
+  comarca: string | null;
+  courtDivision: string | null;
+  courtBody: string | null;
+  instance: string | null;
+  distributionDate: string | null;
+  filingDate: string | null;
+  requestDate: string | null;
+  notes: string | null;
+  internalNotes: string | null;
+  status: ProcessStatus;
+  responsibleUserId: string | null;
+  responsibleUserName: string | null;
+  lawyers: string[];
+  partiesCount: number;
+  publicationCount: number;
+  taskCount: number;
+  eventCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProcessParty {
+  id: string;
+  contactId: string | null;
+  name: string;
+  role: string;
+  document: string | null;
+  email: string | null;
+  phone: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+export type TaskStatus = "todo" | "in_progress" | "done" | "cancelled";
+export type TaskPriority = "low" | "normal" | "high" | "urgent";
+
+export interface Task {
+  id: string;
+  processId: string | null;
+  contactId: string | null;
+  contactName: string | null;
+  contactPhone: string | null;
+  conversationId: string | null;
+  title: string;
+  description: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  dueAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export type PublicationOperationalStatus = "new" | "in_analysis" | "action_started" | "awaiting_documents" | "awaiting_guidance" | "action_done" | "acknowledged_no_action" | "completed";
+export type PublicationDeadlineStatus = "suggested" | "confirmed" | "invalidated" | "not_applicable";
+
+export interface PublicationSummary {
+  subject: string;
+  whatHappened: string;
+  determination: string;
+  suggestedAction: string;
+  identifiedDeadline: string;
+  risk: string;
+  responsibleLawyer: string;
+}
+
+export interface JudicialPublication {
+  id: string;
+  source: string;
+  sourcePublicationId: string | null;
+  processId: string | null;
+  cnjNumber: string | null;
+  tribunal: string | null;
+  courtBody: string | null;
+  proceduralClass: string | null;
+  communicationType: string | null;
+  documentType: string | null;
+  availableOn: string | null;
+  publishedOn: string | null;
+  officialUrl: string | null;
+  certificateUrl: string | null;
+  originalText?: string;
+  processingStatus: string;
+  operationalStatus: PublicationOperationalStatus;
+  classification: string | null;
+  classificationConfidence: number | null;
+  classificationReason: string | null;
+  summary: PublicationSummary | null;
+  suggestedAction: string | null;
+  assignedUserId: string | null;
+  assignedUserName: string | null;
+  lawyers: string[];
+  needsReview: boolean;
+  deadlines: { ideal: string | null; critical: string | null; legal: string | null; legalStatus: PublicationDeadlineStatus | null };
+  createdAt: string;
+  updatedAt: string;
+  actions?: PublicationAction[];
+  tasks?: PublicationTask[];
+  calendar?: { calendarEventId: string; title: string; startsAt: string; endsAt: string; htmlLink: string | null } | null;
+}
+
+export interface PublicationDeadline {
+  id: string;
+  kind: "availability" | "publication" | "start" | "ideal" | "critical" | "legal";
+  dueOn: string | null;
+  daysCount: number | null;
+  countingMethod: "business" | "calendar" | null;
+  ruleKey: string | null;
+  status: PublicationDeadlineStatus;
+  sourceText: string | null;
+  notes: string | null;
+  validatedBy: string | null;
+  validatedAt: string | null;
+  createdAt: string;
+}
+
+export interface PublicationAction {
+  id: string;
+  actionType: string;
+  situation: string | null;
+  observation: string | null;
+  whatWasDone: string | null;
+  doneAt: string | null;
+  protocolStatus: string | null;
+  protocolNumber: string | null;
+  protocolDate: string | null;
+  createdAt: string;
+  actorName: string;
+}
+
+export interface PublicationTask {
+  id: string;
+  title: string;
+  description: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  dueAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MonitoredLawyer {
+  id: string;
+  userId: string | null;
+  fullName: string;
+  oabNumber: string;
+  oabState: string;
+  normalizedIdentifier: string;
+  active: boolean | number;
+  userName?: string | null;
 }
 
 export interface LeadSummary {

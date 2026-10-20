@@ -7,6 +7,11 @@ import { scheduleHumanConversationMemory, scheduleHumanConversationMemoryFlush }
 
 type Classification = "hot" | "warm" | "cold";
 export type ServiceStatus = "new" | "in_progress" | "waiting_customer" | "resolved";
+export type LeadStage = "documentation_received" | "awaiting_contract" | "awaiting_declaration" | "contract_received" | "contract_signed" | "not_viable";
+const leadStageValues = new Set<LeadStage>([
+  "documentation_received", "awaiting_contract", "awaiting_declaration",
+  "contract_received", "contract_signed", "not_viable",
+]);
 
 interface ConversationRow {
   id: string;
@@ -33,6 +38,7 @@ interface ConversationRow {
   firstResponderId: string | null;
   firstResponderName: string | null;
   lunaAutonomousEnabled: number;
+  archived: number;
 }
 
 export interface MessageRow {
@@ -66,16 +72,20 @@ const firstResponseJoins = `LEFT JOIN messages firstInbound ON firstInbound.id =
       AND sender_user_id IS NOT NULL AND status IN ('sent', 'delivered', 'read')
       AND created_at > firstInbound.created_at ORDER BY created_at, id LIMIT 1)`;
 
-const conversationSelect = `SELECT c.id, c.contact_id AS contactId, c.created_at AS createdAt, COALESCE(ct.name, ct.phone) AS name,
+function conversationSelect(userId?: string): string {
+  const archiveField = userId ? "CASE WHEN EXISTS (SELECT 1 FROM conversation_archives ca WHERE ca.conversation_id = c.id AND ca.user_id = ?1) THEN 1 ELSE 0 END AS archived" : "0 AS archived";
+  return `SELECT c.id, c.contact_id AS contactId, c.created_at AS createdAt, COALESCE(ct.name, ct.phone) AS name,
   ct.phone, ct.bank, c.stage, c.classification, c.score, c.last_message_at AS lastMessageAt,
   c.unread_count AS unreadCount, c.online, c.last_seen_at AS lastSeenAt, c.waiting_since AS waitingSince, c.service_status AS serviceStatus, c.assignee_id AS assigneeId, u.name AS assigneeName,
   c.luna_autonomous_enabled AS lunaAutonomousEnabled,
   ROUND((julianday(firstReply.created_at) - julianday(firstInbound.created_at)) * 1440, 2) AS firstResponseMinutes,
   firstReply.sender_user_id AS firstResponderId, responder.name AS firstResponderName,
   (SELECT CASE WHEN m.deleted_at IS NOT NULL THEN 'Mensagem apagada' ELSE m.body END FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS lastMessage,
-  (SELECT m.type FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS lastMessageType
+  (SELECT m.type FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS lastMessageType,
+  ${archiveField}
   FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN users u ON u.id = c.assignee_id
   ${firstResponseJoins} LEFT JOIN users responder ON responder.id = firstReply.sender_user_id`;
+}
 
 export const messageSelect = `SELECT id, conversation_id AS conversationId, direction, type, body,
   media_key AS mediaKey, file_name AS fileName, duration, status, created_at AS createdAt,
@@ -97,6 +107,11 @@ export function classification(value: unknown): Classification {
   throw new HttpError("Classificação inválida.", 422);
 }
 
+export function leadStage(value: unknown): LeadStage {
+  if (typeof value === "string" && leadStageValues.has(value as LeadStage)) return value as LeadStage;
+  throw new HttpError("Etapa do lead inválida.", 422);
+}
+
 export function conversationStatus(value: unknown): ServiceStatus {
   if (value === "new" || value === "in_progress" || value === "waiting_customer" || value === "resolved") return value;
   throw new HttpError("Status de atendimento inválido.", 422);
@@ -107,25 +122,68 @@ export async function audit(env: AppEnv, user: SessionUser | null, action: strin
     .bind(crypto.randomUUID(), user?.id ?? null, action, entityType, entityId, metadata ? JSON.stringify(metadata) : null).run();
 }
 
-export async function listConversations(env: AppEnv, url: URL): Promise<Response> {
+export async function listConversations(env: AppEnv, url: URL, user?: SessionUser): Promise<Response> {
   const search = (url.searchParams.get("search") ?? "").trim();
   const kind = url.searchParams.get("classification");
-  const bindings: Array<string | number> = [];
+  const requestedLimit = Number(url.searchParams.get("limit") ?? 100);
+  const limit = Number.isFinite(requestedLimit) ? Math.min(Math.max(Math.trunc(requestedLimit), 1), 100) : 100;
+  const before = url.searchParams.get("before");
+  const bindings: Array<string | number> = user ? [user.id] : [];
   let selected = "SELECT c.id FROM conversations c JOIN contacts ct ON ct.id = c.contact_id WHERE 1 = 1";
   if (search) {
     selected += " AND (ct.name LIKE ? OR ct.phone LIKE ?)";
+    const first = bindings.length + 1;
+    selected = selected.replace("? OR ct.phone LIKE ?", `?${first} OR ct.phone LIKE ?${first + 1}`);
     bindings.push(`%${search}%`, `%${search}%`);
   }
   if (kind) {
-    selected += " AND c.classification = ?";
+    const parameter = bindings.length + 1;
+    selected += ` AND c.classification = ?${parameter}`;
     bindings.push(classification(kind));
   }
   if (url.searchParams.get("unread") === "true") selected += " AND c.unread_count > 0";
-  selected += " ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT 200";
-  const query = `${conversationSelect} WHERE c.id IN (${selected}) ORDER BY COALESCE(c.last_message_at, c.created_at) DESC`;
+  if (before) {
+    const separator = before.lastIndexOf("|");
+    if (separator < 1 || separator === before.length - 1) throw new HttpError("Cursor invÃ¡lido.", 422);
+    const beforeAt = before.slice(0, separator);
+    const beforeId = before.slice(separator + 1);
+    const atParameter = bindings.length + 1;
+    const idParameter = bindings.length + 2;
+    selected += ` AND (COALESCE(c.last_message_at, c.created_at) < ?${atParameter}
+      OR (COALESCE(c.last_message_at, c.created_at) = ?${atParameter} AND c.id < ?${idParameter}))`;
+    bindings.push(beforeAt, beforeId);
+  }
+  selected += ` ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC LIMIT ${limit + 1}`;
+  const query = `${conversationSelect(user?.id)} WHERE c.id IN (${selected}) ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC`;
   const prepared = env.DB.prepare(query);
   const result = await (bindings.length ? prepared.bind(...bindings) : prepared).all<ConversationRow>();
-  return json({ conversations: result.results.map((row) => ({ ...row, name: row.name ?? row.phone, online: Boolean(row.online), lunaAutonomousEnabled: Boolean(row.lunaAutonomousEnabled), avatarUrl: `/api/contacts/${row.contactId}/avatar` })) });
+  const rows = result.results.slice(0, limit);
+  const last = rows.at(-1);
+  const hasMore = result.results.length > limit;
+  const nextCursor = hasMore && last ? `${last.lastMessageAt ?? last.createdAt}|${last.id}` : null;
+  return json({
+    conversations: rows.map((row) => ({ ...row, name: row.name ?? row.phone, online: Boolean(row.online), lunaAutonomousEnabled: Boolean(row.lunaAutonomousEnabled), archived: Boolean(row.archived), avatarUrl: `/api/contacts/${row.contactId}/avatar` })),
+    hasMore,
+    nextCursor,
+  });
+}
+
+export async function updateConversationArchive(request: Request, env: AppEnv, user: SessionUser, conversationId: string): Promise<Response> {
+  const input = await readJson<{ archived?: unknown }>(request);
+  if (typeof input.archived !== "boolean") throw new HttpError("Informe se a conversa deve ser arquivada.", 422);
+  const conversation = await env.DB.prepare("SELECT id FROM conversations WHERE id = ?1").bind(conversationId).first<{ id: string }>();
+  if (!conversation) throw new HttpError("Conversa não encontrada.", 404);
+  if (input.archived) {
+    await env.DB.prepare(`INSERT INTO conversation_archives (conversation_id, user_id, archived_at)
+      VALUES (?1, ?2, ?3)
+      ON CONFLICT(conversation_id, user_id) DO UPDATE SET archived_at = excluded.archived_at`)
+      .bind(conversationId, user.id, new Date().toISOString()).run();
+  } else {
+    await env.DB.prepare("DELETE FROM conversation_archives WHERE conversation_id = ?1 AND user_id = ?2").bind(conversationId, user.id).run();
+  }
+  await audit(env, user, input.archived ? "conversation.archive" : "conversation.unarchive", "conversation", conversationId);
+  await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
+  return json({ ok: true, archived: input.archived });
 }
 
 export async function getContactAvatar(env: AppEnv, contactId: string): Promise<Response> {
@@ -179,6 +237,24 @@ export async function listMessages(env: AppEnv, conversationId: string, url: URL
   const messages = result.results.slice(0, limit).reverse();
   const oldest = messages[0];
   return json({ messages: messages.map(presentMessage), hasMore, nextCursor: hasMore && oldest ? `${oldest.createdAt}|${oldest.id}` : null });
+}
+
+export async function listConversationNotes(env: AppEnv, conversationId: string): Promise<Response> {
+  const result = await env.DB.prepare(`SELECT n.id, n.conversation_id AS conversationId, n.body, n.created_at AS createdAt,
+      n.updated_at AS updatedAt, COALESCE(u.name, 'Sistema') AS authorName
+    FROM notes n LEFT JOIN users u ON u.id = n.author_id
+    WHERE n.conversation_id = ?1 ORDER BY n.created_at DESC LIMIT 200`).bind(conversationId).all();
+  return json({ notes: result.results });
+}
+
+export async function listConversationTimeline(env: AppEnv, conversationId: string): Promise<Response> {
+  const result = await env.DB.prepare(`SELECT a.id, a.action, a.entity_type AS entityType, a.entity_id AS entityId,
+      a.metadata_json AS metadataJson, a.created_at AS createdAt, COALESCE(u.name, 'Sistema') AS actorName
+    FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
+    WHERE (a.entity_type = 'conversation' AND a.entity_id = ?1)
+      OR (a.entity_type = 'message' AND a.entity_id IN (SELECT id FROM messages WHERE conversation_id = ?1))
+    ORDER BY a.created_at DESC LIMIT 300`).bind(conversationId).all();
+  return json({ timeline: result.results });
 }
 
 export async function markConversationRead(env: AppEnv, user: SessionUser, conversationId: string): Promise<Response> {
@@ -237,15 +313,20 @@ export async function updateConversationLuna(request: Request, env: AppEnv, user
 
 export async function updateConversationStatus(request: Request, env: AppEnv, user: SessionUser, conversationId: string,
   ctx?: ExecutionContext): Promise<Response> {
-  const input = await readJson<{ status?: unknown }>(request);
+  const input = await readJson<{ status?: unknown; stage?: unknown }>(request);
   const status = conversationStatus(input.status);
-  const result = await env.DB.prepare("UPDATE conversations SET service_status = ?1, updated_at = ?2 WHERE id = ?3")
-    .bind(status, new Date().toISOString(), conversationId).run();
+  const stage = typeof input.stage === "string" && input.stage.trim() ? leadStage(input.stage) : undefined;
+  const updatedAt = new Date().toISOString();
+  const result = stage
+    ? await env.DB.prepare("UPDATE conversations SET service_status = ?1, stage = ?2, updated_at = ?3 WHERE id = ?4")
+      .bind(status, stage, updatedAt, conversationId).run()
+    : await env.DB.prepare("UPDATE conversations SET service_status = ?1, updated_at = ?2 WHERE id = ?3")
+      .bind(status, updatedAt, conversationId).run();
   if (!result.meta.changes) throw new HttpError("Conversa não encontrada.", 404);
-  await audit(env, user, "conversation.status.update", "conversation", conversationId, { status });
+  await audit(env, user, stage ? "conversation.flow.update" : "conversation.status.update", "conversation", conversationId, stage ? { status, stage } : { status });
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
   if (status === "waiting_customer" || status === "resolved") scheduleHumanConversationMemoryFlush(env, ctx, conversationId);
-  return json({ ok: true, status });
+  return json({ ok: true, status, ...(stage ? { stage } : {}) });
 }
 
 type SendDedupeReservation = { key: string; retry: boolean; replay: MessageRow | null };
@@ -439,10 +520,23 @@ export async function updateClassification(request: Request, env: AppEnv, user: 
   return json({ ok: true });
 }
 
+export async function updateLeadStage(request: Request, env: AppEnv, user: SessionUser, conversationId: string): Promise<Response> {
+  const input = await readJson<{ stage?: unknown }>(request);
+  const value = leadStage(input.stage);
+  const updatedAt = new Date().toISOString();
+  const result = await env.DB.prepare("UPDATE conversations SET stage = ?1, updated_at = ?2 WHERE id = ?3")
+    .bind(value, updatedAt, conversationId).run();
+  if (!result.meta.changes) throw new HttpError("Lead não encontrado.", 404);
+  await audit(env, user, "lead.stage.update", "conversation", conversationId, { stage: value });
+  await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
+  return json({ ok: true, stage: value });
+}
+
 export async function listContacts(env: AppEnv): Promise<Response> {
   const result = await env.DB.prepare(`SELECT id, phone, name, cpf, rg, rg_issuer AS rgIssuer, birth_date AS birthDate, email,
     address_line AS addressLine, city, state, postal_code AS postalCode, bank, ccb, profile_complete AS profileComplete,
-    created_at AS createdAt, (SELECT classification FROM conversations WHERE contact_id = contacts.id) AS classification
+    created_at AS createdAt, (SELECT classification FROM conversations WHERE contact_id = contacts.id) AS classification,
+    (SELECT stage FROM conversations WHERE contact_id = contacts.id) AS leadStage
     FROM contacts ORDER BY created_at DESC LIMIT 300`).all<Record<string, unknown>>();
   return json({ contacts: result.results.map((row) => ({ ...row, profileComplete: Boolean(row.profileComplete) })) });
 }
@@ -470,11 +564,12 @@ export function contactInput(input: Record<string, unknown>, editing = false, cu
   if (birthDate && (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || Number.isNaN(Date.parse(birthDate)))) throw new HttpError("Data de nascimento inválida.", 422);
   const state = cleanText(input.state, 2);
   if (state && !/^[a-zA-Z]{2}$/.test(state)) throw new HttpError("UF inválida.", 422);
+  const selectedLeadStage = input.leadStage ? leadStage(input.leadStage) : null;
   return {
     name, phone, cpf: cpf || null, rg: cleanText(input.rg, 40), rgIssuer: cleanText(input.rgIssuer, 40), birthDate, email,
     addressLine: cleanText(input.addressLine, 240), city: cleanText(input.city, 100), state: state?.toUpperCase() ?? null,
     postalCode: cleanText(input.postalCode, 12), bank: cleanText(input.bank, 120), ccb: cleanText(input.ccb, 80),
-    classification: classification(input.classification ?? "warm"), profileComplete: Boolean(name && cpf),
+    classification: classification(input.classification ?? "warm"), leadStage: selectedLeadStage, profileComplete: Boolean(name && cpf),
   };
 }
 
@@ -489,8 +584,8 @@ export async function createContact(request: Request, env: AppEnv, user: Session
     env.DB.prepare(`INSERT INTO contacts (id, phone, name, cpf, rg, rg_issuer, birth_date, email, address_line, city, state, postal_code, bank, ccb, profile_complete)
       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)`)
       .bind(id, data.phone, data.name, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.addressLine, data.city, data.state, data.postalCode, data.bank, data.ccb),
-    env.DB.prepare("INSERT INTO conversations (id, contact_id, assignee_id, classification, classification_source, score) VALUES (?1, ?2, ?3, ?4, 'manual', ?5)")
-      .bind(conversationId, id, user.id, data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25),
+    env.DB.prepare("INSERT INTO conversations (id, contact_id, assignee_id, stage, classification, classification_source, score) VALUES (?1, ?2, ?3, COALESCE(?4, 'Primeiro contato'), ?5, 'manual', ?6)")
+      .bind(conversationId, id, user.id, data.leadStage, data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25),
   ]);
   await audit(env, user, "contact.create", "contact", id);
   return json({ id, conversationId }, { status: 201 });
@@ -512,8 +607,8 @@ export async function updateContact(request: Request, env: AppEnv, user: Session
       avatar_checked_at = CASE WHEN phone <> ?1 THEN NULL ELSE avatar_checked_at END WHERE id = ?16`)
       .bind(data.phone, data.name, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.addressLine,
         data.city, data.state, data.postalCode, data.bank, data.ccb, data.profileComplete ? 1 : 0, updatedAt, contactId),
-    env.DB.prepare(`UPDATE conversations SET classification = ?1, classification_source = 'manual', score = ?2, updated_at = ?3 WHERE contact_id = ?4`)
-      .bind(data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25, updatedAt, contactId),
+    env.DB.prepare(`UPDATE conversations SET stage = COALESCE(?1, stage), classification = ?2, classification_source = 'manual', score = ?3, updated_at = ?4 WHERE contact_id = ?5`)
+      .bind(data.leadStage, data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25, updatedAt, contactId),
   ]);
   await audit(env, user, "contact.update", "contact", contactId, { profileComplete: data.profileComplete });
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated" });
@@ -547,7 +642,7 @@ export function mediaDownloadName(requested: string | null, mime: string | null)
   const base = sanitized || "imagem";
   if (/\.[a-zA-Z0-9]{1,8}$/.test(base)) return base;
   const contentType = mime?.split(";", 1)[0]?.trim().toLowerCase();
-  const extension = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : contentType === "image/gif" ? "gif" : contentType === "image/jpeg" ? "jpg" : "bin";
+  const extension = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : contentType === "image/gif" ? "gif" : contentType === "image/jpeg" ? "jpg" : contentType === "application/pdf" ? "pdf" : contentType === "application/json" ? "json" : contentType === "text/plain" ? "txt" : contentType === "text/csv" ? "csv" : contentType === "application/msword" ? "doc" : contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ? "docx" : contentType === "application/vnd.ms-excel" ? "xls" : contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ? "xlsx" : "bin";
   return `${base}.${extension}`;
 }
 

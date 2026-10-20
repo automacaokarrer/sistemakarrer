@@ -1,0 +1,121 @@
+import { BriefcaseBusiness, CalendarDays, ChevronLeft, ChevronRight, Clock3, FileText, LoaderCircle, Pencil, Plus, Search, Users, X } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "./api";
+import type { ProcessNature, ProcessParty, ProcessStatus, ProcessSummary, User } from "./types";
+
+type LawyerOption = { id: string; fullName: string; oabNumber: string; oabState: string };
+type UserOption = { id: string; name: string; professionalRole: string | null };
+type ProcessDetail = ProcessSummary & {
+  lawyerDetails: Array<{ id: string; fullName: string; oabNumber: string; oabState: string; relationType: string }>;
+  parties: ProcessParty[];
+  tasks: Array<{ id: string; title: string; description: string | null; status: string; priority: string; dueAt: string | null; assigneeName: string | null }>;
+  publications: Array<{ id: string; cnjNumber: string | null; tribunal: string | null; courtBody: string | null; status: string; publishedOn: string | null; originalText: string }>;
+  events: Array<{ id: string; title: string; startsAt: string; endsAt: string; allDay: number; htmlLink: string | null }>;
+  timeline: Array<{ id: string; title: string; description: string | null; source: string; happenedAt: string; createdByName: string | null }>;
+};
+
+type ProcessForm = {
+  title: string; cnjNumber: string; protocolNumber: string; nature: ProcessNature; legalArea: string; actionGroup: string; actionType: string;
+  subject: string; phase: string; stage: string; situation: string; court: string; branch: string; comarca: string; courtDivision: string;
+  courtBody: string; instance: string; distributionDate: string; filingDate: string; requestDate: string; status: ProcessStatus;
+  responsibleUserId: string; lawyerIds: string[]; clientParty: string; activeParty: string; passiveParty: string; thirdParties: string; notes: string; internalNotes: string;
+};
+
+const emptyForm: ProcessForm = {
+  title: "", cnjNumber: "", protocolNumber: "", nature: "judicial", legalArea: "", actionGroup: "", actionType: "", subject: "", phase: "", stage: "", situation: "",
+  court: "", branch: "", comarca: "", courtDivision: "", courtBody: "", instance: "", distributionDate: "", filingDate: "", requestDate: "", status: "active",
+  responsibleUserId: "", lawyerIds: [], clientParty: "", activeParty: "", passiveParty: "", thirdParties: "", notes: "", internalNotes: "",
+};
+
+const statusLabels: Record<ProcessStatus, string> = { active: "Ativo", archived: "Arquivado", closed: "Encerrado" };
+const partyLabels: Record<string, string> = { client: "Cliente", active: "Polo ativo", passive: "Polo passivo", third_party: "Terceiro", representative: "Representante", other: "Outra parte" };
+
+function formatDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const [year, month, day] = value.slice(0, 10).split("-");
+  return year && month && day ? `${day}/${month}/${year}` : value;
+}
+
+function formatCnjInput(value: string): string {
+  const digits = value.replace(/\D/g, "").slice(0, 20);
+  if (digits.length < 20) return digits;
+  return `${digits.slice(0, 7)}-${digits.slice(7, 9)}.${digits.slice(9, 13)}.${digits.slice(13, 14)}.${digits.slice(14, 16)}.${digits.slice(16)}`;
+}
+
+function processParties(form: ProcessForm): Array<{ name: string; role: string }> {
+  const parties: Array<{ name: string; role: string }> = [];
+  if (form.clientParty.trim()) parties.push({ name: form.clientParty.trim(), role: "client" });
+  if (form.activeParty.trim()) parties.push({ name: form.activeParty.trim(), role: "active" });
+  if (form.passiveParty.trim()) parties.push({ name: form.passiveParty.trim(), role: "passive" });
+  for (const name of form.thirdParties.split(/\r?\n/).map((item) => item.trim()).filter(Boolean).slice(0, 20)) parties.push({ name, role: "third_party" });
+  return parties;
+}
+
+export function ProcessesPage({ currentUser }: { currentUser: User }) {
+  void currentUser;
+  const [processes, setProcesses] = useState<ProcessSummary[]>([]);
+  const [pagination, setPagination] = useState({ page: 1, limit: 12, total: 0, pages: 0 });
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState<ProcessForm>(emptyForm);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [detail, setDetail] = useState<ProcessDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [lawyers, setLawyers] = useState<LawyerOption[]>([]);
+  const [users, setUsers] = useState<UserOption[]>([]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ page: String(page), limit: "12" });
+      if (appliedSearch) params.set("q", appliedSearch);
+      if (status) params.set("status", status);
+      const result = await api<{ processes: ProcessSummary[]; pagination: typeof pagination }>(`/api/processes?${params}`);
+      setProcesses(result.processes);
+      setPagination(result.pagination);
+    } finally { setLoading(false); }
+  }, [appliedSearch, page, status]);
+
+  useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar os processos.", tone: "error" })); }, [load]);
+  useEffect(() => { void api<{ lawyers: LawyerOption[]; users: UserOption[] }>("/api/processes/options").then((result) => { setLawyers(result.lawyers); setUsers(result.users); }).catch(() => undefined); }, []);
+
+  function openNew() { setEditingId(null); setForm(emptyForm); setShowForm(true); setNotice(null); }
+  async function openDetail(processId: string) {
+    setDetailLoading(true);
+    try { const result = await api<{ process: ProcessDetail }>(`/api/processes/${encodeURIComponent(processId)}`); setDetail(result.process); }
+    catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível abrir o processo.", tone: "error" }); }
+    finally { setDetailLoading(false); }
+  }
+  function editProcess(process: ProcessDetail) {
+    const byRole = (role: string) => process.parties.find((party) => party.role === role)?.name ?? "";
+    setEditingId(process.id);
+    setForm({ ...emptyForm, title: process.title, cnjNumber: process.cnjNumber ?? "", protocolNumber: process.protocolNumber ?? "", nature: process.nature, legalArea: process.legalArea ?? "", actionGroup: process.actionGroup ?? "", actionType: process.actionType ?? "", subject: process.subject ?? "", phase: process.phase ?? "", stage: process.stage ?? "", situation: process.situation ?? "", court: process.court ?? "", branch: process.branch ?? "", comarca: process.comarca ?? "", courtDivision: process.courtDivision ?? "", courtBody: process.courtBody ?? "", instance: process.instance ?? "", distributionDate: process.distributionDate ?? "", filingDate: process.filingDate ?? "", requestDate: process.requestDate ?? "", status: process.status, responsibleUserId: process.responsibleUserId ?? "", lawyerIds: process.lawyerDetails.map((lawyer) => lawyer.id), clientParty: byRole("client"), activeParty: byRole("active"), passiveParty: byRole("passive"), thirdParties: process.parties.filter((party) => party.role === "third_party").map((party) => party.name).join("\n"), notes: process.notes ?? "", internalNotes: process.internalNotes ?? "" });
+    setDetail(null); setShowForm(true);
+  }
+  function setField<K extends keyof ProcessForm>(key: K, value: ProcessForm[K]) { setForm((current) => ({ ...current, [key]: value })); }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setSaving(true); setNotice(null);
+    const body = { ...form, cnjNumber: form.cnjNumber || null, parties: processParties(form) };
+    try { await api(editingId ? `/api/processes/${encodeURIComponent(editingId)}` : "/api/processes", { method: editingId ? "PATCH" : "POST", body: JSON.stringify(body) }); setShowForm(false); setPage(1); await load(); setNotice({ message: editingId ? "Processo atualizado." : "Processo cadastrado com sucesso.", tone: "success" }); }
+    catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível salvar o processo.", tone: "error" }); }
+    finally { setSaving(false); }
+  }
+  function submitSearch(event: FormEvent) { event.preventDefault(); setPage(1); setAppliedSearch(search.trim()); }
+  const visibleRange = useMemo(() => pagination.total === 0 ? "Nenhum processo" : `${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} de ${pagination.total}`, [pagination]);
+
+  return <section className="page processes-page"><header className="processes-hero"><div><span className="eyebrow">Operação jurídica</span><h1>Processos</h1><p>Cadastro central, partes, responsáveis, prazos, intimações e agenda no mesmo contexto.</p></div><button className="primary" onClick={openNew}><Plus size={16} /> Novo processo</button></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="process-kpis"><div><span>Processos cadastrados</span><strong>{pagination.total}</strong></div><div><span>Em acompanhamento</span><strong>{processes.filter((item) => item.status === "active").length}</strong></div><div><span>Intimações vinculadas</span><strong>{processes.reduce((sum, item) => sum + item.publicationCount, 0)}</strong></div><div><span>Eventos na agenda</span><strong>{processes.reduce((sum, item) => sum + item.eventCount, 0)}</strong></div></div><div className="process-toolbar"><form onSubmit={submitSearch}><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por código, CNJ, parte, assunto ou comarca" /><button className="outline">Buscar</button></form><select value={status} onChange={(event) => { setPage(1); setStatus(event.target.value); }}><option value="">Todos os status</option><option value="active">Ativos</option><option value="archived">Arquivados</option><option value="closed">Encerrados</option></select></div><div className="process-list">{loading ? <div className="card process-empty"><LoaderCircle className="spin" size={22} /> Carregando processos...</div> : processes.length === 0 ? <div className="card process-empty"><BriefcaseBusiness size={28} /><strong>Nenhum processo cadastrado</strong><p>Comece pelo botão “Novo processo”. O número CNJ é opcional.</p><button className="primary" onClick={openNew}><Plus size={15} /> Cadastrar primeiro processo</button></div> : processes.map((process) => <article className="card process-card" key={process.id} onClick={() => void openDetail(process.id)}><div className="process-card-heading"><span className={`process-status process-status-${process.status}`}>{statusLabels[process.status]}</span><code>{process.internalCode}</code><span className="process-updated">Atualizado em {formatDate(process.updatedAt)}</span></div><h2>{process.title}</h2><p className="process-identifiers">{process.cnjNumber ?? "CNJ não informado"}{process.court ? ` · ${process.court}` : ""}{process.comarca ? ` · ${process.comarca}` : ""}</p><div className="process-card-meta"><span><Users size={14} /> {process.partiesCount} partes</span><span><FileText size={14} /> {process.publicationCount} intimações</span><span><Clock3 size={14} /> {process.taskCount} tarefas</span><span><CalendarDays size={14} /> {process.eventCount} eventos</span></div><footer><span>{process.lawyers.length ? process.lawyers.join(" · ") : "Advogado não vinculado"}</span><button className="process-open-button" onClick={(event) => { event.stopPropagation(); void openDetail(process.id); }}>Abrir ficha <ChevronRight size={15} /></button></footer></article>)}</div>{pagination.pages > 1 && <nav className="process-pagination"><span>{visibleRange}</span><div><button className="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}><ChevronLeft size={15} /> Anterior</button><button className="outline" disabled={page >= pagination.pages} onClick={() => setPage((value) => value + 1)}>Próxima <ChevronRight size={15} /></button></div></nav>}{showForm && <ProcessFormModal form={form} setField={setField} lawyers={lawyers} users={users} editing={Boolean(editingId)} saving={saving} onSubmit={submit} onClose={() => setShowForm(false)} />}{detailLoading && <div className="process-modal-backdrop"><div className="process-loading-modal"><LoaderCircle className="spin" size={24} /> Carregando ficha...</div></div>}{detail && <ProcessDetailModal process={detail} onClose={() => setDetail(null)} onEdit={() => editProcess(detail)} />}</section>;
+}
+
+function ProcessFormModal({ form, setField, lawyers, users, editing, saving, onSubmit, onClose }: { form: ProcessForm; setField: <K extends keyof ProcessForm>(key: K, value: ProcessForm[K]) => void; lawyers: LawyerOption[]; users: UserOption[]; editing: boolean; saving: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onClose: () => void }) {
+  return <div className="process-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="process-form-modal" onSubmit={onSubmit}><header><div><span className="eyebrow">Cadastro de processo</span><h2>{editing ? "Editar processo" : "Novo processo"}</h2><p>Preencha o que já estiver disponível. O CNJ pode ser informado depois.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header><div className="process-form-scroll"><fieldset><legend>Identificação</legend><div className="process-form-grid"><label className="wide">Título ou identificação interna<input value={form.title} onChange={(event) => setField("title", event.target.value)} placeholder="Ex.: Ação de cobrança — Cliente" /></label><label>Número CNJ <input value={form.cnjNumber} onChange={(event) => setField("cnjNumber", formatCnjInput(event.target.value))} placeholder="0000000-00.0000.0.00.0000" /></label><label>Número interno/protocolo<input value={form.protocolNumber} onChange={(event) => setField("protocolNumber", event.target.value)} /></label><label>Natureza<select value={form.nature} onChange={(event) => setField("nature", event.target.value as ProcessNature)}><option value="judicial">Judicial</option><option value="administrative">Administrativo</option></select></label><label>Status<select value={form.status} onChange={(event) => setField("status", event.target.value as ProcessStatus)}><option value="active">Ativo</option><option value="archived">Arquivado</option><option value="closed">Encerrado</option></select></label></div></fieldset><fieldset><legend>Classificação e localização</legend><div className="process-form-grid"><label>Área jurídica<input value={form.legalArea} onChange={(event) => setField("legalArea", event.target.value)} placeholder="Trabalhista, cível..." /></label><label>Grupo de ação<input value={form.actionGroup} onChange={(event) => setField("actionGroup", event.target.value)} /></label><label>Tipo de ação<input value={form.actionType} onChange={(event) => setField("actionType", event.target.value)} /></label><label>Assunto<input value={form.subject} onChange={(event) => setField("subject", event.target.value)} /></label><label>Tribunal/órgão<input value={form.court} onChange={(event) => setField("court", event.target.value)} /></label><label>Ramo/justiça<input value={form.branch} onChange={(event) => setField("branch", event.target.value)} /></label><label>Comarca<input value={form.comarca} onChange={(event) => setField("comarca", event.target.value)} /></label><label>Vara/unidade<input value={form.courtDivision} onChange={(event) => setField("courtDivision", event.target.value)} /></label><label>Órgão julgador<input value={form.courtBody} onChange={(event) => setField("courtBody", event.target.value)} /></label><label>Instância<input value={form.instance} onChange={(event) => setField("instance", event.target.value)} placeholder="1º grau" /></label></div></fieldset><fieldset><legend>Partes e responsáveis</legend><div className="process-form-grid"><label>Cliente<input value={form.clientParty} onChange={(event) => setField("clientParty", event.target.value)} /></label><label>Polo ativo<input value={form.activeParty} onChange={(event) => setField("activeParty", event.target.value)} /></label><label>Polo passivo<input value={form.passiveParty} onChange={(event) => setField("passiveParty", event.target.value)} /></label><label>Responsável operacional<select value={form.responsibleUserId} onChange={(event) => setField("responsibleUserId", event.target.value)}><option value="">Não definido</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label><label className="wide">Outras partes <textarea value={form.thirdParties} onChange={(event) => setField("thirdParties", event.target.value)} placeholder="Uma parte por linha" /></label><div className="wide process-lawyer-picker"><span>Advogados monitorados</span><div>{lawyers.map((lawyer) => <label key={lawyer.id}><input type="checkbox" checked={form.lawyerIds.includes(lawyer.id)} onChange={(event) => setField("lawyerIds", event.target.checked ? [...form.lawyerIds, lawyer.id] : form.lawyerIds.filter((id) => id !== lawyer.id))} />{lawyer.fullName} · OAB/{lawyer.oabState} {lawyer.oabNumber}</label>)}</div></div></div></fieldset><fieldset><legend>Fases e datas</legend><div className="process-form-grid"><label>Fase<input value={form.phase} onChange={(event) => setField("phase", event.target.value)} /></label><label>Etapa<input value={form.stage} onChange={(event) => setField("stage", event.target.value)} /></label><label>Situação<input value={form.situation} onChange={(event) => setField("situation", event.target.value)} /></label><label>Distribuição<input type="date" value={form.distributionDate} onChange={(event) => setField("distributionDate", event.target.value)} /></label><label>Protocolo<input type="date" value={form.filingDate} onChange={(event) => setField("filingDate", event.target.value)} /></label><label>Requerimento<input type="date" value={form.requestDate} onChange={(event) => setField("requestDate", event.target.value)} /></label></div></fieldset><fieldset><legend>Observações</legend><div className="process-form-grid"><label className="wide">Notas da equipe<textarea value={form.notes} onChange={(event) => setField("notes", event.target.value)} /></label><label className="wide">Notas internas restritas<textarea value={form.internalNotes} onChange={(event) => setField("internalNotes", event.target.value)} /></label></div></fieldset></div><footer><button type="button" className="outline" onClick={onClose}>Cancelar</button><button className="primary" disabled={saving}>{saving ? "Salvando..." : editing ? "Salvar alterações" : "Cadastrar processo"}</button></footer></form></div>;
+}
+
+function ProcessDetailModal({ process, onClose, onEdit }: { process: ProcessDetail; onClose: () => void; onEdit: () => void }) {
+  return <div className="process-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="process-detail-modal"><header><div><span className={`process-status process-status-${process.status}`}>{statusLabels[process.status]}</span><h2>{process.title}</h2><p>{process.internalCode}{process.cnjNumber ? ` · ${process.cnjNumber}` : " · CNJ não informado"}</p></div><button className="icon-button" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header><div className="process-detail-actions"><button className="outline" onClick={onEdit}><Pencil size={14} /> Editar ficha</button></div><div className="process-detail-scroll"><div className="process-detail-grid"><section><span>Tribunal/órgão</span><strong>{process.court || "Não informado"}</strong><small>{process.courtDivision || process.comarca || "Localização não informada"}</small></section><section><span>Área e ação</span><strong>{process.legalArea || "Não informada"}</strong><small>{process.actionType || process.subject || "Classificação pendente"}</small></section><section><span>Responsável</span><strong>{process.responsibleUserName || "Não definido"}</strong><small>{process.lawyers.length ? process.lawyers.join(" · ") : "Advogado não vinculado"}</small></section><section><span>Datas principais</span><strong>Distribuição: {formatDate(process.distributionDate)}</strong><small>Protocolo: {formatDate(process.filingDate)} · Requerimento: {formatDate(process.requestDate)}</small></section></div><section className="process-detail-block"><h3>Partes</h3>{process.parties.length ? <div className="process-party-list">{process.parties.map((party) => <div key={party.id}><strong>{party.name}</strong><span>{partyLabels[party.role] ?? party.role}</span></div>)}</div> : <p>Nenhuma parte vinculada.</p>}</section><section className="process-detail-block"><h3>Intimações vinculadas</h3>{process.publications.length ? process.publications.map((publication) => <div className="process-linked-row" key={publication.id}><FileText size={15} /><span>{publication.cnjNumber || "Publicação sem CNJ"}<small>{publication.tribunal || "DJEN/CNJ"} · {formatDate(publication.publishedOn)}</small></span><b>{publication.status}</b></div>) : <p>Nenhuma intimação vinculada.</p>}</section><section className="process-detail-block"><h3>Tarefas e agenda</h3>{process.tasks.length === 0 && process.events.length === 0 ? <p>Ainda não há tarefas ou eventos vinculados a este processo.</p> : <>{process.tasks.map((task) => <div className="process-linked-row" key={`task-${task.id}`}><Clock3 size={15} /><span>{task.title}<small>{task.assigneeName || "Sem responsável"}{task.dueAt ? ` · prazo ${formatDate(task.dueAt)}` : ""}</small></span><b>{task.status}</b></div>)}{process.events.map((event) => <div className="process-linked-row" key={`event-${event.id}`}><CalendarDays size={15} /><span>{event.title}<small>{formatDate(event.startsAt)}</small></span><b>Agenda</b></div>)}</>}</section><section className="process-detail-block"><h3>Linha do tempo</h3>{process.timeline.length ? process.timeline.map((item) => <div className="process-timeline-row" key={item.id}><span>{formatDate(item.happenedAt)}</span><div><strong>{item.title}</strong><small>{item.description || ""}{item.createdByName ? ` · ${item.createdByName}` : ""}</small></div></div>) : <p>Sem movimentações registradas.</p>}</section></div></section></div>;
+}

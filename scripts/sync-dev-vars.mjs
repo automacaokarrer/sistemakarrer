@@ -12,6 +12,7 @@ const keys = [
   "OPENAI_TRANSCRIPTION_MODEL",
   "EMAIL_FROM",
   "APP_BASE_URL",
+  "KARINY_WHATSAPP_PHONE",
 ];
 
 const empty = process.argv.includes("--empty");

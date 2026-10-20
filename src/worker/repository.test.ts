@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { HttpError } from "./http";
-import { contactInput, conversationStatus, getMedia, mediaDownloadName, updateConversationAssignee, updateConversationLuna } from "./repository";
+import { contactInput, conversationStatus, getMedia, leadStage, mediaDownloadName, updateConversationAssignee, updateConversationLuna } from "./repository";
 
 describe("status operacional da conversa", () => {
   it.each(["new", "in_progress", "waiting_customer", "resolved"])("aceita %s", (status) => {
@@ -35,12 +35,19 @@ describe("edição de cliente", () => {
     expect(contactInput({ ...pending, phone: lid, name: "Contato" }, true, lid).phone).toBe(lid);
     expect(() => contactInput({ ...pending, phone: lid, name: "Contato" }, true)).toThrow(HttpError);
   });
+
+  it("aceita a etapa operacional do lead no cadastro", () => {
+    expect(contactInput({ ...pending, name: "Contato", leadStage: "contract_signed" }, true)).toMatchObject({ leadStage: "contract_signed" });
+    expect(() => leadStage("etapa-inexistente")).toThrow(HttpError);
+  });
 });
 
 describe("download de mídia privada", () => {
   it("preserva extensão segura e infere a extensão real quando ela não existe", () => {
     expect(mediaDownloadName("comprovante.png", "image/png")).toBe("comprovante.png");
     expect(mediaDownloadName("imagem da conversa", "image/webp")).toBe("imagem_da_conversa.webp");
+    expect(mediaDownloadName("contrato", "application/pdf")).toBe("contrato.pdf");
+    expect(mediaDownloadName("dados", "application/json")).toBe("dados.json");
     expect(mediaDownloadName("..", "image/jpeg")).toBe("imagem.jpg");
   });
 

@@ -23,6 +23,25 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
+export async function downloadApi(path: string): Promise<Blob> {
+  const response = await fetch(path, { cache: "no-store", credentials: "same-origin" });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { error?: string } | null;
+    throw new ApiError(payload?.error ?? "Não foi possível baixar o arquivo.", response.status);
+  }
+  return response.blob();
+}
+
+export function downloadFile(path: string, filename: string): void {
+  const link = window.document.createElement("a");
+  link.href = path;
+  link.download = filename;
+  link.style.display = "none";
+  window.document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 export function initials(name: string | null | undefined): string {
   if (!name) return "?";
   return name

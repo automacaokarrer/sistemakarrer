@@ -1,0 +1,243 @@
+import { HttpError, cleanText, json, readJson } from "./http";
+import { audit, messageSelect, presentMessage, type StoredMessageRow } from "./repository";
+import { INBOX_ROOM } from "./realtime";
+import { normalizeZApiRecipient } from "./recipient-safety";
+import { sendTextDetailed } from "./zapi";
+import type { AppEnv, SessionUser } from "./types";
+
+type TaskRow = {
+  id: string;
+  processId: string | null;
+  contactId: string | null;
+  contactName: string | null;
+  contactPhone: string | null;
+  conversationId: string | null;
+  title: string;
+  description: string | null;
+  status: "todo" | "in_progress" | "done" | "cancelled";
+  priority: "low" | "normal" | "high" | "urgent";
+  assigneeId: string | null;
+  assigneeName: string | null;
+  dueAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+};
+
+const taskSelect = `SELECT t.id, t.process_id AS processId, t.contact_id AS contactId, c.name AS contactName, c.phone AS contactPhone,
+  t.conversation_id AS conversationId, t.title, t.description, t.status, t.priority,
+  t.assignee_id AS assigneeId, a.name AS assigneeName, t.due_at AS dueAt,
+  t.created_by AS createdBy, t.created_at AS createdAt, t.updated_at AS updatedAt, t.completed_at AS completedAt
+  FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users a ON a.id = t.assignee_id`;
+
+function taskStatus(value: unknown, fallback: TaskRow["status"] = "todo"): TaskRow["status"] {
+  if (value === undefined) return fallback;
+  if (value !== "todo" && value !== "in_progress" && value !== "done" && value !== "cancelled") throw new HttpError("Status de tarefa inválido.", 422);
+  return value;
+}
+
+function taskPriority(value: unknown, fallback: TaskRow["priority"] = "normal"): TaskRow["priority"] {
+  if (value === undefined) return fallback;
+  if (value !== "low" && value !== "normal" && value !== "high" && value !== "urgent") throw new HttpError("Prioridade de tarefa inválida.", 422);
+  return value;
+}
+
+function dateValue(value: unknown, required = false): string | null {
+  const text = cleanText(value, 80, required);
+  if (!text) return null;
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) throw new HttpError("Prazo inválido.", 422);
+  return date.toISOString();
+}
+
+export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promise<Response> {
+  const status = cleanText(url.searchParams.get("status"), 30);
+  const assigneeId = cleanText(url.searchParams.get("assigneeId"), 160);
+  const conversationId = cleanText(url.searchParams.get("conversationId"), 160);
+  const conditions: string[] = [];
+  const values: string[] = [];
+  if (url.searchParams.get("mine") === "1") { conditions.push(`t.assignee_id = ?${values.length + 1}`); values.push(user.id); }
+  if (status) { conditions.push(`t.status = ?${values.length + 1}`); values.push(status); }
+  if (assigneeId) { conditions.push(`t.assignee_id = ?${values.length + 1}`); values.push(assigneeId); }
+  if (conversationId) { conditions.push(`t.conversation_id = ?${values.length + 1}`); values.push(conversationId); }
+  const page = Math.max(1, Math.min(Number(url.searchParams.get("page") ?? 1) || 1, 500));
+  const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? 20) || 20, 50));
+  const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
+  const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM tasks t${where}`).bind(...values).first<{ total: number }>();
+  const offset = (page - 1) * limit;
+  const result = await env.DB.prepare(`${taskSelect}${where} ORDER BY CASE t.status WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'done' THEN 3 ELSE 4 END, CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, t.due_at IS NULL, t.due_at ASC, t.updated_at DESC LIMIT ?${values.length + 1} OFFSET ?${values.length + 2}`).bind(...values, limit, offset).all<TaskRow>();
+  const total = Number(count?.total ?? 0);
+  return json({ tasks: result.results, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+}
+
+export async function createTask(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
+  const input = await readJson<{ title?: unknown; description?: unknown; status?: unknown; priority?: unknown; assigneeId?: unknown; dueAt?: unknown; contactId?: unknown; conversationId?: unknown; processId?: unknown }>(request);
+  const title = cleanText(input.title, 240, true)!;
+  const description = cleanText(input.description, 4000);
+  const status = taskStatus(input.status);
+  const priority = taskPriority(input.priority);
+  const assigneeId = cleanText(input.assigneeId, 160);
+  const dueAt = dateValue(input.dueAt);
+  const contactId = cleanText(input.contactId, 160);
+  const conversationId = cleanText(input.conversationId, 160);
+  const processId = cleanText(input.processId, 160);
+  if (processId && !await env.DB.prepare("SELECT id FROM legal_processes WHERE id = ?1").bind(processId).first()) throw new HttpError("Processo não encontrado.", 404);
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO tasks (id, process_id, contact_id, conversation_id, title, description, status, priority, assignee_id, due_at, created_by, completed_at, created_at, updated_at)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, CASE WHEN ?7 = 'done' THEN ?12 ELSE NULL END, ?12, ?12)`)
+    .bind(id, processId, contactId, conversationId, title, description, status, priority, assigneeId, dueAt, user.id, now).run();
+  await audit(env, user, "task.create", "task", id, { status, priority, hasContact: Boolean(contactId), hasConversation: Boolean(conversationId) });
+  return json({ task: { id } }, { status: 201 });
+}
+
+export async function updateTask(request: Request, env: AppEnv, user: SessionUser, taskId: string): Promise<Response> {
+  const row = await env.DB.prepare(`${taskSelect} WHERE t.id = ?1`).bind(taskId).first<TaskRow>();
+  if (!row) throw new HttpError("Tarefa não encontrada.", 404);
+  const input = await readJson<{ title?: unknown; description?: unknown; status?: unknown; priority?: unknown; assigneeId?: unknown; dueAt?: unknown; contactId?: unknown; conversationId?: unknown; processId?: unknown }>(request);
+  const title = input.title === undefined ? row.title : cleanText(input.title, 240, true)!;
+  const description = input.description === undefined ? row.description : cleanText(input.description, 4000);
+  const status = taskStatus(input.status, row.status);
+  const priority = taskPriority(input.priority, row.priority);
+  const assigneeId = input.assigneeId === undefined ? row.assigneeId : cleanText(input.assigneeId, 160);
+  const dueAt = input.dueAt === undefined ? row.dueAt : dateValue(input.dueAt);
+  const contactId = input.contactId === undefined ? row.contactId : cleanText(input.contactId, 160);
+  const conversationId = input.conversationId === undefined ? row.conversationId : cleanText(input.conversationId, 160);
+  const processId = input.processId === undefined ? row.processId : cleanText(input.processId, 160);
+  if (processId && !await env.DB.prepare("SELECT id FROM legal_processes WHERE id = ?1").bind(processId).first()) throw new HttpError("Processo não encontrado.", 404);
+  const now = new Date().toISOString();
+  await env.DB.prepare(`UPDATE tasks SET title = ?1, description = ?2, status = ?3, priority = ?4, assignee_id = ?5, due_at = ?6,
+    contact_id = ?7, conversation_id = ?8, process_id = ?9, completed_at = CASE WHEN ?3 = 'done' THEN COALESCE(completed_at, ?10) ELSE NULL END, updated_at = ?10 WHERE id = ?11`)
+    .bind(title, description, status, priority, assigneeId, dueAt, contactId, conversationId, processId, now, taskId).run();
+  await audit(env, user, "task.update", "task", taskId, { status, priority });
+  return json({ ok: true });
+}
+
+export async function deleteTask(env: AppEnv, user: SessionUser, taskId: string): Promise<Response> {
+  const row = await env.DB.prepare("SELECT id FROM tasks WHERE id = ?1").bind(taskId).first();
+  if (!row) throw new HttpError("Tarefa não encontrada.", 404);
+  await env.DB.prepare("DELETE FROM tasks WHERE id = ?1").bind(taskId).run();
+  await audit(env, user, "task.delete", "task", taskId, {});
+  return json({ ok: true });
+}
+
+function legalNotificationPhoneCandidates(phone: string): string[] {
+  const normalized = normalizeZApiRecipient(phone);
+  if (normalized.endsWith("@lid")) return [normalized];
+  const candidates = [normalized];
+  if (normalized.startsWith("55")) candidates.push(normalized.slice(2));
+  else candidates.push(`55${normalized}`);
+  return [...new Set(candidates)];
+}
+
+async function findOrCreateLegalConversation(env: AppEnv, phone: string, name: string): Promise<{ id: string; phone: string }> {
+  const candidates = legalNotificationPhoneCandidates(phone);
+  const placeholders = candidates.map((_, index) => `?${index + 1}`).join(", ");
+  const contact = await env.DB.prepare(`SELECT id, phone FROM contacts
+    WHERE phone IN (${placeholders}) ORDER BY CASE phone WHEN ?${candidates.length + 1} THEN 0 ELSE 1 END LIMIT 1`)
+    .bind(...candidates, candidates[0]).first<{ id: string; phone: string }>();
+  if (contact) {
+    const existing = await env.DB.prepare("SELECT id FROM conversations WHERE contact_id = ?1").bind(contact.id).first<{ id: string }>();
+    if (existing) return { id: existing.id, phone: contact.phone };
+  }
+
+  const contactId = contact?.id ?? crypto.randomUUID();
+  const conversationId = crypto.randomUUID();
+  const contactPhone = contact?.phone ?? candidates[0];
+  const statements = [];
+  if (!contact) statements.push(env.DB.prepare("INSERT INTO contacts (id, phone, name) VALUES (?1, ?2, ?3)").bind(contactId, contactPhone, name));
+  statements.push(env.DB.prepare("INSERT INTO conversations (id, contact_id) VALUES (?1, ?2)").bind(conversationId, contactId));
+  await env.DB.batch(statements);
+  return { id: conversationId, phone: contactPhone };
+}
+
+async function recordLegalNotification(env: AppEnv, conversationId: string, senderId: string, body: string,
+  status: "sending" | "sent" | "failed", createdAt: string, providerMessageId: string | null, recipientPhone: string | null,
+  errorMessage: string | null): Promise<string> {
+  const id = crypto.randomUUID();
+  await env.DB.prepare(`INSERT INTO messages
+    (id, conversation_id, sender_user_id, direction, type, body, status, zapi_message_id, recipient_phone, error_message, created_at)
+    VALUES (?1, ?2, ?3, 'outbound', 'text', ?4, ?5, ?6, ?7, ?8, ?9)`)
+    .bind(id, conversationId, senderId, body, status, providerMessageId, recipientPhone, errorMessage, createdAt).run();
+  await env.DB.prepare("UPDATE conversations SET last_message_at = ?1, updated_at = ?1 WHERE id = ?2")
+    .bind(createdAt, conversationId).run();
+  return id;
+}
+
+async function updateLegalNotification(env: AppEnv, messageId: string, status: "sent" | "failed",
+  providerMessageId: string | null, recipientPhone: string | null, errorMessage: string | null): Promise<void> {
+  await env.DB.prepare("UPDATE messages SET status = ?1, zapi_message_id = ?2, recipient_phone = ?3, error_message = ?4 WHERE id = ?5")
+    .bind(status, providerMessageId, recipientPhone, errorMessage, messageId).run();
+}
+
+async function broadcastLegalNotification(env: AppEnv, conversationId: string, messageId: string): Promise<void> {
+  const row = await env.DB.prepare(`${messageSelect} WHERE id = ?1`).bind(messageId).first<StoredMessageRow>();
+  if (row) await env.CHAT_ROOMS.getByName(conversationId).broadcast({ type: "message.new", message: presentMessage(row) });
+  await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
+}
+
+export async function forwardContractToLegal(env: AppEnv, user: SessionUser, conversationId: string): Promise<Response> {
+  const phone = cleanText(env.KARINY_WHATSAPP_PHONE, 40);
+  if (!phone) throw new HttpError("O WhatsApp da Dra. Kariny ainda não está configurado.", 503);
+  const assignee = await env.DB.prepare(`SELECT id, name FROM users
+    WHERE active = 1 AND email_verified = 1 AND role = 'admin'
+      AND (lower(name) LIKE '%karin%' OR lower(email) LIKE '%karin%')
+    ORDER BY name COLLATE NOCASE LIMIT 1`).first<{ id: string; name: string }>();
+  if (!assignee) throw new HttpError("A conta institucional da Dra. Kariny não foi encontrada.", 503);
+  const conversation = await env.DB.prepare(`SELECT c.id, c.contact_id AS contactId, COALESCE(NULLIF(TRIM(ct.name), ''), ct.phone) AS contactName, ct.phone AS contactPhone
+    FROM conversations c JOIN contacts ct ON ct.id = c.contact_id WHERE c.id = ?1`).bind(conversationId)
+    .first<{ id: string; contactId: string; contactName: string; contactPhone: string }>();
+  if (!conversation) throw new HttpError("Conversa não encontrada.", 404);
+
+  const title = `Dar entrada no processo — ${conversation.contactName}`;
+  const description = `Contrato assinado pelo cliente ${conversation.contactName}. Telefone: ${conversation.contactPhone}. Próximo passo: dar entrada no processo e registrar o andamento no Karrer.`;
+  const previousTitle = `Elaborar contrato — ${conversation.contactName}`;
+  const message = `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}\n\nO contrato foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.`;
+  const legacyMessage = `Olá, Dra. Kariny! O contrato de ${conversation.contactName} foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.`;
+  const existingTask = await env.DB.prepare(`SELECT id FROM tasks
+    WHERE conversation_id = ?1 AND assignee_id = ?2 AND title IN (?3, ?4) AND status IN ('todo', 'in_progress')
+    ORDER BY created_at DESC LIMIT 1`).bind(conversationId, assignee.id, title, previousTitle).first<{ id: string }>();
+  let taskId = existingTask?.id ?? null;
+  if (taskId) {
+    await env.DB.prepare("UPDATE tasks SET title = ?1, description = ?2, updated_at = ?3 WHERE id = ?4")
+      .bind(title, description, new Date().toISOString(), taskId).run();
+  } else {
+    taskId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    await env.DB.prepare(`INSERT INTO tasks (id, contact_id, conversation_id, title, description, status, priority, assignee_id, due_at, created_by, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, 'todo', 'high', ?6, NULL, ?7, ?8, ?8)`)
+      .bind(taskId, conversation.contactId, conversationId, title, description, assignee.id, user.id, now).run();
+    await audit(env, user, "task.create", "task", taskId, { status: "todo", priority: "high", source: "contract_signed", hasContact: true, hasConversation: true });
+  }
+
+  const marker = await env.DB.prepare(`SELECT id FROM audit_logs
+    WHERE action = 'legal.contract.forward.message' AND entity_type = 'conversation' AND entity_id = ?1
+      AND metadata_json LIKE ?2 LIMIT 1`).bind(conversationId, `%"taskId":"${taskId}"%`).first<{ id: string }>();
+  if (!marker) {
+    const recipientConversation = await findOrCreateLegalConversation(env, phone, assignee.name);
+    const createdAt = new Date().toISOString();
+    const messageId = await recordLegalNotification(env, recipientConversation.id, user.id, message, "sending", createdAt, null, null, null);
+    try {
+      const sent = await sendTextDetailed(env, phone, message);
+      await updateLegalNotification(env, messageId, "sent", sent.messageId, sent.recipientPhone, null);
+      await audit(env, user, "legal.contract.forward.message", "conversation", conversationId, { taskId, assigneeId: assignee.id, messageId });
+    } catch (reason) {
+      const errorMessage = reason instanceof Error ? reason.message : "Falha no envio";
+      await updateLegalNotification(env, messageId, "failed", null, null, errorMessage);
+      await broadcastLegalNotification(env, recipientConversation.id, messageId);
+      throw reason;
+    }
+    await broadcastLegalNotification(env, recipientConversation.id, messageId);
+  } else {
+    const recipientConversation = await findOrCreateLegalConversation(env, phone, assignee.name);
+    const existingMessage = await env.DB.prepare(`SELECT id FROM messages
+      WHERE conversation_id = ?1 AND direction = 'outbound' AND type = 'text' AND body IN (?2, ?3)
+      ORDER BY created_at DESC LIMIT 1`).bind(recipientConversation.id, message, legacyMessage).first<{ id: string }>();
+    if (!existingMessage) {
+      const messageId = await recordLegalNotification(env, recipientConversation.id, user.id, legacyMessage, "sent", new Date().toISOString(), null, null, null);
+      await broadcastLegalNotification(env, recipientConversation.id, messageId);
+    }
+  }
+  return json({ ok: true, taskId, assigneeId: assignee.id, assigneeName: assignee.name, notified: true });
+}

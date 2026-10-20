@@ -1,9 +1,61 @@
-import { HttpError, json } from "./http";
+import { safeEqual } from "./auth";
+import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
+import { DRIVE_ROOM } from "./realtime";
 import type { AppEnv, SessionUser } from "./types";
 
 const MAX_DOCUMENTS_SIZE = 16 * 1024 * 1024;
 const MAX_MULTIPART_OVERHEAD = 1024 * 1024;
+const MAX_FILE_NAME_LENGTH = 240;
+const DRIVE_API = "https://www.googleapis.com/drive/v3";
+const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
+const DRIVE_CHANGES_API = `${DRIVE_API}/changes`;
+
+export interface ContactDocument {
+  id: string;
+  contactId: string;
+  contactName: string | null;
+  contactPhone: string;
+  driveFileId: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number | null;
+  webUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+  syncStatus: "pending" | "synced" | "failed" | "local_only";
+  syncLastError: string | null;
+}
+
+type DriveFile = {
+  id?: string;
+  name?: string;
+  mimeType?: string;
+  size?: string;
+  webViewLink?: string;
+  modifiedTime?: string;
+  parents?: string[];
+  iconLink?: string;
+  appProperties?: Record<string, string>;
+};
+
+type DriveChangesPage = {
+  changes?: Array<{ fileId?: string; removed?: boolean; file?: DriveFile & { id: string } }>;
+  nextPageToken?: string;
+  newStartPageToken?: string;
+};
+
+export interface DriveBrowserFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  fileSize: number | null;
+  webUrl: string | null;
+  modifiedAt: string | null;
+  parents: string[];
+  iconUrl: string | null;
+  isFolder: boolean;
+}
 
 function base64Url(value: Uint8Array | string): string {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
@@ -12,16 +64,63 @@ function base64Url(value: Uint8Array | string): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-async function accessToken(env: AppEnv): Promise<string> {
-  if (!env.GOOGLE_SERVICE_ACCOUNT_EMAIL || !env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY || !env.GOOGLE_DRIVE_FOLDER_ID) {
-    throw new HttpError("O Google Drive ainda não foi configurado pelo administrador.", 503);
+function requireDriveConfiguration(env: AppEnv): {
+  mode: "oauth" | "service-account";
+  clientId?: string;
+  clientSecret?: string;
+  refreshToken?: string;
+  email?: string;
+  privateKey?: string;
+  folderId?: string;
+} {
+  if (env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET && env.GOOGLE_OAUTH_REFRESH_TOKEN) {
+    return {
+      mode: "oauth",
+      clientId: env.GOOGLE_OAUTH_CLIENT_ID,
+      clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+      refreshToken: env.GOOGLE_OAUTH_REFRESH_TOKEN,
+      folderId: env.GOOGLE_DRIVE_FOLDER_ID,
+    };
   }
+  if (env.GOOGLE_SERVICE_ACCOUNT_EMAIL && env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY) {
+    return {
+      mode: "service-account",
+      email: env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
+      privateKey: env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY,
+      folderId: env.GOOGLE_DRIVE_FOLDER_ID,
+    };
+  }
+  throw new HttpError("O Google Drive ainda não foi configurado pelo administrador.", 503);
+}
+
+async function accessToken(env: AppEnv): Promise<string> {
+  const configuration = requireDriveConfiguration(env);
+  if (configuration.mode === "oauth") {
+    const response = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: configuration.clientId!,
+        client_secret: configuration.clientSecret!,
+        refresh_token: configuration.refreshToken!,
+        grant_type: "refresh_token",
+      }),
+    });
+    const result = await response.json().catch(() => null) as { access_token?: string } | null;
+    if (!response.ok || !result?.access_token) throw new HttpError("Não foi possível autenticar no Google Drive.", 502);
+    return result.access_token;
+  }
+  const { email, privateKey } = configuration;
   const now = Math.floor(Date.now() / 1000);
   const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const payload = base64Url(JSON.stringify({ iss: env.GOOGLE_SERVICE_ACCOUNT_EMAIL, scope: "https://www.googleapis.com/auth/drive.file", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 }));
-  const pem = env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY.replace(/\\n/g, "\n").replace(/-----[^-]+-----/g, "").replace(/\s/g, "");
-  const binary = atob(pem);
-  const keyBytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  const payload = base64Url(JSON.stringify({ iss: email, scope: "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 }));
+  const pem = privateKey!.replace(/\\n/g, "\n").replace(/-----[^-]+-----/g, "").replace(/\s/g, "");
+  let keyBytes: Uint8Array;
+  try {
+    keyBytes = Uint8Array.from(atob(pem), (character) => character.charCodeAt(0));
+  } catch {
+    throw new HttpError("A chave do Google Drive está inválida.", 503);
+  }
   const key = await crypto.subtle.importKey("pkcs8", keyBytes, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
   const unsigned = `${header}.${payload}`;
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned));
@@ -30,28 +129,179 @@ async function accessToken(env: AppEnv): Promise<string> {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${base64Url(new Uint8Array(signature))}` }),
   });
-  const result = await response.json() as { access_token?: string };
-  if (!response.ok || !result.access_token) throw new HttpError("Não foi possível autenticar no Google Drive.", 502);
+  const result = await response.json().catch(() => null) as { access_token?: string } | null;
+  if (!response.ok || !result?.access_token) throw new HttpError("Não foi possível autenticar no Google Drive.", 502);
   return result.access_token;
 }
 
-async function uploadFile(token: string, folderId: string, file: File): Promise<string> {
+async function driveFetch(env: AppEnv, url: string, init: RequestInit = {}): Promise<Response> {
+  let token = await accessToken(env);
+  const request = async () => {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    return fetch(url, { ...init, headers });
+  };
+  let response = await request();
+  if (response.status === 401) {
+    token = await accessToken(env);
+    response = await request();
+  }
+  return response;
+}
+
+export async function googleFetch(env: AppEnv, url: string, init: RequestInit = {}): Promise<Response> {
+  return driveFetch(env, url, init);
+}
+
+type DriveWatchRow = {
+  channelId: string;
+  resourceId: string;
+  channelToken: string;
+  pageToken: string;
+  expiration: string;
+};
+
+async function stopDriveWatch(env: AppEnv, channel: Pick<DriveWatchRow, "channelId" | "resourceId">): Promise<void> {
+  await driveFetch(env, `${DRIVE_API}/channels/stop`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: channel.channelId, resourceId: channel.resourceId }),
+  }).catch(() => undefined);
+}
+
+async function getDriveStartPageToken(env: AppEnv): Promise<string | null> {
+  const params = new URLSearchParams({ spaces: "drive", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+  const response = await driveFetch(env, `${DRIVE_CHANGES_API}/getStartPageToken?${params}`);
+  if (!response.ok) return null;
+  const result = await response.json().catch(() => null) as { startPageToken?: string } | null;
+  return result?.startPageToken ?? null;
+}
+
+export async function ensureDriveWatch(env: AppEnv): Promise<void> {
+  const renewalThreshold = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const current = await env.DB.prepare(`SELECT channel_id AS channelId, resource_id AS resourceId,
+    channel_token AS channelToken, page_token AS pageToken, expiration
+    FROM google_drive_watch_channels WHERE expiration > ?1 ORDER BY expiration DESC LIMIT 1`)
+    .bind(renewalThreshold).first<DriveWatchRow>();
+  if (current) return;
+
+  const previous = await env.DB.prepare("SELECT channel_id AS channelId, resource_id AS resourceId FROM google_drive_watch_channels LIMIT 1")
+    .first<Pick<DriveWatchRow, "channelId" | "resourceId">>();
+  if (previous) await stopDriveWatch(env, previous);
+
+  const pageToken = await getDriveStartPageToken(env);
+  if (!pageToken) return;
+  const channelId = crypto.randomUUID();
+  const channelToken = crypto.randomUUID();
+  const params = new URLSearchParams({ pageToken, spaces: "drive", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+  const response = await driveFetch(env, `${DRIVE_CHANGES_API}/watch?${params}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: channelId,
+      type: "web_hook",
+      address: `${env.APP_BASE_URL}/api/webhooks/google-drive`,
+      token: channelToken,
+    }),
+  });
+  if (!response.ok) return;
+  const result = await response.json().catch(() => null) as { resourceId?: string; expiration?: string } | null;
+  if (!result?.resourceId || !result.expiration) return;
+  await env.DB.prepare("DELETE FROM google_drive_watch_channels").run();
+  await env.DB.prepare(`INSERT INTO google_drive_watch_channels
+    (channel_id, resource_id, channel_token, page_token, expiration)
+    VALUES (?1, ?2, ?3, ?4, ?5)`)
+    .bind(channelId, result.resourceId, channelToken, pageToken, new Date(Number(result.expiration)).toISOString()).run();
+}
+
+async function consumeDriveChanges(env: AppEnv, channel: DriveWatchRow): Promise<number> {
+  let pageToken = channel.pageToken;
+  let changeCount = 0;
+  let newStartPageToken: string | null = null;
+  do {
+    const params = new URLSearchParams({
+      pageToken,
+      spaces: "drive",
+      supportsAllDrives: "true",
+      includeItemsFromAllDrives: "true",
+      includeCorpusRemovals: "true",
+      fields: "nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,parents,trashed,modifiedTime))",
+    });
+    const response = await driveFetch(env, `${DRIVE_CHANGES_API}?${params}`);
+    if (!response.ok) return 0;
+    const result = await response.json().catch(() => null) as DriveChangesPage | null;
+    changeCount += result?.changes?.length ?? 0;
+    pageToken = result?.nextPageToken ?? "";
+    newStartPageToken = result?.newStartPageToken ?? null;
+  } while (pageToken);
+
+  if (newStartPageToken) {
+    await env.DB.prepare("UPDATE google_drive_watch_channels SET page_token = ?1 WHERE channel_id = ?2")
+      .bind(newStartPageToken, channel.channelId).run();
+  }
+  return changeCount;
+}
+
+export async function handleDriveWebhook(request: Request, env: AppEnv): Promise<Response> {
+  const channelId = request.headers.get("x-goog-channel-id");
+  const channelToken = request.headers.get("x-goog-channel-token");
+  if (!channelId || !channelToken) return new Response(null, { status: 204 });
+  const channel = await env.DB.prepare(`SELECT channel_id AS channelId, resource_id AS resourceId,
+    channel_token AS channelToken, page_token AS pageToken, expiration
+    FROM google_drive_watch_channels WHERE channel_id = ?1`).bind(channelId).first<DriveWatchRow>();
+  if (!channel || !(await safeEqual(channel.channelToken, channelToken))) return new Response(null, { status: 401 });
+  if (request.headers.get("x-goog-resource-state") === "sync") return new Response(null, { status: 204 });
+  try {
+    const changeCount = await consumeDriveChanges(env, channel);
+    if (changeCount > 0) await env.CHAT_ROOMS.getByName(DRIVE_ROOM).broadcast({ type: "drive.changed", changeCount });
+    return new Response(null, { status: 204 });
+  } catch (reason) {
+    console.error(JSON.stringify({ event: "drive.webhook.failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+    return new Response(null, { status: 503 });
+  }
+}
+
+function driveFailure(message: string, status: number): HttpError {
+  return new HttpError(message, status === 404 ? 404 : status === 429 ? 503 : 502);
+}
+
+async function assertDriveResponse(response: Response, message: string): Promise<void> {
+  if (!response.ok) {
+    await response.arrayBuffer().catch(() => undefined);
+    throw driveFailure(message, response.status);
+  }
+}
+
+function safeFileName(value: unknown): string {
+  const text = cleanText(value, MAX_FILE_NAME_LENGTH, true)!;
+  const safe = text.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/\s+/g, " ").trim();
+  if (!safe) throw new HttpError("Nome de arquivo inválido.", 422);
+  return safe;
+}
+
+function downloadName(value: string): string {
+  return value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/\s+/g, " ").trim().slice(0, MAX_FILE_NAME_LENGTH) || "documento";
+}
+
+async function uploadFile(env: AppEnv, folderId: string | undefined, contactId: string | null, file: File): Promise<DriveFile & { id: string }> {
   const boundary = `karrer-${crypto.randomUUID()}`;
   const encoder = new TextEncoder();
-  const metadata = JSON.stringify({ name: file.name, parents: [folderId] });
-  const prefix = encoder.encode(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: ${file.type || "application/octet-stream"}\r\n\r\n`);
+  const metadata: Record<string, unknown> = { name: safeFileName(file.name), appProperties: contactId ? { karrer_contact_id: contactId } : { karrer_source: "crm" } };
+  if (folderId) metadata.parents = [folderId];
+  const prefix = encoder.encode(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${file.type || "application/octet-stream"}\r\n\r\n`);
   const suffix = encoder.encode(`\r\n--${boundary}--`);
   const contents = new Uint8Array(await file.arrayBuffer());
   const body = new Uint8Array(prefix.length + contents.length + suffix.length);
   body.set(prefix); body.set(contents, prefix.length); body.set(suffix, prefix.length + contents.length);
-  const response = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id", {
+  const response = await driveFetch(env, `${DRIVE_UPLOAD_API}/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,size,webViewLink,modifiedTime`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+    headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
     body,
   });
-  const result = await response.json() as { id?: string };
-  if (!response.ok || !result.id) throw new HttpError(`O Google Drive recusou o arquivo ${file.name}.`, 502);
-  return result.id;
+  await assertDriveResponse(response, `O Google Drive recusou o arquivo ${safeFileName(file.name)}.`);
+  const result = await response.json().catch(() => null) as DriveFile | null;
+  if (!result?.id) throw new HttpError("O Google Drive não retornou o arquivo enviado.", 502);
+  return result as DriveFile & { id: string };
 }
 
 export function validateContactDocumentFiles(files: Array<Pick<File, "size">>): void {
@@ -61,28 +311,204 @@ export function validateContactDocumentFiles(files: Array<Pick<File, "size">>): 
   if (totalSize > MAX_DOCUMENTS_SIZE) throw new HttpError("Os documentos devem totalizar no máximo 16 MB.", 413);
 }
 
+const documentSelect = `SELECT d.id, d.contact_id AS contactId, c.name AS contactName, c.phone AS contactPhone,
+  d.drive_file_id AS driveFileId, d.file_name AS fileName, d.mime_type AS mimeType, d.file_size AS fileSize,
+  d.drive_web_url AS webUrl, d.created_at AS createdAt, d.updated_at AS updatedAt,
+  d.sync_status AS syncStatus, d.sync_last_error AS syncLastError
+  FROM contact_documents d JOIN contacts c ON c.id = d.contact_id`;
+
+export async function listContactDocuments(env: AppEnv, contactId?: string): Promise<Response> {
+  const query = contactId ? `${documentSelect} WHERE d.contact_id = ?1 ORDER BY d.created_at DESC` : `${documentSelect} ORDER BY d.created_at DESC LIMIT 500`;
+  const result = contactId
+    ? await env.DB.prepare(query).bind(contactId).all<ContactDocument>()
+    : await env.DB.prepare(query).all<ContactDocument>();
+  return json({ documents: result.results });
+}
+
 export async function uploadContactDocuments(request: Request, env: AppEnv, user: SessionUser, contactId: string): Promise<Response> {
   const declaredSize = Number(request.headers.get("content-length") ?? 0);
-  // Content-Length inclui boundaries e cabeçalhos multipart. Reserve espaço para
-  // esse envelope e valide abaixo o tamanho real dos arquivos, que é o limite
-  // apresentado ao usuário.
-  if (declaredSize > MAX_DOCUMENTS_SIZE + MAX_MULTIPART_OVERHEAD) {
-    throw new HttpError("Os documentos devem totalizar no máximo 16 MB.", 413);
-  }
+  if (declaredSize > MAX_DOCUMENTS_SIZE + MAX_MULTIPART_OVERHEAD) throw new HttpError("Os documentos devem totalizar no máximo 16 MB.", 413);
   const contact = await env.DB.prepare("SELECT id FROM contacts WHERE id = ?1").bind(contactId).first();
   if (!contact) throw new HttpError("Cliente não encontrado.", 404);
   const form = await request.formData();
   const files = form.getAll("documents").filter((item): item is File => item instanceof File && item.size > 0);
   if (!files.length) throw new HttpError("Selecione ao menos um documento.", 422);
   validateContactDocumentFiles(files);
-  const token = await accessToken(env);
-  const uploaded: Array<{ id: string; name: string }> = [];
+  const { folderId } = requireDriveConfiguration(env);
+  const uploaded: ContactDocument[] = [];
   for (const file of files) {
-    const driveId = await uploadFile(token, env.GOOGLE_DRIVE_FOLDER_ID!, file);
-    await env.DB.prepare("INSERT INTO contact_documents (id, contact_id, drive_file_id, file_name, mime_type, uploaded_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
-      .bind(crypto.randomUUID(), contactId, driveId, file.name.slice(0, 240), file.type || "application/octet-stream", user.id).run();
-    uploaded.push({ id: driveId, name: file.name });
+    const driveFile = await uploadFile(env, folderId, contactId, file);
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const fileName = driveFile.name ?? safeFileName(file.name);
+    const mimeType = (driveFile.mimeType ?? file.type) || "application/octet-stream";
+    await env.DB.prepare(`INSERT INTO contact_documents
+      (id, contact_id, drive_file_id, file_name, mime_type, file_size, drive_web_url, sync_status, sync_last_attempt_at, updated_at, uploaded_by)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'synced', ?8, ?8, ?9)`)
+      .bind(id, contactId, driveFile.id, fileName, mimeType, Number(driveFile.size ?? file.size), driveFile.webViewLink ?? null, now, user.id).run();
+    uploaded.push({ id, contactId, contactName: null, contactPhone: "", driveFileId: driveFile.id, fileName, mimeType,
+      fileSize: Number(driveFile.size ?? file.size), webUrl: driveFile.webViewLink ?? null, createdAt: now, updatedAt: now, syncStatus: "synced", syncLastError: null });
   }
   await audit(env, user, "contact.documents.upload", "contact", contactId, { count: uploaded.length });
   return json({ documents: uploaded }, { status: 201 });
+}
+
+function driveBrowserFile(file: DriveFile & { id: string }): DriveBrowserFile {
+  return {
+    id: file.id,
+    name: file.name ?? "Sem nome",
+    mimeType: file.mimeType ?? "application/octet-stream",
+    fileSize: file.size ? Number(file.size) : null,
+    webUrl: file.webViewLink ?? null,
+    modifiedAt: file.modifiedTime ?? null,
+    parents: file.parents ?? [],
+    iconUrl: file.iconLink ?? null,
+    isFolder: file.mimeType === "application/vnd.google-apps.folder",
+  };
+}
+
+function escapeDriveQuery(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+
+function validDriveId(value: string): boolean {
+  return value === "root" || /^[A-Za-z0-9_-]{10,200}$/.test(value);
+}
+
+export async function listDriveFiles(env: AppEnv, url: URL): Promise<Response> {
+  requireDriveConfiguration(env);
+  const search = cleanText(url.searchParams.get("search"), 120) ?? "";
+  const parentId = cleanText(url.searchParams.get("parentId"), 200) ?? "root";
+  const pageToken = cleanText(url.searchParams.get("pageToken"), 2048) ?? "";
+  const allFiles = url.searchParams.get("all") === "1";
+  if (!validDriveId(parentId)) throw new HttpError("Pasta do Google Drive inválida.", 422);
+  const clauses = ["trashed = false"];
+  if (!allFiles) clauses.push(`'${escapeDriveQuery(parentId)}' in parents`);
+  if (search) clauses.push(`name contains '${escapeDriveQuery(search)}'`);
+  const params = new URLSearchParams({
+    q: clauses.join(" and "),
+    pageSize: "100",
+    orderBy: "folder,name_natural",
+    spaces: "drive",
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true",
+    fields: "nextPageToken,files(id,name,mimeType,size,webViewLink,modifiedTime,parents,iconLink,appProperties)",
+  });
+  if (pageToken) params.set("pageToken", pageToken);
+  const response = await driveFetch(env, `${DRIVE_API}/files?${params}`);
+  await assertDriveResponse(response, "Não foi possível listar o Google Drive.");
+  const result = await response.json().catch(() => null) as { files?: Array<DriveFile & { id: string }>; nextPageToken?: string } | null;
+  return json({ files: (result?.files ?? []).map(driveBrowserFile), nextPageToken: result?.nextPageToken ?? null, parentId, allFiles });
+}
+
+export async function downloadDriveFile(env: AppEnv, fileId: string, requestedName?: string | null): Promise<Response> {
+  if (!validDriveId(fileId)) throw new HttpError("Arquivo do Google Drive inválido.", 422);
+  const response = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`);
+  await assertDriveResponse(response, "Não foi possível baixar o arquivo do Google Drive.");
+  const contentType = response.headers.get("content-type") || "application/octet-stream";
+  const headers = new Headers({ "Cache-Control": "private, no-store", "Content-Disposition": requestedName ? `attachment; filename="${downloadName(requestedName)}"` : "attachment", "Content-Security-Policy": "default-src 'none'", "X-Content-Type-Options": "nosniff", "Content-Type": contentType });
+  const length = response.headers.get("content-length");
+  if (length) headers.set("Content-Length", length);
+  return new Response(response.body, { headers });
+}
+
+export async function renameDriveFile(request: Request, env: AppEnv, user: SessionUser, fileId: string): Promise<Response> {
+  if (!validDriveId(fileId)) throw new HttpError("Arquivo do Google Drive inválido.", 422);
+  const input = await readJson<{ name?: unknown }>(request);
+  const name = safeFileName(input.name);
+  const response = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,size,webViewLink,modifiedTime,parents,iconLink`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+  });
+  await assertDriveResponse(response, "Não foi possível renomear o arquivo do Google Drive.");
+  await audit(env, user, "drive.file.rename", "drive_file", fileId, { name });
+  const result = await response.json().catch(() => null) as (DriveFile & { id: string }) | null;
+  return json({ file: result ? driveBrowserFile(result) : { id: fileId, name } });
+}
+
+export async function deleteDriveFile(env: AppEnv, user: SessionUser, fileId: string): Promise<Response> {
+  if (!validDriveId(fileId)) throw new HttpError("Arquivo do Google Drive inválido.", 422);
+  const response = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { method: "DELETE" });
+  await assertDriveResponse(response, "Não foi possível excluir o arquivo do Google Drive.");
+  await audit(env, user, "drive.file.delete", "drive_file", fileId, {});
+  return json({ ok: true, id: fileId });
+}
+
+export async function uploadDriveFiles(request: Request, env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
+  const declaredSize = Number(request.headers.get("content-length") ?? 0);
+  if (declaredSize > MAX_DOCUMENTS_SIZE + MAX_MULTIPART_OVERHEAD) throw new HttpError("Os arquivos devem totalizar no máximo 16 MB.", 413);
+  const parentId = cleanText(url.searchParams.get("parentId"), 200) ?? undefined;
+  const contactId = cleanText(url.searchParams.get("contactId"), 160);
+  if (parentId && !validDriveId(parentId)) throw new HttpError("Pasta do Google Drive inválida.", 422);
+  if (contactId) {
+    const contact = await env.DB.prepare("SELECT id FROM contacts WHERE id = ?1").bind(contactId).first();
+    if (!contact) throw new HttpError("Cliente não encontrado.", 404);
+  }
+  const form = await request.formData();
+  const files = form.getAll("files").filter((item): item is File => item instanceof File && item.size > 0);
+  if (!files.length) throw new HttpError("Selecione ao menos um arquivo.", 422);
+  validateContactDocumentFiles(files);
+  const uploaded: DriveBrowserFile[] = [];
+  for (const file of files) {
+    const driveFile = await uploadFile(env, parentId, contactId, file);
+    uploaded.push(driveBrowserFile(driveFile));
+    if (contactId) {
+      const now = new Date().toISOString();
+      const fileName = driveFile.name ?? safeFileName(file.name);
+      const mimeType = (driveFile.mimeType ?? file.type) || "application/octet-stream";
+      await env.DB.prepare(`INSERT INTO contact_documents
+        (id, contact_id, drive_file_id, file_name, mime_type, file_size, drive_web_url, sync_status, sync_last_attempt_at, updated_at, uploaded_by)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'synced', ?8, ?8, ?9)`)
+        .bind(crypto.randomUUID(), contactId, driveFile.id, fileName, mimeType, Number(driveFile.size ?? file.size), driveFile.webViewLink ?? null, now, user.id).run();
+    }
+  }
+  await audit(env, user, "drive.files.upload", "drive", parentId ?? "root", { count: uploaded.length, contactId });
+  return json({ files: uploaded }, { status: 201 });
+}
+
+async function findDocument(env: AppEnv, documentId: string): Promise<ContactDocument> {
+  const row = await env.DB.prepare(`${documentSelect} WHERE d.id = ?1`).bind(documentId).first<ContactDocument>();
+  if (!row) throw new HttpError("Documento não encontrado.", 404);
+  return row;
+}
+
+export async function downloadContactDocument(env: AppEnv, documentId: string): Promise<Response> {
+  const document = await findDocument(env, documentId);
+  const response = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(document.driveFileId)}?alt=media&supportsAllDrives=true`);
+  await assertDriveResponse(response, "Não foi possível baixar o documento do Google Drive.");
+  const headers = new Headers({
+    "Cache-Control": "private, no-store",
+    "Content-Disposition": `attachment; filename="${downloadName(document.fileName)}"`,
+    "Content-Security-Policy": "default-src 'none'",
+    "X-Content-Type-Options": "nosniff",
+  });
+  headers.set("Content-Type", document.mimeType || response.headers.get("content-type") || "application/octet-stream");
+  const length = response.headers.get("content-length");
+  if (length) headers.set("Content-Length", length);
+  return new Response(response.body, { headers });
+}
+
+export async function renameContactDocument(request: Request, env: AppEnv, user: SessionUser, documentId: string): Promise<Response> {
+  const document = await findDocument(env, documentId);
+  const input = await readJson<{ name?: unknown }>(request);
+  const name = safeFileName(input.name);
+  const response = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(document.driveFileId)}?supportsAllDrives=true&fields=id,name,mimeType,size,webViewLink,modifiedTime`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  await assertDriveResponse(response, "Não foi possível renomear o documento no Google Drive.");
+  const now = new Date().toISOString();
+  await env.DB.prepare("UPDATE contact_documents SET file_name = ?1, updated_at = ?2, sync_last_error = NULL, sync_status = 'synced' WHERE id = ?3")
+    .bind(name, now, documentId).run();
+  await audit(env, user, "contact.document.rename", "contact_document", documentId, { name });
+  return json({ ok: true, id: documentId, fileName: name, updatedAt: now });
+}
+
+export async function deleteContactDocument(env: AppEnv, user: SessionUser, documentId: string): Promise<Response> {
+  const document = await findDocument(env, documentId);
+  const response = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(document.driveFileId)}?supportsAllDrives=true`, { method: "DELETE" });
+  await assertDriveResponse(response, "Não foi possível excluir o arquivo do Google Drive.");
+  await env.DB.prepare("DELETE FROM contact_documents WHERE id = ?1").bind(documentId).run();
+  await audit(env, user, "contact.document.delete", "contact_document", documentId, { contactId: document.contactId });
+  return json({ ok: true, id: documentId });
 }

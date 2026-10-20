@@ -4,6 +4,9 @@
   "main": "./src/worker/index.ts",
   "compatibility_date": "2026-09-06",
   "compatibility_flags": ["nodejs_compat"],
+  "triggers": {
+    "crons": ["0 11,16,21 * * *"]
+  },
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
@@ -42,7 +45,7 @@
     "head_sampling_rate": 1
   },
   "secrets": {
-    "required": ["OPENAI_API_KEY", "OPENAI_LUNA_AGENT_ID"]
+    "required": ["OPENAI_API_KEY", "OPENAI_LUNA_AGENT_ID", "WEBSHARE_USER", "WEBSHARE_PASS", "KARINY_WHATSAPP_PHONE"]
   },
   "vars": {
     "APP_NAME": "Karrer Atendimento",

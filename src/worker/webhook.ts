@@ -7,6 +7,7 @@ import { INBOX_ROOM } from "./realtime";
 import { scheduleHumanConversationMemory } from "./luna-passive";
 import { scheduleAutonomousReply } from "./luna-autonomous";
 import { scheduleAutomaticLeadClassification } from "./lead-classification";
+import { scheduleWeekendAutoReply } from "./luna-weekend";
 import { callbackMatchesRecipient, isZApiLid, normalizeZApiRecipient } from "./recipient-safety";
 
 export function presencePhoneCandidates(phone: string): string[] {
@@ -150,6 +151,7 @@ export async function handleZApiWebhook(request: Request, env: AppEnv, suppliedT
   if (message) await env.CHAT_ROOMS.getByName(conversation.id).broadcast({ type: "message.new", message: presentMessage(message) });
   if (incoming.direction === "inbound") await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "message.incoming", conversationId: conversation.id });
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId: conversation.id });
+  if (incoming.direction === "inbound") scheduleWeekendAutoReply(env, ctx, { id: messageId, conversationId: conversation.id, direction: incoming.direction, createdAt: incoming.createdAt });
   scheduleHumanConversationMemory(env, ctx, { id: messageId, conversationId: conversation.id, direction: incoming.direction,
     type: incoming.type, body: incoming.body, mediaKey, fileName: incoming.fileName, mime: incoming.mime, createdAt: incoming.createdAt });
   scheduleAutonomousReply(env, ctx, { id: messageId, conversationId: conversation.id, direction: incoming.direction,

@@ -14,6 +14,12 @@ export interface SecretBindings {
   GOOGLE_SERVICE_ACCOUNT_EMAIL?: string;
   GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
   GOOGLE_DRIVE_FOLDER_ID?: string;
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
+  GOOGLE_OAUTH_REFRESH_TOKEN?: string;
+  WEBSHARE_USER?: string;
+  WEBSHARE_PASS?: string;
+  KARINY_WHATSAPP_PHONE?: string;
 }
 
 export interface AppEnv extends SecretBindings {

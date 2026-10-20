@@ -62,7 +62,11 @@ export function callbackMatchesRecipient(sentTo: string, reported: unknown, cont
     }
   }
 
-  if (!contactLid || !isZApiLid(contactLid)) return false;
+  // Z-API may return the recipient's private LID in a delivery callback even
+  // when the conversation was created from a phone number and has no LID yet.
+  // The callback is tied to the provider message id, so this is unresolved
+  // identity metadata, not proof that the message went to another contact.
+  if (!contactLid || !isZApiLid(contactLid)) return Boolean(callbackAddress && isZApiLid(callbackAddress) && !isZApiLid(sentTo));
   const reportedValue = typeof reported === "string" ? reported.trim() : "";
   const contactLidDigits = contactLid.slice(0, -4);
   const reportedLid = reportedValue === contactLid || reportedValue === contactLidDigits ? contactLid : null;

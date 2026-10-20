@@ -1,0 +1,421 @@
+import {
+  AlertTriangle,
+  CalendarDays,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock3,
+  ExternalLink,
+  FileText,
+  Gavel,
+  History,
+  Link2,
+  ListTodo,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Users,
+  X,
+} from "lucide-react";
+import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "./api";
+import type { JudicialPublication, MonitoredLawyer, PublicationAction, PublicationDeadline, PublicationTask, User } from "./types";
+
+type Notice = { message: string; tone: "success" | "error" };
+type Tab = "all" | "new" | "pending" | "in_progress" | "critical" | "completed";
+type DetailPublication = JudicialPublication & {
+  originalText: string;
+  deadlines: PublicationDeadline[];
+  actions: PublicationAction[];
+  tasks: PublicationTask[];
+};
+
+const tabLabels: Array<[Tab, string]> = [["all", "Todas"], ["new", "Novas"], ["pending", "Pendentes"], ["in_progress", "Em andamento"], ["critical", "Críticas"], ["completed", "Concluídas"]];
+const operationalLabels: Record<string, string> = {
+  new: "Nova publicação",
+  in_analysis: "Em análise",
+  action_started: "Providência iniciada",
+  awaiting_documents: "Aguardando documentos",
+  awaiting_guidance: "Aguardando orientação",
+  action_done: "Providência executada",
+  acknowledged_no_action: "Ciência sem providência",
+  completed: "Concluída",
+};
+const situationOptions = [
+  ["in_analysis", "Em análise"],
+  ["action_started", "Providência iniciada"],
+  ["awaiting_documents", "Aguardando documentos"],
+  ["awaiting_guidance", "Aguardando orientação"],
+  ["action_done", "Providência executada"],
+  ["acknowledged_no_action", "Apenas ciência, sem providência necessária"],
+] as const;
+const deadlineLabels: Record<PublicationDeadline["kind"], string> = {
+  availability: "Disponibilização",
+  publication: "Publicação",
+  start: "Início da contagem",
+  ideal: "Meta ideal",
+  critical: "Prazo fatal",
+  legal: "Prazo legal",
+};
+
+function dateLabel(value: string | null | undefined): string {
+  if (!value) return "Não informado";
+  const date = new Date(value + (value.length === 10 ? "T00:00:00" : ""));
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("pt-BR");
+}
+
+function timeLabel(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+}
+
+function receivedAtLabel(value: string | null | undefined): string {
+  if (!value) return "Horário não informado";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("pt-BR", {
+    timeZone: "America/Manaus",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function publicationSubject(publication: Pick<JudicialPublication, "classification" | "communicationType" | "summary">): string {
+  const candidates = [publication.classification, publication.summary?.subject, publication.communicationType].filter((value): value is string => Boolean(value?.trim()));
+  const candidate = candidates.find((value) => {
+    const normalized = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
+    return !["outra publicacao", "publicacao", "intimacao", "comunicacao"].includes(normalized);
+  }) ?? candidates[0] ?? "Intimação";
+  const normalized = candidate.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
+  if (normalized.includes("audienc")) return normalized.includes("redesign") ? "Audiência redesignada" : "Audiência";
+  if (normalized.includes("contrarraz")) return "Contrarrazões";
+  if (normalized.includes("manifest")) return "Manifestação";
+  if (normalized.includes("pagamento") || normalized.includes("pagar")) return "Pagamento";
+  if (normalized.includes("contest")) return "Contestação";
+  if (normalized.includes("embarg")) return "Embargos";
+  if (normalized.includes("recurso") || normalized.includes("apelac") || normalized.includes("agrav")) return "Recurso";
+  if (normalized.includes("perici")) return "Perícia";
+  if (normalized.includes("document")) return "Documentos";
+  if (normalized.includes("sentenc") || normalized.includes("decis")) return "Sentença / decisão";
+  if (normalized.includes("acord")) return "Acórdão";
+  if (["outra publicacao", "publicacao", "intimacao", "comunicacao"].includes(normalized)) return "Intimação";
+  return candidate;
+}
+
+function statusClass(publication: JudicialPublication): string {
+  if (publication.operationalStatus === "completed") return "publication-status completed";
+  if (publication.needsReview) return "publication-status review";
+  const critical = publication.deadlines.critical && deadlineTone("critical", publication.deadlines.critical) === "critical";
+  return critical ? "publication-status critical" : publication.operationalStatus === "new" ? "publication-status new" : "publication-status progress";
+}
+
+function statusLabel(publication: JudicialPublication): string {
+  if (publication.needsReview) return "Revisão jurídica necessária";
+  return operationalLabels[publication.operationalStatus] ?? publication.operationalStatus;
+}
+
+type DeadlineTone = "critical" | "expected" | "suggested" | "source" | "internal" | "missing";
+
+function manausToday(): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Manaus", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function daysUntil(value: string): number {
+  const today = manausToday();
+  const [year, month, day] = today.split("-").map(Number);
+  const [dueYear, dueMonth, dueDay] = value.split("-").map(Number);
+  return Math.round((Date.UTC(dueYear, dueMonth - 1, dueDay) - Date.UTC(year, month - 1, day)) / 86400000);
+}
+
+function deadlineTone(kind: PublicationDeadline["kind"], dueOn: string | null | undefined, status: PublicationDeadline["status"] = "suggested"): DeadlineTone {
+  if (kind === "availability" || kind === "publication") return "source";
+  if (!dueOn || status === "invalidated" || status === "not_applicable") return "missing";
+  if (kind === "legal" && status !== "confirmed") return "suggested";
+  if (kind === "critical") return "critical";
+  const remaining = daysUntil(dueOn);
+  if (remaining <= 2) return "critical";
+  if (kind === "start" || kind === "ideal") return "internal";
+  return "expected";
+}
+
+export function PublicationsPage({ currentUser }: { currentUser: User }) {
+  const [tab, setTab] = useState<Tab>("all");
+  const [query, setQuery] = useState("");
+  const [appliedQuery, setAppliedQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState<{ page: number; limit: number; total: number; pages: number }>({ page: 1, limit: 20, total: 0, pages: 1 });
+  const [publications, setPublications] = useState<JudicialPublication[]>([]);
+  const [summary, setSummary] = useState<{ stats: Record<string, number>; source: { name: string; active: boolean; intervalMinutes: number; scheduleLabel?: string; lookbackDays: number; lastSync: { status?: string; finishedAt?: string | null; errorMessage?: string | null } | null } } | null>(null);
+  const [lawyers, setLawyers] = useState<MonitoredLawyer[]>([]);
+  const [teamUsers, setTeamUsers] = useState<Array<{ id: string; name: string }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [selected, setSelected] = useState<DetailPublication | null>(null);
+  const [detailTab, setDetailTab] = useState<"summary" | "original" | "tasks" | "history" | "deadlines">("summary");
+  const [action, setAction] = useState<"read" | "complete" | "manual" | "task" | "process" | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ page: String(page) });
+      if (tab !== "all") params.set("tab", tab);
+      if (appliedQuery) params.set("q", appliedQuery);
+      const result = await api<{ publications: JudicialPublication[]; pagination?: { page: number; limit: number; total: number; pages: number } }>("/api/publications?" + params.toString());
+      setPublications(result.publications);
+      setPagination(result.pagination ?? { page, limit: 20, total: result.publications.length, pages: 1 });
+      const source = await api<typeof summary>("/api/publications/summary");
+      setSummary(source);
+      if (currentUser.role === "admin") {
+        const lawyerResult = await api<{ lawyers: MonitoredLawyer[] }>("/api/publications/lawyers");
+        setLawyers(lawyerResult.lawyers);
+        const userResult = await api<{ users: Array<{ id: string; name: string }> }>("/api/settings/users");
+        setTeamUsers(userResult.users);
+      } else if (currentUser.permissions.leads) {
+        const userResult = await api<{ attendants: Array<{ id: string; name: string }> }>("/api/leads/attendants");
+        setTeamUsers(userResult.attendants);
+      }
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar as intimações.", tone: "error" });
+    } finally {
+      setLoading(false);
+    }
+  }, [appliedQuery, currentUser.permissions.leads, currentUser.role, page, tab]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function openPublication(publication: JudicialPublication) {
+    try {
+      const result = await api<{ publication: DetailPublication }>("/api/publications/" + encodeURIComponent(publication.id));
+      setSelected(result.publication);
+      setDetailTab("summary");
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível abrir a publicação.", tone: "error" });
+    }
+  }
+
+  async function sync() {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await api<{ status: string; imported: number; updated: number; errors: string[] }>("/api/publications/sync?days=7", { method: "POST" });
+      setNotice({ message: result.errors.length ? "Sincronização concluída com falhas registradas." : "Sincronização concluída: " + result.imported + " novas e " + result.updated + " atualizadas.", tone: result.errors.length ? "error" : "success" });
+      await load();
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível sincronizar o DJEN.", tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitRead(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      await api("/api/publications/" + encodeURIComponent(selected.id) + "/read", { method: "POST", body: JSON.stringify({ situation: form.get("situation"), observation: form.get("observation") }) });
+      setAction(null);
+      setNotice({ message: "Ciência registrada no histórico.", tone: "success" });
+      await load();
+      await openPublication({ ...selected, operationalStatus: String(form.get("situation")) as JudicialPublication["operationalStatus"] });
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível registrar a ciência.", tone: "error" });
+    } finally { setBusy(false); }
+  }
+
+  async function submitComplete(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      await api("/api/publications/" + encodeURIComponent(selected.id) + "/complete", { method: "POST", body: JSON.stringify({ whatWasDone: form.get("whatWasDone"), doneAt: form.get("doneAt"), protocolStatus: form.get("protocolStatus"), protocolNumber: form.get("protocolNumber"), protocolDate: form.get("protocolDate"), resolved: form.get("resolved") === "yes" }) });
+      setAction(null);
+      setNotice({ message: "Providência registrada no histórico.", tone: "success" });
+      await load();
+      setSelected(null);
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível concluir a providência.", tone: "error" });
+    } finally { setBusy(false); }
+  }
+
+  async function createCalendar(deadlineId?: string) {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await api("/api/publications/" + encodeURIComponent(selected.id) + "/calendar", { method: "POST", body: JSON.stringify(deadlineId ? { deadlineId } : {}) });
+      setNotice({ message: "Evento criado na agenda institucional.", tone: "success" });
+      await openPublication(selected);
+      setDetailTab("deadlines");
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível criar o evento na agenda.", tone: "error" });
+    } finally { setBusy(false); }
+  }
+
+  async function confirmDeadline(deadlineId: string, dueOn: string, notes: string, createEvent: boolean) {
+    if (!selected) return;
+    if (!dueOn) {
+      setNotice({ message: "Informe a data do prazo antes de confirmar.", tone: "error" });
+      return;
+    }
+    const current = selected;
+    setBusy(true);
+    try {
+      await api("/api/publications/" + encodeURIComponent(current.id) + "/deadlines/" + encodeURIComponent(deadlineId) + "/validate", { method: "POST", body: JSON.stringify({ status: "confirmed", dueOn, notes: notes || null }) });
+      if (createEvent) await api("/api/publications/" + encodeURIComponent(current.id) + "/calendar", { method: "POST", body: JSON.stringify({ deadlineId }) });
+      setNotice({ message: createEvent ? "Prazo confirmado e evento criado na agenda institucional." : "Prazo confirmado para esta intimação.", tone: "success" });
+      await openPublication(current);
+      setDetailTab("deadlines");
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível confirmar o prazo.", tone: "error" });
+      await openPublication(current).catch(() => undefined);
+      setDetailTab("deadlines");
+    } finally { setBusy(false); }
+  }
+
+  async function submitTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      await api("/api/publications/" + encodeURIComponent(selected.id) + "/tasks", { method: "POST", body: JSON.stringify({ title: form.get("title"), description: form.get("description"), priority: form.get("priority"), assigneeId: form.get("assigneeId") || null, dueAt: form.get("dueAt") || null }) });
+      setAction(null); setNotice({ message: "Tarefa criada e vinculada à intimação.", tone: "success" }); await openPublication(selected);
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível criar a tarefa.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+
+  async function submitProcess(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      await api("/api/publications/" + encodeURIComponent(selected.id) + "/process", { method: "POST", body: JSON.stringify({ processId: form.get("processId") || null, cnjNumber: form.get("cnjNumber"), title: form.get("title"), court: form.get("court") }) });
+      setAction(null); setNotice({ message: "Processo vinculado à intimação.", tone: "success" }); await load(); await openPublication(selected);
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível vincular o processo.", tone: "error" }); }
+    finally { setBusy(false); }
+  }
+
+  async function updateLawyer(lawyer: MonitoredLawyer, userId: string) {
+    try {
+      await api("/api/publications/lawyers/" + encodeURIComponent(lawyer.id), { method: "PATCH", body: JSON.stringify({ userId: userId || null }) });
+      setLawyers((current) => current.map((item) => item.id === lawyer.id ? { ...item, userId: userId || null, userName: teamUsers.find((user) => user.id === userId)?.name ?? null } : item));
+      setNotice({ message: "Vínculo do advogado atualizado.", tone: "success" });
+    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível atualizar o vínculo.", tone: "error" }); }
+  }
+
+  const statCards = useMemo(() => [
+    ["receivedToday", "Recebidas hoje", FileText],
+    ["awaitingReading", "Aguardando leitura", ShieldAlert],
+    ["pendingAction", "Pendentes de providência", ClipboardCheck],
+    ["upcomingDeadlines", "Prazos próximos", CalendarDays],
+    ["critical", "Críticas", AlertTriangle],
+    ["completed", "Finalizadas", CheckCircle2],
+  ] as const, []);
+
+  return (
+    <section className="page publications-page">
+      <header className="publications-hero">
+        <div><span className="eyebrow">Operação jurídica</span><h1>Central de Intimações</h1><p>Monitoramento de publicações, gestão de prazos e acompanhamento de providências.</p></div>
+        <div className="publications-actions">
+          {currentUser.role === "admin" && <button className="outline" disabled={busy} onClick={() => setAction("manual")}><Plus size={15} /> Nova intimação manual</button>}
+          <button className="primary" disabled={busy} onClick={() => void sync()}><RefreshCw size={15} className={busy ? "spin" : ""} /> {busy ? "Sincronizando..." : "Sincronizar publicações"}</button>
+        </div>
+      </header>
+      {notice && <div className={"client-notice " + notice.tone} role="status">{notice.message}</div>}
+      <div className="publication-source-strip">
+        <div><Gavel size={17} /><span><strong>Fonte monitorada</strong><small>{summary?.source.name ?? "DJEN / CNJ"} · consulta pública</small></span></div>
+        <div><span><strong>Última sincronização</strong><small>{summary?.source.lastSync?.finishedAt ? timeLabel(summary.source.lastSync.finishedAt) : "Ainda não executada"}</small></span></div>
+        <div><span><strong>Estado do serviço</strong><small className={summary?.source.lastSync?.status === "failed" ? "source-error" : "source-ok"}>{summary?.source.lastSync?.status === "failed" ? "Falha registrada" : summary?.source.active ? "Monitoramento ativo" : "Desativado"}</small></span></div>
+        <div><span><strong>Cobertura</strong><small>{summary?.source.lookbackDays ?? 7} dias · {summary?.source.scheduleLabel ?? "07h, 12h e 17h (Manaus)"}</small></span></div>
+      </div>
+      <div className="publication-kpis">{statCards.map(([key, label, Icon]) => <article className="publication-kpi" key={key}><Icon size={17} /><strong>{summary?.stats[key] ?? 0}</strong><span>{label}</span></article>)}</div>
+      {currentUser.role === "admin" && <div className="publication-lawyers card"><header><div><span className="eyebrow">Monitoramento por profissional</span><h2>Advogados monitorados</h2></div><Users size={20} /></header><div className="publication-lawyer-list">{lawyers.map((lawyer) => <span key={lawyer.id}><i className={Number(lawyer.active) ? "active" : ""} /><strong>{lawyer.fullName}</strong><small>OAB/{lawyer.oabState} {lawyer.oabNumber}</small><select value={lawyer.userId ?? ""} onChange={(event) => void updateLawyer(lawyer, event.target.value)} aria-label={"Vincular " + lawyer.fullName}><option value="">Usuário não vinculado</option>{teamUsers.map((user) => <option value={user.id} key={user.id}>{user.name}</option>)}</select></span>)}</div></div>}
+      <div className="publication-toolbar"><div className="publication-tabs">{tabLabels.map(([value, label]) => <button key={value} className={tab === value ? "active" : ""} onClick={() => { setPage(1); setTab(value); }}>{label}</button>)}</div><form className="search-box publication-search" onSubmit={(event) => { event.preventDefault(); setPage(1); setAppliedQuery(query.trim()); }}><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar processo, advogado ou conteúdo..." aria-label="Buscar intimações" /></form></div>
+      <div className="publication-list">{loading ? <div className="card empty">Carregando publicações...</div> : publications.length === 0 ? <div className="card empty"><Gavel size={22} /><strong>Nenhuma publicação encontrada</strong><span>O resultado vazio não é tratado como falha. Verifique a fonte e o período da sincronização.</span></div> : publications.map((publication) => <PublicationCard key={publication.id} publication={publication} onOpen={() => void openPublication(publication)} onRead={() => { void openPublication(publication); setAction("read"); }} onComplete={() => { void openPublication(publication); setAction("complete"); }} onTask={() => { void openPublication(publication); setAction("task"); }} onProcess={() => { void openPublication(publication); setAction("process"); }} />)}</div>
+      {!loading && pagination.total > 0 && <nav className="publication-pagination" aria-label="Paginação das intimações"><span>Mostrando {(pagination.page - 1) * pagination.limit + 1}–{Math.min(pagination.page * pagination.limit, pagination.total)} de {pagination.total} intimações</span><div><button type="button" className="outline" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Anterior</button><strong>Página {pagination.page} de {Math.max(1, pagination.pages)}</strong><button type="button" className="outline" disabled={page >= pagination.pages} onClick={() => setPage((value) => Math.min(pagination.pages, value + 1))}>Próxima</button></div></nav>}
+      {selected && <PublicationModal publication={selected} tab={detailTab} onTab={setDetailTab} onClose={() => setSelected(null)} onRead={() => setAction("read")} onComplete={() => setAction("complete")} onTask={() => setAction("task")} onProcess={() => setAction("process")} onCalendar={(deadlineId) => void createCalendar(deadlineId)} onConfirmDeadline={(deadlineId, dueOn, notes, createEvent) => void confirmDeadline(deadlineId, dueOn, notes, createEvent)} busy={busy} />}
+      {action === "read" && selected && <ActionModal title="Registrar ciência" subtitle="Ler a publicação não encerra automaticamente a demanda." onClose={() => setAction(null)}><form className="modal-form" onSubmit={(event) => void submitRead(event)}><label>Situação<select name="situation" defaultValue="in_analysis">{situationOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Observação obrigatória<textarea name="observation" required minLength={3} placeholder="Explique a ciência ou a providência iniciada." /></label><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Registrar ciência</button></div></form></ActionModal>}
+      {action === "complete" && selected && <ActionModal className="complete-action-modal" title="Registrar providência" subtitle="Documente a atuação realizada para manter o histórico completo e encerrar a demanda com segurança." context={<div className="action-modal-context"><div><span>Sobre o quê?</span><strong>{publicationSubject(selected)}</strong></div><div><span>Processo</span><strong>{selected.cnjNumber ?? "Não identificado"}</strong></div></div>} onClose={() => setAction(null)}><CompleteActionForm busy={busy} onClose={() => setAction(null)} onSubmit={submitComplete} /></ActionModal>}
+      {action === "task" && selected && <ActionModal className="task-action-modal" title="Criar tarefa" subtitle="A tarefa ficará vinculada ao histórico desta intimação." onClose={() => setAction(null)}><form className="modal-form" onSubmit={(event) => void submitTask(event)}><label>Título<input name="title" required /></label><label>Descrição<textarea name="description" /></label><div className="form-grid thirds"><label>Prioridade<select name="priority" defaultValue="normal"><option value="low">Baixa</option><option value="normal">Normal</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label><label>Responsável<select name="assigneeId" defaultValue=""><option value="">Sem responsável</option>{teamUsers.map((user) => <option value={user.id} key={user.id}>{user.name}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label></div><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Criar tarefa</button></div></form></ActionModal>}
+      {action === "process" && selected && <ActionModal className="process-link-modal" title="Vincular processo à intimação" subtitle="Associe esta intimação a um processo existente ou crie o vínculo usando o número CNJ." context={<div className="action-modal-context process-link-context"><div><span>Intimação</span><strong>{publicationSubject(selected)}</strong></div><div><span>Responsável</span><strong>{selected.assignedUserName ?? (selected.lawyers.join(", ") || "A definir")}</strong></div></div>} onClose={() => setAction(null)}><form className="modal-form process-link-form" onSubmit={(event) => void submitProcess(event)}><section className="process-link-section process-link-existing"><header><div><strong>Processo já cadastrado</strong><small>Use o ID interno quando o processo já estiver no CRM.</small></div><Link2 size={18} /></header><label><span>ID do processo existente</span><small>Opcional — use este campo ou preencha os dados abaixo.</small><input name="processId" placeholder="Cole o ID interno do processo" /></label></section><div className="process-link-divider"><span>ou informe os dados do processo</span></div><section className="process-link-section"><header><div><strong>Novo vínculo pelo CNJ</strong><small>Preencha o número CNJ e complemente os dados para facilitar a identificação.</small></div><FileText size={18} /></header><div className="form-grid process-link-fields"><label className="process-link-cnj"><span>Número CNJ</span><input name="cnjNumber" defaultValue={selected.cnjNumber ?? ""} placeholder="0000000-00.0000.0.00.0000" /></label><label><span>Título do processo</span><input name="title" placeholder="Ex.: Ação penal — Cliente" /></label><label><span>Tribunal</span><input name="court" defaultValue={selected.tribunal ?? ""} placeholder="Ex.: TJAM" /></label></div></section><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Vincular processo</button></div></form></ActionModal>}
+      {action === "manual" && <ManualPublicationModal busy={busy} lawyers={lawyers} onClose={() => setAction(null)} onSaved={async () => { setAction(null); setNotice({ message: "Intimação manual registrada para revisão.", tone: "success" }); await load(); }} />}
+    </section>
+  );
+}
+
+function PublicationCard({ publication, onOpen, onRead, onComplete, onTask, onProcess }: { publication: JudicialPublication; onOpen: () => void; onRead: () => void; onComplete: () => void; onTask: () => void; onProcess: () => void }) {
+  const subject = publicationSubject(publication);
+  return <article className={"publication-card card " + (publication.needsReview ? "needs-review" : "")}><button className="publication-card-main" onClick={onOpen}>
+    <div className="publication-card-heading"><div className="publication-card-heading-left"><span className={statusClass(publication)}>{statusLabel(publication)}</span><span className="publication-source-label">{publication.source === "manual" ? "Registro manual" : "DJEN / CNJ"}</span></div><time className="publication-received"><Clock3 size={13} /> Recebida no CRM <b>{receivedAtLabel(publication.createdAt)}</b></time></div>
+    <div className="publication-card-title-row"><div><span className="publication-card-title-label">Sobre o quê?</span><h2>{subject}</h2></div><div className="publication-card-process"><small>Processo</small><strong>{publication.cnjNumber ?? "Não identificado"}</strong></div></div>
+    <div className="publication-card-grid"><div><small>Advogado responsável</small><strong>{publication.lawyers.join(", ") || publication.assignedUserName || "A definir"}</strong></div><div><small>Tribunal / órgão</small><strong>{[publication.tribunal, publication.courtBody].filter(Boolean).join(" · ") || "Não informado"}</strong></div><div><small>Tipo de comunicação</small><strong>{publication.communicationType ?? publication.documentType ?? "Não informado"}</strong></div></div>
+    <p>{publication.summary?.whatHappened ?? publication.suggestedAction ?? "Teor disponível para conferência."}</p>
+    <div className="publication-date-row"><span><small>Disponibilização</small><b>{dateLabel(publication.availableOn)}</b></span><span><small>Publicação</small><b>{dateLabel(publication.publishedOn)}</b></span></div>
+    <div className="publication-deadline-row"><span>Ideal <b>{dateLabel(publication.deadlines.ideal)}</b></span><span>Crítico <b>{dateLabel(publication.deadlines.critical)}</b></span><span>Legal <b>{publication.deadlines.legal ? dateLabel(publication.deadlines.legal) : "Aguardando validação"}</b></span></div>
+  </button><footer className="publication-card-actions"><button onClick={onOpen}><FileText size={14} /> Detalhes</button>{publication.officialUrl && <a href={publication.officialUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}><ExternalLink size={14} /> Fonte oficial</a>}<button onClick={onRead}><ClipboardCheck size={14} /> Registrar ciência</button><button onClick={onComplete}><CheckCircle2 size={14} /> Providência</button><button onClick={onTask}><ListTodo size={14} /> Tarefa</button><button onClick={onProcess}><Link2 size={14} /> Processo</button></footer></article>;
+}
+
+function PublicationModal({ publication, tab, onTab, onClose, onRead, onComplete, onTask, onProcess, onCalendar, onConfirmDeadline, busy }: { publication: DetailPublication; tab: "summary" | "original" | "tasks" | "history" | "deadlines"; onTab: (value: "summary" | "original" | "tasks" | "history" | "deadlines") => void; onClose: () => void; onRead: () => void; onComplete: () => void; onTask: () => void; onProcess: () => void; onCalendar: (deadlineId?: string) => void; onConfirmDeadline: (deadlineId: string, dueOn: string, notes: string, createEvent: boolean) => void; busy: boolean }) {
+  void onTask;
+  void onProcess;
+  const tabs: Array<["summary" | "original" | "tasks" | "history" | "deadlines", string]> = [["summary", "Resumo"], ["original", "Publicação original"], ["tasks", "Tarefas"], ["history", "Histórico"], ["deadlines", "Agenda e prazos"]];
+  const legalDeadline = publication.deadlines?.find((deadline) => deadline.kind === "legal");
+  const subject = publicationSubject(publication);
+  return <div className="modal-backdrop publication-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal-card publication-modal" role="dialog" aria-modal="true" aria-label="Detalhes da intimação"><button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button><div className="publication-modal-heading"><span className={statusClass(publication)}>{statusLabel(publication)}</span><span className="eyebrow">{publication.source === "manual" ? "Registro manual" : "DJEN / CNJ"}</span><h2>{subject}</h2><p>{publication.cnjNumber ?? "Processo não identificado"} · {publication.tribunal ?? "Tribunal não informado"} · {dateLabel(publication.publishedOn ?? publication.availableOn)}</p></div><div className="publication-detail-tabs">{tabs.map(([value, label]) => <button key={value} className={tab === value ? "active" : ""} onClick={() => onTab(value)}>{label}</button>)}</div><div className="publication-detail-body">{tab === "summary" && <><PublicationMetadata publication={publication} /><SummaryBlock title="Assunto" text={subject} /><SummaryBlock title="O que aconteceu" text={publication.summary?.whatHappened ?? "Não há resumo disponível."} /><SummaryBlock title="O que o juízo determinou" text={publication.summary?.determination ?? "Não identificado com segurança."} /><SummaryBlock title="Providência sugerida" text={publication.summary?.suggestedAction ?? publication.suggestedAction ?? "A definir após revisão."} /><details className="publication-summary-original"><summary>Ver o teor integral nesta tela</summary><pre>{publication.originalText}</pre></details><div className="publication-warning"><AlertTriangle size={16} /><span>{publication.summary?.risk ?? "O resumo não substitui a publicação original nem a validação jurídica."}</span></div><div className="publication-detail-actions"><button className="outline" onClick={onRead}><ClipboardCheck size={14} /> Registrar ciência</button><button className="primary" onClick={onComplete}><CheckCircle2 size={14} /> Registrar providência</button></div></>}{tab === "original" && <div className="publication-original"><div className="publication-original-head"><strong>Texto integral recebido</strong>{publication.officialUrl && <a href={publication.officialUrl} target="_blank" rel="noreferrer">Abrir fonte oficial <ExternalLink size={13} /></a>}</div><pre>{publication.originalText}</pre></div>}{tab === "tasks" && <div className="publication-sublist">{publication.tasks?.length ? publication.tasks.map((task) => <article key={task.id}><ListTodo size={16} /><span><strong>{task.title}</strong><small>{task.assigneeName ?? "Sem responsável"} · {task.dueAt ? timeLabel(task.dueAt) : "Sem prazo"} · {task.status}</small>{task.description && <p>{task.description}</p>}</span></article>) : <div className="empty">Nenhuma tarefa vinculada a esta intimação.</div>}</div>}{tab === "history" && <div className="publication-sublist">{publication.actions?.length ? publication.actions.map((item) => <article key={item.id}><History size={16} /><span><strong>{item.actionType}</strong><small>{item.actorName} · {timeLabel(item.createdAt)}</small>{item.observation && <p>{item.observation}</p>}{item.whatWasDone && <p>{item.whatWasDone}</p>}</span></article>) : <div className="empty">Nenhum evento registrado.</div>}</div>}{tab === "deadlines" && <div className="publication-deadline-panel"><div className="publication-sublist">{publication.deadlines?.map((deadline) => <article key={deadline.id}><CalendarDays size={16} /><span><strong>{deadlineLabels[deadline.kind]} · {deadline.status === "confirmed" ? "confirmado" : "aguardando validação"}</strong><small>{deadline.dueOn ? dateLabel(deadline.dueOn) : "Sem data"} · {deadline.countingMethod === "business" ? "dias úteis" : deadline.countingMethod === "calendar" ? "dias corridos" : "regra não informada"}</small>{deadline.sourceText && <small>Trecho identificado: {deadline.sourceText}</small>}{deadline.notes && <p>{deadline.notes}</p>}{deadline.kind === "legal" && <form className="deadline-confirm-form" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); onConfirmDeadline(deadline.id, String(form.get("dueOn") ?? ""), String(form.get("notes") ?? ""), form.get("action") === "calendar"); }}><label>Data legal confirmada<input name="dueOn" type="date" defaultValue={deadline.dueOn ?? ""} required /></label><label>Observação da validação<input name="notes" defaultValue={deadline.notes ?? ""} placeholder="Ex.: prazo conferido na publicação original" /></label><div className="deadline-confirm-actions">{deadline.status !== "confirmed" ? <><button className="outline" name="action" value="confirm" disabled={busy}>Confirmar prazo</button><button className="primary" name="action" value="calendar" disabled={busy}>Confirmar e criar evento</button></> : <button className="outline" name="action" value="confirm" disabled={busy}>Salvar confirmação</button>}{deadline.status === "confirmed" && !publication.calendar && <button type="button" className="primary" onClick={() => onCalendar(deadline.id)} disabled={busy}><CalendarDays size={14} /> Enviar para a agenda</button>}</div></form>}{deadline.kind === "publication" && deadline.dueOn && !publication.calendar && <button type="button" className="primary deadline-publish-button" onClick={() => onCalendar(deadline.id)} disabled={busy}><CalendarDays size={14} /> Lançar publicação na agenda</button>}</span></article>)}</div>{publication.calendar ? <div className="publication-warning"><CalendarDays size={16} /><span>Evento já vinculado à agenda institucional.</span></div> : !legalDeadline ? <div className="publication-warning"><AlertTriangle size={16} /><span>O texto não trouxe um prazo legal expresso. A data não será inventada; a data oficial de publicação pode ser lançada na agenda pelo botão acima.</span></div> : legalDeadline.status !== "confirmed" ? <div className="publication-warning"><AlertTriangle size={16} /><span>O prazo sugerido só entra na agenda depois da conferência jurídica; a publicação oficial pode ser lançada separadamente.</span></div> : null}</div>}</div></section></div>;
+}
+
+function PublicationMetadata({ publication }: { publication: JudicialPublication }) {
+  const items = [["Processo", publication.cnjNumber ?? "Não identificado"], ["Tribunal / órgão", [publication.tribunal, publication.courtBody].filter(Boolean).join(" · ") || "Não informado"], ["Classe processual", publication.proceduralClass ?? "Não informada"], ["Tipo de documento", publication.documentType ?? "Não informado"], ["Disponibilização", dateLabel(publication.availableOn)], ["Publicação", dateLabel(publication.publishedOn)], ["Advogado monitorado", publication.lawyers.join(", ") || publication.assignedUserName || "A definir"]];
+  return <div className="publication-metadata">{items.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>;
+}
+
+function SummaryBlock({ title, text }: { title: string; text: string }) { return <div className="publication-summary-block"><span>{title}</span><p>{text}</p></div>; }
+
+function ActionModal({ title, subtitle, context, children, onClose, className }: { title: string; subtitle: string; context?: ReactNode; children: ReactNode; onClose: () => void; className?: string }) {
+  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className={"modal-card modal-card-with-header action-modal " + (className ?? "")} role="dialog" aria-modal="true" aria-label={title}><header className="modal-card-header action-modal-heading"><div className="modal-mark"><ClipboardCheck size={20} /></div><div><span className="eyebrow">Central de intimações</span><h2>{title}</h2><p>{subtitle}</p></div><button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header><div className="action-modal-body">{context}{children}</div></section></div>;
+}
+
+function CompleteActionForm({ busy, onClose, onSubmit }: { busy: boolean; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+  const [protocolStatus, setProtocolStatus] = useState<"yes" | "no" | "not_applicable">("not_applicable");
+  return <form className="modal-form complete-form" onSubmit={onSubmit}>
+    <section className="modal-form-section modal-form-section-primary">
+      <header><div><span>Registro da atuação</span><small>Descreva de forma objetiva a providência realizada.</small></div><CheckCircle2 size={18} /></header>
+      <label><span>O que foi feito?</span><small>Inclua a medida adotada, a data relevante e qualquer retorno recebido.</small><textarea name="whatWasDone" required minLength={3} rows={5} placeholder="Ex.: Petição protocolada e comprovante anexado ao processo..." /></label>
+    </section>
+    <section className="modal-form-section">
+      <header><div><span>Conclusão da demanda</span><small>Informe quando a atuação ocorreu e se a intimação foi resolvida.</small></div><ClipboardCheck size={18} /></header>
+      <div className="complete-form-grid">
+        <label><span>Quando foi feito?</span><input name="doneAt" type="datetime-local" defaultValue={new Date().toISOString().slice(0, 16)} required /></label>
+        <label><span>Demanda resolvida?</span><select name="resolved" defaultValue="yes"><option value="yes">Sim, demanda resolvida</option><option value="no">Não, requer acompanhamento</option></select></label>
+      </div>
+    </section>
+    <section className="modal-form-section">
+      <header><div><span>Protocolo</span><small>Registre o comprovante apenas quando houver protocolo formal.</small></div><Link2 size={18} /></header>
+      <label><span>Houve protocolo?</span><select name="protocolStatus" value={protocolStatus} onChange={(event) => setProtocolStatus(event.target.value as typeof protocolStatus)}><option value="yes">Sim, houve protocolo</option><option value="no">Não houve protocolo</option><option value="not_applicable">Não se aplica</option></select></label>
+      {protocolStatus === "yes" && <div className="complete-form-grid">
+        <label><span>Número do protocolo</span><input name="protocolNumber" placeholder="Ex.: 1234567" /></label>
+        <label><span>Data do protocolo</span><input name="protocolDate" type="date" /></label>
+      </div>}
+    </section>
+    <div className="modal-actions"><button type="button" className="outline" onClick={onClose}>Cancelar</button><button className="primary" disabled={busy}><CheckCircle2 size={15} /> {busy ? "Salvando..." : "Salvar providência"}</button></div>
+  </form>;
+}
+
+function ManualPublicationModal({ lawyers, busy, onClose, onSaved }: { lawyers: MonitoredLawyer[]; busy: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    await api("/api/publications", { method: "POST", body: JSON.stringify({ originalText: form.get("originalText"), cnjNumber: form.get("cnjNumber"), tribunal: form.get("tribunal"), courtBody: form.get("courtBody"), communicationType: form.get("communicationType"), publishedOn: form.get("publishedOn"), lawyerId: form.get("lawyerId") }) });
+    await onSaved();
+  }
+  return <ActionModal title="Nova intimação manual" subtitle="Use apenas para registros autorizados. O texto ficará marcado para revisão jurídica." onClose={onClose}><form className="modal-form" onSubmit={(event) => void submit(event)}><div className="form-grid thirds"><label>Número CNJ<input name="cnjNumber" placeholder="0000000-00.0000.0.00.0000" /></label><label>Tribunal<input name="tribunal" placeholder="TJAM" /></label><label>Data da publicação<input name="publishedOn" type="date" /></label></div><div className="form-grid thirds"><label>Órgão julgador<input name="courtBody" /></label><label>Tipo de ato<input name="communicationType" placeholder="Intimação" /></label><label>Advogado<select name="lawyerId"><option value="">A definir</option>{lawyers.map((lawyer) => <option key={lawyer.id} value={lawyer.id}>{lawyer.fullName}</option>)}</select></label></div><label>Texto integral<textarea name="originalText" required minLength={3} rows={10} /></label><div className="modal-actions"><button type="button" className="outline" onClick={onClose}>Cancelar</button><button className="primary" disabled={busy}>Registrar para revisão</button></div></form></ActionModal>;
+}
+
