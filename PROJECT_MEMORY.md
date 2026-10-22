@@ -1,5 +1,7 @@
 # Memória operacional — Karrer Atendimento
 
+Em 22 de outubro de 2026, após o deploy da versão `b6f7e42f` (nome de quem enviou no chat), o responsável relatou que mensagens de conversas reais pararam de aparecer ("Ainda não há mensagens nesta conversa", apesar de o histórico existir). Causa raiz confirmada rodando a query real em produção: o `LEFT JOIN users sender` adicionado a `messageSelect` tornou `created_at` ambíguo nas cláusulas `WHERE`/`ORDER BY` de `listMessages` (a tabela `users` também tem essa coluna) — `SQLITE_ERROR: ambiguous column name: created_at`. A rota retornava erro, e como o carregamento do chat não tinha tratamento de exceção nesse ponto, a tela mostrava silenciosamente "sem mensagens" em vez de um aviso de falha. Corrigido qualificando `messages.created_at` nas duas consultas afetadas; confirmado diretamente contra a conversa real do relato (13 mensagens, nome do remetente retornando corretamente) antes de publicar. Os testes automatizados não pegaram isso porque a tabela `users` fictícia dos fixtures não tinha coluna `created_at`; corrigido e criado teste novo para `listMessages`. A versão publicada corrigida é `a0287537-090a-4c08-bbb3-25ad53f8f795`, commit `195754f`; typecheck, 122 testes e build passaram, `/api/health` e `/api/auth/status` responderam HTTP 200.
+
 Em 22 de outubro de 2026, investigado o relato da Dra. Kariny ("não estou conseguindo alimentar nem direcionar os prazos") — a conta dela está íntegra (admin, ativa, todas as permissões); o problema era fluxo fragmentado: confirmar o prazo legal (aba Agenda e prazos) e criar a tarefa com responsável (aba Tarefas) eram duas ações separadas. A ação "Criar tarefa" da Central de Intimações virou "Direcionar prazo": confirma o prazo legal, cria a tarefa com responsável e envia para a Agenda institucional em um único passo; o botão aparece no card e agora também dentro do modal de detalhe. Também foi corrigido o cálculo de prazo em dias úteis, que nunca recebia feriados apesar de a função já aceitar esse parâmetro: `calculateInternalDeadlines`/`nextBusinessDay` agora recebem feriados nacionais (incluindo os móveis — Carnaval, sexta-feira santa, Corpus Christi — calculados pela data da Páscoa) e do Amazonas (5/9 e 8/12), novo módulo `src/worker/holidays.ts`. Confirmado que o sistema não usa Escavador em nenhum ponto; a fonte de intimações continua exclusivamente o DJEN.
 
 O Chat passou a mostrar o nome de quem enviou cada mensagem (coluna `sender_user_id` já existia na tabela `messages`, mas nunca era exposta pela API) e avisos inline quando alguém inicia ou assume o atendimento de outra pessoa, com a nova tabela `conversation_assignment_events` (migration `0034`) transmitida em tempo real pelo WebSocket da própria conversa. Foi adicionada uma página "Bem-vindo" no menu (visível a todos, sem exigir permissão específica) com cards tutoriais de cada módulo liberado para o usuário.
@@ -97,8 +99,8 @@ Este arquivo registra decisões, estado de produção e procedimentos importante
 - D1: `karrer-atendimento-db`.
 - R2: `karrer-atendimento-media`.
 - Durable Object: `ChatRoom`.
-- Última versão Cloudflare validada nesta data: `b6f7e42f-59e5-404d-ac3f-86f25db42520`.
-- Commit de código correspondente: `ca6a233` (commitado localmente; push ao GitHub ainda pendente — ver entrada de 20/10/2026 sobre o `GITHUB_TOKEN` com `401 Bad credentials`).
+- Última versão Cloudflare validada nesta data: `a0287537-090a-4c08-bbb3-25ad53f8f795`.
+- Commit de código correspondente: `195754f` (commitado localmente; push ao GitHub ainda pendente — ver entrada de 20/10/2026 sobre o `GITHUB_TOKEN` com `401 Bad credentials`).
 - O endpoint protegido do webhook Z-API respondeu corretamente após o deploy.
 
 ## Funcionalidades implementadas
