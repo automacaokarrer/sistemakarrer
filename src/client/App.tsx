@@ -740,12 +740,15 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
     setMessages([]);
     setNextCursor(null);
     setHasMore(false);
+    setSendError("");
     try {
       const data = await api<{ messages: Message[]; hasMore: boolean; nextCursor: string | null }>(`/api/conversations/${conversation.id}/messages?limit=40`);
       setMessages(data.messages);
       setHasMore(data.hasMore);
       setNextCursor(data.nextCursor);
       requestAnimationFrame(() => endRef.current?.scrollIntoView());
+    } catch (reason) {
+      setSendError(reason instanceof Error ? reason.message : "Não foi possível carregar as mensagens desta conversa.");
     } finally {
       setLoading(false);
     }
