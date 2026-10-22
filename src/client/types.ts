@@ -195,6 +195,8 @@ export interface Contact {
   postalCode: string | null;
   bank: string | null;
   ccb: string | null;
+  processType: string | null;
+  processTypeDetails: Record<string, string> | null;
   profileComplete: boolean;
   classification: Classification | null;
   leadStage: string | null;
@@ -291,6 +293,8 @@ export interface ProcessSummary {
   legalArea: string | null;
   actionGroup: string | null;
   actionType: string | null;
+  processType: string | null;
+  processTypeDetails: Record<string, string> | null;
   subject: string | null;
   phase: string | null;
   stage: string | null;

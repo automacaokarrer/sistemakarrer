@@ -48,6 +48,7 @@
 .process-form-grid input, .process-form-grid select, .process-form-grid textarea { width: 100%; box-sizing: border-box; min-height: 38px; padding: 9px 10px; border: 1px solid #dfd3c5; border-radius: 9px; background: #fff; color: #41362d; font: inherit; font-weight: 400; outline: 0; }
 .process-form-grid textarea { min-height: 76px; resize: vertical; }
 .process-form-grid input:focus, .process-form-grid select:focus, .process-form-grid textarea:focus { border-color: #ad8a62; box-shadow: 0 0 0 3px rgb(173 138 98 / 15%); }
+.process-type-extra-fields { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin-top: -3px; padding: 10px 12px; border: 1px dashed #dfd3c5; border-radius: 10px; background: #fbf8f3; }
 .process-lawyer-picker > span { color: #725f4f; }
 .process-lawyer-picker > div { display: grid; gap: 7px; padding: 10px; border: 1px solid #e5dacd; border-radius: 9px; background: #fcfaf7; }
 .process-lawyer-picker > div label { display: flex; grid-template-columns: none; align-items: center; gap: 7px; color: #635448; font-size: 11px; font-weight: 500; }
@@ -68,6 +69,7 @@
 .process-party-list div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 11px; border-radius: 9px; background: #f7f2eb; }
 .process-party-list strong { color: #43372d; font-size: 12px; }
 .process-party-list span { padding: 3px 7px; border-radius: 999px; background: #e9ddcc; color: #745638; font-size: 10px; }
+.process-party-linked { padding: 3px 7px; border-radius: 999px; background: #e3f0e1; color: #3b6b3a; font-size: 10px; font-weight: 700; }
 .process-linked-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #f0e9e1; color: #8d6d4f; }
 .process-linked-row:first-of-type { border-top: 0; }
 .process-linked-row > span { display: grid; flex: 1; gap: 3px; color: #4c4036; font-size: 12px; }

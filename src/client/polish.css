@@ -156,6 +156,10 @@ input:focus, select:focus, textarea:focus { border-color: #9b805e !important; bo
 .clients-page .form-grid { gap: 15px 18px; }
 .clients-page .form-grid.address { grid-template-columns: .8fr 2fr 1fr .45fr; }
 .clients-page input, .clients-page select { min-height: 44px; }
+.bank-field, .process-type-field { display: grid; gap: 8px; }
+.bank-custom-input { margin-top: 2px; }
+.process-type-extra-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 14px; padding: 10px 12px; border: 1px dashed #d9cbbb; border-radius: 10px; background: #fbf8f3; }
+.process-type-extra-fields label { display: grid; gap: 5px; font-size: 11px; font-weight: 700; color: #6b5c49; }
 .cep-status { display: block; margin-top: 7px; color: #6d7f63; font-weight: 500; }
 .clients-page .dropzone { position: relative; cursor: pointer; }
 .clients-page .dropzone:hover { border-color: #9b805e; background: #f7f2eb; }

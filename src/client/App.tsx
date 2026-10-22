@@ -51,6 +51,8 @@ import { ClipboardEvent, FocusEvent, FormEvent, useCallback, useEffect, useMemo,
 import { createPortal } from "react-dom";
 import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, initials } from "./api";
 import { leadStageLabel, leadStageOptions, leadStageValue } from "./types";
+import { bankOptions } from "./banks";
+import { processTypeExtraFields, processTypeOptions } from "./processType";
 import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ServiceStatus, Task, TaskPriority, TaskStatus, User, ZApiHealth } from "./types";
 import { TeamChat } from "./TeamChat";
 import { PublicationsPage } from "./PublicationsPage";
@@ -2672,10 +2674,6 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
   const pendingContacts = contacts.length - completeContacts;
   const bankContacts = contacts.filter((contact) => Boolean(contact.bank)).length;
   useEffect(() => { if (initialSelectedId) setSelectedId(initialSelectedId); }, [initialSelectedId]);
-  useEffect(() => {
-    const field = formRef.current?.elements.namedItem("bank");
-    if (field instanceof HTMLInputElement) field.value = selected?.bank ?? "";
-  }, [selected]);
   function edit(contact: Contact) {
     setSelectedId(contact.id); setClientNotice(null); setCepStatus(""); setDocumentCount(0);
     requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -2703,9 +2701,17 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
     const form = event.currentTarget;
     const formData = new FormData(form);
     const documents = formData.getAll("documents").filter((item): item is File => item instanceof File && item.size > 0);
-    const data = Object.fromEntries(formData.entries()); delete data.documents;
+    const data: Record<string, unknown> = Object.fromEntries(formData.entries()); delete data.documents;
+    const processTypeDetails: Record<string, string> = {};
+    for (const key of Object.keys(data)) {
+      if (!key.startsWith("ptd_")) continue;
+      const value = String(data[key] ?? "").trim();
+      if (value) processTypeDetails[key.slice(4)] = value;
+      delete data[key];
+    }
+    if (Object.keys(processTypeDetails).length) data.processTypeDetails = processTypeDetails;
     try {
-      const contact = await api<{ id: string }>(selected ? `/api/contacts/${selected.id}` : "/api/contacts", { method: selected ? "PATCH" : "POST", body: JSON.stringify(data) });
+      const contact = await api<{ id: string; linkedProcesses?: number }>(selected ? `/api/contacts/${selected.id}` : "/api/contacts", { method: selected ? "PATCH" : "POST", body: JSON.stringify(data) });
       const warnings: string[] = [];
       try { await onRefresh(); }
       catch { warnings.push("A lista não pôde ser atualizada; recarregue a página para conferir os dados."); }
@@ -2723,14 +2729,15 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
         }
       }
       const message = selected ? "Dados do cliente atualizados no banco." : "Cliente salvo no banco.";
-      setClientNotice({ message: `${message}${warnings.length ? ` ${warnings.join(" ")}` : documents.length ? " Documentos enviados." : ""}`, tone: warnings.length ? "error" : "success" });
+      const linkNotice = contact.linkedProcesses ? ` ${contact.linkedProcesses} ${contact.linkedProcesses === 1 ? "processo vinculado" : "processos vinculados"} automaticamente.` : "";
+      setClientNotice({ message: `${message}${linkNotice}${warnings.length ? ` ${warnings.join(" ")}` : documents.length ? " Documentos enviados." : ""}`, tone: warnings.length ? "error" : "success" });
     } catch (reason) { setClientNotice({ message: reason instanceof Error ? reason.message : "Não foi possível salvar o cliente.", tone: "error" }); }
     finally { setBusy(false); }
   }
   if (section === "documents") return <DocumentsPanel contacts={contacts} googleDrive={googleDrive} onBack={() => setSection("clients")} />;
   if (section === "drive" && canManageDrive) return <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => setSection("clients")} />;
   return (
-    <section className="page clients-page"><header className="clients-hero"><div><h1>Cadastro de clientes</h1><p>WhatsApp vinculado às conversas <span>{contacts.length} contatos</span></p></div><div className="clients-hero-actions"><button className="outline" onClick={() => setSection("documents")}><FileText size={15} /> Documentos</button>{canManageDrive && <button className="outline" onClick={() => setSection("drive")}><FileText size={15} /> Drive completo</button>}<SearchBox value={search} onChange={setSearch} placeholder="Buscar cliente" /></div></header><div className="clients-kpis"><Kpi label="Total de clientes" value={contacts.length} detail="Base consolidada" /><Kpi label="Cadastros completos" value={completeContacts} detail="Dados conferidos" /><Kpi label="Pendentes" value={pendingContacts} detail="Aguardam informações" /><Kpi label="Com banco informado" value={bankContacts} detail="Prontos para triagem" /></div><div className="clients-grid"><form key={selected?.id ?? "new"} ref={formRef} className="card client-form" onSubmit={submit}><div className="form-title"><CircleUserRound size={32} /><div><h2>{selected ? "Editar cliente" : "Novo cliente"}</h2><p>{selected ? `Alterando cadastro de ${selected.name ?? selected.phone}` : "Campos com * são obrigatórios"}</p></div></div><span className="eyebrow">Dados pessoais</span><div className="form-grid"><Field label={selected ? "Nome completo" : "Nome completo *"} name="name" defaultValue={selected?.name ?? ""} autoComplete="name" required={!selected} /><Field label="WhatsApp *" name="phone" defaultValue={selected?.phone ?? ""} inputMode="tel" autoComplete="tel" placeholder="5592999999999" required /><Field label="Celular (alternativo)" name="phone2" defaultValue={selected?.phone2 ?? ""} inputMode="tel" autoComplete="tel" placeholder="5592999999999" /><Field label={selected ? "CPF" : "CPF *"} name="cpf" defaultValue={selected?.cpf ?? ""} inputMode="numeric" placeholder="000.000.000-00" required={!selected} /><Field label="RG" name="rg" defaultValue={selected?.rg ?? ""} /><Field label="Órgão emissor" name="rgIssuer" defaultValue={selected?.rgIssuer ?? ""} /><Field label="Data de nascimento" name="birthDate" defaultValue={selected?.birthDate ?? ""} type="date" /><Field label="E-mail" name="email" defaultValue={selected?.email ?? ""} type="email" autoComplete="email" /><Field label="E-mail (alternativo)" name="email2" defaultValue={selected?.email2 ?? ""} type="email" autoComplete="email" /></div><span className="eyebrow">Endereço</span><div className="form-grid address"><Field label="CEP" name="postalCode" defaultValue={selected?.postalCode ?? ""} inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" maxLength={9} onBlur={fillAddress} /><Field label="Logradouro, bairro e número" name="addressLine" defaultValue={selected?.addressLine ?? ""} autoComplete="street-address" /><Field label="Cidade" name="city" defaultValue={selected?.city ?? ""} autoComplete="address-level2" /><Field label="UF" name="state" defaultValue={selected?.state ?? ""} autoComplete="address-level1" maxLength={2} /></div>{cepStatus && <small className="cep-status" aria-live="polite">{cepStatus}</small>}<span className="eyebrow">Atendimento</span><div className="form-grid thirds"><Field label="Banco / Financeira" name="bank" defaultValue={selected?.bank ?? ""} /><label>Classificação<select name="classification" defaultValue={selected?.classification ?? "warm"}><option value="hot">Quente</option><option value="warm">Morno</option><option value="cold">Frio</option></select></label><Field label="CCB" name="ccb" defaultValue={selected?.ccb ?? ""} /><label>Etapa do lead<select name="leadStage" defaultValue={leadStageValue(selected?.leadStage) ?? ""}><option value="">Não classificado</option>{leadStageOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label></div>{googleDrive ? <label className="dropzone"><Paperclip /> <span>{documentCount ? `${documentCount} documento(s) selecionado(s)` : "Selecionar documentos para salvar no Google Drive"}</span><input name="documents" type="file" multiple onChange={(event) => setDocumentCount(event.target.files?.length ?? 0)} /></label> : <div className="dropzone drive-pending"><Paperclip /> <span>Google Drive aguardando configuração do administrador</span></div>}{clientNotice && <div className={`client-notice ${clientNotice.tone}`} role="status">{clientNotice.message}</div>}<div className="form-actions">{selected ? <button type="button" className="outline" disabled={busy} onClick={newClient}>Novo cliente</button> : <button type="reset" className="outline" onClick={() => { setCepStatus(""); setClientNotice(null); setDocumentCount(0); }}>Limpar formulário</button>}<button className="primary" disabled={busy}>{busy ? "Salvando..." : selected ? "Salvar alterações" : "Salvar cliente"}</button></div></form><aside className="card recent-card"><header><div><span>Base de clientes</span><h2>Clientes</h2></div><strong>{visible.length}</strong></header><p className="recent-hint">Selecione um cliente para editar seus dados.</p><div className="recent-list">{visible.map((contact) => <button type="button" className={`recent-person ${selectedId === contact.id ? "selected" : ""}`} aria-label={`Editar ${contact.name ?? contact.phone}`} aria-pressed={selectedId === contact.id} key={contact.id} onClick={() => edit(contact)}><Avatar name={contact.name} size="xs" /><span><strong>{contact.name ?? contact.phone}</strong><small>{leadStageLabel(contact.leadStage)} · {contact.bank ?? "Sem banco informado"}</small></span><i title={contact.profileComplete ? "Cadastro completo" : "Cadastro pendente"} className={contact.profileComplete ? "complete" : ""} /></button>)}{visible.length === 0 && <Empty text={search ? "Nenhum cliente corresponde à busca." : "Nenhum cliente cadastrado."} />}</div><div className="pending-box"><strong>{pendingContacts} contatos pendentes de cadastro</strong><span>Chegaram pelo WhatsApp sem ficha completa.</span></div></aside></div></section>
+    <section className="page clients-page"><header className="clients-hero"><div><h1>Cadastro de clientes</h1><p>WhatsApp vinculado às conversas <span>{contacts.length} contatos</span></p></div><div className="clients-hero-actions"><button className="outline" onClick={() => setSection("documents")}><FileText size={15} /> Documentos</button>{canManageDrive && <button className="outline" onClick={() => setSection("drive")}><FileText size={15} /> Drive completo</button>}<SearchBox value={search} onChange={setSearch} placeholder="Buscar cliente" /></div></header><div className="clients-kpis"><Kpi label="Total de clientes" value={contacts.length} detail="Base consolidada" /><Kpi label="Cadastros completos" value={completeContacts} detail="Dados conferidos" /><Kpi label="Pendentes" value={pendingContacts} detail="Aguardam informações" /><Kpi label="Com banco informado" value={bankContacts} detail="Prontos para triagem" /></div><div className="clients-grid"><form key={selected?.id ?? "new"} ref={formRef} className="card client-form" onSubmit={submit}><div className="form-title"><CircleUserRound size={32} /><div><h2>{selected ? "Editar cliente" : "Novo cliente"}</h2><p>{selected ? `Alterando cadastro de ${selected.name ?? selected.phone}` : "Campos com * são obrigatórios"}</p></div></div><span className="eyebrow">Dados pessoais</span><div className="form-grid"><Field label={selected ? "Nome completo" : "Nome completo *"} name="name" defaultValue={selected?.name ?? ""} autoComplete="name" required={!selected} /><Field label="WhatsApp *" name="phone" defaultValue={selected?.phone ?? ""} inputMode="tel" autoComplete="tel" placeholder="5592999999999" required /><Field label="Celular (alternativo)" name="phone2" defaultValue={selected?.phone2 ?? ""} inputMode="tel" autoComplete="tel" placeholder="5592999999999" /><Field label={selected ? "CPF" : "CPF *"} name="cpf" defaultValue={selected?.cpf ?? ""} inputMode="numeric" placeholder="000.000.000-00" required={!selected} /><Field label="RG" name="rg" defaultValue={selected?.rg ?? ""} /><Field label="Órgão emissor" name="rgIssuer" defaultValue={selected?.rgIssuer ?? ""} /><Field label="Data de nascimento" name="birthDate" defaultValue={selected?.birthDate ?? ""} type="date" /><Field label="E-mail" name="email" defaultValue={selected?.email ?? ""} type="email" autoComplete="email" /><Field label="E-mail (alternativo)" name="email2" defaultValue={selected?.email2 ?? ""} type="email" autoComplete="email" /></div><span className="eyebrow">Endereço</span><div className="form-grid address"><Field label="CEP" name="postalCode" defaultValue={selected?.postalCode ?? ""} inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" maxLength={9} onBlur={fillAddress} /><Field label="Logradouro, bairro e número" name="addressLine" defaultValue={selected?.addressLine ?? ""} autoComplete="street-address" /><Field label="Cidade" name="city" defaultValue={selected?.city ?? ""} autoComplete="address-level2" /><Field label="UF" name="state" defaultValue={selected?.state ?? ""} autoComplete="address-level1" maxLength={2} /></div>{cepStatus && <small className="cep-status" aria-live="polite">{cepStatus}</small>}<span className="eyebrow">Atendimento</span><div className="form-grid thirds"><BankField defaultValue={selected?.bank ?? ""} /><label>Classificação<select name="classification" defaultValue={selected?.classification ?? "warm"}><option value="hot">Quente</option><option value="warm">Morno</option><option value="cold">Frio</option></select></label><Field label="CCB" name="ccb" defaultValue={selected?.ccb ?? ""} /><label>Etapa do lead<select name="leadStage" defaultValue={leadStageValue(selected?.leadStage) ?? ""}><option value="">Não classificado</option>{leadStageOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label><ProcessTypeSection defaultType={selected?.processType ?? ""} defaultDetails={selected?.processTypeDetails ?? {}} /></div>{googleDrive ? <label className="dropzone"><Paperclip /> <span>{documentCount ? `${documentCount} documento(s) selecionado(s)` : "Selecionar documentos para salvar no Google Drive"}</span><input name="documents" type="file" multiple onChange={(event) => setDocumentCount(event.target.files?.length ?? 0)} /></label> : <div className="dropzone drive-pending"><Paperclip /> <span>Google Drive aguardando configuração do administrador</span></div>}{clientNotice && <div className={`client-notice ${clientNotice.tone}`} role="status">{clientNotice.message}</div>}<div className="form-actions">{selected ? <button type="button" className="outline" disabled={busy} onClick={newClient}>Novo cliente</button> : <button type="reset" className="outline" onClick={() => { setCepStatus(""); setClientNotice(null); setDocumentCount(0); }}>Limpar formulário</button>}<button className="primary" disabled={busy}>{busy ? "Salvando..." : selected ? "Salvar alterações" : "Salvar cliente"}</button></div></form><aside className="card recent-card"><header><div><span>Base de clientes</span><h2>Clientes</h2></div><strong>{visible.length}</strong></header><p className="recent-hint">Selecione um cliente para editar seus dados.</p><div className="recent-list">{visible.map((contact) => <button type="button" className={`recent-person ${selectedId === contact.id ? "selected" : ""}`} aria-label={`Editar ${contact.name ?? contact.phone}`} aria-pressed={selectedId === contact.id} key={contact.id} onClick={() => edit(contact)}><Avatar name={contact.name} size="xs" /><span><strong>{contact.name ?? contact.phone}</strong><small>{leadStageLabel(contact.leadStage)} · {contact.bank ?? "Sem banco informado"}</small></span><i title={contact.profileComplete ? "Cadastro completo" : "Cadastro pendente"} className={contact.profileComplete ? "complete" : ""} /></button>)}{visible.length === 0 && <Empty text={search ? "Nenhum cliente corresponde à busca." : "Nenhum cliente cadastrado."} />}</div><div className="pending-box"><strong>{pendingContacts} contatos pendentes de cadastro</strong><span>Chegaram pelo WhatsApp sem ficha completa.</span></div></aside></div></section>
   );
 }
 
@@ -3026,6 +3033,42 @@ function SearchBox({ value, onChange, placeholder }: { value: string; onChange: 
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) { return <button className={`chip ${active ? "active" : ""}`} onClick={onClick}>{children}</button>; }
 function Kpi({ label, value, detail, dark, tone }: { label: string; value: string | number; detail: string; dark?: boolean; tone?: Classification }) { return <div className={`kpi ${dark ? "dark" : ""} ${tone ?? ""}`}><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>; }
 function Field(props: React.InputHTMLAttributes<HTMLInputElement> & { label: string }) { const { label, ...input } = props; return <label>{label}<input {...input} /></label>; }
+
+function BankField({ defaultValue }: { defaultValue: string }) {
+  const known = (bankOptions as readonly string[]).includes(defaultValue);
+  const [choice, setChoice] = useState(defaultValue === "" ? "" : known ? defaultValue : "custom");
+  const [custom, setCustom] = useState(known ? "" : defaultValue);
+  return <div className="field bank-field">
+    <label>Banco / Financeira
+      <select value={choice} onChange={(event) => setChoice(event.target.value)}>
+        <option value="">Selecione...</option>
+        {bankOptions.map((bank) => <option key={bank} value={bank}>{bank}</option>)}
+        <option value="custom">Outro (digitar)</option>
+      </select>
+    </label>
+    {choice === "custom"
+      ? <input className="bank-custom-input" name="bank" placeholder="Nome do banco ou financeira" value={custom} onChange={(event) => setCustom(event.target.value)} />
+      : <input type="hidden" name="bank" value={choice} />}
+  </div>;
+}
+
+function ProcessTypeSection({ defaultType, defaultDetails }: { defaultType: string; defaultDetails: Record<string, string> }) {
+  const [type, setType] = useState(defaultType);
+  const extraFields = processTypeExtraFields[type as keyof typeof processTypeExtraFields] ?? [];
+  return <div className="field process-type-field">
+    <label>Tipo de processo
+      <select name="processType" value={type} onChange={(event) => setType(event.target.value)}>
+        <option value="">Não definido</option>
+        {processTypeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    </label>
+    {extraFields.length > 0 && <div className="process-type-extra-fields">
+      {extraFields.map((extraField) => <label key={extraField.key}>{extraField.label}
+        <input type={extraField.type === "date" ? "date" : "text"} name={`ptd_${extraField.key}`} defaultValue={defaultDetails[extraField.key] ?? ""} placeholder={extraField.placeholder} />
+      </label>)}
+    </div>}
+  </div>;
+}
 function Empty({ text, large, dark }: { text: string; large?: boolean; dark?: boolean }) { return <div className={`empty ${large ? "large" : ""} ${dark ? "dark" : ""}`}><MessageCircle /><p>{text}</p></div>; }
 
 export default App;

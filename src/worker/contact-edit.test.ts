@@ -9,7 +9,7 @@ describe("persistência da edição do cliente", () => {
   it("atualiza contato incompleto e classificação nas tabelas reais do esquema", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
-      for (const migration of ["0001_initial.sql", "0005_contact_avatar_cache.sql", "0006_conversation_waiting.sql", "0035_contact_secondary_contact.sql"]) {
+      for (const migration of ["0001_initial.sql", "0005_contact_avatar_cache.sql", "0006_conversation_waiting.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql"]) {
         sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
       }
       sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
@@ -23,7 +23,7 @@ describe("persistência da edição do cliente", () => {
           query, values,
           first: async () => sqlite.prepare(query).get(...values as []),
           all: async () => ({ results: sqlite.prepare(query).all(...values as []) }),
-          run: async () => sqlite.prepare(query).run(...values as []),
+          run: async () => ({ meta: { changes: Number(sqlite.prepare(query).run(...values as []).changes) } }),
         }),
       });
       let broadcasts = 0;

@@ -1,5 +1,6 @@
 import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
+import { matchContactIdByDocument, parseProcessTypeDetails, processTypeDetailsJson, processTypeValue } from "./process-type";
 import type { AppEnv, SessionUser } from "./types";
 
 type ProcessStatus = "active" | "archived" | "closed";
@@ -17,6 +18,8 @@ type ProcessRow = {
   legalArea: string | null;
   actionGroup: string | null;
   actionType: string | null;
+  processType: string | null;
+  processTypeDetailsJson: string | null;
   subject: string | null;
   phase: string | null;
   stage: string | null;
@@ -47,6 +50,7 @@ type ProcessRow = {
 const processColumns = `p.id, p.internal_code AS internalCode, p.normalized_cnj AS normalizedCnj,
   p.cnj_number AS cnjNumber, p.protocol_number AS protocolNumber, p.title, p.nature,
   p.legal_area AS legalArea, p.action_group AS actionGroup, p.action_type AS actionType,
+  p.process_type AS processType, p.process_type_details_json AS processTypeDetailsJson,
   p.subject, p.phase, p.stage, p.situation, p.court, p.branch, p.comarca,
   p.court_division AS courtDivision, p.court_body AS courtBody, p.instance,
   p.distribution_date AS distributionDate, p.filing_date AS filingDate, p.request_date AS requestDate,
@@ -120,9 +124,13 @@ async function saveParties(env: AppEnv, processId: string, input: unknown): Prom
     const row = item as Record<string, unknown>;
     const name = cleanText(row.name, 240);
     if (!name) continue;
+    const role = partyRole(row.role);
+    const document = field(row.document, 80);
+    const providedContactId = field(row.contactId, 160);
+    const contactId = providedContactId ?? (role === "client" ? await matchContactIdByDocument(env, document) : null);
     await env.DB.prepare(`INSERT INTO process_parties (id, process_id, contact_id, name, role, document, email, phone, notes)
       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`)
-      .bind(crypto.randomUUID(), processId, field(row.contactId, 160), name, partyRole(row.role), field(row.document, 80), field(row.email, 240), field(row.phone, 40), field(row.notes, 1000)).run();
+      .bind(crypto.randomUUID(), processId, contactId, name, role, document, field(row.email, 240), field(row.phone, 40), field(row.notes, 1000)).run();
   }
 }
 
@@ -179,7 +187,15 @@ export async function listProcesses(env: AppEnv, url: URL): Promise<Response> {
     WHERE ${where} GROUP BY p.id ORDER BY CASE p.status WHEN 'active' THEN 1 WHEN 'archived' THEN 2 ELSE 3 END, p.updated_at DESC LIMIT ?${values.length + 1} OFFSET ?${values.length + 2}`)
     .bind(...values, limit, offset).all<ProcessRow>();
   const total = Number(count?.total ?? 0);
-  return json({ processes: rows.results.map((row) => ({ ...row, cnjNumber: row.cnjNumber ?? null, lawyers: row.lawyerNames ? row.lawyerNames.split(",").filter(Boolean) : [] })), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+  return json({
+    processes: rows.results.map(({ processTypeDetailsJson: detailsJson, ...row }) => ({
+      ...row,
+      cnjNumber: row.cnjNumber ?? null,
+      lawyers: row.lawyerNames ? row.lawyerNames.split(",").filter(Boolean) : [],
+      processTypeDetails: parseProcessTypeDetails(detailsJson),
+    })),
+    pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+  });
 }
 
 export async function getProcess(env: AppEnv, processId: string): Promise<Response> {
@@ -193,7 +209,21 @@ export async function getProcess(env: AppEnv, processId: string): Promise<Respon
     env.DB.prepare("SELECT id, google_event_id AS googleEventId, title, description, starts_at AS startsAt, ends_at AS endsAt, all_day AS allDay, html_link AS htmlLink FROM calendar_events WHERE process_id = ?1 ORDER BY starts_at ASC LIMIT 100").bind(processId).all(),
     env.DB.prepare("SELECT pt.id, pt.event_type AS eventType, pt.title, pt.description, pt.source, pt.happened_at AS happenedAt, u.name AS createdByName FROM process_timeline pt LEFT JOIN users u ON u.id = pt.created_by WHERE pt.process_id = ?1 ORDER BY pt.happened_at DESC LIMIT 100").bind(processId).all(),
   ]);
-  return json({ process: { ...process, cnjNumber: process.cnjNumber ?? null, lawyers: process.lawyerNames ? process.lawyerNames.split(",").filter(Boolean) : [], parties: parties.results, lawyerDetails: lawyers.results, tasks: tasks.results, publications: publications.results, events: events.results, timeline: timeline.results } });
+  const { processTypeDetailsJson: processDetailsJson, ...processRest } = process;
+  return json({
+    process: {
+      ...processRest,
+      cnjNumber: process.cnjNumber ?? null,
+      lawyers: process.lawyerNames ? process.lawyerNames.split(",").filter(Boolean) : [],
+      processTypeDetails: parseProcessTypeDetails(processDetailsJson),
+      parties: parties.results,
+      lawyerDetails: lawyers.results,
+      tasks: tasks.results,
+      publications: publications.results,
+      events: events.results,
+      timeline: timeline.results,
+    },
+  });
 }
 
 async function writeProcess(request: Request, env: AppEnv, user: SessionUser, processId: string | null): Promise<Response> {
@@ -212,26 +242,30 @@ async function writeProcess(request: Request, env: AppEnv, user: SessionUser, pr
   const fields = [
     internalCode, normalizedCnj, formatCnj(normalizedCnj), field(input.protocolNumber, 120) ?? existing?.protocolNumber ?? null,
     title, processNature(input.nature, existing?.nature ?? "judicial"), field(input.legalArea, 120), field(input.actionGroup, 160), field(input.actionType, 240),
+    processTypeValue(input.processType), processTypeDetailsJson(input.processTypeDetails),
     field(input.subject, 500), field(input.phase, 120), field(input.stage, 160), field(input.situation, 160), field(input.court, 240), field(input.branch, 160),
     field(input.comarca, 160), field(input.courtDivision, 240), field(input.courtBody, 240), field(input.instance, 80), dateOnly(input.distributionDate), dateOnly(input.filingDate), dateOnly(input.requestDate),
     field(input.notes, 6000), field(input.internalNotes, 6000), processStatus(input.status, existing?.status ?? "active"), field(input.responsibleUserId, 160),
   ];
   if (existing) {
     await env.DB.prepare(`UPDATE legal_processes SET internal_code = ?1, normalized_cnj = ?2, cnj_number = ?3, protocol_number = ?4, title = ?5,
-      nature = ?6, legal_area = ?7, action_group = ?8, action_type = ?9, subject = ?10, phase = ?11, stage = ?12, situation = ?13,
-      court = ?14, branch = ?15, comarca = ?16, court_division = ?17, court_body = ?18, instance = ?19, distribution_date = ?20,
-      filing_date = ?21, request_date = ?22, notes = ?23, internal_notes = ?24, status = ?25, responsible_user_id = ?26, updated_at = ?27 WHERE id = ?28`).bind(...fields, now, id).run();
+      nature = ?6, legal_area = ?7, action_group = ?8, action_type = ?9, process_type = ?10, process_type_details_json = ?11,
+      subject = ?12, phase = ?13, stage = ?14, situation = ?15,
+      court = ?16, branch = ?17, comarca = ?18, court_division = ?19, court_body = ?20, instance = ?21, distribution_date = ?22,
+      filing_date = ?23, request_date = ?24, notes = ?25, internal_notes = ?26, status = ?27, responsible_user_id = ?28, updated_at = ?29 WHERE id = ?30`).bind(...fields, now, id).run();
   } else {
-    await env.DB.prepare(`INSERT INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, protocol_number, title, nature, legal_area, action_group, action_type, subject, phase, stage, situation, court, branch, comarca, court_division, court_body, instance, distribution_date, filing_date, request_date, notes, internal_notes, status, responsible_user_id, created_by, created_at, updated_at)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)`)
+    await env.DB.prepare(`INSERT INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, protocol_number, title, nature, legal_area, action_group, action_type, process_type, process_type_details_json, subject, phase, stage, situation, court, branch, comarca, court_division, court_body, instance, distribution_date, filing_date, request_date, notes, internal_notes, status, responsible_user_id, created_by, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)`)
       .bind(id, ...fields, user.id, now, now).run();
     await env.DB.prepare("INSERT INTO process_timeline (id, process_id, event_type, title, description, source, happened_at, created_by) VALUES (?1, ?2, 'created', 'Processo cadastrado', 'Cadastro inicial do processo no sistema.', 'system', ?3, ?4)").bind(crypto.randomUUID(), id, now, user.id).run();
   }
   await saveParties(env, id, input.parties);
   await saveLawyers(env, id, input.lawyerIds);
   await connectExistingPublications(env, id, normalizedCnj);
-  await audit(env, user, processId ? "process.update" : "process.create", "legal_process", id, { hasCnj: Boolean(normalizedCnj) });
-  return json({ ok: true, processId: id, internalCode });
+  const linkedClient = await env.DB.prepare(`SELECT c.id, c.name FROM process_parties pp JOIN contacts c ON c.id = pp.contact_id
+    WHERE pp.process_id = ?1 AND pp.role = 'client' AND pp.contact_id IS NOT NULL LIMIT 1`).bind(id).first<{ id: string; name: string | null }>();
+  await audit(env, user, processId ? "process.update" : "process.create", "legal_process", id, { hasCnj: Boolean(normalizedCnj), linkedContact: Boolean(linkedClient) });
+  return json({ ok: true, processId: id, internalCode, linkedContactId: linkedClient?.id ?? null, linkedContactName: linkedClient?.name ?? null });
 }
 
 export async function createProcess(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
