@@ -172,7 +172,7 @@ async function updateLegalNotification(env: AppEnv, messageId: string, status: "
 }
 
 async function broadcastLegalNotification(env: AppEnv, conversationId: string, messageId: string): Promise<void> {
-  const row = await env.DB.prepare(`${messageSelect} WHERE id = ?1`).bind(messageId).first<StoredMessageRow>();
+  const row = await env.DB.prepare(`${messageSelect} WHERE messages.id = ?1`).bind(messageId).first<StoredMessageRow>();
   if (row) await env.CHAT_ROOMS.getByName(conversationId).broadcast({ type: "message.new", message: presentMessage(row) });
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
 }

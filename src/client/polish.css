@@ -932,7 +932,10 @@ input:focus, select:focus, textarea:focus { border-color: #9b805e !important; bo
 .message-edit-form button:disabled { opacity: .55; cursor: not-allowed; }
 .message-deleted { color: #6e6559; font-style: italic; }
 .message-edited { font-style: italic; }
+.message-sender { font-weight: 600; }
 .message-action-error { margin-top: 6px; color: #8c3b2e; font-size: 11px; line-height: 1.4; }
+.assignment-notice { align-self: center; display: flex; align-items: center; gap: 6px; background: #353535; color: #8f897e; padding: 4px 12px; border-radius: 12px; font-size: 10px; }
+.assignment-notice svg { flex: none; }
 .message-recipient-warning { max-width: 280px; margin-top: 8px; padding: 7px 8px; border-radius: 6px; background: #fff5dd; color: #6f4613; font-size: 11px; line-height: 1.4; }
 @media (max-width: 767px) {
   .composer-recipient { padding: 7px 10px; font-size: 10px; }

@@ -1,0 +1,22 @@
+.welcome-page { padding: 28px 32px; }
+.welcome-hero { display: flex; align-items: center; gap: 18px; margin-bottom: 16px; padding: 25px 26px; border: 1px solid rgb(124 101 76 / 14%); border-radius: 17px; background: rgb(255 255 255 / 78%); box-shadow: 0 8px 25px rgb(35 29 24 / 4%); }
+.welcome-hero-mark { display: grid; flex: none; place-items: center; width: 54px; height: 54px; border-radius: 50%; background: #2b2b2b; color: #fff; }
+.welcome-hero h1 { margin: 5px 0 7px; font: 500 30px "Montserrat", sans-serif; color: #302b27; }
+.welcome-hero p { margin: 0; max-width: 640px; color: #776e65; }
+.welcome-tip { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 13px 18px; border: 1px solid #e2d9ce; border-radius: 12px; background: #fffdfa; color: #594f43; font-size: 13px; }
+.welcome-tip svg { flex: none; color: #956d36; }
+.welcome-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.welcome-card { display: flex; align-items: flex-start; gap: 14px; padding: 20px; border: 1px solid #e2d9ce; border-radius: 14px; background: #fff; text-align: left; transition: box-shadow .15s, border-color .15s; }
+.welcome-card:hover { border-color: #c9bda8; box-shadow: 0 8px 25px rgb(35 29 24 / 7%); }
+.welcome-card-icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: #f3ede3; color: #51473c; }
+.welcome-card-body { min-width: 0; }
+.welcome-card-body h2 { margin: 0 0 4px; font: 500 16px "Montserrat", sans-serif; color: #302b27; }
+.welcome-card-body > p { margin: 0 0 10px; color: #776e65; font-size: 12px; }
+.welcome-card-body ul { margin: 0; padding-left: 16px; display: grid; gap: 5px; color: #594f43; font-size: 12px; line-height: 1.45; }
+.welcome-card-body li::marker { color: #956d36; }
+
+@media (max-width: 620px) {
+  .welcome-page { padding: 20px 16px; }
+  .welcome-hero { flex-direction: column; align-items: flex-start; }
+  .welcome-grid { grid-template-columns: 1fr; }
+}

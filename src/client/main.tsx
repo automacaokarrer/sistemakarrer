@@ -8,6 +8,7 @@ import "./tags.css";
 import "./publications.css";
 import "./processes.css";
 import "./modal-theme.css";
+import "./welcome.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

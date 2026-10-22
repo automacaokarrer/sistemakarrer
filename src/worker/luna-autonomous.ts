@@ -140,7 +140,7 @@ export async function processAutonomousReply(env: AppEnv, message: PassiveMessag
     ]);
     const outbound: MessageRow = { id: outboundId, conversationId: message.conversationId, direction: "outbound", type: "text",
       body, mediaKey: null, fileName: null, duration: null, status: "sent", createdAt,
-      editedAt: null, deletedAt: null, recipientMismatch: false, canEdit: false, canDelete: false };
+      editedAt: null, deletedAt: null, recipientMismatch: false, senderUserId: null, senderName: null, canEdit: false, canDelete: false };
     await env.CHAT_ROOMS.getByName(message.conversationId).broadcast({ type: "message.new", message: outbound });
     await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId: message.conversationId });
     console.log(JSON.stringify({ event: "luna.autonomous.sent", requestId, clientId: conversation.contactId,

@@ -39,8 +39,10 @@ import {
   Send,
   Settings,
   ShieldCheck,
+  Sparkles,
   Tag,
   Trash2,
+  UserCheck,
   Users,
   X,
 } from "lucide-react";
@@ -48,13 +50,14 @@ import { ClipboardEvent, FocusEvent, FormEvent, useCallback, useEffect, useMemo,
 import { createPortal } from "react-dom";
 import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, initials } from "./api";
 import { leadStageLabel, leadStageOptions, leadStageValue } from "./types";
-import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ServiceStatus, Task, TaskPriority, TaskStatus, User, ZApiHealth } from "./types";
+import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ServiceStatus, Task, TaskPriority, TaskStatus, User, ZApiHealth } from "./types";
 import { TeamChat } from "./TeamChat";
 import { PublicationsPage } from "./PublicationsPage";
 import { ProcessesPage } from "./ProcessesPage";
+import { WelcomePage } from "./WelcomePage";
 import { playNotificationSound, primeNotificationSound } from "./notification-sound";
 
-type View = "chat" | "leads" | "clients" | "processes" | "drive" | "calendar" | "tasks" | "publications" | "lead" | "settings" | "activity";
+type View = "welcome" | "chat" | "leads" | "clients" | "processes" | "drive" | "calendar" | "tasks" | "publications" | "lead" | "settings" | "activity";
 type PendingAttachment = { id: string; file: File; kind: "image" | "audio" | "document"; previewUrl: string | null; duration?: number };
 type LinkPreviewData = { url: string; title: string; description: string | null; siteName: string };
 type ConversationFilter = "all" | "mine" | "unassigned" | "unread" | "hot" | "archived";
@@ -68,9 +71,10 @@ const activationRequiresPassword = new URLSearchParams(location.search).get("inv
 const urlPattern = /https?:\/\/[^\s<>]+/gi;
 const trailingUrlPunctuation = /[),.!?;:]+$/;
 const linkPreviewCache = new Map<string, Promise<LinkPreviewData | null>>();
-const dashboardViews = new Set<View>(["chat", "leads", "clients", "processes", "drive", "calendar", "tasks", "publications", "settings", "activity"]);
+const dashboardViews = new Set<View>(["welcome", "chat", "leads", "clients", "processes", "drive", "calendar", "tasks", "publications", "settings", "activity"]);
 
 function canAccessDashboardView(view: View, user: User): boolean {
+  if (view === "welcome") return true;
   if (view === "chat") return user.permissions.chat;
   if (view === "leads") return user.permissions.leads;
   if (view === "clients") return user.permissions.clients;
@@ -419,6 +423,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
       <Sidebar view={view} user={user} unread={conversations.reduce((sum, item) => sum + item.unreadCount, 0)} teamUnread={teamUnread} teamMentions={teamMentions} teamChatOpen={teamChatOpen} onTeamChat={() => setTeamChatOpen((current) => !current)} onNavigate={navigate} onLogout={logout} />
       <main className="workspace">
         {loading ? <div className="page-loader"><LoaderCircle className="spin" /> Carregando atendimento...</div> : null}
+        {view === "welcome" && <WelcomePage user={user} onNavigate={navigate} />}
         {view === "chat" && user.permissions.chat && <ChatPage currentUser={user} conversations={conversations} selected={selected} onSelect={setSelectedId} onOpenLead={() => selected ? navigate("lead", selected.id) : navigate("lead")} onRefresh={reloadConversations} />}
         {view === "leads" && user.permissions.leads && <LeadsPage currentUserId={user.id} conversations={conversations} onOpen={(id) => { setSelectedId(id); navigate("lead", id); }} onRefresh={reloadConversations} />}
         {view === "lead" && user.permissions.leads && <LeadDetail conversation={selected} onBack={() => navigate("leads")} onChat={() => user.permissions.chat && navigate("chat")} onEdit={() => { if (selected) { setClientEditId(selected.contactId); navigate("clients"); } }} canEdit={user.permissions.clients} onRefresh={reloadConversations} />}
@@ -549,6 +554,7 @@ function TaskAlertPopup({ user, onOpenTasks }: { user: User; onOpenTasks: () => 
 
 function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, onTeamChat, onNavigate, onLogout }: { view: View; user: User; unread: number; teamUnread: number; teamMentions: number; teamChatOpen: boolean; onTeamChat: () => void; onNavigate: (view: View) => void; onLogout: () => Promise<void> }) {
   const allItems: Array<{ id: View; label: string; icon: typeof MessageCircle; allowed: boolean }> = [
+    { id: "welcome", label: "Bem-vindo", icon: Sparkles, allowed: true },
     { id: "chat", label: "Chat de atendimento", icon: MessageCircle, allowed: user.permissions.chat },
     { id: "leads", label: "Leads", icon: Users, allowed: user.permissions.leads },
     { id: "clients", label: "Cadastro de clientes", icon: Plus, allowed: user.permissions.clients },
@@ -696,6 +702,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
 
 function ConversationPanel({ conversation, attendants, canAssign, canManageLuna, assigning, updatingStatus, updatingLuna, actionError, onAssign, onStatusFlow, onToggleLuna, onBack, onOpenLead, onRefresh, onArchive }: { conversation: Conversation; attendants: Array<{ id: string; name: string }>; canAssign: boolean; canManageLuna: boolean; assigning: boolean; updatingStatus: boolean; updatingLuna: boolean; actionError: string; onAssign: (userId: string) => Promise<void>; onStatusFlow: (status: ServiceStatus, stage: LeadStage | null, forwardToLegalTeam?: boolean) => Promise<void>; onToggleLuna: () => Promise<void>; onBack: () => void; onOpenLead: () => void; onRefresh: () => Promise<void>; onArchive: (archived: boolean) => Promise<void> }) {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [assignmentEvents, setAssignmentEvents] = useState<AssignmentEvent[]>([]);
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -744,6 +751,13 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
     }
   }, [conversation.id]);
 
+  const loadAssignmentEvents = useCallback(async () => {
+    try {
+      const data = await api<{ events: AssignmentEvent[] }>(`/api/conversations/${conversation.id}/assignment-events`);
+      setAssignmentEvents(Array.isArray(data.events) ? data.events : []);
+    } catch { setAssignmentEvents([]); }
+  }, [conversation.id]);
+
   const loadOlderMessages = useCallback(async () => {
     if (!hasMore || !nextCursor || loadingOlderRef.current) return;
     loadingOlderRef.current = true;
@@ -787,6 +801,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
   }, [conversation.id]);
 
   useEffect(() => void loadMessages(), [loadMessages]);
+  useEffect(() => void loadAssignmentEvents(), [loadAssignmentEvents]);
   useEffect(() => { setTagModal(false); setTagError(""); void loadTags().catch(() => setTagData({ tags: [], history: [] })); }, [loadTags]);
   useEffect(() => {
     setStatusFlowModal(false);
@@ -851,7 +866,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
       socket.onmessage = (event) => {
         if (event.data === "pong") { awaitingPong = false; return; }
         try {
-          const data = JSON.parse(event.data) as { type: string; message?: Message; messageId?: string; status?: Message["status"] };
+          const data = JSON.parse(event.data) as { type: string; message?: Message; messageId?: string; status?: Message["status"]; event?: AssignmentEvent };
           if (data.type === "message.new" && data.message) {
             const pane = messagesRef.current;
             const shouldFollow = !pane || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 120;
@@ -865,6 +880,9 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
             setMessages((current) => current.map((message) => message.id === data.message!.id ? data.message! : message));
           }
           if (data.type === "conversation.tags") void loadTags().catch(() => undefined);
+          if (data.type === "conversation.assignment" && data.event) {
+            setAssignmentEvents((current) => current.some((item) => item.id === data.event!.id) ? current : [...current, data.event!]);
+          }
         } catch { /* mensagens de controle são ignoradas */ }
       };
       socket.onclose = () => {
@@ -1056,6 +1074,13 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
     });
   }, [conversation.id]);
   const displayName = conversationDisplayName(conversation);
+  const timeline = useMemo(() => {
+    const items: Array<{ key: string; createdAt: string; message?: Message; event?: AssignmentEvent }> = [
+      ...messages.map((message) => ({ key: "message:" + message.id, createdAt: message.createdAt, message })),
+      ...assignmentEvents.map((event) => ({ key: "assignment:" + event.id, createdAt: event.createdAt, event })),
+    ];
+    return items.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  }, [messages, assignmentEvents]);
 
   return (
     <div className={`conversation-panel ${tagModal || statusFlowModal ? "modal-open" : ""}`}>
@@ -1081,7 +1106,9 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
         {loading && <div className="loading-messages"><LoaderCircle className="spin" size={15} /> Carregando mensagens...</div>}
         {loadingOlder && <div className="loading-messages"><LoaderCircle className="spin" size={15} /> Carregando mensagens anteriores...</div>}
         <div className="date-pill">Hoje</div>
-        {messages.map((message) => <MessageBubble key={message.id} message={message} onImageOpen={setOpenImage} onUpdated={(updated) => { setMessages((current) => current.map((item) => item.id === updated.id ? updated : item)); void onRefresh().catch(() => undefined); }} />)}
+        {timeline.map((item) => item.message
+          ? <MessageBubble key={item.key} message={item.message} onImageOpen={setOpenImage} onUpdated={(updated) => { setMessages((current) => current.map((entry) => entry.id === updated.id ? updated : entry)); void onRefresh().catch(() => undefined); }} />
+          : <AssignmentNotice key={item.key} event={item.event!} />)}
         {sendError && <div className="message-error" role="alert">{sendError}</div>}
         {!loading && messages.length === 0 && <Empty text="Ainda não há mensagens nesta conversa." dark />}
         <div ref={endRef} />
@@ -1128,6 +1155,14 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
 
 function MediaActionLinks({ mediaUrl, downloadUrl, fileName, onPreview }: { mediaUrl: string; downloadUrl: string; fileName: string; onPreview?: () => void }) {
   return <div className="media-action-links">{onPreview ? <button type="button" className="outline" onClick={onPreview}><Eye size={14} /> Visualizar</button> : <a className="outline" href={mediaUrl} target="_blank" rel="noopener noreferrer"><Eye size={14} /> Abrir</a>}<a className="outline" href={downloadUrl} download={fileName}><Download size={14} /> Baixar</a></div>;
+}
+
+function AssignmentNotice({ event }: { event: AssignmentEvent }) {
+  const time = new Date(event.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const text = event.fromUserName
+    ? `${event.toUserName} assumiu o atendimento de ${event.fromUserName}`
+    : `Atendimento iniciado por ${event.toUserName}`;
+  return <div className="assignment-notice"><UserCheck size={12} /><span>{text} · {time}</span></div>;
 }
 
 function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; onImageOpen: (image: { url: string; alt: string; downloadUrl: string }) => void; onUpdated: (message: Message) => void }) {
@@ -1189,7 +1224,7 @@ function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; 
           </form> : message.body && message.type === "text" && <MessageText body={message.body} />}
         </>}
         {message.recipientMismatch && <p className="message-recipient-warning" role="alert">Destinatário informado pela Z-API diverge desta conversa. Verifique no WhatsApp.</p>}
-        <footer>{message.editedAt && !message.deletedAt && <span className="message-edited">Editada · </span>}{formatTime(message.createdAt)} {message.direction === "outbound" && !message.deletedAt && <span className={`message-status ${message.status}`}>· {message.status === "read" ? "Lido" : message.status === "delivered" ? "Entregue" : message.status === "failed" ? "Não enviado" : message.status === "sending" ? "Enviando" : "Enviado"} <CheckCheck size={12} /></span>}</footer>
+        <footer>{message.direction === "outbound" && message.senderName && <span className="message-sender">— {message.senderName} </span>}{message.editedAt && !message.deletedAt && <span className="message-edited">Editada · </span>}{formatTime(message.createdAt)} {message.direction === "outbound" && !message.deletedAt && <span className={`message-status ${message.status}`}>· {message.status === "read" ? "Lido" : message.status === "delivered" ? "Entregue" : message.status === "failed" ? "Não enviado" : message.status === "sending" ? "Enviando" : "Enviado"} <CheckCheck size={12} /></span>}</footer>
         {!message.deletedAt && !message.recipientMismatch && !editing && (message.canEdit || message.canDelete) && <div className="message-action-bar">
           {message.canEdit && <button type="button" onClick={() => { setDraft(message.body ?? ""); setActionError(""); setEditing(true); }}><Pencil size={12} /> Editar</button>}
           {message.canDelete && <button type="button" onClick={() => { setActionError(""); setConfirmDelete(true); }}><Trash2 size={12} /> Apagar</button>}

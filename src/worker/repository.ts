@@ -57,6 +57,8 @@ export interface MessageRow {
   recipientMismatch: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  senderUserId: string | null;
+  senderName: string | null;
 }
 
 export type StoredMessageRow = Omit<MessageRow, "recipientMismatch" | "canEdit" | "canDelete"> & { recipientMismatch: number; canEdit: number; canDelete: number };
@@ -87,20 +89,22 @@ function conversationSelect(userId?: string): string {
   ${firstResponseJoins} LEFT JOIN users responder ON responder.id = firstReply.sender_user_id`;
 }
 
-export const messageSelect = `SELECT id, conversation_id AS conversationId, direction, type, body,
-  media_key AS mediaKey, file_name AS fileName, duration, status, created_at AS createdAt,
+export const messageSelect = `SELECT messages.id, conversation_id AS conversationId, direction, type, body,
+  media_key AS mediaKey, file_name AS fileName, duration, status, messages.created_at AS createdAt,
   edited_at AS editedAt, deleted_at AS deletedAt,
   CASE WHEN recipient_mismatch_at IS NOT NULL THEN 1 ELSE 0 END AS recipientMismatch,
   CASE WHEN direction = 'outbound' AND type = 'text' AND deleted_at IS NULL
     AND recipient_mismatch_at IS NULL AND zapi_message_id IS NOT NULL AND recipient_phone IS NOT NULL AND recipient_phone NOT LIKE '%@lid'
     AND status IN ('sent', 'delivered', 'read')
-    AND julianday('now') - julianday(created_at) BETWEEN 0 AND 15.0 / 1440
+    AND julianday('now') - julianday(messages.created_at) BETWEEN 0 AND 15.0 / 1440
     THEN 1 ELSE 0 END AS canEdit,
   CASE WHEN direction = 'outbound' AND deleted_at IS NULL
     AND recipient_mismatch_at IS NULL AND zapi_message_id IS NOT NULL AND recipient_phone IS NOT NULL AND recipient_phone NOT LIKE '%@lid'
     AND status IN ('sent', 'delivered', 'read')
-    AND julianday('now') - julianday(created_at) BETWEEN 0 AND 2
-    THEN 1 ELSE 0 END AS canDelete FROM messages`;
+    AND julianday('now') - julianday(messages.created_at) BETWEEN 0 AND 2
+    THEN 1 ELSE 0 END AS canDelete,
+  sender_user_id AS senderUserId, sender.name AS senderName
+  FROM messages LEFT JOIN users sender ON sender.id = messages.sender_user_id`;
 
 export function classification(value: unknown): Classification {
   if (value === "hot" || value === "warm" || value === "cold") return value;
@@ -227,10 +231,10 @@ export async function listMessages(env: AppEnv, conversationId: string, url: URL
     if (separator < 1) throw new HttpError("Cursor inválido.", 422);
     const createdAt = before.slice(0, separator);
     const id = before.slice(separator + 1);
-    statement = env.DB.prepare(`${messageSelect} WHERE conversation_id = ?1 AND (created_at < ?2 OR (created_at = ?2 AND id < ?3)) ORDER BY created_at DESC, id DESC LIMIT ?4`)
+    statement = env.DB.prepare(`${messageSelect} WHERE conversation_id = ?1 AND (created_at < ?2 OR (created_at = ?2 AND messages.id < ?3)) ORDER BY created_at DESC, messages.id DESC LIMIT ?4`)
       .bind(conversationId, createdAt, id, limit + 1);
   } else {
-    statement = env.DB.prepare(`${messageSelect} WHERE conversation_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2`).bind(conversationId, limit + 1);
+    statement = env.DB.prepare(`${messageSelect} WHERE conversation_id = ?1 ORDER BY created_at DESC, messages.id DESC LIMIT ?2`).bind(conversationId, limit + 1);
   }
   const result = await statement.all<StoredMessageRow>();
   const hasMore = result.results.length > limit;
@@ -257,6 +261,31 @@ export async function listConversationTimeline(env: AppEnv, conversationId: stri
   return json({ timeline: result.results });
 }
 
+interface AssignmentEventRow {
+  id: string;
+  conversationId: string;
+  fromUserId: string | null;
+  fromUserName: string | null;
+  toUserId: string;
+  toUserName: string;
+  createdAt: string;
+}
+
+async function recordAssignmentEvent(env: AppEnv, conversationId: string, from: { id: string; name: string } | null, to: { id: string; name: string }): Promise<void> {
+  const event: AssignmentEventRow = { id: crypto.randomUUID(), conversationId, fromUserId: from?.id ?? null, fromUserName: from?.name ?? null,
+    toUserId: to.id, toUserName: to.name, createdAt: new Date().toISOString() };
+  await env.DB.prepare(`INSERT INTO conversation_assignment_events (id, conversation_id, from_user_id, from_user_name, to_user_id, to_user_name, created_at)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`).bind(event.id, event.conversationId, event.fromUserId, event.fromUserName, event.toUserId, event.toUserName, event.createdAt).run();
+  await env.CHAT_ROOMS.getByName(conversationId).broadcast({ type: "conversation.assignment", event });
+}
+
+export async function listConversationAssignmentEvents(env: AppEnv, conversationId: string): Promise<Response> {
+  const result = await env.DB.prepare(`SELECT id, conversation_id AS conversationId, from_user_id AS fromUserId, from_user_name AS fromUserName,
+    to_user_id AS toUserId, to_user_name AS toUserName, created_at AS createdAt
+    FROM conversation_assignment_events WHERE conversation_id = ?1 ORDER BY created_at ASC`).bind(conversationId).all<AssignmentEventRow>();
+  return json({ events: result.results });
+}
+
 export async function markConversationRead(env: AppEnv, user: SessionUser, conversationId: string): Promise<Response> {
   const updatedAt = new Date().toISOString();
   const readResult = await env.DB.prepare("UPDATE conversations SET unread_count = 0, waiting_since = NULL, service_status = CASE WHEN service_status = 'new' THEN 'in_progress' ELSE service_status END, updated_at = ?1 WHERE id = ?2")
@@ -266,7 +295,10 @@ export async function markConversationRead(env: AppEnv, user: SessionUser, conve
     .bind(user.id, updatedAt, conversationId).run();
   const assignment = await env.DB.prepare("SELECT c.assignee_id AS assigneeId, c.service_status AS serviceStatus, u.name AS assigneeName FROM conversations c LEFT JOIN users u ON u.id = c.assignee_id WHERE c.id = ?1")
     .bind(conversationId).first<{ assigneeId: string; assigneeName: string | null; serviceStatus: ServiceStatus }>();
-  if (assignmentResult.meta.changes) await audit(env, user, "conversation.assign", "conversation", conversationId, { assigneeId: user.id });
+  if (assignmentResult.meta.changes) {
+    await audit(env, user, "conversation.assign", "conversation", conversationId, { assigneeId: user.id });
+    await recordAssignmentEvent(env, conversationId, null, { id: user.id, name: user.name });
+  }
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
   return json({ ok: true, unreadCount: 0, assigneeId: assignment?.assigneeId ?? user.id, assigneeName: assignment?.assigneeName ?? user.name, serviceStatus: assignment?.serviceStatus ?? "in_progress" });
 }
@@ -281,6 +313,8 @@ export async function updateConversationAssignee(request: Request, env: AppEnv, 
     if (!assignee) throw new HttpError("Selecione um atendente ativo com acesso ao chat.", 422);
     assigneeName = assignee.name;
   }
+  const previous = await env.DB.prepare("SELECT c.assignee_id AS assigneeId, u.name AS assigneeName FROM conversations c LEFT JOIN users u ON u.id = c.assignee_id WHERE c.id = ?1")
+    .bind(conversationId).first<{ assigneeId: string | null; assigneeName: string | null }>();
   const result = await env.DB.prepare(`UPDATE conversations SET assignee_id = ?1,
     luna_autonomous_enabled = CASE WHEN ?1 IS NOT NULL THEN 0 ELSE luna_autonomous_enabled END,
     luna_enabled_by = CASE WHEN ?1 IS NOT NULL THEN NULL ELSE luna_enabled_by END,
@@ -289,6 +323,10 @@ export async function updateConversationAssignee(request: Request, env: AppEnv, 
     .bind(assigneeId, new Date().toISOString(), conversationId).run();
   if (!result.meta.changes) throw new HttpError("Conversa não encontrada.", 404);
   await audit(env, user, "conversation.assign", "conversation", conversationId, { assigneeId });
+  if (assigneeId && assigneeId !== previous?.assigneeId) {
+    const from = previous?.assigneeId && previous.assigneeName ? { id: previous.assigneeId, name: previous.assigneeName } : null;
+    await recordAssignmentEvent(env, conversationId, from, { id: assigneeId, name: assigneeName! });
+  }
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
   return json({ ok: true, assigneeName });
 }
@@ -358,7 +396,7 @@ async function reserveSend(env: AppEnv, key: string, hash: string): Promise<Send
   if (existing.requestHash !== hash) throw new HttpError("A chave de envio ja foi usada para outro conteudo.", 409);
   if (existing.status === "done") {
     const replay = existing.messageId
-      ? await env.DB.prepare(`${messageSelect} WHERE id = ?1`).bind(existing.messageId).first<StoredMessageRow>()
+      ? await env.DB.prepare(`${messageSelect} WHERE messages.id = ?1`).bind(existing.messageId).first<StoredMessageRow>()
       : null;
     if (replay) return { key, retry: false, replay: presentMessage(replay) };
     throw new HttpError("O envio ja foi concluido, mas seu registro nao esta disponivel.", 409);
@@ -416,7 +454,7 @@ export async function sendMessage(request: Request, env: AppEnv, user: SessionUs
     messageId: id, providerMessageId: providerId, recipientPhone,
     errorCode: failure ? sendFailureCode(new HttpError(failure, failure.includes("prazo") ? 504 : 502)) : null });
   const message: MessageRow = { id, conversationId, direction: "outbound", type: "text", body, mediaKey: null, fileName: null, duration: null, status, createdAt,
-    editedAt: null, deletedAt: null, recipientMismatch: false,
+    editedAt: null, deletedAt: null, recipientMismatch: false, senderUserId: user.id, senderName: user.name,
     canEdit: status === "sent" && Boolean(providerId && recipientPhone) && !isZApiLid(recipientPhone),
     canDelete: status === "sent" && Boolean(providerId && recipientPhone) && !isZApiLid(recipientPhone) };
   await env.CHAT_ROOMS.getByName(conversationId).broadcast({ type: "message.new", message });
@@ -486,7 +524,7 @@ export async function sendMediaMessage(request: Request, env: AppEnv, user: Sess
     messageId: id, providerMessageId: providerId, recipientPhone,
     errorCode: failure ? sendFailureCode(new HttpError(failure, failure.includes("prazo") ? 504 : 502)) : null });
   const message: MessageRow = { id, conversationId, direction: "outbound", type: kind, body: caption, mediaKey, fileName: safeName, duration, status, createdAt,
-    editedAt: null, deletedAt: null, recipientMismatch: false,
+    editedAt: null, deletedAt: null, recipientMismatch: false, senderUserId: user.id, senderName: user.name,
     canEdit: false, canDelete: status === "sent" && Boolean(providerId && recipientPhone) };
   await env.CHAT_ROOMS.getByName(conversationId).broadcast({ type: "message.new", message });
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });

@@ -14,6 +14,7 @@ import {
   listConversations,
   updateConversationArchive,
   listMessages,
+  listConversationAssignmentEvents,
   markConversationRead,
   updateConversationAssignee,
   updateConversationLuna,
@@ -406,6 +407,12 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (conversationAssignee && method === "PATCH") {
     requirePermission(user, "chat");
     return updateConversationAssignee(request, env, user, conversationAssignee[1]);
+  }
+
+  const conversationAssignmentEvents = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/assignment-events$/);
+  if (conversationAssignmentEvents && method === "GET") {
+    requirePermission(user, "chat");
+    return listConversationAssignmentEvents(env, conversationAssignmentEvents[1]);
   }
 
   const conversationLuna = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/luna$/);

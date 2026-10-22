@@ -2,6 +2,7 @@ import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
 import { googleFetch } from "./drive";
 import { socksFetch } from "./socks-fetch-cf";
+import { holidaysFromDate } from "./holidays";
 import type { AppEnv, SessionUser } from "./types";
 
 const DJEN_API = "https://comunicaapi.pje.jus.br/api/v1";
@@ -436,9 +437,10 @@ async function storeDeadlines(env: AppEnv, publicationId: string, availableOn: s
     await ensureCalendarSuggestion(env, publicationId, id, "publication", publishedOn, null, publicationNotes);
   }
   if (!analysis.deadline || !publishedOn) return;
-  const start = nextBusinessDay(publishedOn);
-  const dates = calculateInternalDeadlines(start, analysis.deadline.days, analysis.deadline.method);
-  const startId = await upsertDeadline(env, publicationId, { kind: "start", dueOn: start, daysCount: analysis.deadline.days, countingMethod: analysis.deadline.method, ruleKey: "djen_suggested_start", sourceText: analysis.deadline.sourceText, notes: "Sugestão automática; validar modalidade, feriados e suspensão aplicáveis." });
+  const holidays = holidaysFromDate(publishedOn);
+  const start = nextBusinessDay(publishedOn, holidays);
+  const dates = calculateInternalDeadlines(start, analysis.deadline.days, analysis.deadline.method, holidays);
+  const startId = await upsertDeadline(env, publicationId, { kind: "start", dueOn: start, daysCount: analysis.deadline.days, countingMethod: analysis.deadline.method, ruleKey: "djen_suggested_start", sourceText: analysis.deadline.sourceText, notes: "Sugestão automática (considera feriados nacionais e do Amazonas); validar modalidade e suspensão de prazo aplicáveis." });
   await ensureCalendarSuggestion(env, publicationId, startId, "start", start, analysis.deadline.sourceText, "Sugestão automática; validar modalidade, feriados e suspensão aplicáveis.");
   const idealId = await upsertDeadline(env, publicationId, { kind: "ideal", dueOn: dates.ideal, daysCount: null, countingMethod: analysis.deadline.method, ruleKey: "internal_five_business_day_margin", sourceText: analysis.deadline.sourceText, notes: "Meta ideal operacional: pelo menos 5 dias úteis antes do prazo fatal; não é prazo legal." });
   await ensureCalendarSuggestion(env, publicationId, idealId, "ideal", dates.ideal, analysis.deadline.sourceText, "Meta ideal operacional: pelo menos 5 dias úteis antes do prazo fatal; não é prazo legal.");

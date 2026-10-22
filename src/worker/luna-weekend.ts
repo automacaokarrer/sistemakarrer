@@ -70,7 +70,7 @@ export async function processWeekendAutoReply(env: AppEnv, message: Pick<Message
     await markWeekendReply(env, message.conversationId, weekendKey, "sent", { outboundMessageId: outboundId });
     const outbound: MessageRow = { id: outboundId, conversationId: message.conversationId, direction: "outbound", type: "text", body: WEEKEND_AUTO_REPLY_TEXT,
       mediaKey: null, fileName: null, duration: null, status: "sent", createdAt, editedAt: null, deletedAt: null,
-      recipientMismatch: false, canEdit: false, canDelete: false };
+      recipientMismatch: false, senderUserId: null, senderName: null, canEdit: false, canDelete: false };
     await env.CHAT_ROOMS.getByName(message.conversationId).broadcast({ type: "message.new", message: outbound });
     await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId: message.conversationId });
     await audit(env, null, "luna.weekend_auto_reply", "conversation", message.conversationId, { weekendKey, inboundMessageId: message.id });

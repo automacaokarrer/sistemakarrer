@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { HttpError } from "./http";
-import { contactInput, conversationStatus, getMedia, leadStage, mediaDownloadName, updateConversationAssignee, updateConversationLuna } from "./repository";
+import { contactInput, conversationStatus, getMedia, leadStage, listConversationAssignmentEvents, markConversationRead, mediaDownloadName, updateConversationAssignee, updateConversationLuna } from "./repository";
 
 describe("status operacional da conversa", () => {
   it.each(["new", "in_progress", "waiting_customer", "resolved"])("aceita %s", (status) => {
@@ -73,6 +73,7 @@ describe("controle individual da Luna", () => {
         CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, role TEXT, active INTEGER, can_chat INTEGER);
         CREATE TABLE conversations (id TEXT PRIMARY KEY, assignee_id TEXT, service_status TEXT, luna_autonomous_enabled INTEGER DEFAULT 0, luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT);
         CREATE TABLE audit_logs (id TEXT, actor_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, metadata_json TEXT);
+        CREATE TABLE conversation_assignment_events (id TEXT PRIMARY KEY, conversation_id TEXT, from_user_id TEXT, from_user_name TEXT, to_user_id TEXT, to_user_name TEXT, created_at TEXT);
         INSERT INTO users VALUES ('human-1', 'Atendente', 'attendant', 1, 1);
         INSERT INTO conversations VALUES ('conversation-1', 'human-1', 'in_progress', 0, NULL, NULL, NULL);
       `);
@@ -99,5 +100,69 @@ describe("controle individual da Luna", () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe("eventos de atendimento no chat", () => {
+  function fixture() {
+    const db = new DatabaseSync(":memory:");
+    db.exec(`
+      CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, role TEXT, active INTEGER, can_chat INTEGER);
+      CREATE TABLE conversations (id TEXT PRIMARY KEY, assignee_id TEXT, unread_count INTEGER DEFAULT 0, waiting_since TEXT, service_status TEXT, luna_autonomous_enabled INTEGER DEFAULT 0, luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT);
+      CREATE TABLE audit_logs (id TEXT, actor_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, metadata_json TEXT);
+      CREATE TABLE conversation_assignment_events (id TEXT PRIMARY KEY, conversation_id TEXT, from_user_id TEXT, from_user_name TEXT, to_user_id TEXT, to_user_name TEXT, created_at TEXT);
+      INSERT INTO users VALUES ('ana', 'Ana', 'attendant', 1, 1);
+      INSERT INTO users VALUES ('joao', 'João', 'attendant', 1, 1);
+      INSERT INTO conversations VALUES ('conversation-1', NULL, 2, '2026-10-20T10:00:00.000Z', 'new', 0, NULL, NULL, NULL);
+    `);
+    const broadcasts: unknown[] = [];
+    const env = {
+      DB: { prepare: (sql: string) => ({ bind: (...values: SQLInputValue[]) => {
+        const statement = db.prepare(sql);
+        return {
+          first: async () => statement.get(...values) ?? null,
+          all: async () => ({ results: statement.all(...values) }),
+          run: async () => ({ meta: { changes: Number(statement.run(...values).changes) } }),
+        };
+      } }) },
+      CHAT_ROOMS: { getByName: () => ({ broadcast: async (event: unknown) => { broadcasts.push(event); } }) },
+    } as never;
+    return { db, env, broadcasts };
+  }
+
+  it("registra quem iniciou o atendimento ao abrir uma conversa sem responsável", async () => {
+    const { db, env, broadcasts } = fixture();
+    try {
+      const ana = { id: "ana", name: "Ana" } as never;
+      await markConversationRead(env, ana, "conversation-1");
+      const events = await (await listConversationAssignmentEvents(env, "conversation-1")).json() as { events: Array<{ fromUserId: string | null; toUserId: string; toUserName: string }> };
+      expect(events.events).toHaveLength(1);
+      expect(events.events[0]).toMatchObject({ fromUserId: null, toUserId: "ana", toUserName: "Ana" });
+      expect(broadcasts).toContainEqual(expect.objectContaining({ type: "conversation.assignment" }));
+      void db;
+    } finally { db.close(); }
+  });
+
+  it("registra quem assumiu o atendimento de quem ao reatribuir a conversa", async () => {
+    const { db, env } = fixture();
+    try {
+      const ana = { id: "ana", name: "Ana" } as never;
+      await markConversationRead(env, ana, "conversation-1");
+      await updateConversationAssignee(new Request("https://crm.test", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: "joao" }) }), env, ana, "conversation-1");
+      const events = await (await listConversationAssignmentEvents(env, "conversation-1")).json() as { events: Array<{ fromUserId: string | null; fromUserName: string | null; toUserId: string; toUserName: string }> };
+      expect(events.events).toHaveLength(2);
+      expect(events.events[1]).toMatchObject({ fromUserId: "ana", fromUserName: "Ana", toUserId: "joao", toUserName: "João" });
+    } finally { db.close(); }
+  });
+
+  it("não registra evento quando a reatribuição é para a mesma pessoa", async () => {
+    const { db, env } = fixture();
+    try {
+      const ana = { id: "ana", name: "Ana" } as never;
+      await markConversationRead(env, ana, "conversation-1");
+      await updateConversationAssignee(new Request("https://crm.test", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: "ana" }) }), env, ana, "conversation-1");
+      const events = await (await listConversationAssignmentEvents(env, "conversation-1")).json() as { events: unknown[] };
+      expect(events.events).toHaveLength(1);
+    } finally { db.close(); }
   });
 });

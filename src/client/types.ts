@@ -126,6 +126,18 @@ export interface Message {
   canEdit?: boolean;
   canDelete?: boolean;
   recipientMismatch?: boolean;
+  senderUserId?: string | null;
+  senderName?: string | null;
+}
+
+export interface AssignmentEvent {
+  id: string;
+  conversationId: string;
+  fromUserId: string | null;
+  fromUserName: string | null;
+  toUserId: string;
+  toUserName: string;
+  createdAt: string;
 }
 
 export interface ConversationNote {

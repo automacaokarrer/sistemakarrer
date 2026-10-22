@@ -65,7 +65,7 @@ async function releaseClaim(env: AppEnv, messageId: string, token: string): Prom
 }
 
 async function broadcastUpdated(env: AppEnv, conversationId: string, messageId: string): Promise<Response> {
-  const row = await env.DB.prepare(`${messageSelect} WHERE id = ?1 AND conversation_id = ?2`)
+  const row = await env.DB.prepare(`${messageSelect} WHERE messages.id = ?1 AND conversation_id = ?2`)
     .bind(messageId, conversationId).first<StoredMessageRow>();
   if (!row) throw new HttpError("Mensagem não encontrada nesta conversa.", 404);
   const message = presentMessage(row);

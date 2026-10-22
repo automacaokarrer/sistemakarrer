@@ -81,7 +81,7 @@ export async function handleZApiWebhook(request: Request, env: AppEnv, suppliedT
         if (mismatch && !message.recipientMismatchAt) {
           await audit(env, null, "message.recipient_mismatch", "message", message.id, { conversationId: message.conversationId,
             recordedRecipient: message.recipientPhone, reportedByZApi: payload.phone, contactPhone: message.contactPhone, contactLid: message.chatLid });
-          const row = await env.DB.prepare(`${messageSelect} WHERE id = ?1`).bind(message.id).first<StoredMessageRow>();
+          const row = await env.DB.prepare(`${messageSelect} WHERE messages.id = ?1`).bind(message.id).first<StoredMessageRow>();
           if (row) await env.CHAT_ROOMS.getByName(message.conversationId).broadcast({ type: "message.updated", message: presentMessage(row) });
         }
         await env.CHAT_ROOMS.getByName(message.conversationId).broadcast({ type: "message.status", messageId: message.id, status });
@@ -147,7 +147,7 @@ export async function handleZApiWebhook(request: Request, env: AppEnv, suppliedT
       .bind(incoming.createdAt, incoming.direction, conversation.id),
   ]);
 
-  const message = await env.DB.prepare(`${messageSelect} WHERE id = ?1`).bind(messageId).first<StoredMessageRow>();
+  const message = await env.DB.prepare(`${messageSelect} WHERE messages.id = ?1`).bind(messageId).first<StoredMessageRow>();
   if (message) await env.CHAT_ROOMS.getByName(conversation.id).broadcast({ type: "message.new", message: presentMessage(message) });
   if (incoming.direction === "inbound") await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "message.incoming", conversationId: conversation.id });
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId: conversation.id });

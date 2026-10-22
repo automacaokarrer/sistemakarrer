@@ -78,6 +78,7 @@ async function mockDashboard(
       conversationOverrides.set(conversationId, { ...(conversationOverrides.get(conversationId) ?? {}), unreadCount: 0, waitingSince: null, serviceStatus: "in_progress", assigneeId: user.id, assigneeName: user.name });
       body = { ok: true, unreadCount: 0, serviceStatus: "in_progress", assigneeId: user.id, assigneeName: user.name };
     }
+    else if (/\/api\/conversations\/[^/]+\/assignment-events$/.test(path) && route.request().method() === "GET") body = { events: [] };
     else if (/\/api\/conversations\/[^/]+\/assignee$/.test(path) && route.request().method() === "PATCH") {
       const conversationId = path.split("/").at(-2)!;
       const input = route.request().postDataJSON() as { userId: string | null };
