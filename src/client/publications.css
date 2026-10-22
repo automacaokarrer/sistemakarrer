@@ -296,10 +296,12 @@
 .publication-report-preview-kpis .pending { background: #f3ecd9; color: #8a6c23; }
 .report-clear-filters { justify-self: start; display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; padding: 0; border: none; background: none; color: #a2432b; font-size: 11px; font-weight: 700; cursor: pointer; }
 .report-clear-filters:hover { text-decoration: underline; }
-.report-checkbox-field { display: grid; gap: 5px; }
-.report-checkbox-field > span { color: #7e6b59; font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
-.report-checkbox { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border: 1px solid #d9cbbb; border-radius: 10px; background: #fff; color: #403831; font-size: 12px; font-weight: 600; }
-.report-checkbox input { width: 15px; height: 15px; accent-color: #b3342f; }
+.report-toggle-field { display: grid; gap: 5px; }
+.report-toggle-field > span { color: #7e6b59; font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.report-toggle-pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 14px; border: 1px solid #e0c2bc; border-radius: 10px; background: #fff6f5; color: #a6423d; font-size: 12px; font-weight: 700; cursor: pointer; transition: background .15s ease, border-color .15s ease, color .15s ease; }
+.report-toggle-pill:hover { border-color: #c9847c; background: #fdeceb; }
+.report-toggle-pill.active { border-color: #b3342f; background: #2b1210; color: #ffb9b2; }
+.report-toggle-pill.active:hover { background: #3a1816; }
 .report-modal .modal-form-section + .modal-form-section { margin-top: 2px; }
 
 .publication-report-print { display: none; }

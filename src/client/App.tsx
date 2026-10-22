@@ -2009,9 +2009,9 @@ function CalendarReportModal({ attendants, onClose }: { attendants: Array<{ id: 
             </section>
             <section className="modal-form-section">
               <header><div><span>Filtros</span><small>Refine por responsável antes de gerar o PDF.</small></div><Search size={18} /></header>
-              <div className="form-grid thirds">
+              <div className="form-grid halves">
                 <label><span>Responsável</span><select value={responsibleId} onChange={(event) => setFilter("responsibleId", event.target.value)}><option value="">Todos</option>{attendants.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
-                <div className="report-checkbox-field"><span>Urgência</span><label className="report-checkbox"><input type="checkbox" checked={criminalOnly} onChange={(event) => setCriminalOnly(event.target.checked)} /> Somente criminais</label></div>
+                <div className="report-toggle-field"><span>Urgência</span><button type="button" className={`report-toggle-pill${criminalOnly ? " active" : ""}`} onClick={() => setCriminalOnly((value) => !value)} aria-pressed={criminalOnly}><AlertTriangle size={13} /> Somente criminais</button></div>
               </div>
               {hasFilters && <button type="button" className="report-clear-filters" onClick={() => { setFilters(emptyCalendarReportFilters); setCriminalOnly(false); }}><X size={12} /> Limpar filtros</button>}
             </section>
