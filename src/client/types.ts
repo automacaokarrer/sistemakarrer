@@ -181,12 +181,14 @@ export interface LeadTagHistory {
 export interface Contact {
   id: string;
   phone: string;
+  phone2: string | null;
   name: string | null;
   cpf: string | null;
   rg: string | null;
   rgIssuer: string | null;
   birthDate: string | null;
   email: string | null;
+  email2: string | null;
   addressLine: string | null;
   city: string | null;
   state: string | null;

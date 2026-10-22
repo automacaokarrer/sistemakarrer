@@ -9,7 +9,7 @@ describe("persistência da edição do cliente", () => {
   it("atualiza contato incompleto e classificação nas tabelas reais do esquema", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
-      for (const migration of ["0001_initial.sql", "0005_contact_avatar_cache.sql", "0006_conversation_waiting.sql"]) {
+      for (const migration of ["0001_initial.sql", "0005_contact_avatar_cache.sql", "0006_conversation_waiting.sql", "0035_contact_secondary_contact.sql"]) {
         sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
       }
       sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
@@ -43,14 +43,15 @@ describe("persistência da edição do cliente", () => {
       const user = { id: "user-1" } as SessionUser;
       const request = new Request("https://example.test/api/contacts/contact-1", {
         method: "PATCH", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ phone: "5592999999999", name: "Maria", cpf: "111.444.777-35", bank: "Banco Karrer", classification: "cold", rgIssuer: "SSP-AM" }),
+        body: JSON.stringify({ phone: "5592999999999", phone2: "5592988887777", name: "Maria", cpf: "111.444.777-35", bank: "Banco Karrer", classification: "cold", rgIssuer: "SSP-AM", email: "maria@example.test", email2: "maria.alt@example.test" }),
       });
 
       const response = await updateContact(request, env, user, "contact-1");
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ id: "contact-1", profileComplete: true });
       const saved = await (await listContacts(env)).json() as { contacts: Array<Record<string, unknown>> };
-      expect(saved.contacts[0]).toMatchObject({ id: "contact-1", name: "Maria", cpf: "11144477735", bank: "Banco Karrer", rgIssuer: "SSP-AM", classification: "cold", profileComplete: true });
+      expect(saved.contacts[0]).toMatchObject({ id: "contact-1", name: "Maria", cpf: "11144477735", bank: "Banco Karrer", rgIssuer: "SSP-AM", classification: "cold", profileComplete: true,
+        phone2: "5592988887777", email: "maria@example.test", email2: "maria.alt@example.test" });
       expect(sqlite.prepare("SELECT classification_source, score FROM conversations WHERE contact_id = ?").get("contact-1"))
         .toMatchObject({ classification_source: "manual", score: 25 });
       expect(sqlite.prepare("SELECT action FROM audit_logs WHERE entity_id = ?").get("contact-1"))

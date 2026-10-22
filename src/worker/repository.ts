@@ -571,7 +571,7 @@ export async function updateLeadStage(request: Request, env: AppEnv, user: Sessi
 }
 
 export async function listContacts(env: AppEnv): Promise<Response> {
-  const result = await env.DB.prepare(`SELECT id, phone, name, cpf, rg, rg_issuer AS rgIssuer, birth_date AS birthDate, email,
+  const result = await env.DB.prepare(`SELECT id, phone, phone2, name, cpf, rg, rg_issuer AS rgIssuer, birth_date AS birthDate, email, email2,
     address_line AS addressLine, city, state, postal_code AS postalCode, bank, ccb, profile_complete AS profileComplete,
     created_at AS createdAt, (SELECT classification FROM conversations WHERE contact_id = contacts.id) AS classification,
     (SELECT stage FROM conversations WHERE contact_id = contacts.id) AS leadStage
@@ -594,17 +594,21 @@ export function contactInput(input: Record<string, unknown>, editing = false, cu
   const name = cleanText(input.name, 120, !editing);
   const phone = editing && currentPhone && isZApiLid(currentPhone) && input.phone === currentPhone
     ? currentPhone : normalizePhone(input.phone);
+  const phone2Raw = typeof input.phone2 === "string" ? input.phone2.trim() : "";
+  const phone2 = phone2Raw ? normalizePhone(phone2Raw) : null;
   const cpf = String(input.cpf ?? "").replace(/\D/g, "");
   if ((!editing || cpf) && !validCpf(cpf)) throw new HttpError("CPF inválido.", 422);
   const email = cleanText(input.email, 180);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError("E-mail inválido.", 422);
+  const email2 = cleanText(input.email2, 180);
+  if (email2 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email2)) throw new HttpError("Segundo e-mail inválido.", 422);
   const birthDate = cleanText(input.birthDate, 20);
   if (birthDate && (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || Number.isNaN(Date.parse(birthDate)))) throw new HttpError("Data de nascimento inválida.", 422);
   const state = cleanText(input.state, 2);
   if (state && !/^[a-zA-Z]{2}$/.test(state)) throw new HttpError("UF inválida.", 422);
   const selectedLeadStage = input.leadStage ? leadStage(input.leadStage) : null;
   return {
-    name, phone, cpf: cpf || null, rg: cleanText(input.rg, 40), rgIssuer: cleanText(input.rgIssuer, 40), birthDate, email,
+    name, phone, phone2, cpf: cpf || null, rg: cleanText(input.rg, 40), rgIssuer: cleanText(input.rgIssuer, 40), birthDate, email, email2,
     addressLine: cleanText(input.addressLine, 240), city: cleanText(input.city, 100), state: state?.toUpperCase() ?? null,
     postalCode: cleanText(input.postalCode, 12), bank: cleanText(input.bank, 120), ccb: cleanText(input.ccb, 80),
     classification: classification(input.classification ?? "warm"), leadStage: selectedLeadStage, profileComplete: Boolean(name && cpf),
@@ -619,9 +623,9 @@ export async function createContact(request: Request, env: AppEnv, user: Session
   const duplicate = await env.DB.prepare("SELECT id FROM contacts WHERE phone = ?1 OR cpf = ?2 LIMIT 1").bind(data.phone, data.cpf).first();
   if (duplicate) throw new HttpError("WhatsApp ou CPF já cadastrado.", 409);
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO contacts (id, phone, name, cpf, rg, rg_issuer, birth_date, email, address_line, city, state, postal_code, bank, ccb, profile_complete)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)`)
-      .bind(id, data.phone, data.name, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.addressLine, data.city, data.state, data.postalCode, data.bank, data.ccb),
+    env.DB.prepare(`INSERT INTO contacts (id, phone, phone2, name, cpf, rg, rg_issuer, birth_date, email, email2, address_line, city, state, postal_code, bank, ccb, profile_complete)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1)`)
+      .bind(id, data.phone, data.phone2, data.name, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.email2, data.addressLine, data.city, data.state, data.postalCode, data.bank, data.ccb),
     env.DB.prepare("INSERT INTO conversations (id, contact_id, assignee_id, stage, classification, classification_source, score) VALUES (?1, ?2, ?3, COALESCE(?4, 'Primeiro contato'), ?5, 'manual', ?6)")
       .bind(conversationId, id, user.id, data.leadStage, data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25),
   ]);
@@ -639,11 +643,11 @@ export async function updateContact(request: Request, env: AppEnv, user: Session
   if (duplicate) throw new HttpError("WhatsApp ou CPF já cadastrado em outro cliente.", 409);
   const updatedAt = new Date().toISOString();
   await env.DB.batch([
-    env.DB.prepare(`UPDATE contacts SET phone = ?1, name = ?2, cpf = ?3, rg = ?4, rg_issuer = ?5, birth_date = ?6, email = ?7,
-      address_line = ?8, city = ?9, state = ?10, postal_code = ?11, bank = ?12, ccb = ?13, profile_complete = ?14, updated_at = ?15,
+    env.DB.prepare(`UPDATE contacts SET phone = ?1, phone2 = ?2, name = ?3, cpf = ?4, rg = ?5, rg_issuer = ?6, birth_date = ?7, email = ?8, email2 = ?9,
+      address_line = ?10, city = ?11, state = ?12, postal_code = ?13, bank = ?14, ccb = ?15, profile_complete = ?16, updated_at = ?17,
       avatar_key = CASE WHEN phone <> ?1 THEN NULL ELSE avatar_key END,
-      avatar_checked_at = CASE WHEN phone <> ?1 THEN NULL ELSE avatar_checked_at END WHERE id = ?16`)
-      .bind(data.phone, data.name, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.addressLine,
+      avatar_checked_at = CASE WHEN phone <> ?1 THEN NULL ELSE avatar_checked_at END WHERE id = ?18`)
+      .bind(data.phone, data.phone2, data.name, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.email2, data.addressLine,
         data.city, data.state, data.postalCode, data.bank, data.ccb, data.profileComplete ? 1 : 0, updatedAt, contactId),
     env.DB.prepare(`UPDATE conversations SET stage = COALESCE(?1, stage), classification = ?2, classification_source = 'manual', score = ?3, updated_at = ?4 WHERE contact_id = ?5`)
       .bind(data.leadStage, data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25, updatedAt, contactId),

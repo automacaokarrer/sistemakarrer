@@ -1,0 +1,2 @@
+ALTER TABLE contacts ADD COLUMN phone2 TEXT;
+ALTER TABLE contacts ADD COLUMN email2 TEXT;
