@@ -1,5 +1,7 @@
 # Memória operacional — Karrer Atendimento
 
+Em 22 de outubro de 2026, o modal "Gerar relatório" da Central de Intimações ganhou mais filtros (responsável interno e tipo de comunicação, além dos já existentes período/status/advogado/tribunal), seções organizadas com ícone (Período / Filtros), botão "Limpar filtros" e uma prévia com indicadores de prazos cumpridos/perdidos/em aberto antes de gerar o PDF; `GET /api/publications/report` passou a aceitar `assignedUserId` e `communicationType` e a devolver também `byAssignee` (detalhamento por responsável interno), incluído na aba "Relatório" e no PDF. A Agenda institucional ganhou o mesmo tipo de relatório: botão "Gerar relatório" abre um modal com período, tipo (Intimação/Compromisso) e responsável, nova rota `GET /api/calendar/report` (mesmo padrão de `scopeWhere`/filtros do relatório de intimações, sem biblioteca de PDF — reaproveita `window.print()`) que lista cada item da Agenda no período com título, responsável, data e, quando o compromisso vier de uma intimação vinculada (`publication_calendar_events`), um trecho do teor original da publicação (até 260 caracteres). Nenhuma migration foi necessária. A versão publicada é `dd946d01-aee0-435c-927c-07285ac683a8`, commit `6fba92b`; typecheck, 127 testes e build passaram; E2E 39/41 (as mesmas 2 falhas pré-existentes e não relacionadas, "painel principal abre todos os módulos autorizados").
+
 Em 22 de outubro de 2026, o cadastro de clientes ganhou campos opcionais "Celular (alternativo)" e "E-mail (alternativo)" (`contacts.phone2`/`email2`, migration `0035`), ao lado do WhatsApp e do e-mail principal; data de nascimento permanece com um único campo (confirmado com o responsável, que só tinha pedido o segundo campo para celular e e-mail). A versão publicada é `62c4c1f2-56ae-4176-8479-b7ac8352ff70`, commit `d1ad7ad`; typecheck, 127 testes e build passaram, E2E 39/41 (as mesmas 2 falhas pré-existentes), migration aplicada ao D1 remoto sem pendências.
 
 Em 22 de outubro de 2026, o cabeçalho da Central de Intimações foi reorganizado (título e botões de ação quebram em linhas completas em vez de ficarem espremidos lado a lado) e foi adicionado o botão "Gerar relatório", que abre um modal com os mesmos filtros do relatório (período, status, advogado, tribunal) e um botão "Gerar PDF" que aciona a tela de impressão nativa do navegador — sem biblioteca de PDF no bundle; o layout de impressão (`@media print`) esconde o app e mostra só o relatório com cabeçalho, indicadores e as três tabelas de detalhamento. Versão `64d9f695-3936-422c-9b19-eea761159d7c`, commit `597d142`.
@@ -107,8 +109,8 @@ Este arquivo registra decisões, estado de produção e procedimentos importante
 - D1: `karrer-atendimento-db`.
 - R2: `karrer-atendimento-media`.
 - Durable Object: `ChatRoom`.
-- Última versão Cloudflare validada nesta data: `62c4c1f2-56ae-4176-8479-b7ac8352ff70`.
-- Commit de código correspondente: `d1ad7ad` (commitado localmente; push ao GitHub ainda pendente — ver entrada de 20/10/2026 sobre o `GITHUB_TOKEN` com `401 Bad credentials`).
+- Última versão Cloudflare validada nesta data: `dd946d01-aee0-435c-927c-07285ac683a8`.
+- Commit de código correspondente: `6fba92b` (commitado localmente; push ao GitHub ainda pendente — ver entrada de 20/10/2026 sobre o `GITHUB_TOKEN` com `401 Bad credentials`).
 - O endpoint protegido do webhook Z-API respondeu corretamente após o deploy.
 
 ## Funcionalidades implementadas
