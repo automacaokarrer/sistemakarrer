@@ -200,10 +200,10 @@ input:focus, select:focus, textarea:focus { border-color: #9b805e !important; bo
 .online-team-list small, .online-team-list > p { color: #837a70; font-size: 11px; }
 
 .users-card { overflow-x: auto; padding: 0; }
-.users-card-head { min-width: 1040px; padding: 24px 26px 18px; }
+.users-card-head { min-width: 1120px; padding: 24px 26px 18px; }
 .users-card-head h2 { margin: 0 0 6px; font: 500 22px "Montserrat", sans-serif; }
 .users-card-head p { margin: 0; color: #7a7269; }
-.users-table { display: grid; grid-template-columns: minmax(270px, 1.7fr) 130px 140px repeat(3, 76px) 92px; min-width: 1040px; align-items: center; gap: 9px; padding: 15px 26px; border-top: 1px solid #eee8df; }
+.users-table { display: grid; grid-template-columns: minmax(270px, 1.7fr) 130px 140px repeat(4, 76px) 92px; min-width: 1120px; align-items: center; gap: 9px; padding: 15px 26px; border-top: 1px solid #eee8df; }
 .users-table-head { padding-block: 10px; background: #faf8f4; color: #8a8177; font-size: 11px; font-weight: 700; letter-spacing: .065em; text-transform: uppercase; }
 .managed-person { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .managed-person:hover strong { color: #846746; text-decoration: underline; text-underline-offset: 3px; }
@@ -275,7 +275,7 @@ input:focus, select:focus, textarea:focus { border-color: #9b805e !important; bo
 .user-profile-details dd { margin: 0; overflow-wrap: anywhere; color: #312d29; font-size: 12px; }
 .user-profile-permissions { padding: 15px; border-radius: 13px; background: #f7f3ed; }
 .user-profile-permissions > span { color: #655c53; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
-.user-profile-permissions > div { display: flex; gap: 7px; margin: 10px 0; }
+.user-profile-permissions > div { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0; }
 .user-profile-permissions em { padding: 5px 10px; border: 1px solid #ddd4c9; border-radius: 999px; background: #eee9e2; color: #91877c; font-size: 11px; font-style: normal; }
 .user-profile-permissions em.allowed { border-color: #ad977a; background: #e9dfd1; color: #654d32; font-weight: 700; }
 .user-profile-permissions small { color: #7c7369; line-height: 1.45; }
@@ -1042,6 +1042,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
 .calendar-agenda-note strong { color: #6b4f31; font-size: 11px; }
 .calendar-agenda-note small { color: #8b7a68; font-size: 10px; line-height: 1.45; }
 .calendar-report-modal.action-modal { width: min(100%, 650px); }
+.form-grid.halves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .calendar-report-print { display: none; }
 @media print {
   body > *:not(.calendar-report-print) { display: none !important; }
@@ -1394,6 +1395,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
 .zapi-health-card {
   display: grid;
   gap: 18px;
+  overflow: hidden;
 }
 
 .zapi-health-card > header {
@@ -1468,13 +1470,28 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
   gap: 8px;
 }
 
+.zapi-health-card, .zapi-health-summary, .zapi-health-summary div, .zapi-health-operations { min-width: 0; }
+
 .zapi-health-operation {
-  align-items: center;
+  align-items: baseline;
   border-top: 1px solid var(--border, #e8ebef);
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   justify-content: space-between;
   padding-top: 8px;
+  min-width: 0;
+}
+
+.zapi-health-operation span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.zapi-health-operation small {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 720px) {
