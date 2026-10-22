@@ -251,6 +251,8 @@ export interface CalendarEvent {
   cnjNumber?: string | null;
   tribunal?: string | null;
   courtBody?: string | null;
+  proceduralClass?: string | null;
+  isCriminal?: boolean;
   communicationType?: string | null;
   classification?: string | null;
   availableOn?: string | null;
@@ -355,6 +357,8 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+  publicationId: string | null;
+  publicationCnj: string | null;
 }
 
 export type PublicationOperationalStatus = "new" | "in_analysis" | "action_started" | "awaiting_documents" | "awaiting_guidance" | "action_done" | "acknowledged_no_action" | "completed";
@@ -397,6 +401,7 @@ export interface JudicialPublication {
   assignedUserName: string | null;
   lawyers: string[];
   needsReview: boolean;
+  isCriminal: boolean;
   deadlines: { ideal: string | null; critical: string | null; legal: string | null; legalStatus: PublicationDeadlineStatus | null };
   createdAt: string;
   updatedAt: string;

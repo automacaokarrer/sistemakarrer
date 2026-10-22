@@ -156,9 +156,17 @@ input:focus, select:focus, textarea:focus { border-color: #9b805e !important; bo
 .clients-page .form-grid { gap: 15px 18px; }
 .clients-page .form-grid.address { grid-template-columns: .8fr 2fr 1fr .45fr; }
 .clients-page input, .clients-page select { min-height: 44px; }
-.bank-field, .process-type-field { display: grid; gap: 8px; }
+.client-form .form-section { padding: 18px 0; border-top: 1px solid #ece4d8; }
+.client-form .form-title + .form-section { border-top: 0; padding-top: 0; }
+.client-form .form-section-header { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; }
+.client-form .form-section-header svg { flex: 0 0 auto; margin-top: 1px; color: #a17a4d; }
+.client-form .form-section-header strong { display: block; color: #3f362d; font-size: 13px; letter-spacing: .01em; }
+.client-form .form-section-header small { display: block; margin-top: 2px; color: #8b7d6c; font-size: 11px; line-height: 1.4; }
+.bank-field { display: grid; gap: 8px; }
 .bank-custom-input { margin-top: 2px; }
-.process-type-extra-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 14px; padding: 10px 12px; border: 1px dashed #d9cbbb; border-radius: 10px; background: #fbf8f3; }
+.process-type-block { display: grid; gap: 12px; }
+.process-type-select { max-width: 320px; }
+.process-type-extra-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 14px; padding: 12px 14px; border: 1px dashed #d9cbbb; border-radius: 10px; background: #fbf8f3; }
 .process-type-extra-fields label { display: grid; gap: 5px; font-size: 11px; font-weight: 700; color: #6b5c49; }
 .cep-status { display: block; margin-top: 7px; color: #6d7f63; font-weight: 500; }
 .clients-page .dropzone { position: relative; cursor: pointer; }
@@ -1057,9 +1065,10 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
   .calendar-report-print-list article p { margin: 3px 0 0; font-size: 11px; line-height: 1.5; }
   .calendar-report-print-meta { color: #6b6055; }
   .calendar-report-print-excerpt { font-style: italic; color: #4a4038; }
-  .tag-intimacao, .tag-compromisso { padding: 2px 8px; border-radius: 999px; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+  .tag-intimacao, .tag-compromisso, .tag-criminal { padding: 2px 8px; border-radius: 999px; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
   .tag-intimacao { background: #fbe7e2; color: #a2432b; }
   .tag-compromisso { background: #e7f0fb; color: #2f5fa2; }
+  .tag-criminal { background: #2b1210; color: #ffb9b2; }
 }
 .calendar-shell { overflow: hidden; border-color: #e5ddd2; background: #fff; }
 .calendar-grid-scroll { overflow-x: auto; }
@@ -1108,6 +1117,16 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
 .calendar-event-availability { background: #eef7ff; box-shadow: inset 3px 0 #39709a; }
 .calendar-event-availability:hover { background: #e1f1ff; }
 .calendar-event-availability .calendar-event-open, .calendar-event-availability .calendar-event-open strong { color: #2f628a; }
+.calendar-event-row.calendar-event-criminal, .calendar-day-event-detail.calendar-event-criminal { background: #241011; box-shadow: inset 3px 0 #e04b43; animation: calendar-urgent-pulse-criminal 1.35s ease-in-out infinite; }
+.calendar-event-row.calendar-event-criminal:hover, .calendar-day-event-detail.calendar-event-criminal:hover { background: #2e1516; }
+.calendar-event-row.calendar-event-criminal .calendar-event-open, .calendar-event-row.calendar-event-criminal .calendar-event-open strong, .calendar-day-event-detail.calendar-event-criminal strong { color: #fff4f3; }
+.calendar-event-row.calendar-event-criminal .calendar-event-open span, .calendar-event-row.calendar-event-criminal .calendar-event-remove, .calendar-event-row.calendar-event-criminal .calendar-event-confirm, .calendar-day-event-detail.calendar-event-criminal span { color: #ff9b94; }
+.calendar-event-criminal-tag { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #e04b43; color: #fff; font-size: 8px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+.calendar-event-criminal-badge { display: inline-flex; align-items: center; gap: 4px; padding: 7px 12px; border-radius: 9px; background: #2b1210; color: #ffb9b2; font-size: 11px; font-weight: 800; }
+@keyframes calendar-urgent-pulse-criminal {
+  0%, 100% { box-shadow: inset 3px 0 #e04b43, 0 0 0 0 rgb(224 75 67 / 0%); }
+  50% { box-shadow: inset 3px 0 #e04b43, 0 0 0 3px rgb(224 75 67 / 35%); }
+}
 .calendar-event-availability .calendar-event-open span, .calendar-event-availability .calendar-event-confirm { color: #39709a; }
 .calendar-event-confirm { display: grid; width: 24px; place-items: center; border: 0; background: transparent; color: #9b651d; cursor: pointer; }
 .calendar-event-confirm:hover { color: #5b8e61; }
@@ -1258,12 +1277,16 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
 .task-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .task-column { min-width: 0; height: clamp(420px, calc(100vh - 300px), 560px); overflow-y: auto; scrollbar-gutter: stable; padding-right: 2px; }
 .task-column > header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; padding: 0 3px; background: #f8f5f0; }
-.task-column > header h2 { color: #564b40; font-size: 13px; }
+.task-column > header h2 { display: flex; align-items: center; gap: 6px; color: #564b40; font-size: 13px; }
+.task-column > header h2 svg { color: #9a7549; }
 .task-column > header span { display: grid; place-items: center; min-width: 22px; height: 22px; border-radius: 50%; background: #ebe3d8; color: #736553; font-size: 10px; font-weight: 700; }
 .task-card { position: relative; display: grid; gap: 8px; margin-bottom: 10px; padding: 14px; border-left: 3px solid #bca990; }
 .task-card.priority-urgent { border-left-color: #a74337; }
 .task-card.priority-high { border-left-color: #c2843c; }
 .task-card.priority-low { border-left-color: #8a9b8e; }
+.task-card.overdue { border-left-color: #a74337; background: linear-gradient(180deg, rgb(179 52 47 / 6%), transparent 45%), #fff; }
+.task-publication-badge { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 3px 8px; border-radius: 999px; background: #f3eadc; color: #8a5b2e; font-size: 9px; font-weight: 800; letter-spacing: .02em; }
+.task-card footer time.overdue { color: #a74337; font-weight: 800; }
 .task-card-top, .task-card footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .task-card-top > span { color: #8b6a49; font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .task-card-top button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #a58e79; }

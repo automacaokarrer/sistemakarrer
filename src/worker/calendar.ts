@@ -2,6 +2,7 @@ import { safeEqual } from "./auth";
 import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
 import { googleFetch } from "./drive";
+import { criminalConditionSql, isCriminalPublication } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
 const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
@@ -41,6 +42,7 @@ type CalendarEventRow = {
   cnjNumber: string | null;
   tribunal: string | null;
   courtBody: string | null;
+  proceduralClass: string | null;
   communicationType: string | null;
   classification: string | null;
   availableOn: string | null;
@@ -262,7 +264,7 @@ export async function listCalendarEvents(env: AppEnv, url: URL, ctx?: ExecutionC
       ce.starts_at AS startsAt, ce.ends_at AS endsAt, ce.all_day AS allDay, ce.html_link AS htmlLink, ce.etag,
       CASE WHEN jp.id IS NULL THEN 'Compromisso' ELSE 'Intimação' END AS eventType,
       jp.operational_status AS status, jp.id AS publicationId, jp.cnj_number AS cnjNumber,
-      jp.tribunal, jp.court_body AS courtBody, jp.communication_type AS communicationType,
+      jp.tribunal, jp.court_body AS courtBody, jp.procedural_class AS proceduralClass, jp.communication_type AS communicationType,
       jp.classification, jp.available_on AS availableOn, jp.published_on AS publishedOn,
       (SELECT due_on FROM publication_deadlines WHERE publication_id = jp.id AND kind = 'start') AS startDeadlineOn,
       (SELECT due_on FROM publication_deadlines WHERE publication_id = jp.id AND kind = 'ideal') AS idealDeadlineOn,
@@ -296,7 +298,7 @@ export async function listCalendarEvents(env: AppEnv, url: URL, ctx?: ExecutionC
       ces.ends_on || 'T12:00:00.000Z' AS endsAt,
       ces.all_day AS allDay, NULL AS htmlLink, NULL AS etag,
       'Intimação' AS eventType, jp.operational_status AS status,
-      jp.id AS publicationId, jp.cnj_number AS cnjNumber, jp.tribunal, jp.court_body AS courtBody,
+      jp.id AS publicationId, jp.cnj_number AS cnjNumber, jp.tribunal, jp.court_body AS courtBody, jp.procedural_class AS proceduralClass,
       jp.communication_type AS communicationType, jp.classification, jp.available_on AS availableOn,
       jp.published_on AS publishedOn,
       (SELECT due_on FROM publication_deadlines WHERE publication_id = jp.id AND kind = 'start') AS startDeadlineOn,
@@ -326,7 +328,9 @@ export async function listCalendarEvents(env: AppEnv, url: URL, ctx?: ExecutionC
         AND ces.starts_on < date(?2) AND ces.ends_on > date(?1)
       GROUP BY ces.id ORDER BY ces.starts_on ASC, ces.title COLLATE NOCASE`).bind(from, to).all<CalendarEventRow>(),
   ]);
-  const allEvents = [...result.results, ...suggestions.results].sort((left, right) => left.startsAt.localeCompare(right.startsAt) || left.title.localeCompare(right.title));
+  const allEvents = [...result.results, ...suggestions.results]
+    .sort((left, right) => left.startsAt.localeCompare(right.startsAt) || left.title.localeCompare(right.title))
+    .map((event) => ({ ...event, isCriminal: isCriminalPublication(event.courtBody, event.proceduralClass) }));
   return json({ events: allEvents });
 }
 
@@ -341,6 +345,7 @@ type CalendarReportRow = {
   cnjNumber: string | null;
   tribunal: string | null;
   courtBody: string | null;
+  proceduralClass: string | null;
   originalText: string | null;
   status: string | null;
   responsibleName: string | null;
@@ -355,19 +360,21 @@ export async function calendarReport(env: AppEnv, url: URL): Promise<Response> {
   if (from > to) throw new HttpError("A data inicial deve ser anterior ou igual à data final.", 422);
   const eventType = cleanText(url.searchParams.get("eventType"), 20);
   const responsibleId = cleanText(url.searchParams.get("responsibleId"), 160);
+  const criminalOnly = url.searchParams.get("criminal") === "1";
 
   const values: string[] = [`${from}T00:00:00.000Z`, `${to}T23:59:59.999Z`];
   const conditions = ["ce.starts_at < ?2 AND ce.ends_at > ?1"];
   if (eventType === "Intimação") conditions.push("jp.id IS NOT NULL");
   else if (eventType === "Compromisso") conditions.push("jp.id IS NULL");
   if (responsibleId) { conditions.push("ce.assignee_id = ?" + (values.length + 1)); values.push(responsibleId); }
+  if (criminalOnly) conditions.push(criminalConditionSql("jp"));
   const where = conditions.join(" AND ");
 
   const rows = await env.DB.prepare(`SELECT ce.id,
       CASE WHEN jp.id IS NULL THEN ce.title ELSE COALESCE(NULLIF(jp.classification, 'Outra publicação'), jp.communication_type, ce.title) END AS title,
       ce.description, ce.starts_at AS startsAt, ce.ends_at AS endsAt, ce.all_day AS allDay,
       CASE WHEN jp.id IS NULL THEN 'Compromisso' ELSE 'Intimação' END AS eventType,
-      jp.cnj_number AS cnjNumber, jp.tribunal, jp.court_body AS courtBody, jp.original_text AS originalText,
+      jp.cnj_number AS cnjNumber, jp.tribunal, jp.court_body AS courtBody, jp.procedural_class AS proceduralClass, jp.original_text AS originalText,
       jp.operational_status AS status, responsible.name AS responsibleName, assigned.name AS assignedUserName,
       lp.title AS processTitle
     FROM calendar_events ce
@@ -392,6 +399,7 @@ export async function calendarReport(env: AppEnv, url: URL): Promise<Response> {
     courtBody: row.courtBody,
     status: row.status,
     processTitle: row.processTitle,
+    isCriminal: isCriminalPublication(row.courtBody, row.proceduralClass),
     responsibleName: row.responsibleName ?? row.assignedUserName,
     excerpt: row.originalText ? (row.originalText.length > 260 ? `${row.originalText.slice(0, 260).trim()}…` : row.originalText.trim()) : null,
   }));

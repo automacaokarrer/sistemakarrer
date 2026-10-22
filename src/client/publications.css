@@ -34,11 +34,16 @@
 .publication-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
 .publication-tabs button { padding: 8px 11px; border: 1px solid #ded5ca; border-radius: 999px; background: #fffdfa; color: #776e65; font-size: 10px; font-weight: 700; cursor: pointer; }
 .publication-tabs button.active, .publication-tabs button:hover { border-color: #af8d64; background: #443b33; color: #fff; }
+.publication-toolbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.publication-criminal-filter { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 13px; border: 1px solid #e0c2bc; border-radius: 999px; background: #fff6f5; color: #a6423d; font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.publication-criminal-filter.active, .publication-criminal-filter:hover { border-color: #b3342f; background: #2b1210; color: #ffb9b2; }
 .publication-search { width: min(340px, 100%); height: 38px; }
 .publication-list { display: grid; gap: 10px; padding-bottom: 25px; }
 .publication-card { overflow: hidden; padding: 0; border: 1px solid #e4dbd1; border-radius: 16px; background: #fffdfa; box-shadow: 0 8px 24px rgb(50 40 30 / 5%); transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
 .publication-card:hover { border-color: #d3b78f; box-shadow: 0 12px 30px rgb(50 40 30 / 9%); transform: translateY(-1px); }
 .publication-card.needs-review { border-left: 4px solid #c89433; }
+.publication-card.criminal { border-left: 4px solid #b3342f; background: linear-gradient(180deg, rgb(179 52 47 / 6%), transparent 45%), #fffdfa; }
+.publication-criminal-badge { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px; background: #2b1210; color: #ffb9b2; font-size: 9px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
 .publication-card-main { display: block; width: 100%; padding: 19px 21px 16px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .publication-card-main:hover { background: #fffcf6; }
 .publication-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 15px; }
@@ -289,6 +294,10 @@
 .publication-report-preview-kpis .pending { background: #f3ecd9; color: #8a6c23; }
 .report-clear-filters { justify-self: start; display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; padding: 0; border: none; background: none; color: #a2432b; font-size: 11px; font-weight: 700; cursor: pointer; }
 .report-clear-filters:hover { text-decoration: underline; }
+.report-checkbox-field { display: grid; gap: 5px; }
+.report-checkbox-field > span { color: #7e6b59; font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.report-checkbox { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border: 1px solid #d9cbbb; border-radius: 10px; background: #fff; color: #403831; font-size: 12px; font-weight: 600; }
+.report-checkbox input { width: 15px; height: 15px; accent-color: #b3342f; }
 .report-modal .modal-form-section + .modal-form-section { margin-top: 2px; }
 
 .publication-report-print { display: none; }

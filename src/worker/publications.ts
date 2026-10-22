@@ -579,6 +579,17 @@ function scopeWhere(user: SessionUser, values: Array<string | number>): string {
   return "(p.assigned_user_id = ?" + first + " OR EXISTS (SELECT 1 FROM publication_lawyers pl_scope JOIN monitored_lawyers ml_scope ON ml_scope.id = pl_scope.lawyer_id WHERE pl_scope.publication_id = p.id AND ml_scope.user_id = ?" + second + "))";
 }
 
+const CRIMINAL_SIGNAL = /criminal|penal|viol[êe]ncia dom[ée]stica|habeas corpus|inqu[ée]rito|j[úu]ri/i;
+
+export function isCriminalPublication(courtBody: string | null, proceduralClass: string | null): boolean {
+  return CRIMINAL_SIGNAL.test(`${courtBody ?? ""} ${proceduralClass ?? ""}`);
+}
+
+export function criminalConditionSql(alias: string): string {
+  const field = `LOWER(COALESCE(${alias}.court_body,'') || ' ' || COALESCE(${alias}.procedural_class,''))`;
+  return `(${field} LIKE '%criminal%' OR ${field} LIKE '%penal%' OR ${field} LIKE '%viol_ncia dom_stica%' OR ${field} LIKE '%habeas corpus%' OR ${field} LIKE '%inqu_rito%' OR ${field} LIKE '%j_ri%')`;
+}
+
 function mapPublication(row: PublicationRow): Record<string, unknown> {
   const { originalText, ...publicRow } = row;
   void originalText;
@@ -589,6 +600,7 @@ function mapPublication(row: PublicationRow): Record<string, unknown> {
     summary: parseJson(row.summaryJson, null),
     parties: parseJson(row.partiesJson, []),
     needsReview: row.processingStatus === "needs_review" || row.legalStatus !== "confirmed",
+    isCriminal: isCriminalPublication(row.courtBody, row.proceduralClass),
     deadlines: { ideal: row.idealOn, critical: row.criticalOn, legal: row.legalOn, legalStatus: row.legalStatus },
   };
 }
@@ -663,6 +675,7 @@ export async function publicationsReport(env: AppEnv, user: SessionUser, url: UR
   const assignedUserId = cleanText(url.searchParams.get("assignedUserId"), 160);
   const tribunal = cleanText(url.searchParams.get("tribunal"), 120);
   const communicationType = cleanText(url.searchParams.get("communicationType"), 120);
+  const criminalOnly = url.searchParams.get("criminal") === "1";
 
   const values: Array<string | number> = [];
   const conditions = [scopeWhere(user, values), "COALESCE(p.published_on, p.available_on) BETWEEN ?" + (values.length + 1) + " AND ?" + (values.length + 2)];
@@ -672,6 +685,7 @@ export async function publicationsReport(env: AppEnv, user: SessionUser, url: UR
   if (assignedUserId) { conditions.push("p.assigned_user_id = ?" + (values.length + 1)); values.push(assignedUserId); }
   if (tribunal) { conditions.push("p.tribunal = ?" + (values.length + 1)); values.push(tribunal); }
   if (communicationType) { conditions.push("p.communication_type = ?" + (values.length + 1)); values.push(communicationType); }
+  if (criminalOnly) conditions.push(criminalConditionSql("p"));
   const where = conditions.join(" AND ");
 
   const [totalRow, byStatus, byLawyer, byAssignee, byTribunal, deadlineRows] = await Promise.all([
@@ -730,6 +744,7 @@ export async function listPublications(env: AppEnv, user: SessionUser, url: URL)
   if (status) { conditions.push("p.operational_status = ?" + (values.length + 1)); values.push(status); }
   if (lawyerId) { conditions.push("EXISTS (SELECT 1 FROM publication_lawyers pl_l WHERE pl_l.publication_id = p.id AND pl_l.lawyer_id = ?" + (values.length + 1) + ")"); values.push(lawyerId); }
   if (url.searchParams.get("unlinked") === "true") conditions.push("p.process_id IS NULL");
+  if (url.searchParams.get("criminal") === "1") conditions.push(criminalConditionSql("p"));
   if (tab === "new") conditions.push("p.operational_status = 'new'");
   if (tab === "pending") conditions.push("p.operational_status IN ('new', 'in_analysis', 'action_started', 'awaiting_documents', 'awaiting_guidance')");
   if (tab === "in_progress") conditions.push("p.operational_status IN ('in_analysis', 'action_started', 'awaiting_documents', 'awaiting_guidance')");

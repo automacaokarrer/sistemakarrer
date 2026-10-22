@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, nextBusinessDay, normalizeCnj, publicationsReport, publicationSubject } from "./publications";
+import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, isCriminalPublication, nextBusinessDay, normalizeCnj, publicationsReport, publicationSubject } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
 describe("normalização das publicações judiciais", () => {
@@ -48,6 +48,14 @@ describe("normalização das publicações judiciais", () => {
     expect(classifyPublicationText("O pagamento deverá ser comprovado nos autos.")).toBe("Pagamento");
     expect(classifyPublicationText("Designada audiência de conciliação.")).toBe("Audiência");
     expect(publicationSubject("Outra publicação", "Intimação para manifestação", "Intimação")).toBe("Manifestação");
+  });
+
+  it("identifica publicações criminais pelo órgão julgador ou classe processual", () => {
+    expect(isCriminalPublication("8ª Vara Criminal da Comarca de Manaus - Criminal", "AçãO PENAL - PROCEDIMENTO SUMARíSSIMO")).toBe(true);
+    expect(isCriminalPublication("Câmara Criminal", "APELAçãO CRIMINAL")).toBe(true);
+    expect(isCriminalPublication("Vara Única da Comarca de Borba - Juizado Especializado da Violência Doméstica (Maria da Penha)", "AçãO PENAL - PROCEDIMENTO ORDINáRIO")).toBe(true);
+    expect(isCriminalPublication("1ª Vara Cível", "PROCEDIMENTO COMUM CíVEL")).toBe(false);
+    expect(isCriminalPublication(null, null)).toBe(false);
   });
 });
 

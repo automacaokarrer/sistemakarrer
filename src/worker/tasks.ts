@@ -23,12 +23,16 @@ type TaskRow = {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+  publicationId: string | null;
+  publicationCnj: string | null;
 };
 
 const taskSelect = `SELECT t.id, t.process_id AS processId, t.contact_id AS contactId, c.name AS contactName, c.phone AS contactPhone,
   t.conversation_id AS conversationId, t.title, t.description, t.status, t.priority,
   t.assignee_id AS assigneeId, a.name AS assigneeName, t.due_at AS dueAt,
-  t.created_by AS createdBy, t.created_at AS createdAt, t.updated_at AS updatedAt, t.completed_at AS completedAt
+  t.created_by AS createdBy, t.created_at AS createdAt, t.updated_at AS updatedAt, t.completed_at AS completedAt,
+  (SELECT pt.publication_id FROM publication_tasks pt WHERE pt.task_id = t.id LIMIT 1) AS publicationId,
+  (SELECT jp.cnj_number FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationCnj
   FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users a ON a.id = t.assignee_id`;
 
 function taskStatus(value: unknown, fallback: TaskRow["status"] = "todo"): TaskRow["status"] {
@@ -92,6 +96,29 @@ export async function createTask(request: Request, env: AppEnv, user: SessionUse
   return json({ task: { id } }, { status: 201 });
 }
 
+async function syncPublicationStatusFromTask(env: AppEnv, user: SessionUser, taskId: string): Promise<void> {
+  const links = await env.DB.prepare("SELECT publication_id AS publicationId FROM publication_tasks WHERE task_id = ?1").bind(taskId).all<{ publicationId: string }>();
+  for (const link of links.results) {
+    const publicationId = link.publicationId;
+    const pending = await env.DB.prepare(`SELECT 1 FROM publication_tasks pt JOIN tasks t ON t.id = pt.task_id
+      WHERE pt.publication_id = ?1 AND t.status NOT IN ('done', 'cancelled') LIMIT 1`).bind(publicationId).first();
+    const publication = await env.DB.prepare("SELECT operational_status AS status FROM judicial_publications WHERE id = ?1").bind(publicationId).first<{ status: string }>();
+    if (!publication) continue;
+    const now = new Date().toISOString();
+    if (!pending && publication.status !== "completed") {
+      await env.DB.prepare("UPDATE judicial_publications SET operational_status = 'completed', updated_at = ?1 WHERE id = ?2").bind(now, publicationId).run();
+      await env.DB.prepare(`INSERT INTO publication_actions (id, publication_id, actor_id, action_type, situation, observation)
+        VALUES (?1, ?2, ?3, 'completed', 'completed', ?4)`)
+        .bind(crypto.randomUUID(), publicationId, user.id, "Providência concluída automaticamente: todas as tarefas vinculadas foram finalizadas.").run();
+    } else if (pending && (publication.status === "new" || publication.status === "in_analysis")) {
+      await env.DB.prepare("UPDATE judicial_publications SET operational_status = 'action_started', updated_at = ?1 WHERE id = ?2").bind(now, publicationId).run();
+      await env.DB.prepare(`INSERT INTO publication_actions (id, publication_id, actor_id, action_type, situation, observation)
+        VALUES (?1, ?2, ?3, 'status', 'action_started', ?4)`)
+        .bind(crypto.randomUUID(), publicationId, user.id, "Providência iniciada: uma tarefa vinculada a esta intimação foi concluída.").run();
+    }
+  }
+}
+
 export async function updateTask(request: Request, env: AppEnv, user: SessionUser, taskId: string): Promise<Response> {
   const row = await env.DB.prepare(`${taskSelect} WHERE t.id = ?1`).bind(taskId).first<TaskRow>();
   if (!row) throw new HttpError("Tarefa não encontrada.", 404);
@@ -111,6 +138,7 @@ export async function updateTask(request: Request, env: AppEnv, user: SessionUse
     contact_id = ?7, conversation_id = ?8, process_id = ?9, completed_at = CASE WHEN ?3 = 'done' THEN COALESCE(completed_at, ?10) ELSE NULL END, updated_at = ?10 WHERE id = ?11`)
     .bind(title, description, status, priority, assigneeId, dueAt, contactId, conversationId, processId, now, taskId).run();
   await audit(env, user, "task.update", "task", taskId, { status, priority });
+  if (status === "done") await syncPublicationStatusFromTask(env, user, taskId);
   return json({ ok: true });
 }
 
