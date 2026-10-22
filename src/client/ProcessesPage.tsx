@@ -1,8 +1,8 @@
-import { BriefcaseBusiness, CalendarDays, ChevronLeft, ChevronRight, Clock3, FileText, LoaderCircle, Pencil, Plus, Search, Users, X } from "lucide-react";
+import { AlertTriangle, BriefcaseBusiness, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, FileText, Gavel, History, LoaderCircle, Pencil, Plus, Search, Users, X } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import { processTypeExtraFields, processTypeOptions } from "./processType";
-import type { ProcessNature, ProcessParty, ProcessStatus, ProcessSummary, User } from "./types";
+import { processTypeExtraFields, processTypeLabel, processTypeOptions } from "./processType";
+import type { ProcessNature, ProcessParty, ProcessStatus, ProcessSummary, UrgencyLevel, User } from "./types";
 
 type LawyerOption = { id: string; fullName: string; oabNumber: string; oabState: string };
 type UserOption = { id: string; name: string; professionalRole: string | null };
@@ -10,9 +10,9 @@ type ProcessDetail = ProcessSummary & {
   lawyerDetails: Array<{ id: string; fullName: string; oabNumber: string; oabState: string; relationType: string }>;
   parties: ProcessParty[];
   tasks: Array<{ id: string; title: string; description: string | null; status: string; priority: string; dueAt: string | null; assigneeName: string | null }>;
-  publications: Array<{ id: string; cnjNumber: string | null; tribunal: string | null; courtBody: string | null; status: string; publishedOn: string | null; originalText: string }>;
+  publications: Array<{ id: string; cnjNumber: string | null; tribunal: string | null; courtBody: string | null; proceduralClass: string | null; communicationType: string | null; status: string; publishedOn: string | null; originalText: string; isCriminal: boolean; urgencyLevel: UrgencyLevel | null }>;
   events: Array<{ id: string; title: string; startsAt: string; endsAt: string; allDay: number; htmlLink: string | null }>;
-  timeline: Array<{ id: string; title: string; description: string | null; source: string; happenedAt: string; createdByName: string | null }>;
+  timeline: Array<{ id: string; eventType: string; title: string; description: string | null; source: string; happenedAt: string; createdByName: string | null }>;
 };
 
 type ProcessForm = {
@@ -31,11 +31,22 @@ const emptyForm: ProcessForm = {
 
 const statusLabels: Record<ProcessStatus, string> = { active: "Ativo", archived: "Arquivado", closed: "Encerrado" };
 const partyLabels: Record<string, string> = { client: "Cliente", active: "Polo ativo", passive: "Polo passivo", third_party: "Terceiro", representative: "Representante", other: "Outra parte" };
+const urgencyLabels: Record<UrgencyLevel, string> = { medio: "Médio", urgente: "Urgente", prioritario: "Prioritário" };
+const timelineIcons: Record<string, typeof FileText> = { created: FileText, updated: Pencil, status_changed: CheckCircle2, publication_linked: Gavel };
+const detailTabs = [["resumo", "Resumo"], ["parties", "Partes"], ["publications", "Intimações"], ["tasks", "Tarefas e agenda"], ["timeline", "Movimentações"]] as const;
+type DetailTab = typeof detailTabs[number][0];
 
 function formatDate(value: string | null | undefined): string {
   if (!value) return "—";
   const [year, month, day] = value.slice(0, 10).split("-");
   return year && month && day ? `${day}/${month}/${year}` : value;
+}
+
+function formatDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return formatDate(value);
+  return date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 function formatCnjInput(value: string): string {
@@ -53,7 +64,7 @@ function processParties(form: ProcessForm): Array<{ name: string; role: string; 
   return parties;
 }
 
-export function ProcessesPage({ currentUser }: { currentUser: User }) {
+export function ProcessesPage({ currentUser, initialProcessId = null, onInitialProcessOpened }: { currentUser: User; initialProcessId?: string | null; onInitialProcessOpened?: () => void }) {
   void currentUser;
   const [processes, setProcesses] = useState<ProcessSummary[]>([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 12, total: 0, pages: 0 });
@@ -94,6 +105,12 @@ export function ProcessesPage({ currentUser }: { currentUser: User }) {
     catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível abrir o processo.", tone: "error" }); }
     finally { setDetailLoading(false); }
   }
+  useEffect(() => {
+    if (!initialProcessId) return;
+    void openDetail(initialProcessId);
+    onInitialProcessOpened?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialProcessId]);
   function editProcess(process: ProcessDetail) {
     const byRole = (role: string) => process.parties.find((party) => party.role === role)?.name ?? "";
     const clientParty = process.parties.find((party) => party.role === "client");
@@ -125,5 +142,61 @@ function ProcessFormModal({ form, setField, lawyers, users, editing, saving, onS
 }
 
 function ProcessDetailModal({ process, onClose, onEdit }: { process: ProcessDetail; onClose: () => void; onEdit: () => void }) {
-  return <div className="process-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="process-detail-modal"><header><div><span className={`process-status process-status-${process.status}`}>{statusLabels[process.status]}</span><h2>{process.title}</h2><p>{process.internalCode}{process.cnjNumber ? ` · ${process.cnjNumber}` : " · CNJ não informado"}</p></div><button className="icon-button" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header><div className="process-detail-actions"><button className="outline" onClick={onEdit}><Pencil size={14} /> Editar ficha</button></div><div className="process-detail-scroll"><div className="process-detail-grid"><section><span>Tribunal/órgão</span><strong>{process.court || "Não informado"}</strong><small>{process.courtDivision || process.comarca || "Localização não informada"}</small></section><section><span>Área e ação</span><strong>{process.legalArea || "Não informada"}</strong><small>{process.actionType || process.subject || "Classificação pendente"}</small></section><section><span>Responsável</span><strong>{process.responsibleUserName || "Não definido"}</strong><small>{process.lawyers.length ? process.lawyers.join(" · ") : "Advogado não vinculado"}</small></section><section><span>Datas principais</span><strong>Distribuição: {formatDate(process.distributionDate)}</strong><small>Protocolo: {formatDate(process.filingDate)} · Requerimento: {formatDate(process.requestDate)}</small></section></div><section className="process-detail-block"><h3>Partes</h3>{process.parties.length ? <div className="process-party-list">{process.parties.map((party) => <div key={party.id}><strong>{party.name}</strong><span>{partyLabels[party.role] ?? party.role}</span>{party.contactId && <small className="process-party-linked">Cadastro vinculado</small>}</div>)}</div> : <p>Nenhuma parte vinculada.</p>}</section><section className="process-detail-block"><h3>Intimações vinculadas</h3>{process.publications.length ? process.publications.map((publication) => <div className="process-linked-row" key={publication.id}><FileText size={15} /><span>{publication.cnjNumber || "Publicação sem CNJ"}<small>{publication.tribunal || "DJEN/CNJ"} · {formatDate(publication.publishedOn)}</small></span><b>{publication.status}</b></div>) : <p>Nenhuma intimação vinculada.</p>}</section><section className="process-detail-block"><h3>Tarefas e agenda</h3>{process.tasks.length === 0 && process.events.length === 0 ? <p>Ainda não há tarefas ou eventos vinculados a este processo.</p> : <>{process.tasks.map((task) => <div className="process-linked-row" key={`task-${task.id}`}><Clock3 size={15} /><span>{task.title}<small>{task.assigneeName || "Sem responsável"}{task.dueAt ? ` · prazo ${formatDate(task.dueAt)}` : ""}</small></span><b>{task.status}</b></div>)}{process.events.map((event) => <div className="process-linked-row" key={`event-${event.id}`}><CalendarDays size={15} /><span>{event.title}<small>{formatDate(event.startsAt)}</small></span><b>Agenda</b></div>)}</>}</section><section className="process-detail-block"><h3>Linha do tempo</h3>{process.timeline.length ? process.timeline.map((item) => <div className="process-timeline-row" key={item.id}><span>{formatDate(item.happenedAt)}</span><div><strong>{item.title}</strong><small>{item.description || ""}{item.createdByName ? ` · ${item.createdByName}` : ""}</small></div></div>) : <p>Sem movimentações registradas.</p>}</section></div></section></div>;
+  const [tab, setTab] = useState<DetailTab>("resumo");
+  const extraFields = processTypeExtraFields[process.processType as keyof typeof processTypeExtraFields] ?? [];
+  return <div className="process-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <section className="process-detail-modal">
+      <header>
+        <div><span className={`process-status process-status-${process.status}`}>{statusLabels[process.status]}</span><h2>{process.title}</h2><p>{process.internalCode}{process.cnjNumber ? ` · ${process.cnjNumber}` : " · CNJ não informado"}</p></div>
+        <button className="icon-button" onClick={onClose} aria-label="Fechar"><X size={18} /></button>
+      </header>
+      <div className="process-detail-stats">
+        <div><Users size={14} /><strong>{process.partiesCount}</strong><span>partes</span></div>
+        <div><FileText size={14} /><strong>{process.publicationCount}</strong><span>intimações</span></div>
+        <div><Clock3 size={14} /><strong>{process.taskCount}</strong><span>tarefas</span></div>
+        <div><CalendarDays size={14} /><strong>{process.eventCount}</strong><span>eventos</span></div>
+      </div>
+      <div className="process-detail-actions">
+        <button className="outline" onClick={onEdit}><Pencil size={14} /> Editar ficha</button>
+      </div>
+      <div className="process-detail-tabs">{detailTabs.map(([value, label]) => <button key={value} className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>)}</div>
+      <div className="process-detail-scroll">
+        {tab === "resumo" && <div className="process-detail-grid">
+          <section><span>Tribunal/órgão</span><strong>{process.court || "Não informado"}</strong><small>{process.courtDivision || process.comarca || "Localização não informada"}</small></section>
+          <section><span>Área e ação</span><strong>{process.legalArea || "Não informada"}</strong><small>{process.actionType || process.subject || "Classificação pendente"}</small></section>
+          <section><span>Tipo de processo</span><strong>{processTypeLabel(process.processType)}</strong><small>{extraFields.length && process.processTypeDetails ? extraFields.map((field) => process.processTypeDetails?.[field.key]).filter(Boolean).join(" · ") || "Sem detalhes adicionais" : "Sem detalhes adicionais"}</small></section>
+          <section><span>Responsável</span><strong>{process.responsibleUserName || "Não definido"}</strong><small>{process.lawyers.length ? process.lawyers.join(" · ") : "Advogado não vinculado"}</small></section>
+          <section><span>Datas principais</span><strong>Distribuição: {formatDate(process.distributionDate)}</strong><small>Protocolo: {formatDate(process.filingDate)} · Requerimento: {formatDate(process.requestDate)}</small></section>
+          <section><span>Natureza</span><strong>{process.nature === "administrative" ? "Administrativo" : "Judicial"}</strong><small>Instância: {process.instance || "Não informada"}</small></section>
+          {process.notes && <section className="wide"><span>Notas da equipe</span><p>{process.notes}</p></section>}
+        </div>}
+        {tab === "parties" && <section className="process-detail-block">
+          {process.parties.length ? <div className="process-party-list">{process.parties.map((party) => <div key={party.id}><strong>{party.name}</strong><span>{partyLabels[party.role] ?? party.role}</span>{party.contactId && <small className="process-party-linked">Cadastro vinculado</small>}</div>)}</div> : <p>Nenhuma parte vinculada.</p>}
+        </section>}
+        {tab === "publications" && <section className="process-detail-block">
+          {process.publications.length ? process.publications.map((publication) => <div className="process-linked-row" key={publication.id}>
+            <FileText size={15} />
+            <span>{publication.cnjNumber || "Publicação sem CNJ"}<small>{publication.tribunal || "DJEN/CNJ"} · {formatDate(publication.publishedOn)}</small></span>
+            <div className="process-publication-badges">
+              {publication.isCriminal && <b className="process-badge-criminal"><AlertTriangle size={11} /> Criminal</b>}
+              {publication.urgencyLevel && <b className={`process-badge-urgency urgency-${publication.urgencyLevel}`}>{urgencyLabels[publication.urgencyLevel]}</b>}
+              <b>{publication.status}</b>
+            </div>
+          </div>) : <p>Nenhuma intimação vinculada.</p>}
+        </section>}
+        {tab === "tasks" && <section className="process-detail-block">
+          {process.tasks.length === 0 && process.events.length === 0 ? <p>Ainda não há tarefas ou eventos vinculados a este processo.</p> : <>
+            {process.tasks.map((task) => <div className="process-linked-row" key={`task-${task.id}`}><Clock3 size={15} /><span>{task.title}<small>{task.assigneeName || "Sem responsável"}{task.dueAt ? ` · prazo ${formatDate(task.dueAt)}` : ""}</small></span><b>{task.status}</b></div>)}
+            {process.events.map((event) => <div className="process-linked-row" key={`event-${event.id}`}><CalendarDays size={15} /><span>{event.title}<small>{formatDate(event.startsAt)}</small></span><b>Agenda</b></div>)}
+          </>}
+        </section>}
+        {tab === "timeline" && <section className="process-detail-block process-timeline-block">
+          {process.timeline.length ? process.timeline.map((item) => { const Icon = timelineIcons[item.eventType] ?? History; return <div className="process-timeline-row" key={item.id}>
+            <div className="process-timeline-icon"><Icon size={14} /></div>
+            <div><strong>{item.title}</strong><time>{formatDateTime(item.happenedAt)}</time>{item.description && <p>{item.description}</p>}<small>{item.createdByName ? `Por ${item.createdByName}` : "Registro automático do sistema"}</small></div>
+          </div>; }) : <p>Sem movimentações registradas ainda. Cada atualização do processo, vínculo de intimação ou mudança de status passa a aparecer aqui.</p>}
+        </section>}
+      </div>
+    </section>
+  </div>;
 }

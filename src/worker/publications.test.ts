@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, isCriminalPublication, nextBusinessDay, normalizeCnj, publicationsReport, publicationSubject } from "./publications";
+import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, isCriminalPublication, nextBusinessDay, normalizeCnj, publicationsReport, publicationSubject, publicationUrgencyLevel } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
 describe("normalização das publicações judiciais", () => {
@@ -56,6 +56,16 @@ describe("normalização das publicações judiciais", () => {
     expect(isCriminalPublication("Vara Única da Comarca de Borba - Juizado Especializado da Violência Doméstica (Maria da Penha)", "AçãO PENAL - PROCEDIMENTO ORDINáRIO")).toBe(true);
     expect(isCriminalPublication("1ª Vara Cível", "PROCEDIMENTO COMUM CíVEL")).toBe(false);
     expect(isCriminalPublication(null, null)).toBe(false);
+  });
+
+  it("classifica a urgência de uma intimação pela proximidade do prazo fatal", () => {
+    expect(publicationUrgencyLevel(null, "2026-10-22")).toBe("prioritario");
+    expect(publicationUrgencyLevel("2026-10-20", "2026-10-22")).toBe("prioritario");
+    expect(publicationUrgencyLevel("2026-10-23", "2026-10-22")).toBe("prioritario");
+    expect(publicationUrgencyLevel("2026-10-24", "2026-10-22")).toBe("urgente");
+    expect(publicationUrgencyLevel("2026-10-27", "2026-10-22")).toBe("urgente");
+    expect(publicationUrgencyLevel("2026-10-28", "2026-10-22")).toBe("medio");
+    expect(publicationUrgencyLevel("2026-11-15", "2026-10-22")).toBe("medio");
   });
 });
 

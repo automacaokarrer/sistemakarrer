@@ -56,7 +56,7 @@ import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, ini
 import { leadStageLabel, leadStageOptions, leadStageValue } from "./types";
 import { bankOptions } from "./banks";
 import { processTypeExtraFields, processTypeOptions } from "./processType";
-import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ServiceStatus, Task, TaskPriority, TaskStatus, User, ZApiHealth } from "./types";
+import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ProcessAlert, ServiceStatus, Task, TaskPriority, TaskStatus, User, ZApiHealth } from "./types";
 import { TeamChat } from "./TeamChat";
 import { PublicationsPage } from "./PublicationsPage";
 import { ProcessesPage } from "./ProcessesPage";
@@ -258,6 +258,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     return params.get("view") === "lead" ? params.get("conversation") : null;
   });
   const [clientEditId, setClientEditId] = useState<string | null>(null);
+  const [processOpenId, setProcessOpenId] = useState<string | null>(null);
   const [teamChatOpen, setTeamChatOpen] = useState(false);
   const [teamUnread, setTeamUnread] = useState(0);
   const [teamMentions, setTeamMentions] = useState(0);
@@ -434,7 +435,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "leads" && user.permissions.leads && <LeadsPage currentUserId={user.id} conversations={conversations} onOpen={(id) => { setSelectedId(id); navigate("lead", id); }} onRefresh={reloadConversations} />}
         {view === "lead" && user.permissions.leads && <LeadDetail conversation={selected} onBack={() => navigate("leads")} onChat={() => user.permissions.chat && navigate("chat")} onEdit={() => { if (selected) { setClientEditId(selected.contactId); navigate("clients"); } }} canEdit={user.permissions.clients} onRefresh={reloadConversations} />}
         {view === "clients" && user.permissions.clients && <ClientsPage contacts={contacts} googleDrive={googleDrive} canManageDrive={user.role === "admin"} initialSelectedId={clientEditId} onRefresh={refreshClients} />}
-        {view === "processes" && (user.permissions.clients || user.permissions.leads || user.role === "admin") && <ProcessesPage currentUser={user} />}
+        {view === "processes" && (user.permissions.clients || user.permissions.leads || user.role === "admin") && <ProcessesPage currentUser={user} initialProcessId={processOpenId} onInitialProcessOpened={() => setProcessOpenId(null)} />}
         {view === "drive" && user.role === "admin" && <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => navigate("clients")} />}
         {view === "calendar" && (user.permissions.chat || user.permissions.leads) && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "tasks" && (user.permissions.chat || user.permissions.leads) && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
@@ -444,6 +445,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
       </main>
       <TeamChat user={user} open={teamChatOpen} onClose={() => setTeamChatOpen(false)} onCounts={updateTeamCounts} />
       <TaskAlertPopup user={user} onOpenTasks={() => navigate("tasks")} />
+      <ProcessAlertPopup user={user} onOpenProcess={(processId) => { setProcessOpenId(processId); navigate("processes"); }} />
     </div>
   );
 }
@@ -553,6 +555,82 @@ function TaskAlertPopup({ user, onOpenTasks }: { user: User; onOpenTasks: () => 
           {tasks.length > visibleTasks.length && <button type="button" className="task-alert-more" onClick={openTaskPage}>Ver todas as {tasks.length} tarefas</button>}
         </div>
         <footer className="task-alert-actions"><button type="button" className="outline" onClick={closeForLater}>Ver depois</button><button type="button" className="primary" onClick={acknowledge}>Entendido — vou resolver</button></footer>
+      </section>
+    </div>}
+  </>;
+}
+
+const processAlertUrgencyLabels: Record<"urgente" | "prioritario", string> = { urgente: "Urgente", prioritario: "Prioritário" };
+
+function processAlertDueLabel(alert: ProcessAlert): string {
+  if (!alert.dueOn) return "Prazo ainda não identificado";
+  const due = new Date(`${alert.dueOn}T12:00:00`);
+  if (Number.isNaN(due.getTime())) return "Prazo não informado";
+  const diffDays = Math.ceil((due.getTime() - Date.now()) / 86400000);
+  if (diffDays < 0) return `Prazo fatal: ${due.toLocaleDateString("pt-BR")} (${Math.abs(diffDays)}d de atraso)`;
+  if (diffDays === 0) return `Prazo fatal: hoje (${due.toLocaleDateString("pt-BR")})`;
+  return `Prazo fatal: ${due.toLocaleDateString("pt-BR")} (em ${diffDays}d)`;
+}
+
+function ProcessAlertPopup({ user, onOpenProcess }: { user: User; onOpenProcess: (processId: string) => void }) {
+  const [alerts, setAlerts] = useState<ProcessAlert[]>([]);
+  const [open, setOpen] = useState(false);
+  const deferredFingerprint = useRef("");
+  const storageKey = `karrer.process-alert.ack.${user.id}`;
+  const canLoad = user.permissions.clients || user.permissions.leads || user.permissions.publications || user.role === "admin";
+  const load = useCallback(async () => {
+    if (!canLoad) return;
+    try {
+      const result = await api<{ alerts: ProcessAlert[] }>("/api/processes/alerts");
+      const list = Array.isArray(result.alerts) ? result.alerts : [];
+      setAlerts(list);
+      if (!list.length) { setOpen(false); return; }
+      const fingerprint = list.map((alert) => `${alert.publicationId}:${alert.urgencyLevel}`).join("|");
+      const acknowledged = window.localStorage.getItem(storageKey);
+      if (acknowledged !== fingerprint && deferredFingerprint.current !== fingerprint) setOpen(true);
+    } catch {
+      setAlerts([]);
+      // O alerta não deve bloquear o uso do sistema quando a consulta falhar.
+    }
+  }, [canLoad, storageKey]);
+
+  useEffect(() => {
+    if (!canLoad) return;
+    void load();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 60_000);
+    const refresh = () => void load();
+    window.addEventListener("karrer:process-alerts-updated", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("karrer:process-alerts-updated", refresh); };
+  }, [canLoad, load]);
+
+  if (!canLoad || !alerts.length) return null;
+  const prioritarioCount = alerts.filter((alert) => alert.urgencyLevel === "prioritario").length;
+  const visibleAlerts = [...alerts].sort((left, right) => Number(left.urgencyLevel === "prioritario" ? 0 : 1) - Number(right.urgencyLevel === "prioritario" ? 0 : 1)).slice(0, 5);
+  const fingerprint = alerts.map((alert) => `${alert.publicationId}:${alert.urgencyLevel}`).join("|");
+  function closeForLater() { deferredFingerprint.current = fingerprint; setOpen(false); }
+  function acknowledge() { window.localStorage.setItem(storageKey, fingerprint); deferredFingerprint.current = fingerprint; setOpen(false); }
+  function openProcess(alert: ProcessAlert) { setOpen(false); onOpenProcess(alert.processId); }
+
+  return <>
+    <button type="button" className={`task-alert-launcher process-alert-launcher${prioritarioCount ? " task-alert-launcher-critical" : ""}`} onClick={() => setOpen(true)} aria-label="Abrir intimações urgentes dos meus processos">
+      <Gavel size={17} /><span>{alerts.length}</span>
+    </button>
+    {open && <div className="task-alert-backdrop" onMouseDown={(event) => event.target === event.currentTarget && closeForLater()}>
+      <section className="task-alert-modal" role="dialog" aria-modal="true" aria-label="Intimações urgentes dos meus processos">
+        <header className={prioritarioCount ? "task-alert-header-critical" : ""}>
+          <div className="task-alert-header-icon">{prioritarioCount ? <AlertTriangle size={21} /> : <Gavel size={20} />}</div>
+          <div><span>Intimações nos seus processos</span><h2>{alerts.length} {alerts.length === 1 ? "intimação exige atenção" : "intimações exigem atenção"}</h2><p>{prioritarioCount ? `${prioritarioCount} ${prioritarioCount === 1 ? "no nível prioritário" : "no nível prioritário"} — prazo no limite ou sem prazo identificado` : "Prazos se aproximando nos processos sob sua responsabilidade."}</p></div>
+          <button type="button" className="task-alert-close" onClick={closeForLater} aria-label="Fechar">×</button>
+        </header>
+        <div className="task-alert-list">
+          {visibleAlerts.map((alert) => <button type="button" className={`task-alert-item${alert.urgencyLevel === "prioritario" ? " task-alert-item-critical" : ""}`} key={alert.publicationId} onClick={() => openProcess(alert)}>
+            <span className="task-alert-item-icon">{alert.urgencyLevel === "prioritario" ? <AlertTriangle size={15} /> : <Gavel size={15} />}</span>
+            <span className="task-alert-item-copy"><strong>{alert.processTitle}{alert.isCriminal ? " · Criminal" : ""}</strong><small>{alert.cnjNumber ?? alert.processInternalCode} — {processAlertDueLabel(alert)}</small></span>
+            <span className={`task-alert-badge${alert.urgencyLevel === "prioritario" ? " task-alert-badge-critical" : ""}`}>{processAlertUrgencyLabels[alert.urgencyLevel === "medio" ? "urgente" : alert.urgencyLevel]}</span><ChevronRight size={16} />
+          </button>)}
+          {alerts.length > visibleAlerts.length && <button type="button" className="task-alert-more" onClick={() => alerts[0] && openProcess(alerts[0])}>Ver todas as {alerts.length} intimações</button>}
+        </div>
+        <footer className="task-alert-actions"><button type="button" className="outline" onClick={closeForLater}>Ver depois</button><button type="button" className="primary" onClick={acknowledge}>Entendido — vou verificar</button></footer>
       </section>
     </div>}
   </>;

@@ -282,6 +282,20 @@ export interface CalendarEvent {
   updatedAt: string;
 }
 
+export type UrgencyLevel = "medio" | "urgente" | "prioritario";
+
+export interface ProcessAlert {
+  publicationId: string;
+  cnjNumber: string | null;
+  isCriminal: boolean;
+  subject: string;
+  processId: string;
+  processInternalCode: string;
+  processTitle: string;
+  dueOn: string | null;
+  urgencyLevel: UrgencyLevel;
+}
+
 export type ProcessStatus = "active" | "archived" | "closed";
 export type ProcessNature = "judicial" | "administrative";
 
@@ -399,6 +413,7 @@ export interface JudicialPublication {
   classificationReason: string | null;
   summary: PublicationSummary | null;
   suggestedAction: string | null;
+  urgencyLevel: "medio" | "urgente" | "prioritario" | null;
   assignedUserId: string | null;
   assignedUserName: string | null;
   lawyers: string[];

@@ -3,6 +3,7 @@ import { audit } from "./repository";
 import { googleFetch } from "./drive";
 import { socksFetch } from "./socks-fetch-cf";
 import { holidaysFromDate } from "./holidays";
+import { logProcessTimeline } from "./process-timeline";
 import type { AppEnv, SessionUser } from "./types";
 
 const DJEN_API = "https://comunicaapi.pje.jus.br/api/v1";
@@ -392,6 +393,7 @@ async function linkProcess(env: AppEnv, publicationId: string, cnj: string | nul
   const process = await env.DB.prepare("SELECT id FROM legal_processes WHERE normalized_cnj = ?1").bind(cnj).first<{ id: string }>();
   if (!process) return null;
   await env.DB.prepare("UPDATE judicial_publications SET process_id = ?1, updated_at = ?2 WHERE id = ?3").bind(process.id, now(), publicationId).run();
+  await logProcessTimeline(env, process.id, "publication_linked", "Nova intimação vinculada automaticamente", `CNJ ${formatCnj(cnj)} identificado no teor da publicação.`, "judicial", null);
   return process.id;
 }
 
@@ -590,6 +592,21 @@ export function criminalConditionSql(alias: string): string {
   return `(${field} LIKE '%criminal%' OR ${field} LIKE '%penal%' OR ${field} LIKE '%viol_ncia dom_stica%' OR ${field} LIKE '%habeas corpus%' OR ${field} LIKE '%inqu_rito%' OR ${field} LIKE '%j_ri%')`;
 }
 
+export type UrgencyLevel = "medio" | "urgente" | "prioritario";
+
+export function publicationUrgencyLevel(dueOn: string | null, today: string = now().slice(0, 10)): UrgencyLevel {
+  if (!dueOn) return "prioritario";
+  const diffDays = Math.ceil((new Date(`${dueOn}T00:00:00Z`).getTime() - new Date(`${today}T00:00:00Z`).getTime()) / 86400000);
+  if (diffDays <= 1) return "prioritario";
+  if (diffDays <= 5) return "urgente";
+  return "medio";
+}
+
+function effectiveDueOn(row: Pick<PublicationRow, "legalOn" | "legalStatus" | "criticalOn">): string | null {
+  if (row.legalStatus === "confirmed" && row.legalOn) return row.legalOn;
+  return row.criticalOn ?? row.legalOn ?? null;
+}
+
 function mapPublication(row: PublicationRow): Record<string, unknown> {
   const { originalText, ...publicRow } = row;
   void originalText;
@@ -601,6 +618,7 @@ function mapPublication(row: PublicationRow): Record<string, unknown> {
     parties: parseJson(row.partiesJson, []),
     needsReview: row.processingStatus === "needs_review" || row.legalStatus !== "confirmed",
     isCriminal: isCriminalPublication(row.courtBody, row.proceduralClass),
+    urgencyLevel: row.operationalStatus === "completed" ? null : publicationUrgencyLevel(effectiveDueOn(row)),
     deadlines: { ideal: row.idealOn, critical: row.criticalOn, legal: row.legalOn, legalStatus: row.legalStatus },
   };
 }
@@ -894,6 +912,7 @@ export async function linkPublicationProcess(request: Request, env: AppEnv, user
   }
   await env.DB.prepare("UPDATE judicial_publications SET process_id = ?1, updated_at = ?2 WHERE id = ?3").bind(processId, now(), publicationId).run();
   await recordAction(env, user, publicationId, "process_linked", { observation: processId });
+  await logProcessTimeline(env, processId, "publication_linked", "Intimação vinculada manualmente", `Vínculo feito por ${user.name}.`, "judicial", user.id);
   return json({ ok: true, processId });
 }
 

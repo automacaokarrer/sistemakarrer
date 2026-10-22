@@ -1,9 +1,12 @@
 import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
 import { matchContactIdByDocument, parseProcessTypeDetails, processTypeDetailsJson, processTypeValue } from "./process-type";
+import { logProcessTimeline } from "./process-timeline";
+import { isCriminalPublication, publicationUrgencyLevel } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
 type ProcessStatus = "active" | "archived" | "closed";
+const processStatusLabels: Record<ProcessStatus, string> = { active: "Ativo", archived: "Arquivado", closed: "Encerrado" };
 type ProcessNature = "judicial" | "administrative";
 type PartyRole = "client" | "active" | "passive" | "third_party" | "representative" | "other";
 
@@ -147,12 +150,54 @@ async function saveLawyers(env: AppEnv, processId: string, input: unknown): Prom
 async function connectExistingPublications(env: AppEnv, processId: string, normalizedCnj: string | null): Promise<void> {
   if (!normalizedCnj) return;
   const formatted = formatCnj(normalizedCnj);
-  await env.DB.prepare("UPDATE judicial_publications SET process_id = ?1, updated_at = ?2 WHERE process_id IS NULL AND (cnj_number = ?3 OR cnj_number = ?4)")
+  const result = await env.DB.prepare("UPDATE judicial_publications SET process_id = ?1, updated_at = ?2 WHERE process_id IS NULL AND (cnj_number = ?3 OR cnj_number = ?4)")
     .bind(processId, new Date().toISOString(), formatted, normalizedCnj).run();
+  const linked = result.meta.changes ?? 0;
+  if (linked > 0) await logProcessTimeline(env, processId, "publication_linked", linked === 1 ? "Intimação já existente vinculada ao processo" : `${linked} intimações já existentes vinculadas ao processo`, "Vínculo identificado pelo número CNJ ao salvar o processo.", "judicial", null);
 }
 
 function generatedCode(): string {
   return `KRR-${new Date().getUTCFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+}
+
+export async function processAlerts(env: AppEnv, user: SessionUser): Promise<Response> {
+  const rows = await env.DB.prepare(`SELECT p.id AS publicationId, p.cnj_number AS cnjNumber, p.court_body AS courtBody, p.procedural_class AS proceduralClass,
+      p.communication_type AS communicationType, p.classification, p.published_on AS publishedOn,
+      lp.id AS processId, lp.internal_code AS processInternalCode, lp.title AS processTitle,
+      (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalOn,
+      (SELECT status FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalStatus,
+      (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'critical') AS criticalOn
+    FROM judicial_publications p
+    JOIN legal_processes lp ON lp.id = p.process_id
+    WHERE p.operational_status != 'completed'
+      AND (lp.responsible_user_id = ?1 OR EXISTS (
+        SELECT 1 FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id
+        WHERE pl.process_id = lp.id AND pl.relation_type = 'primary' AND ml.user_id = ?1
+      ))
+    ORDER BY COALESCE(p.published_on, p.created_at) DESC LIMIT 100`).bind(user.id).all<{
+      publicationId: string; cnjNumber: string | null; courtBody: string | null; proceduralClass: string | null;
+      communicationType: string | null; classification: string | null; publishedOn: string | null;
+      processId: string; processInternalCode: string; processTitle: string;
+      legalOn: string | null; legalStatus: string | null; criticalOn: string | null;
+    }>();
+
+  const alerts = rows.results
+    .map((row) => ({
+      publicationId: row.publicationId,
+      cnjNumber: formatCnj(row.cnjNumber),
+      isCriminal: isCriminalPublication(row.courtBody, row.proceduralClass),
+      subject: row.classification ?? row.communicationType ?? "Intimação",
+      processId: row.processId,
+      processInternalCode: row.processInternalCode,
+      processTitle: row.processTitle,
+      dueOn: row.legalStatus === "confirmed" && row.legalOn ? row.legalOn : row.criticalOn ?? row.legalOn ?? null,
+      urgencyLevel: publicationUrgencyLevel(row.legalStatus === "confirmed" && row.legalOn ? row.legalOn : row.criticalOn ?? row.legalOn ?? null),
+    }))
+    .filter((alert) => alert.urgencyLevel !== "medio")
+    .sort((left, right) => (left.urgencyLevel === right.urgencyLevel ? 0 : left.urgencyLevel === "prioritario" ? -1 : 1))
+    .slice(0, 50);
+
+  return json({ alerts });
 }
 
 export async function listProcessOptions(env: AppEnv): Promise<Response> {
@@ -205,7 +250,16 @@ export async function getProcess(env: AppEnv, processId: string): Promise<Respon
     env.DB.prepare("SELECT id, contact_id AS contactId, name, role, document, email, phone, notes, created_at AS createdAt FROM process_parties WHERE process_id = ?1 ORDER BY CASE role WHEN 'client' THEN 1 WHEN 'active' THEN 2 WHEN 'passive' THEN 3 ELSE 4 END, name COLLATE NOCASE").bind(processId).all(),
     env.DB.prepare("SELECT ml.id, ml.full_name AS fullName, ml.oab_number AS oabNumber, ml.oab_state AS oabState, pl.relation_type AS relationType FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.process_id = ?1 ORDER BY pl.relation_type, ml.full_name").bind(processId).all(),
     env.DB.prepare("SELECT t.id, t.title, t.description, t.status, t.priority, t.due_at AS dueAt, u.name AS assigneeName FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id WHERE t.process_id = ?1 ORDER BY t.status, t.due_at IS NULL, t.due_at ASC, t.updated_at DESC LIMIT 100").bind(processId).all(),
-    env.DB.prepare("SELECT id, cnj_number AS cnjNumber, tribunal, court_body AS courtBody, operational_status AS status, published_on AS publishedOn, original_text AS originalText FROM judicial_publications WHERE process_id = ?1 ORDER BY COALESCE(published_on, created_at) DESC LIMIT 100").bind(processId).all(),
+    env.DB.prepare(`SELECT p.id, p.cnj_number AS cnjNumber, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass,
+        p.communication_type AS communicationType, p.operational_status AS status, p.published_on AS publishedOn, p.original_text AS originalText,
+        (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalOn,
+        (SELECT status FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalStatus,
+        (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'critical') AS criticalOn
+      FROM judicial_publications p WHERE p.process_id = ?1 ORDER BY COALESCE(p.published_on, p.created_at) DESC LIMIT 100`).bind(processId).all<{
+      id: string; cnjNumber: string | null; tribunal: string | null; courtBody: string | null; proceduralClass: string | null;
+      communicationType: string | null; status: string; publishedOn: string | null; originalText: string;
+      legalOn: string | null; legalStatus: string | null; criticalOn: string | null;
+    }>(),
     env.DB.prepare("SELECT id, google_event_id AS googleEventId, title, description, starts_at AS startsAt, ends_at AS endsAt, all_day AS allDay, html_link AS htmlLink FROM calendar_events WHERE process_id = ?1 ORDER BY starts_at ASC LIMIT 100").bind(processId).all(),
     env.DB.prepare("SELECT pt.id, pt.event_type AS eventType, pt.title, pt.description, pt.source, pt.happened_at AS happenedAt, u.name AS createdByName FROM process_timeline pt LEFT JOIN users u ON u.id = pt.created_by WHERE pt.process_id = ?1 ORDER BY pt.happened_at DESC LIMIT 100").bind(processId).all(),
   ]);
@@ -219,7 +273,11 @@ export async function getProcess(env: AppEnv, processId: string): Promise<Respon
       parties: parties.results,
       lawyerDetails: lawyers.results,
       tasks: tasks.results,
-      publications: publications.results,
+      publications: publications.results.map(({ legalOn, legalStatus, criticalOn, ...row }) => ({
+        ...row,
+        isCriminal: isCriminalPublication(row.courtBody, row.proceduralClass),
+        urgencyLevel: row.status === "completed" ? null : publicationUrgencyLevel(legalStatus === "confirmed" && legalOn ? legalOn : criticalOn ?? legalOn ?? null),
+      })),
       events: events.results,
       timeline: timeline.results,
     },
@@ -239,13 +297,14 @@ async function writeProcess(request: Request, env: AppEnv, user: SessionUser, pr
   const internalCode = existing?.internalCode ?? generatedCode();
   const now = new Date().toISOString();
   const title = input.title === undefined && existing ? existing.title : (field(input.title, 300) ?? "Processo sem título");
+  const newStatus = processStatus(input.status, existing?.status ?? "active");
   const fields = [
     internalCode, normalizedCnj, formatCnj(normalizedCnj), field(input.protocolNumber, 120) ?? existing?.protocolNumber ?? null,
     title, processNature(input.nature, existing?.nature ?? "judicial"), field(input.legalArea, 120), field(input.actionGroup, 160), field(input.actionType, 240),
     processTypeValue(input.processType), processTypeDetailsJson(input.processTypeDetails),
     field(input.subject, 500), field(input.phase, 120), field(input.stage, 160), field(input.situation, 160), field(input.court, 240), field(input.branch, 160),
     field(input.comarca, 160), field(input.courtDivision, 240), field(input.courtBody, 240), field(input.instance, 80), dateOnly(input.distributionDate), dateOnly(input.filingDate), dateOnly(input.requestDate),
-    field(input.notes, 6000), field(input.internalNotes, 6000), processStatus(input.status, existing?.status ?? "active"), field(input.responsibleUserId, 160),
+    field(input.notes, 6000), field(input.internalNotes, 6000), newStatus, field(input.responsibleUserId, 160),
   ];
   if (existing) {
     await env.DB.prepare(`UPDATE legal_processes SET internal_code = ?1, normalized_cnj = ?2, cnj_number = ?3, protocol_number = ?4, title = ?5,
@@ -253,6 +312,11 @@ async function writeProcess(request: Request, env: AppEnv, user: SessionUser, pr
       subject = ?12, phase = ?13, stage = ?14, situation = ?15,
       court = ?16, branch = ?17, comarca = ?18, court_division = ?19, court_body = ?20, instance = ?21, distribution_date = ?22,
       filing_date = ?23, request_date = ?24, notes = ?25, internal_notes = ?26, status = ?27, responsible_user_id = ?28, updated_at = ?29 WHERE id = ?30`).bind(...fields, now, id).run();
+    if (existing.status !== newStatus) {
+      await logProcessTimeline(env, id, "status_changed", `Status alterado para ${processStatusLabels[newStatus]}`, `Antes: ${processStatusLabels[existing.status]}.`, "internal", user.id);
+    } else {
+      await logProcessTimeline(env, id, "updated", "Dados do processo atualizados", `Alteração feita por ${user.name}.`, "internal", user.id);
+    }
   } else {
     await env.DB.prepare(`INSERT INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, protocol_number, title, nature, legal_area, action_group, action_type, process_type, process_type_details_json, subject, phase, stage, situation, court, branch, comarca, court_division, court_body, instance, distribution_date, filing_date, request_date, notes, internal_notes, status, responsible_user_id, created_by, created_at, updated_at)
       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)`)
