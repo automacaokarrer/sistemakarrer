@@ -231,10 +231,10 @@ export async function listMessages(env: AppEnv, conversationId: string, url: URL
     if (separator < 1) throw new HttpError("Cursor inválido.", 422);
     const createdAt = before.slice(0, separator);
     const id = before.slice(separator + 1);
-    statement = env.DB.prepare(`${messageSelect} WHERE conversation_id = ?1 AND (created_at < ?2 OR (created_at = ?2 AND messages.id < ?3)) ORDER BY created_at DESC, messages.id DESC LIMIT ?4`)
+    statement = env.DB.prepare(`${messageSelect} WHERE conversation_id = ?1 AND (messages.created_at < ?2 OR (messages.created_at = ?2 AND messages.id < ?3)) ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?4`)
       .bind(conversationId, createdAt, id, limit + 1);
   } else {
-    statement = env.DB.prepare(`${messageSelect} WHERE conversation_id = ?1 ORDER BY created_at DESC, messages.id DESC LIMIT ?2`).bind(conversationId, limit + 1);
+    statement = env.DB.prepare(`${messageSelect} WHERE conversation_id = ?1 ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?2`).bind(conversationId, limit + 1);
   }
   const result = await statement.all<StoredMessageRow>();
   const hasMore = result.results.length > limit;

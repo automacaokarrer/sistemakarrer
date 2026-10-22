@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { HttpError } from "./http";
-import { contactInput, conversationStatus, getMedia, leadStage, listConversationAssignmentEvents, markConversationRead, mediaDownloadName, updateConversationAssignee, updateConversationLuna } from "./repository";
+import { contactInput, conversationStatus, getMedia, leadStage, listConversationAssignmentEvents, listMessages, markConversationRead, mediaDownloadName, updateConversationAssignee, updateConversationLuna } from "./repository";
 
 describe("status operacional da conversa", () => {
   it.each(["new", "in_progress", "waiting_customer", "resolved"])("aceita %s", (status) => {
@@ -163,6 +163,35 @@ describe("eventos de atendimento no chat", () => {
       await updateConversationAssignee(new Request("https://crm.test", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: "ana" }) }), env, ana, "conversation-1");
       const events = await (await listConversationAssignmentEvents(env, "conversation-1")).json() as { events: unknown[] };
       expect(events.events).toHaveLength(1);
+    } finally { db.close(); }
+  });
+});
+
+describe("histórico de mensagens do chat", () => {
+  it("carrega mensagens com o nome de quem enviou, sem ambiguidade de coluna com a tabela users", async () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(`
+        CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, created_at TEXT);
+        CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, sender_user_id TEXT, direction TEXT, type TEXT, body TEXT,
+          media_key TEXT, file_name TEXT, duration INTEGER, status TEXT, zapi_message_id TEXT, recipient_phone TEXT,
+          edited_at TEXT, deleted_at TEXT, recipient_mismatch_at TEXT, created_at TEXT);
+        INSERT INTO users VALUES ('ana', 'Ana', '2026-10-01T00:00:00.000Z');
+        INSERT INTO messages VALUES ('message-1', 'conversation-1', 'ana', 'outbound', 'text', 'Olá', NULL, NULL, NULL, 'sent', NULL, NULL, NULL, NULL, NULL, '2026-10-22T10:00:00.000Z');
+        INSERT INTO messages VALUES ('message-2', 'conversation-1', NULL, 'inbound', 'text', 'Oi, tudo bem?', NULL, NULL, NULL, 'received', NULL, NULL, NULL, NULL, NULL, '2026-10-22T10:01:00.000Z');
+      `);
+      const env = {
+        DB: { prepare: (sql: string) => ({ bind: (...values: SQLInputValue[]) => {
+          const statement = db.prepare(sql);
+          return { all: async () => ({ results: statement.all(...values) }) };
+        } }) },
+      } as never;
+      const response = await listMessages(env, "conversation-1", new URL("https://crm.test/api/conversations/conversation-1/messages?limit=40"));
+      expect(response.status).toBe(200);
+      const data = await response.json() as { messages: Array<{ id: string; senderName: string | null; body: string }> };
+      expect(data.messages).toHaveLength(2);
+      expect(data.messages[0]).toMatchObject({ id: "message-1", senderName: "Ana", body: "Olá" });
+      expect(data.messages[1]).toMatchObject({ id: "message-2", senderName: null, body: "Oi, tudo bem?" });
     } finally { db.close(); }
   });
 });
