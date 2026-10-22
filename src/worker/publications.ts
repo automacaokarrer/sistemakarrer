@@ -653,6 +653,59 @@ export async function updateMonitoredLawyer(request: Request, env: AppEnv, user:
   return json({ ok: true });
 }
 
+export async function publicationsReport(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
+  const today = now().slice(0, 10);
+  const from = dateOnly(url.searchParams.get("from")) ?? new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
+  const to = dateOnly(url.searchParams.get("to")) ?? today;
+  if (from > to) throw new HttpError("A data inicial deve ser anterior ou igual à data final.", 422);
+  const status = cleanText(url.searchParams.get("status"), 50);
+  const lawyerId = cleanText(url.searchParams.get("lawyerId"), 160);
+  const tribunal = cleanText(url.searchParams.get("tribunal"), 120);
+
+  const values: Array<string | number> = [];
+  const conditions = [scopeWhere(user, values), "COALESCE(p.published_on, p.available_on) BETWEEN ?" + (values.length + 1) + " AND ?" + (values.length + 2)];
+  values.push(from, to);
+  if (status) { conditions.push("p.operational_status = ?" + (values.length + 1)); values.push(status); }
+  if (lawyerId) { conditions.push("EXISTS (SELECT 1 FROM publication_lawyers pl_r WHERE pl_r.publication_id = p.id AND pl_r.lawyer_id = ?" + (values.length + 1) + ")"); values.push(lawyerId); }
+  if (tribunal) { conditions.push("p.tribunal = ?" + (values.length + 1)); values.push(tribunal); }
+  const where = conditions.join(" AND ");
+
+  const [totalRow, byStatus, byLawyer, byTribunal, deadlineRows] = await Promise.all([
+    env.DB.prepare(`SELECT COUNT(*) AS total FROM judicial_publications p WHERE ${where}`).bind(...values).first<{ total: number }>(),
+    env.DB.prepare(`SELECT p.operational_status AS status, COUNT(*) AS total FROM judicial_publications p WHERE ${where} GROUP BY p.operational_status ORDER BY total DESC`).bind(...values).all<{ status: string; total: number }>(),
+    env.DB.prepare(`SELECT ml.id AS lawyerId, ml.full_name AS lawyerName, COUNT(DISTINCT p.id) AS total
+      FROM judicial_publications p
+      JOIN publication_lawyers pl ON pl.publication_id = p.id AND pl.relation_type = 'recipient'
+      JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id
+      WHERE ${where} GROUP BY ml.id ORDER BY total DESC`).bind(...values).all<{ lawyerId: string; lawyerName: string; total: number }>(),
+    env.DB.prepare(`SELECT COALESCE(p.tribunal, 'Não informado') AS tribunal, COUNT(*) AS total FROM judicial_publications p WHERE ${where} GROUP BY COALESCE(p.tribunal, 'Não informado') ORDER BY total DESC`).bind(...values).all<{ tribunal: string; total: number }>(),
+    env.DB.prepare(`SELECT p.id,
+        (SELECT d.due_on FROM publication_deadlines d WHERE d.publication_id = p.id AND d.kind = 'legal' AND d.status = 'confirmed') AS dueOn,
+        (SELECT a.done_at FROM publication_actions a WHERE a.publication_id = p.id AND a.action_type = 'completed' ORDER BY a.done_at DESC LIMIT 1) AS doneAt
+      FROM judicial_publications p WHERE ${where}`).bind(...values).all<{ id: string; dueOn: string | null; doneAt: string | null }>(),
+  ]);
+
+  let onTime = 0;
+  let missed = 0;
+  let pending = 0;
+  let noDeadline = 0;
+  for (const row of deadlineRows.results) {
+    if (!row.dueOn) { noDeadline += 1; continue; }
+    if (row.doneAt) { if (row.doneAt.slice(0, 10) <= row.dueOn) onTime += 1; else missed += 1; }
+    else if (row.dueOn < today) missed += 1;
+    else pending += 1;
+  }
+
+  return json({
+    from, to,
+    total: Number(totalRow?.total ?? 0),
+    byStatus: byStatus.results,
+    byLawyer: byLawyer.results,
+    byTribunal: byTribunal.results,
+    deadlines: { onTime, missed, pending, noDeadline },
+  });
+}
+
 export async function listPublications(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
   const values: Array<string | number> = [];
   const conditions = [scopeWhere(user, values)];

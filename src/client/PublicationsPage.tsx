@@ -22,7 +22,7 @@ import { api } from "./api";
 import type { JudicialPublication, MonitoredLawyer, PublicationAction, PublicationDeadline, PublicationTask, User } from "./types";
 
 type Notice = { message: string; tone: "success" | "error" };
-type Tab = "all" | "new" | "pending" | "in_progress" | "critical" | "completed";
+type Tab = "all" | "new" | "pending" | "in_progress" | "critical" | "completed" | "report";
 type DetailPublication = JudicialPublication & {
   originalText: string;
   deadlines: PublicationDeadline[];
@@ -30,7 +30,7 @@ type DetailPublication = JudicialPublication & {
   tasks: PublicationTask[];
 };
 
-const tabLabels: Array<[Tab, string]> = [["all", "Todas"], ["new", "Novas"], ["pending", "Pendentes"], ["in_progress", "Em andamento"], ["critical", "Críticas"], ["completed", "Concluídas"]];
+const tabLabels: Array<[Tab, string]> = [["all", "Todas"], ["new", "Novas"], ["pending", "Pendentes"], ["in_progress", "Em andamento"], ["critical", "Críticas"], ["completed", "Concluídas"], ["report", "Relatório"]];
 const operationalLabels: Record<string, string> = {
   new: "Nova publicação",
   in_analysis: "Em análise",
@@ -163,12 +163,14 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ page: String(page) });
-      if (tab !== "all") params.set("tab", tab);
-      if (appliedQuery) params.set("q", appliedQuery);
-      const result = await api<{ publications: JudicialPublication[]; pagination?: { page: number; limit: number; total: number; pages: number } }>("/api/publications?" + params.toString());
-      setPublications(result.publications);
-      setPagination(result.pagination ?? { page, limit: 20, total: result.publications.length, pages: 1 });
+      if (tab !== "report") {
+        const params = new URLSearchParams({ page: String(page) });
+        if (tab !== "all") params.set("tab", tab);
+        if (appliedQuery) params.set("q", appliedQuery);
+        const result = await api<{ publications: JudicialPublication[]; pagination?: { page: number; limit: number; total: number; pages: number } }>("/api/publications?" + params.toString());
+        setPublications(result.publications);
+        setPagination(result.pagination ?? { page, limit: 20, total: result.publications.length, pages: 1 });
+      }
       const source = await api<typeof summary>("/api/publications/summary");
       setSummary(source);
       if (currentUser.role === "admin") {
@@ -367,8 +369,10 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
       <div className="publication-kpis">{statCards.map(([key, label, Icon]) => <article className="publication-kpi" key={key}><Icon size={17} /><strong>{summary?.stats[key] ?? 0}</strong><span>{label}</span></article>)}</div>
       {currentUser.role === "admin" && <div className="publication-lawyers card"><header><div><span className="eyebrow">Monitoramento por profissional</span><h2>Advogados monitorados</h2></div><Users size={20} /></header><div className="publication-lawyer-list">{lawyers.map((lawyer) => <span key={lawyer.id}><i className={Number(lawyer.active) ? "active" : ""} /><strong>{lawyer.fullName}</strong><small>OAB/{lawyer.oabState} {lawyer.oabNumber}</small><select value={lawyer.userId ?? ""} onChange={(event) => void updateLawyer(lawyer, event.target.value)} aria-label={"Vincular " + lawyer.fullName}><option value="">Usuário não vinculado</option>{teamUsers.map((user) => <option value={user.id} key={user.id}>{user.name}</option>)}</select></span>)}</div></div>}
       <div className="publication-toolbar"><div className="publication-tabs">{tabLabels.map(([value, label]) => <button key={value} className={tab === value ? "active" : ""} onClick={() => { setPage(1); setTab(value); }}>{label}</button>)}</div><form className="search-box publication-search" onSubmit={(event) => { event.preventDefault(); setPage(1); setAppliedQuery(query.trim()); }}><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar processo, advogado ou conteúdo..." aria-label="Buscar intimações" /></form></div>
-      <div className="publication-list">{loading ? <div className="card empty">Carregando publicações...</div> : publications.length === 0 ? <div className="card empty"><Gavel size={22} /><strong>Nenhuma publicação encontrada</strong><span>O resultado vazio não é tratado como falha. Verifique a fonte e o período da sincronização.</span></div> : publications.map((publication) => <PublicationCard key={publication.id} publication={publication} onOpen={() => void openPublication(publication)} onRead={() => { void openPublication(publication); setAction("read"); }} onComplete={() => { void openPublication(publication); setAction("complete"); }} onTask={() => { void openPublication(publication); setAction("task"); }} onProcess={() => { void openPublication(publication); setAction("process"); }} />)}</div>
-      {!loading && pagination.total > 0 && <nav className="publication-pagination" aria-label="Paginação das intimações"><span>Mostrando {(pagination.page - 1) * pagination.limit + 1}–{Math.min(pagination.page * pagination.limit, pagination.total)} de {pagination.total} intimações</span><div><button type="button" className="outline" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Anterior</button><strong>Página {pagination.page} de {Math.max(1, pagination.pages)}</strong><button type="button" className="outline" disabled={page >= pagination.pages} onClick={() => setPage((value) => Math.min(pagination.pages, value + 1))}>Próxima</button></div></nav>}
+      {tab === "report" ? <PublicationsReportPanel lawyers={lawyers} canSeeLawyerFilter={currentUser.role === "admin"} /> : <>
+        <div className="publication-list">{loading ? <div className="card empty">Carregando publicações...</div> : publications.length === 0 ? <div className="card empty"><Gavel size={22} /><strong>Nenhuma publicação encontrada</strong><span>O resultado vazio não é tratado como falha. Verifique a fonte e o período da sincronização.</span></div> : publications.map((publication) => <PublicationCard key={publication.id} publication={publication} onOpen={() => void openPublication(publication)} onRead={() => { void openPublication(publication); setAction("read"); }} onComplete={() => { void openPublication(publication); setAction("complete"); }} onTask={() => { void openPublication(publication); setAction("task"); }} onProcess={() => { void openPublication(publication); setAction("process"); }} />)}</div>
+        {!loading && pagination.total > 0 && <nav className="publication-pagination" aria-label="Paginação das intimações"><span>Mostrando {(pagination.page - 1) * pagination.limit + 1}–{Math.min(pagination.page * pagination.limit, pagination.total)} de {pagination.total} intimações</span><div><button type="button" className="outline" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Anterior</button><strong>Página {pagination.page} de {Math.max(1, pagination.pages)}</strong><button type="button" className="outline" disabled={page >= pagination.pages} onClick={() => setPage((value) => Math.min(pagination.pages, value + 1))}>Próxima</button></div></nav>}
+      </>}
       {selected && <PublicationModal publication={selected} tab={detailTab} onTab={setDetailTab} onClose={() => setSelected(null)} onRead={() => setAction("read")} onComplete={() => setAction("complete")} onTask={() => setAction("task")} onProcess={() => setAction("process")} onCalendar={(deadlineId) => void createCalendar(deadlineId)} onConfirmDeadline={(deadlineId, dueOn, notes, createEvent) => void confirmDeadline(deadlineId, dueOn, notes, createEvent)} busy={busy} />}
       {action === "read" && selected && <ActionModal title="Registrar ciência" subtitle="Ler a publicação não encerra automaticamente a demanda." onClose={() => setAction(null)}><form className="modal-form" onSubmit={(event) => void submitRead(event)}><label>Situação<select name="situation" defaultValue="in_analysis">{situationOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Observação obrigatória<textarea name="observation" required minLength={3} placeholder="Explique a ciência ou a providência iniciada." /></label><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Registrar ciência</button></div></form></ActionModal>}
       {action === "complete" && selected && <ActionModal className="complete-action-modal" title="Registrar providência" subtitle="Documente a atuação realizada para manter o histórico completo e encerrar a demanda com segurança." context={<div className="action-modal-context"><div><span>Sobre o quê?</span><strong>{publicationSubject(selected)}</strong></div><div><span>Processo</span><strong>{selected.cnjNumber ?? "Não identificado"}</strong></div></div>} onClose={() => setAction(null)}><CompleteActionForm busy={busy} onClose={() => setAction(null)} onSubmit={submitComplete} /></ActionModal>}
@@ -472,5 +476,94 @@ function ManualPublicationModal({ lawyers, busy, onClose, onSaved }: { lawyers: 
     await onSaved();
   }
   return <ActionModal title="Nova intimação manual" subtitle="Use apenas para registros autorizados. O texto ficará marcado para revisão jurídica." onClose={onClose}><form className="modal-form" onSubmit={(event) => void submit(event)}><div className="form-grid thirds"><label>Número CNJ<input name="cnjNumber" placeholder="0000000-00.0000.0.00.0000" /></label><label>Tribunal<input name="tribunal" placeholder="TJAM" /></label><label>Data da publicação<input name="publishedOn" type="date" /></label></div><div className="form-grid thirds"><label>Órgão julgador<input name="courtBody" /></label><label>Tipo de ato<input name="communicationType" placeholder="Intimação" /></label><label>Advogado<select name="lawyerId"><option value="">A definir</option>{lawyers.map((lawyer) => <option key={lawyer.id} value={lawyer.id}>{lawyer.fullName}</option>)}</select></label></div><label>Texto integral<textarea name="originalText" required minLength={3} rows={10} /></label><div className="modal-actions"><button type="button" className="outline" onClick={onClose}>Cancelar</button><button className="primary" disabled={busy}>Registrar para revisão</button></div></form></ActionModal>;
+}
+
+interface PublicationReport {
+  from: string;
+  to: string;
+  total: number;
+  byStatus: Array<{ status: string; total: number }>;
+  byLawyer: Array<{ lawyerId: string; lawyerName: string; total: number }>;
+  byTribunal: Array<{ tribunal: string; total: number }>;
+  deadlines: { onTime: number; missed: number; pending: number; noDeadline: number };
+}
+
+function defaultReportFrom(): string {
+  const date = new Date();
+  date.setDate(date.getDate() - 29);
+  return date.toISOString().slice(0, 10);
+}
+
+function defaultReportTo(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function PublicationsReportPanel({ lawyers, canSeeLawyerFilter }: { lawyers: MonitoredLawyer[]; canSeeLawyerFilter: boolean }) {
+  const [from, setFrom] = useState(defaultReportFrom);
+  const [to, setTo] = useState(defaultReportTo);
+  const [status, setStatus] = useState("");
+  const [lawyerId, setLawyerId] = useState("");
+  const [tribunal, setTribunal] = useState("");
+  const [report, setReport] = useState<PublicationReport | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const params = new URLSearchParams({ from, to });
+      if (status) params.set("status", status);
+      if (lawyerId) params.set("lawyerId", lawyerId);
+      if (tribunal) params.set("tribunal", tribunal);
+      const result = await api<PublicationReport>("/api/publications/report?" + params.toString());
+      setReport(result);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível carregar o relatório.");
+    } finally {
+      setLoading(false);
+    }
+  }, [from, to, status, lawyerId, tribunal]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const tribunalOptions = report?.byTribunal.map((item) => item.tribunal) ?? [];
+  const deadlineTotal = report ? report.deadlines.onTime + report.deadlines.missed + report.deadlines.pending + report.deadlines.noDeadline : 0;
+
+  return (
+    <div className="publication-report">
+      <div className="publication-report-filters card">
+        <label>Período<div className="publication-report-period"><input type="date" value={from} max={to} onChange={(event) => setFrom(event.target.value)} aria-label="Data inicial" /><span>até</span><input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} aria-label="Data final" /></div></label>
+        <label>Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Todos</option>{Object.entries(operationalLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        {canSeeLawyerFilter && <label>Advogado<select value={lawyerId} onChange={(event) => setLawyerId(event.target.value)}><option value="">Todos</option>{lawyers.map((lawyer) => <option key={lawyer.id} value={lawyer.id}>{lawyer.fullName}</option>)}</select></label>}
+        <label>Tribunal<select value={tribunal} onChange={(event) => setTribunal(event.target.value)}><option value="">Todos</option>{tribunalOptions.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+      </div>
+      {error && <div className="client-notice error" role="status">{error}</div>}
+      {loading ? <div className="card empty">Carregando relatório...</div> : report && <>
+        <div className="publication-kpis publication-report-kpis">
+          <article className="publication-kpi"><FileText size={17} /><strong>{report.total}</strong><span>Intimações no período</span></article>
+          <article className="publication-kpi"><CheckCircle2 size={17} /><strong>{report.deadlines.onTime}</strong><span>Prazos cumpridos</span></article>
+          <article className="publication-kpi"><AlertTriangle size={17} /><strong>{report.deadlines.missed}</strong><span>Prazos perdidos</span></article>
+          <article className="publication-kpi"><Clock3 size={17} /><strong>{report.deadlines.pending}</strong><span>Prazos em aberto</span></article>
+        </div>
+        <div className="publication-report-grid">
+          <ReportBreakdown title="Por status" items={report.byStatus.map((item) => ({ label: operationalLabels[item.status] ?? item.status, total: item.total }))} />
+          <ReportBreakdown title="Por advogado responsável" items={report.byLawyer.map((item) => ({ label: item.lawyerName, total: item.total }))} empty="Nenhuma intimação com advogado vinculado no período." />
+          <ReportBreakdown title="Por tribunal" items={report.byTribunal.map((item) => ({ label: item.tribunal, total: item.total }))} />
+        </div>
+        {deadlineTotal > 0 && report.deadlines.noDeadline > 0 && <p className="publication-report-note">{report.deadlines.noDeadline} {report.deadlines.noDeadline === 1 ? "intimação" : "intimações"} no período ainda sem prazo legal confirmado — não entram no cálculo de cumprido/perdido.</p>}
+      </>}
+    </div>
+  );
+}
+
+function ReportBreakdown({ title, items, empty }: { title: string; items: Array<{ label: string; total: number }>; empty?: string }) {
+  const max = Math.max(1, ...items.map((item) => item.total));
+  return <div className="card publication-report-breakdown">
+    <strong>{title}</strong>
+    {items.length === 0 ? <p className="publication-report-empty">{empty ?? "Sem dados no período selecionado."}</p> : <ul>
+      {items.map((item) => <li key={item.label}><span>{item.label}</span><div className="publication-report-bar"><div style={{ width: `${(item.total / max) * 100}%` }} /></div><b>{item.total}</b></li>)}
+    </ul>}
+  </div>;
 }
 

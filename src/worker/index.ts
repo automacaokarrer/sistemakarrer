@@ -40,7 +40,7 @@ import { getZApiHealth } from "./zapi";
 import { confirmCalendarSuggestion, createCalendarEvent, deleteCalendarEvent, listCalendarEvents, rejectCalendarSuggestion, updateCalendarEvent, updateCalendarSuggestion } from "./calendar";
 import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
-import { backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, listMonitoredLawyers, listPublications, markPublicationRead, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
+import { backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
 import { createProcess, getProcess, listProcessOptions, listProcesses, updateProcess } from "./processes";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
@@ -240,6 +240,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/publications") {
     requireAnyPermission(user, ["leads", "settings"]);
     return listPublications(env, user, url);
+  }
+  if (method === "GET" && pathname === "/api/publications/report") {
+    requireAnyPermission(user, ["leads", "settings"]);
+    return publicationsReport(env, user, url);
   }
   const publicationDeadline = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/deadlines\/([^/]+)\/validate$/);
   if (method === "POST" && publicationDeadline) {

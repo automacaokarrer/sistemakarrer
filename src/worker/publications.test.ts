@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, nextBusinessDay, normalizeCnj, publicationSubject } from "./publications";
+import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, nextBusinessDay, normalizeCnj, publicationsReport, publicationSubject } from "./publications";
+import type { AppEnv, SessionUser } from "./types";
 
 describe("normalização das publicações judiciais", () => {
   it("normaliza e formata número CNJ", () => {
@@ -66,5 +70,100 @@ describe("motor operacional de datas", () => {
 
   it("mantém o prazo ideal pelo menos 5 dias úteis antes do fatal", () => {
     expect(calculateInternalDeadlines("2026-10-16", 5, "business")).toEqual({ ideal: "2026-10-13", critical: "2026-10-20", legal: "2026-10-22" });
+  });
+});
+
+describe("relatório de intimações", () => {
+  function dayOffset(days: number): string {
+    const date = new Date();
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  }
+
+  function fixture() {
+    const db = new DatabaseSync(":memory:");
+    for (const name of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0025_judicial_publications.sql"]) {
+      db.exec(readFileSync(join(process.cwd(), "migrations", name), "utf8"));
+    }
+    db.exec(`
+      INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified) VALUES
+        ('admin', 'Admin', 'admin@example.test', 'h', 's', 'admin', 1);
+      INSERT INTO monitored_lawyers (id, full_name, oab_number, oab_state, normalized_identifier) VALUES
+        ('lawyer-1', 'Advogada Um', '1111', 'AM', 'am1111'),
+        ('lawyer-2', 'Advogado Dois', '2222', 'AM', 'am2222');
+    `);
+    const insertPublication = (id: string, overrides: Record<string, SQLInputValue>) => {
+      const row = { tribunal: 'TJAM', operational_status: 'new', published_on: dayOffset(-5), original_text: 'Texto', content_hash: id, ...overrides };
+      db.prepare(`INSERT INTO judicial_publications (id, content_hash, cnj_number, tribunal, operational_status, published_on, original_text)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(id, row.content_hash, id, row.tribunal, row.operational_status, row.published_on, row.original_text);
+    };
+    const env = {
+      DB: { prepare: (sql: string) => ({ bind: (...values: SQLInputValue[]) => {
+        const statement = db.prepare(sql);
+        return {
+          first: async () => statement.get(...values) ?? null,
+          all: async () => ({ results: statement.all(...values) }),
+        };
+      } }) },
+    } as unknown as AppEnv;
+    const admin = { id: "admin", role: "admin" } as SessionUser;
+    return { db, env, admin, insertPublication };
+  }
+
+  it("agrupa por status, advogado e tribunal, e classifica prazo cumprido/perdido/pendente", async () => {
+    const { db, env, admin, insertPublication } = fixture();
+    try {
+      insertPublication("pub-1", { tribunal: "TJAM", operational_status: "completed", published_on: dayOffset(-10) });
+      insertPublication("pub-2", { tribunal: "TJAM", operational_status: "in_analysis", published_on: dayOffset(-8) });
+      insertPublication("pub-3", { tribunal: "TRT11", operational_status: "new", published_on: dayOffset(-3) });
+      insertPublication("pub-4-fora-do-periodo", { tribunal: "TRT11", operational_status: "new", published_on: dayOffset(-40) });
+      db.exec(`
+        INSERT INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES
+          ('pub-1', 'lawyer-1', 'recipient'),
+          ('pub-2', 'lawyer-1', 'recipient'),
+          ('pub-3', 'lawyer-2', 'recipient');
+      `);
+      db.prepare(`INSERT INTO publication_deadlines (id, publication_id, kind, due_on, status) VALUES (?, 'pub-1', 'legal', ?, 'confirmed')`).run("deadline-1", dayOffset(-5));
+      db.prepare(`INSERT INTO publication_actions (id, publication_id, action_type, done_at) VALUES (?, 'pub-1', 'completed', ?)`).run("action-1", dayOffset(-6) + "T10:00:00.000Z");
+      db.prepare(`INSERT INTO publication_deadlines (id, publication_id, kind, due_on, status) VALUES (?, 'pub-2', 'legal', ?, 'confirmed')`).run("deadline-2", dayOffset(-2));
+      db.prepare(`INSERT INTO publication_deadlines (id, publication_id, kind, due_on, status) VALUES (?, 'pub-3', 'legal', ?, 'confirmed')`).run("deadline-3", dayOffset(5));
+
+      const result = await publicationsReport(env, admin, new URL("https://crm.test/api/publications/report"));
+      expect(result.status).toBe(200);
+      const data = await result.json() as {
+        total: number;
+        byStatus: Array<{ status: string; total: number }>;
+        byLawyer: Array<{ lawyerId: string; lawyerName: string; total: number }>;
+        byTribunal: Array<{ tribunal: string; total: number }>;
+        deadlines: { onTime: number; missed: number; pending: number; noDeadline: number };
+      };
+      expect(data.total).toBe(3);
+      expect(data.byStatus).toEqual(expect.arrayContaining([
+        { status: "completed", total: 1 }, { status: "in_analysis", total: 1 }, { status: "new", total: 1 },
+      ]));
+      expect(data.byLawyer).toEqual(expect.arrayContaining([
+        { lawyerId: "lawyer-1", lawyerName: "Advogada Um", total: 2 }, { lawyerId: "lawyer-2", lawyerName: "Advogado Dois", total: 1 },
+      ]));
+      expect(data.byTribunal).toEqual(expect.arrayContaining([{ tribunal: "TJAM", total: 2 }, { tribunal: "TRT11", total: 1 }]));
+      expect(data.deadlines).toEqual({ onTime: 1, missed: 1, pending: 1, noDeadline: 0 });
+    } finally { db.close(); }
+  });
+
+  it("filtra por advogado, status e tribunal", async () => {
+    const { db, env, admin, insertPublication } = fixture();
+    try {
+      insertPublication("pub-1", { tribunal: "TJAM", operational_status: "completed" });
+      insertPublication("pub-2", { tribunal: "TRT11", operational_status: "new" });
+      db.exec(`INSERT INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES ('pub-1', 'lawyer-1', 'recipient'), ('pub-2', 'lawyer-2', 'recipient');`);
+
+      const byTribunal = await publicationsReport(env, admin, new URL("https://crm.test/api/publications/report?tribunal=TJAM"));
+      expect((await byTribunal.json() as { total: number }).total).toBe(1);
+
+      const byStatus = await publicationsReport(env, admin, new URL("https://crm.test/api/publications/report?status=new"));
+      expect((await byStatus.json() as { total: number }).total).toBe(1);
+
+      const byLawyer = await publicationsReport(env, admin, new URL("https://crm.test/api/publications/report?lawyerId=lawyer-2"));
+      expect((await byLawyer.json() as { total: number }).total).toBe(1);
+    } finally { db.close(); }
   });
 });
