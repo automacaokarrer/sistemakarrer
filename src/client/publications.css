@@ -1,8 +1,10 @@
 .publications-page { background: radial-gradient(circle at 95% 0, rgb(193 164 125 / 13%), transparent 26%), #f6f3ee; overflow-y: auto; }
-.publications-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 16px; padding: 25px 26px; border: 1px solid rgb(124 101 76 / 14%); border-radius: 17px; background: rgb(255 255 255 / 78%); box-shadow: 0 8px 25px rgb(35 29 24 / 4%); }
+.publications-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 20px; margin-bottom: 16px; padding: 25px 26px; border: 1px solid rgb(124 101 76 / 14%); border-radius: 17px; background: rgb(255 255 255 / 78%); box-shadow: 0 8px 25px rgb(35 29 24 / 4%); }
+.publications-hero > div:first-child { flex: 1 1 320px; min-width: 0; }
 .publications-hero h1 { margin: 5px 0 7px; font: 500 30px "Montserrat", sans-serif; color: #302b27; }
 .publications-hero p { margin: 0; color: #776e65; }
-.publications-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.publications-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.publications-actions button { white-space: nowrap; }
 .publication-source-strip { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 1px; margin-bottom: 16px; overflow: hidden; border: 1px solid #e2d9ce; border-radius: 13px; background: #e2d9ce; }
 .publication-source-strip > div { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 13px 15px; background: #fffdfa; }
 .publication-source-strip > div:first-child svg { color: #956d36; }
@@ -276,4 +278,26 @@
 @media (max-width: 720px) {
   .publication-report-filters { flex-direction: column; align-items: stretch; }
   .publication-report-period { flex-wrap: wrap; }
+}
+
+.publication-report-preview { margin: 0; color: #594f43; font-size: 12px; }
+
+.publication-report-print { display: none; }
+
+@media print {
+  body > *:not(.publication-report-print) { display: none !important; }
+  .publication-report-print { display: block !important; max-width: 760px; margin: 0 auto; padding: 24px; color: #2b2522; font-family: "Montserrat", sans-serif; }
+  .publication-report-print header { margin-bottom: 20px; padding-bottom: 14px; border-bottom: 2px solid #2b2522; }
+  .publication-report-print header strong { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #8a7c69; }
+  .publication-report-print header h1 { margin: 4px 0 10px; font-size: 24px; }
+  .publication-report-print header p { margin: 2px 0; font-size: 11px; color: #51473c; }
+  .publication-report-print-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 22px; }
+  .publication-report-print-kpis div { padding: 10px; border: 1px solid #d8cebe; border-radius: 8px; text-align: center; }
+  .publication-report-print-kpis strong { display: block; font-size: 20px; }
+  .publication-report-print-kpis span { font-size: 9px; color: #6b6055; text-transform: uppercase; letter-spacing: .04em; }
+  .publication-report-print-table { margin-bottom: 18px; break-inside: avoid; }
+  .publication-report-print-table h2 { margin: 0 0 8px; font-size: 13px; border-bottom: 1px solid #d8cebe; padding-bottom: 4px; }
+  .publication-report-print-table table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .publication-report-print-table td { padding: 5px 4px; border-bottom: 1px solid #ece4d8; }
+  .publication-report-print-table td:last-child { width: 60px; text-align: right; font-weight: 700; }
 }
