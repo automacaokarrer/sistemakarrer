@@ -755,7 +755,7 @@ export async function listPublications(env: AppEnv, user: SessionUser, url: URL)
   const offset = (page - 1) * limit;
   const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM judicial_publications p WHERE " + conditions.join(" AND ")).bind(...values).first<{ total: number }>();
   const listValues = values.concat([limit, offset]);
-  const result = await env.DB.prepare("SELECT " + publicationColumns + " FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE " + conditions.join(" AND ") + " GROUP BY p.id ORDER BY CASE WHEN p.operational_status = 'completed' THEN 2 ELSE 1 END, COALESCE(p.published_on, p.created_at) DESC LIMIT ?" + (listValues.length - 1) + " OFFSET ?" + listValues.length).bind(...listValues).all<PublicationRow>();
+  const result = await env.DB.prepare("SELECT " + publicationColumns + " FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE " + conditions.join(" AND ") + " GROUP BY p.id ORDER BY CASE WHEN p.operational_status = 'completed' THEN 2 ELSE 1 END, CASE WHEN " + criminalConditionSql("p") + " THEN 0 ELSE 1 END, COALESCE(p.published_on, p.created_at) DESC LIMIT ?" + (listValues.length - 1) + " OFFSET ?" + listValues.length).bind(...listValues).all<PublicationRow>();
   const total = Number(count?.total ?? 0);
   return json({ publications: result.results.map(mapPublication), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 }

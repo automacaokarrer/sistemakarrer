@@ -34,10 +34,11 @@
 .publication-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
 .publication-tabs button { padding: 8px 11px; border: 1px solid #ded5ca; border-radius: 999px; background: #fffdfa; color: #776e65; font-size: 10px; font-weight: 700; cursor: pointer; }
 .publication-tabs button.active, .publication-tabs button:hover { border-color: #af8d64; background: #443b33; color: #fff; }
-.publication-toolbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.publication-criminal-filter { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 13px; border: 1px solid #e0c2bc; border-radius: 999px; background: #fff6f5; color: #a6423d; font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.publication-toolbar { flex-wrap: wrap; }
+.publication-toolbar-right { display: flex; align-items: center; flex: 1 1 280px; gap: 10px; flex-wrap: nowrap; justify-content: flex-end; min-width: 0; }
+.publication-criminal-filter { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; height: 38px; padding: 0 13px; border: 1px solid #e0c2bc; border-radius: 999px; background: #fff6f5; color: #a6423d; font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .publication-criminal-filter.active, .publication-criminal-filter:hover { border-color: #b3342f; background: #2b1210; color: #ffb9b2; }
-.publication-search { width: min(340px, 100%); height: 38px; }
+.publication-search { flex: 1 1 200px; width: auto; min-width: 160px; max-width: 340px; height: 38px; }
 .publication-list { display: grid; gap: 10px; padding-bottom: 25px; }
 .publication-card { overflow: hidden; padding: 0; border: 1px solid #e4dbd1; border-radius: 16px; background: #fffdfa; box-shadow: 0 8px 24px rgb(50 40 30 / 5%); transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
 .publication-card:hover { border-color: #d3b78f; box-shadow: 0 12px 30px rgb(50 40 30 / 9%); transform: translateY(-1px); }
@@ -171,7 +172,8 @@
   .publication-source-strip { grid-template-columns: 1fr 1fr; }
   .publication-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .publication-lawyer-list { grid-template-columns: 1fr; }
-  .publication-search { width: 100%; }
+  .publication-toolbar-right { flex-wrap: wrap; }
+  .publication-search { width: 100%; flex-basis: 100%; }
   .publication-card-heading { align-items: flex-start; flex-direction: column; }
   .publication-received { white-space: normal; }
   .publication-card-title-row, .publication-card-grid { grid-template-columns: 1fr; }
