@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { updateTask } from "./tasks";
+import { listTasks, updateTask } from "./tasks";
 import type { AppEnv, SessionUser } from "./types";
 
 function buildEnv(sqlite: DatabaseSync): AppEnv {
@@ -24,9 +24,9 @@ function loadSchema(sqlite: DatabaseSync): void {
   }
 }
 
-function insertPublication(sqlite: DatabaseSync, id: string): void {
-  sqlite.prepare(`INSERT INTO judicial_publications (id, content_hash, original_text, operational_status) VALUES (?, ?, ?, 'new')`)
-    .run(id, `hash-${id}`, "Texto da publicação.");
+function insertPublication(sqlite: DatabaseSync, id: string, courtBody: string | null = null): void {
+  sqlite.prepare(`INSERT INTO judicial_publications (id, content_hash, original_text, operational_status, court_body) VALUES (?, ?, ?, 'new', ?)`)
+    .run(id, `hash-${id}`, "Texto da publicação.", courtBody);
 }
 
 function insertTask(sqlite: DatabaseSync, id: string, status: string): void {
@@ -73,6 +73,24 @@ describe("sincronização entre conclusão de tarefa e status da intimação na 
       await updateTask(request, env, user, "task-2a");
 
       expect(sqlite.prepare("SELECT operational_status AS status FROM judicial_publications WHERE id = 'pub-2'").get()).toMatchObject({ status: "action_started" });
+    } finally { sqlite.close(); }
+  });
+
+  it("destaca como criminal a tarefa vinculada a uma intimação de vara criminal", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      insertPublication(sqlite, "pub-3", "2ª Vara Criminal da Comarca de Manaus");
+      insertPublication(sqlite, "pub-4", "1ª Vara Cível");
+      insertTask(sqlite, "task-3", "todo");
+      insertTask(sqlite, "task-4", "todo");
+      sqlite.prepare("INSERT INTO publication_tasks (publication_id, task_id) VALUES (?, ?)").run("pub-3", "task-3");
+      sqlite.prepare("INSERT INTO publication_tasks (publication_id, task_id) VALUES (?, ?)").run("pub-4", "task-4");
+
+      const env = buildEnv(sqlite);
+      const result = await (await listTasks(env, new URL("https://example.test/api/tasks?status=todo"), { id: "user-1" } as SessionUser)).json() as { tasks: Array<{ id: string; isCriminal: boolean }> };
+      expect(result.tasks.find((task) => task.id === "task-3")).toMatchObject({ isCriminal: true });
+      expect(result.tasks.find((task) => task.id === "task-4")).toMatchObject({ isCriminal: false });
     } finally { sqlite.close(); }
   });
 });

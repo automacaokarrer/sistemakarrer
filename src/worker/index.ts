@@ -136,7 +136,7 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return leadSummary(env);
   }
   if (method === "GET" && pathname === "/api/leads/attendants") {
-    requirePermission(user, "leads");
+    requireAnyPermission(user, ["leads", "publications"]);
     return listLeadAttendants(env);
   }
   if (method === "GET" && pathname === "/api/calendar/events") {
@@ -212,7 +212,7 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return updateProcess(request, env, user, decodeURIComponent(process[1]));
   }
   if (method === "GET" && pathname === "/api/publications/summary") {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return publicationSummary(env, user);
   }
   if (method === "GET" && pathname === "/api/publications/lawyers") {
@@ -242,50 +242,50 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return createManualPublication(request, env, user);
   }
   if (method === "GET" && pathname === "/api/publications") {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return listPublications(env, user, url);
   }
   if (method === "GET" && pathname === "/api/publications/report") {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return publicationsReport(env, user, url);
   }
   const publicationDeadline = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/deadlines\/([^/]+)\/validate$/);
   if (method === "POST" && publicationDeadline) {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return validatePublicationDeadline(request, env, user, decodeURIComponent(publicationDeadline[1]), decodeURIComponent(publicationDeadline[2]));
   }
   const publicationRead = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/read$/);
   if (method === "POST" && publicationRead) {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return markPublicationRead(request, env, user, decodeURIComponent(publicationRead[1]));
   }
   const publicationComplete = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/complete$/);
   if (method === "POST" && publicationComplete) {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return completePublication(request, env, user, decodeURIComponent(publicationComplete[1]));
   }
   const publicationTask = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/tasks$/);
   if (method === "POST" && publicationTask) {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return createPublicationTask(request, env, user, decodeURIComponent(publicationTask[1]));
   }
   const publicationProcess = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/process$/);
   if (method === "POST" && publicationProcess) {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return linkPublicationProcess(request, env, user, decodeURIComponent(publicationProcess[1]));
   }
   const publicationCalendar = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/calendar$/);
   if (method === "POST" && publicationCalendar) {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return createPublicationCalendarEvent(request, env, user, decodeURIComponent(publicationCalendar[1]));
   }
   const publication = routeMatch(pathname, /^\/api\/publications\/([^/]+)$/);
   if (method === "GET" && publication) {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return getPublication(env, user, decodeURIComponent(publication[1]));
   }
   if (method === "PATCH" && publication) {
-    requireAnyPermission(user, ["leads", "settings"]);
+    requireAnyPermission(user, ["publications", "settings"]);
     return updatePublication(request, env, user, decodeURIComponent(publication[1]));
   }
   if (method === "POST" && pathname === "/api/ai/luna") {

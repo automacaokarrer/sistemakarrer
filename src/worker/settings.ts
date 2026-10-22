@@ -12,6 +12,7 @@ interface ManagedUserRow {
   canChat: number;
   canLeads: number;
   canClients: number;
+  canPublications: number;
   canSettings: number;
   emailVerified: number;
   avatarKey: string | null;
@@ -23,7 +24,7 @@ interface ManagedUserRow {
 }
 
 const userSelect = `SELECT id, name, email, role, active, can_chat AS canChat, can_leads AS canLeads,
-  can_clients AS canClients, can_settings AS canSettings, email_verified AS emailVerified, avatar_key AS avatarKey,
+  can_clients AS canClients, can_publications AS canPublications, can_settings AS canSettings, email_verified AS emailVerified, avatar_key AS avatarKey,
   instagram, professional_role AS professionalRole, created_at AS createdAt FROM users`;
 
 function managedUser(row: ManagedUserRow) {
@@ -45,6 +46,7 @@ function managedUser(row: ManagedUserRow) {
       chat: elevated || Boolean(row.canChat),
       leads: elevated || Boolean(row.canLeads),
       clients: elevated || Boolean(row.canClients),
+      publications: elevated || Boolean(row.canPublications),
       settings: elevated,
     },
   };
@@ -56,6 +58,7 @@ function permissions(value: unknown): Permissions {
     chat: input.chat === true,
     leads: input.leads === true,
     clients: input.clients === true,
+    publications: input.publications === true,
     settings: false,
   };
 }
@@ -69,7 +72,7 @@ function managedRole(value: unknown, fallback: SessionUser["role"]): "manager" |
 export async function listUsers(env: AppEnv): Promise<Response> {
   const onlineSince = new Date(Date.now() - 6 * 60 * 1000).toISOString();
   const result = await env.DB.prepare(`SELECT u.id, u.name, u.email, u.role, u.active, u.can_chat AS canChat,
-    u.can_leads AS canLeads, u.can_clients AS canClients, u.can_settings AS canSettings,
+    u.can_leads AS canLeads, u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
     u.email_verified AS emailVerified, u.avatar_key AS avatarKey, u.instagram, u.professional_role AS professionalRole, u.created_at AS createdAt,
     MAX(s.last_seen_at) AS lastSeenAt,
     MAX(CASE WHEN s.last_seen_at > ?1 AND s.expires_at > ?2 THEN 1 ELSE 0 END) AS online
@@ -118,11 +121,11 @@ function normalizedInstagram(value: unknown): string {
 }
 
 const professionalAccess = {
-  advogado: { label: "Advogado", chat: true, leads: true, clients: true },
-  advogada: { label: "Advogada", chat: true, leads: true, clients: true },
-  estagiario: { label: "Estagiário", chat: true, leads: true, clients: false },
-  secretaria: { label: "Secretaria", chat: false, leads: true, clients: true },
-  atendente_chat: { label: "Atendente de chat", chat: true, leads: false, clients: false },
+  advogado: { label: "Advogado", chat: true, leads: true, clients: true, publications: true },
+  advogada: { label: "Advogada", chat: true, leads: true, clients: true, publications: true },
+  estagiario: { label: "Estagiário", chat: true, leads: true, clients: false, publications: false },
+  secretaria: { label: "Secretaria", chat: false, leads: true, clients: true, publications: false },
+  atendente_chat: { label: "Atendente de chat", chat: true, leads: false, clients: false, publications: false },
 } as const;
 
 function professionalRole(value: unknown) {
@@ -156,9 +159,9 @@ export async function registerUser(request: Request, env: AppEnv): Promise<Respo
   try {
     await env.DB.prepare(`INSERT INTO users
       (id, name, email, password_hash, password_salt, password_iterations, role, active, email_verified,
-       can_chat, can_leads, can_clients, can_settings, avatar_key, instagram, professional_role, registration_source)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'attendant', 0, 0, ?7, ?8, ?9, 0, ?10, ?11, ?12, 'self')`)
-      .bind(id, name, email, password.hash, password.salt, password.iterations, Number(profession.chat), Number(profession.leads), Number(profession.clients), avatarKey, instagram, profession.label).run();
+       can_chat, can_leads, can_clients, can_publications, can_settings, avatar_key, instagram, professional_role, registration_source)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'attendant', 0, 0, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13, 'self')`)
+      .bind(id, name, email, password.hash, password.salt, password.iterations, Number(profession.chat), Number(profession.leads), Number(profession.clients), Number(profession.publications), avatarKey, instagram, profession.label).run();
     await sendAccessCode(request, env, id, name, email, false);
   } catch (reason) {
     await Promise.all([
@@ -180,12 +183,12 @@ export async function createUser(request: Request, env: AppEnv, actor: SessionUs
   const temporarySecret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
   const password = await passwordRecord(temporarySecret);
   const access = permissions(input.permissions);
-  if (!access.chat && !access.leads && !access.clients && !access.settings) throw new HttpError("Selecione pelo menos um acesso.", 422);
+  if (!access.chat && !access.leads && !access.clients && !access.publications && !access.settings) throw new HttpError("Selecione pelo menos um acesso.", 422);
   const id = crypto.randomUUID();
   await env.DB.prepare(`INSERT INTO users
-    (id, name, email, password_hash, password_salt, password_iterations, role, can_chat, can_leads, can_clients, can_settings, email_verified)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'attendant', ?7, ?8, ?9, ?10, 0)`)
-    .bind(id, name, email, password.hash, password.salt, password.iterations, Number(access.chat), Number(access.leads), Number(access.clients), Number(access.settings)).run();
+    (id, name, email, password_hash, password_salt, password_iterations, role, can_chat, can_leads, can_clients, can_publications, can_settings, email_verified)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'attendant', ?7, ?8, ?9, ?10, ?11, 0)`)
+    .bind(id, name, email, password.hash, password.salt, password.iterations, Number(access.chat), Number(access.leads), Number(access.clients), Number(access.publications), Number(access.settings)).run();
   try {
     await sendAccessCode(request, env, id, name, email, true);
   } catch (reason) {
@@ -206,11 +209,11 @@ export async function updateUserAccess(request: Request, env: AppEnv, actor: Ses
   const role = managedRole(input.role, target.role);
   const access = permissions(input.permissions);
   const active = input.active === true;
-  if (active && role === "attendant" && !access.chat && !access.leads && !access.clients) throw new HttpError("Selecione pelo menos um acesso.", 422);
+  if (active && role === "attendant" && !access.chat && !access.leads && !access.clients && !access.publications) throw new HttpError("Selecione pelo menos um acesso.", 422);
   await env.DB.batch([
-    env.DB.prepare(`UPDATE users SET role = ?1, active = ?2, can_chat = ?3, can_leads = ?4, can_clients = ?5,
-      can_settings = 0, updated_at = ?6 WHERE id = ?7`)
-      .bind(role, Number(active), Number(access.chat), Number(access.leads), Number(access.clients), new Date().toISOString(), userId),
+    env.DB.prepare(`UPDATE users SET role = ?1, active = ?2, can_chat = ?3, can_leads = ?4, can_clients = ?5, can_publications = ?6,
+      can_settings = 0, updated_at = ?7 WHERE id = ?8`)
+      .bind(role, Number(active), Number(access.chat), Number(access.leads), Number(access.clients), Number(access.publications), new Date().toISOString(), userId),
     ...(active ? [] : [env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(userId)]),
   ]);
   await audit(env, actor, "user.access.update", "user", userId, { active, role, permissions: access });

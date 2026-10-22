@@ -39,6 +39,7 @@ type UserRow = Omit<SessionUser, "permissions" | "avatarUrl"> & {
   canChat: number;
   canLeads: number;
   canClients: number;
+  canPublications: number;
   canSettings: number;
 };
 
@@ -55,6 +56,7 @@ function sessionUser(row: UserRow): SessionUser {
       chat: elevated || Boolean(row.canChat),
       leads: elevated || Boolean(row.canLeads),
       clients: elevated || Boolean(row.canClients),
+      publications: elevated || Boolean(row.canPublications),
       settings: elevated,
     },
   };
@@ -82,7 +84,7 @@ export async function currentUser(request: Request, env: AppEnv): Promise<Sessio
   const tokenHash = await digest(token);
   const row = await env.DB.prepare(`
     SELECT u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole, u.can_chat AS canChat, u.can_leads AS canLeads,
-      u.can_clients AS canClients, u.can_settings AS canSettings
+      u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.active = 1 AND u.email_verified = 1
   `).bind(tokenHash, new Date().toISOString()).first<UserRow>();
@@ -132,7 +134,7 @@ export async function authStatus(request: Request, env: AppEnv) {
   const row = await env.DB.prepare(`
     SELECT account.userCount,
       u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole,
-      u.can_chat AS canChat, u.can_leads AS canLeads, u.can_clients AS canClients, u.can_settings AS canSettings
+      u.can_chat AS canChat, u.can_leads AS canLeads, u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings
     FROM (SELECT COUNT(*) AS userCount FROM users) account
     LEFT JOIN sessions s ON s.token_hash = ?1 AND s.expires_at > ?2
     LEFT JOIN users u ON u.id = s.user_id AND u.active = 1 AND u.email_verified = 1
@@ -147,6 +149,7 @@ export async function authStatus(request: Request, env: AppEnv) {
     canChat: number | null;
     canLeads: number | null;
     canClients: number | null;
+    canPublications: number | null;
     canSettings: number | null;
   }>();
   const user = row?.id ? sessionUser({
@@ -159,6 +162,7 @@ export async function authStatus(request: Request, env: AppEnv) {
     canChat: row.canChat ?? 0,
     canLeads: row.canLeads ?? 0,
     canClients: row.canClients ?? 0,
+    canPublications: row.canPublications ?? 0,
     canSettings: row.canSettings ?? 0,
   }) : null;
   return {
@@ -181,10 +185,10 @@ export async function bootstrap(request: Request, env: AppEnv): Promise<{ user: 
   const name = cleanText(input.name, 120, true)!;
   const email = cleanText(input.email, 180, true)!.toLowerCase();
   const password = await passwordRecord(input.password);
-  const user: SessionUser = { id: crypto.randomUUID(), name, email, role: "admin", avatarUrl: null, professionalRole: "Administrador", permissions: { chat: true, leads: true, clients: true, settings: true } };
+  const user: SessionUser = { id: crypto.randomUUID(), name, email, role: "admin", avatarUrl: null, professionalRole: "Administrador", permissions: { chat: true, leads: true, clients: true, publications: true, settings: true } };
   await env.DB.prepare(`INSERT INTO users
-    (id, name, email, password_hash, password_salt, password_iterations, role, can_chat, can_leads, can_clients, can_settings, email_verified)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'admin', 1, 1, 1, 1, 1)`)
+    (id, name, email, password_hash, password_salt, password_iterations, role, can_chat, can_leads, can_clients, can_publications, can_settings, email_verified)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'admin', 1, 1, 1, 1, 1, 1)`)
     .bind(user.id, user.name, user.email, password.hash, password.salt, password.iterations).run();
   const session = await createSession(user.id, env);
   return { user, cookie: session.cookie };
@@ -195,7 +199,7 @@ export async function login(request: Request, env: AppEnv): Promise<{ user: Sess
   const email = cleanText(input.email, 180, true)!.toLowerCase();
   const password = cleanText(input.password, 256, true)!;
   const row = await env.DB.prepare(`SELECT id, name, email, role, avatar_key AS avatarKey, professional_role AS professionalRole, password_hash, password_salt, password_iterations,
-    can_chat AS canChat, can_leads AS canLeads, can_clients AS canClients, can_settings AS canSettings
+    can_chat AS canChat, can_leads AS canLeads, can_clients AS canClients, can_publications AS canPublications, can_settings AS canSettings
     FROM users WHERE email = ?1 AND active = 1 AND email_verified = 1`)
     .bind(email).first<UserRow & { password_hash: string; password_salt: string; password_iterations: number }>();
   if (!row) throw new HttpError("E-mail ou senha inválidos.", 401);

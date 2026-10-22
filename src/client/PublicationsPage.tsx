@@ -183,7 +183,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
         setLawyers(lawyerResult.lawyers);
         const userResult = await api<{ users: Array<{ id: string; name: string }> }>("/api/settings/users");
         setTeamUsers(userResult.users);
-      } else if (currentUser.permissions.leads) {
+      } else if (currentUser.permissions.leads || currentUser.permissions.publications) {
         const userResult = await api<{ attendants: Array<{ id: string; name: string }> }>("/api/leads/attendants");
         setTeamUsers(userResult.attendants);
       }

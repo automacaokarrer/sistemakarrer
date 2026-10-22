@@ -2,6 +2,7 @@ import { HttpError, cleanText, json, readJson } from "./http";
 import { audit, messageSelect, presentMessage, type StoredMessageRow } from "./repository";
 import { INBOX_ROOM } from "./realtime";
 import { normalizeZApiRecipient } from "./recipient-safety";
+import { isCriminalPublication } from "./publications";
 import { sendTextDetailed } from "./zapi";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -25,6 +26,8 @@ type TaskRow = {
   completedAt: string | null;
   publicationId: string | null;
   publicationCnj: string | null;
+  publicationCourtBody: string | null;
+  publicationProceduralClass: string | null;
 };
 
 const taskSelect = `SELECT t.id, t.process_id AS processId, t.contact_id AS contactId, c.name AS contactName, c.phone AS contactPhone,
@@ -32,8 +35,15 @@ const taskSelect = `SELECT t.id, t.process_id AS processId, t.contact_id AS cont
   t.assignee_id AS assigneeId, a.name AS assigneeName, t.due_at AS dueAt,
   t.created_by AS createdBy, t.created_at AS createdAt, t.updated_at AS updatedAt, t.completed_at AS completedAt,
   (SELECT pt.publication_id FROM publication_tasks pt WHERE pt.task_id = t.id LIMIT 1) AS publicationId,
-  (SELECT jp.cnj_number FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationCnj
+  (SELECT jp.cnj_number FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationCnj,
+  (SELECT jp.court_body FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationCourtBody,
+  (SELECT jp.procedural_class FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationProceduralClass
   FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users a ON a.id = t.assignee_id`;
+
+function presentTask<T extends TaskRow>(row: T): Omit<T, "publicationCourtBody" | "publicationProceduralClass"> & { isCriminal: boolean } {
+  const { publicationCourtBody, publicationProceduralClass, ...rest } = row;
+  return { ...rest, isCriminal: isCriminalPublication(publicationCourtBody, publicationProceduralClass) };
+}
 
 function taskStatus(value: unknown, fallback: TaskRow["status"] = "todo"): TaskRow["status"] {
   if (value === undefined) return fallback;
@@ -72,7 +82,7 @@ export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promi
   const offset = (page - 1) * limit;
   const result = await env.DB.prepare(`${taskSelect}${where} ORDER BY CASE t.status WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'done' THEN 3 ELSE 4 END, CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, t.due_at IS NULL, t.due_at ASC, t.updated_at DESC LIMIT ?${values.length + 1} OFFSET ?${values.length + 2}`).bind(...values, limit, offset).all<TaskRow>();
   const total = Number(count?.total ?? 0);
-  return json({ tasks: result.results, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+  return json({ tasks: result.results.map(presentTask), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 }
 
 export async function createTask(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {

@@ -49,6 +49,7 @@ export interface Permissions {
   chat: boolean;
   leads: boolean;
   clients: boolean;
+  publications: boolean;
   settings: boolean;
 }
 

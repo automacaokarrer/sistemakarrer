@@ -96,7 +96,7 @@ const cardDefinitions: Array<Omit<TutorialCard, "allowed"> & { allowed: (user: U
       "Administradores têm o botão 'Reprocessar prazos não identificados', que roda de novo a extração de prazo nas intimações pendentes sem mexer em nenhum prazo já confirmado.",
       "O sistema usa somente o DJEN como fonte — nenhuma outra base (como Escavador) é consultada.",
     ],
-    allowed: (user) => user.permissions.leads || user.role === "admin",
+    allowed: (user) => user.permissions.publications || user.role === "admin",
   },
   {
     id: "calendar",

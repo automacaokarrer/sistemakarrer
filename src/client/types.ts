@@ -34,6 +34,7 @@ export interface Permissions {
   chat: boolean;
   leads: boolean;
   clients: boolean;
+  publications: boolean;
   settings: boolean;
 }
 
@@ -359,6 +360,7 @@ export interface Task {
   completedAt: string | null;
   publicationId: string | null;
   publicationCnj: string | null;
+  isCriminal: boolean;
 }
 
 export type PublicationOperationalStatus = "new" | "in_analysis" | "action_started" | "awaiting_documents" | "awaiting_guidance" | "action_done" | "acknowledged_no_action" | "completed";
