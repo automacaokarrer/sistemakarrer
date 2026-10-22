@@ -37,7 +37,7 @@ import { deleteMessage, editMessage } from "./message-actions";
 import { getTeamImage, listTeamMessages, markTeamRead, postTeamMessage, teamChatSummary } from "./team-chat";
 import { listActivity } from "./activity";
 import { getZApiHealth } from "./zapi";
-import { confirmCalendarSuggestion, createCalendarEvent, deleteCalendarEvent, listCalendarEvents, rejectCalendarSuggestion, updateCalendarEvent, updateCalendarSuggestion } from "./calendar";
+import { calendarReport, confirmCalendarSuggestion, createCalendarEvent, deleteCalendarEvent, listCalendarEvents, rejectCalendarSuggestion, updateCalendarEvent, updateCalendarSuggestion } from "./calendar";
 import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
 import { backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
@@ -142,6 +142,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/calendar/events") {
     requireAnyPermission(user, ["chat", "leads"]);
     return listCalendarEvents(env, url, ctx);
+  }
+  if (method === "GET" && pathname === "/api/calendar/report") {
+    requireAnyPermission(user, ["chat", "leads"]);
+    return calendarReport(env, url);
   }
   if (method === "POST" && pathname === "/api/calendar/events") {
     requireAnyPermission(user, ["chat", "leads"]);

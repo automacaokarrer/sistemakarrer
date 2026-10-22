@@ -330,6 +330,90 @@ export async function listCalendarEvents(env: AppEnv, url: URL, ctx?: ExecutionC
   return json({ events: allEvents });
 }
 
+type CalendarReportRow = {
+  id: string;
+  title: string;
+  description: string | null;
+  startsAt: string;
+  endsAt: string;
+  allDay: number;
+  eventType: "Intimação" | "Compromisso";
+  cnjNumber: string | null;
+  tribunal: string | null;
+  courtBody: string | null;
+  originalText: string | null;
+  status: string | null;
+  responsibleName: string | null;
+  assignedUserName: string | null;
+  processTitle: string | null;
+};
+
+export async function calendarReport(env: AppEnv, url: URL): Promise<Response> {
+  const today = new Date().toISOString().slice(0, 10);
+  const from = dateOnly(url.searchParams.get("from"), "Data inicial", false) ?? new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
+  const to = dateOnly(url.searchParams.get("to"), "Data final", false) ?? today;
+  if (from > to) throw new HttpError("A data inicial deve ser anterior ou igual à data final.", 422);
+  const eventType = cleanText(url.searchParams.get("eventType"), 20);
+  const responsibleId = cleanText(url.searchParams.get("responsibleId"), 160);
+
+  const values: string[] = [`${from}T00:00:00.000Z`, `${to}T23:59:59.999Z`];
+  const conditions = ["ce.starts_at < ?2 AND ce.ends_at > ?1"];
+  if (eventType === "Intimação") conditions.push("jp.id IS NOT NULL");
+  else if (eventType === "Compromisso") conditions.push("jp.id IS NULL");
+  if (responsibleId) { conditions.push("ce.assignee_id = ?" + (values.length + 1)); values.push(responsibleId); }
+  const where = conditions.join(" AND ");
+
+  const rows = await env.DB.prepare(`SELECT ce.id,
+      CASE WHEN jp.id IS NULL THEN ce.title ELSE COALESCE(NULLIF(jp.classification, 'Outra publicação'), jp.communication_type, ce.title) END AS title,
+      ce.description, ce.starts_at AS startsAt, ce.ends_at AS endsAt, ce.all_day AS allDay,
+      CASE WHEN jp.id IS NULL THEN 'Compromisso' ELSE 'Intimação' END AS eventType,
+      jp.cnj_number AS cnjNumber, jp.tribunal, jp.court_body AS courtBody, jp.original_text AS originalText,
+      jp.operational_status AS status, responsible.name AS responsibleName, assigned.name AS assignedUserName,
+      lp.title AS processTitle
+    FROM calendar_events ce
+    LEFT JOIN publication_calendar_events pce ON pce.calendar_event_id = ce.id
+    LEFT JOIN judicial_publications jp ON jp.id = pce.publication_id
+    LEFT JOIN users responsible ON responsible.id = ce.assignee_id
+    LEFT JOIN users assigned ON assigned.id = jp.assigned_user_id
+    LEFT JOIN legal_processes lp ON lp.id = COALESCE(ce.process_id, jp.process_id)
+    WHERE ${where}
+    ORDER BY ce.starts_at ASC`).bind(...values).all<CalendarReportRow>();
+
+  const events = rows.results.map((row) => ({
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    startsAt: row.startsAt,
+    endsAt: row.endsAt,
+    allDay: Boolean(row.allDay),
+    eventType: row.eventType,
+    cnjNumber: row.cnjNumber,
+    tribunal: row.tribunal,
+    courtBody: row.courtBody,
+    status: row.status,
+    processTitle: row.processTitle,
+    responsibleName: row.responsibleName ?? row.assignedUserName,
+    excerpt: row.originalText ? (row.originalText.length > 260 ? `${row.originalText.slice(0, 260).trim()}…` : row.originalText.trim()) : null,
+  }));
+
+  const byType = new Map<string, number>();
+  const byResponsible = new Map<string, number>();
+  for (const event of events) {
+    byType.set(event.eventType, (byType.get(event.eventType) ?? 0) + 1);
+    const name = event.responsibleName ?? "Sem responsável";
+    byResponsible.set(name, (byResponsible.get(name) ?? 0) + 1);
+  }
+
+  return json({
+    from,
+    to,
+    total: events.length,
+    byType: [...byType.entries()].map(([type, total]) => ({ type, total })).sort((left, right) => right.total - left.total),
+    byResponsible: [...byResponsible.entries()].map(([name, total]) => ({ name, total })).sort((left, right) => right.total - left.total),
+    events,
+  });
+}
+
 type CalendarSuggestionRow = {
   id: string;
   publicationId: string;

@@ -34,6 +34,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Printer,
   Search,
   RefreshCw,
   Send,
@@ -1763,6 +1764,7 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
   const [expandedDay, setExpandedDay] = useState<{ day: Date; events: CalendarEvent[] } | null>(null);
   const [attendants, setAttendants] = useState<Array<{ id: string; name: string }>>([]);
   const [showForm, setShowForm] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
   const [selectedContactId, setSelectedContactId] = useState("");
   const [selectedConversationId, setSelectedConversationId] = useState("");
   const [selectedAssigneeId, setSelectedAssigneeId] = useState(currentUser.id);
@@ -1868,7 +1870,7 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
     setNotice({ message: "Responsavel do compromisso atualizado.", tone: "success" });
   }
   return <section className="page planning-page calendar-page">
-    <header className="planning-hero"><div><span className="eyebrow">Agenda institucional</span><h1>Agenda da Karrer</h1><p>Datas oficiais e prazos sugeridos aguardam confirmacao do advogado.</p></div><div className="planning-actions"><button className="outline" onClick={() => setMonth(initialStart)}>Hoje</button><button className="primary" onClick={() => openNewForDay(new Date())}><Plus size={15} /> Novo compromisso</button></div></header>
+    <header className="planning-hero"><div><span className="eyebrow">Agenda institucional</span><h1>Agenda da Karrer</h1><p>Datas oficiais e prazos sugeridos aguardam confirmacao do advogado.</p></div><div className="planning-actions"><button className="outline" onClick={() => setMonth(initialStart)}>Hoje</button><button className="outline" onClick={() => setReportModalOpen(true)}><Printer size={15} /> Gerar relatório</button><button className="primary" onClick={() => openNewForDay(new Date())}><Plus size={15} /> Novo compromisso</button></div></header>
     {notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}
     <div className="planning-toolbar calendar-month-toolbar"><button className="icon-button" onClick={() => setMonth((value) => new Date(value.getFullYear(), value.getMonth() - 1, 1))} aria-label="Mes anterior">&#8249;</button><strong>{monthLabel}</strong><button className="icon-button" onClick={() => setMonth((value) => new Date(value.getFullYear(), value.getMonth() + 1, 1))} aria-label="Proximo mes">&#8250;</button><button className="outline" onClick={() => void load()}><RefreshCw size={13} /> Atualizar</button><span className="calendar-event-count">{visibleGridEvents.length} {visibleGridEvents.length === 1 ? "intimação" : "intimações"}</span></div>
     <div className="calendar-agenda-note"><CalendarDays size={15} /><div><strong>Agenda organizada por intimação</strong><small>Cada cartão é marcado pelo prazo fatal. A meta ideal fica como referência no detalhe, junto da disponibilização, publicação e início da contagem.</small></div></div>
@@ -1876,6 +1878,7 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
     <div className="card calendar-shell"><div className="calendar-grid-scroll"><div className="calendar-weekdays">{weekdays.map((weekday) => <span key={weekday}>{weekday}</span>)}</div><div className="calendar-grid">{loading ? <div className="calendar-loading"><LoaderCircle className="spin" size={20} /> Carregando agenda...</div> : gridDays.map((day) => { const key = calendarDateKey(day); const dayEvents = eventsByDay.get(key) ?? []; const isCurrentMonth = day.getMonth() === month.getMonth(); const isToday = key === todayKey; return <article className={`calendar-day${isCurrentMonth ? "" : " calendar-day-muted"}${isToday ? " calendar-day-today" : ""}`} key={key}><button type="button" className={`calendar-day-number${isToday ? " is-today" : ""}`} onClick={() => openNewForDay(day)} aria-label={`Criar compromisso em ${day.toLocaleDateString("pt-BR")}`}>{day.getDate()}</button><div className="calendar-day-events">{dayEvents.slice(0, 4).map((item) => { const suggestion = item.source === "suggestion"; return <div className={`calendar-event-row${suggestion ? ` calendar-event-suggestion calendar-event-${item.deadlineKind ?? "source"}` : ""}`} key={item.id}><button type="button" className="calendar-event-open" onClick={() => setSelectedEvent(item)} title={item.title}><span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(item.deadlineKind)}` : item.allDay ? "Dia inteiro" : new Date(item.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span><strong>{item.title}</strong></button>{suggestion ? <button type="button" className="calendar-event-confirm" onClick={() => void confirmSuggestion(item)} aria-label={`Confirmar ${item.title}`} title="Confirmar na agenda" disabled={busy}><Check size={12} /></button> : <button type="button" className="calendar-event-remove" onClick={() => void remove(item)} aria-label={`Excluir ${item.title}`}>×</button>}</div>; })}{dayEvents.length > 4 && <button type="button" className="calendar-more" onClick={() => setExpandedDay({ day, events: dayEvents })}>+{dayEvents.length - 4} mais</button>}</div></article>; })}</div></div></div>
     {selectedEvent && <CalendarEventModal event={selectedEvent} attendants={attendants} onClose={() => setSelectedEvent(null)} onDelete={() => void remove(selectedEvent)} onConfirm={() => void confirmSuggestion(selectedEvent)} onReject={() => void rejectSuggestion(selectedEvent)} onUpdate={(changes) => updateSuggestion(selectedEvent, changes)} onUpdateAssignee={(assigneeId) => updateAssignee(selectedEvent, assigneeId)} />}
     {expandedDay && <CalendarDayEventsModal day={expandedDay.day} events={expandedDay.events} onClose={() => setExpandedDay(null)} onSelect={(event) => { setExpandedDay(null); setSelectedEvent(event); }} />}
+    {reportModalOpen && <CalendarReportModal attendants={attendants} onClose={() => setReportModalOpen(false)} />}
   </section>;
 }
 
@@ -1911,6 +1914,146 @@ function CalendarDayEventsModal({ day, events, onClose, onSelect }: {
 }
 
 void CalendarDayEventsModal;
+
+interface CalendarReportEvent {
+  id: string;
+  title: string;
+  description: string | null;
+  startsAt: string;
+  endsAt: string;
+  allDay: boolean;
+  eventType: "Intimação" | "Compromisso";
+  cnjNumber: string | null;
+  tribunal: string | null;
+  courtBody: string | null;
+  status: string | null;
+  processTitle: string | null;
+  responsibleName: string | null;
+  excerpt: string | null;
+}
+
+interface CalendarReport {
+  from: string;
+  to: string;
+  total: number;
+  byType: Array<{ type: string; total: number }>;
+  byResponsible: Array<{ name: string; total: number }>;
+  events: CalendarReportEvent[];
+}
+
+const emptyCalendarReportFilters = { eventType: "", responsibleId: "" };
+
+function CalendarReportModal({ attendants, onClose }: { attendants: Array<{ id: string; name: string }>; onClose: () => void }) {
+  const [from, setFrom] = useState(() => { const date = new Date(); date.setDate(date.getDate() - 29); return date.toISOString().slice(0, 10); });
+  const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [filters, setFilters] = useState(emptyCalendarReportFilters);
+  const [report, setReport] = useState<CalendarReport | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [printing, setPrinting] = useState(false);
+  const { eventType, responsibleId } = filters;
+  function setFilter<K extends keyof typeof emptyCalendarReportFilters>(key: K, value: string) { setFilters((current) => ({ ...current, [key]: value })); }
+
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try {
+      const params = new URLSearchParams({ from, to });
+      if (eventType) params.set("eventType", eventType);
+      if (responsibleId) params.set("responsibleId", responsibleId);
+      const result = await api<CalendarReport>("/api/calendar/report?" + params.toString());
+      setReport(result);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível carregar o relatório."); }
+    finally { setLoading(false); }
+  }, [from, to, eventType, responsibleId]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!printing) return;
+    const previousTitle = document.title;
+    document.title = `Relatorio de agenda ${from} a ${to}`;
+    const finish = () => { setPrinting(false); document.title = previousTitle; };
+    window.addEventListener("afterprint", finish);
+    const frame = requestAnimationFrame(() => window.print());
+    return () => { cancelAnimationFrame(frame); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
+  }, [printing, from, to]);
+
+  const responsibleName = responsibleId ? attendants.find((person) => person.id === responsibleId)?.name ?? null : null;
+  const hasFilters = Boolean(eventType || responsibleId);
+
+  return <>
+    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="modal-card modal-card-with-header action-modal report-modal calendar-report-modal" role="dialog" aria-modal="true" aria-label="Gerar relatório da agenda">
+        <header className="modal-card-header action-modal-heading">
+          <div className="modal-mark"><Printer size={20} /></div>
+          <div><span className="eyebrow">Agenda institucional</span><h2>Gerar relatório em PDF</h2><p>Escolha o período e os filtros. O relatório lista cada compromisso com o responsável e, quando vier de uma intimação, um trecho da publicação.</p></div>
+          <button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button>
+        </header>
+        <div className="action-modal-body">
+          <div className="modal-form publication-report-modal-form">
+            <section className="modal-form-section modal-form-section-primary">
+              <header><div><span>Período</span><small>Compromissos e intimações lançados na agenda neste intervalo.</small></div><CalendarDays size={18} /></header>
+              <div className="form-grid thirds">
+                <label><span>Data inicial</span><input type="date" value={from} max={to} onChange={(event) => setFrom(event.target.value)} /></label>
+                <label><span>Data final</span><input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} /></label>
+                <label><span>Tipo</span><select value={eventType} onChange={(event) => setFilter("eventType", event.target.value)}><option value="">Todos</option><option value="Compromisso">Compromissos</option><option value="Intimação">Intimações</option></select></label>
+              </div>
+            </section>
+            <section className="modal-form-section">
+              <header><div><span>Filtros</span><small>Refine por responsável antes de gerar o PDF.</small></div><Search size={18} /></header>
+              <div className="form-grid thirds">
+                <label><span>Responsável</span><select value={responsibleId} onChange={(event) => setFilter("responsibleId", event.target.value)}><option value="">Todos</option>{attendants.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+              </div>
+              {hasFilters && <button type="button" className="report-clear-filters" onClick={() => setFilters(emptyCalendarReportFilters)}><X size={12} /> Limpar filtros</button>}
+            </section>
+            {error && <p className="message-action-error" role="alert">{error}</p>}
+            {!loading && report && <div className="publication-report-preview-box">
+              <p className="publication-report-preview"><CalendarDays size={14} /> {report.total} {report.total === 1 ? "item encontrado" : "itens encontrados"} no período selecionado.</p>
+              <div className="publication-report-preview-kpis">
+                {report.byType.map((item) => <span key={item.type} className={item.type === "Intimação" ? "missed" : "on-time"}>{item.total} {item.type === "Intimação" ? "intimações" : "compromissos"}</span>)}
+              </div>
+            </div>}
+            <div className="modal-actions"><button type="button" className="outline" onClick={onClose}>Cancelar</button><button type="button" className="primary" disabled={loading || !report} onClick={() => setPrinting(true)}><Printer size={15} /> Gerar PDF</button></div>
+          </div>
+        </div>
+      </section>
+    </div>
+    {printing && report && createPortal(
+      <CalendarReportPrintView report={report} from={from} to={to} eventTypeLabel={eventType || "Todos"} responsibleName={responsibleName} />,
+      document.body,
+    )}
+  </>;
+}
+
+function CalendarReportPrintView({ report, from, to, eventTypeLabel, responsibleName }: { report: CalendarReport; from: string; to: string; eventTypeLabel: string; responsibleName: string | null }) {
+  return <div className="calendar-report-print">
+    <header>
+      <strong>Karrer — Agenda institucional</strong>
+      <h1>Relatório de agenda</h1>
+      <p>Período: {new Date(`${from}T12:00:00`).toLocaleDateString("pt-BR")} a {new Date(`${to}T12:00:00`).toLocaleDateString("pt-BR")}</p>
+      <p>Filtros — Tipo: {eventTypeLabel} · Responsável: {responsibleName ?? "Todos"}</p>
+      <p>Gerado em {new Date().toLocaleString("pt-BR")}</p>
+    </header>
+    <section className="calendar-report-print-kpis">
+      <div><strong>{report.total}</strong><span>Itens no período</span></div>
+      {report.byType.map((item) => <div key={item.type}><strong>{item.total}</strong><span>{item.type === "Intimação" ? "Intimações" : "Compromissos"}</span></div>)}
+    </section>
+    <section className="calendar-report-print-table">
+      <h2>Por responsável</h2>
+      {report.byResponsible.length === 0 ? <p>Sem dados no período.</p> : <table><tbody>{report.byResponsible.map((item) => <tr key={item.name}><td>{item.name}</td><td>{item.total}</td></tr>)}</tbody></table>}
+    </section>
+    <section className="calendar-report-print-list">
+      <h2>Itens da agenda</h2>
+      {report.events.length === 0 ? <p>Nenhum item no período selecionado.</p> : report.events.map((event) => <article key={event.id}>
+        <header><strong>{event.title}</strong><span className={event.eventType === "Intimação" ? "tag-intimacao" : "tag-compromisso"}>{event.eventType}</span></header>
+        <p className="calendar-report-print-meta">{event.allDay ? "Dia inteiro" : `${new Date(event.startsAt).toLocaleString("pt-BR")} – ${new Date(event.endsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`} · Responsável: {event.responsibleName ?? "Não definido"}</p>
+        {(event.cnjNumber || event.tribunal || event.processTitle) && <p className="calendar-report-print-meta">{[event.cnjNumber, event.tribunal, event.processTitle].filter(Boolean).join(" · ")}</p>}
+        {event.description && <p>{event.description}</p>}
+        {event.excerpt && <p className="calendar-report-print-excerpt">Trecho da publicação: “{event.excerpt}”</p>}
+      </article>)}
+    </section>
+  </div>;
+}
 
 function CalendarEventModalOld({ event, onClose, onDelete, onConfirm, onReject }: { event: CalendarEvent; onClose: () => void; onDelete: () => void; onConfirm?: () => void; onReject?: () => void }) {
   const isSuggestion = event.source === "suggestion";

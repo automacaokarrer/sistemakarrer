@@ -660,17 +660,21 @@ export async function publicationsReport(env: AppEnv, user: SessionUser, url: UR
   if (from > to) throw new HttpError("A data inicial deve ser anterior ou igual à data final.", 422);
   const status = cleanText(url.searchParams.get("status"), 50);
   const lawyerId = cleanText(url.searchParams.get("lawyerId"), 160);
+  const assignedUserId = cleanText(url.searchParams.get("assignedUserId"), 160);
   const tribunal = cleanText(url.searchParams.get("tribunal"), 120);
+  const communicationType = cleanText(url.searchParams.get("communicationType"), 120);
 
   const values: Array<string | number> = [];
   const conditions = [scopeWhere(user, values), "COALESCE(p.published_on, p.available_on) BETWEEN ?" + (values.length + 1) + " AND ?" + (values.length + 2)];
   values.push(from, to);
   if (status) { conditions.push("p.operational_status = ?" + (values.length + 1)); values.push(status); }
   if (lawyerId) { conditions.push("EXISTS (SELECT 1 FROM publication_lawyers pl_r WHERE pl_r.publication_id = p.id AND pl_r.lawyer_id = ?" + (values.length + 1) + ")"); values.push(lawyerId); }
+  if (assignedUserId) { conditions.push("p.assigned_user_id = ?" + (values.length + 1)); values.push(assignedUserId); }
   if (tribunal) { conditions.push("p.tribunal = ?" + (values.length + 1)); values.push(tribunal); }
+  if (communicationType) { conditions.push("p.communication_type = ?" + (values.length + 1)); values.push(communicationType); }
   const where = conditions.join(" AND ");
 
-  const [totalRow, byStatus, byLawyer, byTribunal, deadlineRows] = await Promise.all([
+  const [totalRow, byStatus, byLawyer, byAssignee, byTribunal, deadlineRows] = await Promise.all([
     env.DB.prepare(`SELECT COUNT(*) AS total FROM judicial_publications p WHERE ${where}`).bind(...values).first<{ total: number }>(),
     env.DB.prepare(`SELECT p.operational_status AS status, COUNT(*) AS total FROM judicial_publications p WHERE ${where} GROUP BY p.operational_status ORDER BY total DESC`).bind(...values).all<{ status: string; total: number }>(),
     env.DB.prepare(`SELECT ml.id AS lawyerId, ml.full_name AS lawyerName, COUNT(DISTINCT p.id) AS total
@@ -678,6 +682,9 @@ export async function publicationsReport(env: AppEnv, user: SessionUser, url: UR
       JOIN publication_lawyers pl ON pl.publication_id = p.id AND pl.relation_type = 'recipient'
       JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id
       WHERE ${where} GROUP BY ml.id ORDER BY total DESC`).bind(...values).all<{ lawyerId: string; lawyerName: string; total: number }>(),
+    env.DB.prepare(`SELECT p.assigned_user_id AS assignedUserId, COALESCE(assigned.name, 'Sem responsável') AS assignedUserName, COUNT(*) AS total
+      FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id
+      WHERE ${where} GROUP BY p.assigned_user_id ORDER BY total DESC`).bind(...values).all<{ assignedUserId: string | null; assignedUserName: string; total: number }>(),
     env.DB.prepare(`SELECT COALESCE(p.tribunal, 'Não informado') AS tribunal, COUNT(*) AS total FROM judicial_publications p WHERE ${where} GROUP BY COALESCE(p.tribunal, 'Não informado') ORDER BY total DESC`).bind(...values).all<{ tribunal: string; total: number }>(),
     env.DB.prepare(`SELECT p.id,
         (SELECT d.due_on FROM publication_deadlines d WHERE d.publication_id = p.id AND d.kind = 'legal' AND d.status = 'confirmed') AS dueOn,
@@ -701,6 +708,7 @@ export async function publicationsReport(env: AppEnv, user: SessionUser, url: UR
     total: Number(totalRow?.total ?? 0),
     byStatus: byStatus.results,
     byLawyer: byLawyer.results,
+    byAssignee: byAssignee.results,
     byTribunal: byTribunal.results,
     deadlines: { onTime, missed, pending, noDeadline },
   });

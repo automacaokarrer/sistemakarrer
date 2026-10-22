@@ -373,7 +373,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
       <div className="publication-kpis">{statCards.map(([key, label, Icon]) => <article className="publication-kpi" key={key}><Icon size={17} /><strong>{summary?.stats[key] ?? 0}</strong><span>{label}</span></article>)}</div>
       {currentUser.role === "admin" && <div className="publication-lawyers card"><header><div><span className="eyebrow">Monitoramento por profissional</span><h2>Advogados monitorados</h2></div><Users size={20} /></header><div className="publication-lawyer-list">{lawyers.map((lawyer) => <span key={lawyer.id}><i className={Number(lawyer.active) ? "active" : ""} /><strong>{lawyer.fullName}</strong><small>OAB/{lawyer.oabState} {lawyer.oabNumber}</small><select value={lawyer.userId ?? ""} onChange={(event) => void updateLawyer(lawyer, event.target.value)} aria-label={"Vincular " + lawyer.fullName}><option value="">Usuário não vinculado</option>{teamUsers.map((user) => <option value={user.id} key={user.id}>{user.name}</option>)}</select></span>)}</div></div>}
       <div className="publication-toolbar"><div className="publication-tabs">{tabLabels.map(([value, label]) => <button key={value} className={tab === value ? "active" : ""} onClick={() => { setPage(1); setTab(value); }}>{label}</button>)}</div><form className="search-box publication-search" onSubmit={(event) => { event.preventDefault(); setPage(1); setAppliedQuery(query.trim()); }}><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar processo, advogado ou conteúdo..." aria-label="Buscar intimações" /></form></div>
-      {tab === "report" ? <PublicationsReportPanel lawyers={lawyers} canSeeLawyerFilter={currentUser.role === "admin"} /> : <>
+      {tab === "report" ? <PublicationsReportPanel lawyers={lawyers} teamUsers={teamUsers} canSeeLawyerFilter={currentUser.role === "admin"} /> : <>
         <div className="publication-list">{loading ? <div className="card empty">Carregando publicações...</div> : publications.length === 0 ? <div className="card empty"><Gavel size={22} /><strong>Nenhuma publicação encontrada</strong><span>O resultado vazio não é tratado como falha. Verifique a fonte e o período da sincronização.</span></div> : publications.map((publication) => <PublicationCard key={publication.id} publication={publication} onOpen={() => void openPublication(publication)} onRead={() => { void openPublication(publication); setAction("read"); }} onComplete={() => { void openPublication(publication); setAction("complete"); }} onTask={() => { void openPublication(publication); setAction("task"); }} onProcess={() => { void openPublication(publication); setAction("process"); }} />)}</div>
         {!loading && pagination.total > 0 && <nav className="publication-pagination" aria-label="Paginação das intimações"><span>Mostrando {(pagination.page - 1) * pagination.limit + 1}–{Math.min(pagination.page * pagination.limit, pagination.total)} de {pagination.total} intimações</span><div><button type="button" className="outline" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Anterior</button><strong>Página {pagination.page} de {Math.max(1, pagination.pages)}</strong><button type="button" className="outline" disabled={page >= pagination.pages} onClick={() => setPage((value) => Math.min(pagination.pages, value + 1))}>Próxima</button></div></nav>}
       </>}
@@ -383,7 +383,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
       {action === "task" && selected && <DirectTaskModal publication={selected} teamUsers={teamUsers} busy={busy} onClose={() => setAction(null)} onSubmit={submitTask} />}
       {action === "process" && selected && <ActionModal className="process-link-modal" title="Vincular processo à intimação" subtitle="Associe esta intimação a um processo existente ou crie o vínculo usando o número CNJ." context={<div className="action-modal-context process-link-context"><div><span>Intimação</span><strong>{publicationSubject(selected)}</strong></div><div><span>Responsável</span><strong>{selected.assignedUserName ?? (selected.lawyers.join(", ") || "A definir")}</strong></div></div>} onClose={() => setAction(null)}><form className="modal-form process-link-form" onSubmit={(event) => void submitProcess(event)}><section className="process-link-section process-link-existing"><header><div><strong>Processo já cadastrado</strong><small>Use o ID interno quando o processo já estiver no CRM.</small></div><Link2 size={18} /></header><label><span>ID do processo existente</span><small>Opcional — use este campo ou preencha os dados abaixo.</small><input name="processId" placeholder="Cole o ID interno do processo" /></label></section><div className="process-link-divider"><span>ou informe os dados do processo</span></div><section className="process-link-section"><header><div><strong>Novo vínculo pelo CNJ</strong><small>Preencha o número CNJ e complemente os dados para facilitar a identificação.</small></div><FileText size={18} /></header><div className="form-grid process-link-fields"><label className="process-link-cnj"><span>Número CNJ</span><input name="cnjNumber" defaultValue={selected.cnjNumber ?? ""} placeholder="0000000-00.0000.0.00.0000" /></label><label><span>Título do processo</span><input name="title" placeholder="Ex.: Ação penal — Cliente" /></label><label><span>Tribunal</span><input name="court" defaultValue={selected.tribunal ?? ""} placeholder="Ex.: TJAM" /></label></div></section><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Vincular processo</button></div></form></ActionModal>}
       {action === "manual" && <ManualPublicationModal busy={busy} lawyers={lawyers} onClose={() => setAction(null)} onSaved={async () => { setAction(null); setNotice({ message: "Intimação manual registrada para revisão.", tone: "success" }); await load(); }} />}
-      {reportModalOpen && <PublicationReportModal lawyers={lawyers} canSeeLawyerFilter={currentUser.role === "admin"} onClose={() => setReportModalOpen(false)} />}
+      {reportModalOpen && <PublicationReportModal lawyers={lawyers} teamUsers={teamUsers} canSeeLawyerFilter={currentUser.role === "admin"} onClose={() => setReportModalOpen(false)} />}
     </section>
   );
 }
@@ -489,6 +489,7 @@ interface PublicationReport {
   total: number;
   byStatus: Array<{ status: string; total: number }>;
   byLawyer: Array<{ lawyerId: string; lawyerName: string; total: number }>;
+  byAssignee: Array<{ assignedUserId: string | null; assignedUserName: string; total: number }>;
   byTribunal: Array<{ tribunal: string; total: number }>;
   deadlines: { onTime: number; missed: number; pending: number; noDeadline: number };
 }
@@ -503,11 +504,12 @@ function defaultReportTo(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function PublicationsReportPanel({ lawyers, canSeeLawyerFilter }: { lawyers: MonitoredLawyer[]; canSeeLawyerFilter: boolean }) {
+function PublicationsReportPanel({ lawyers, teamUsers, canSeeLawyerFilter }: { lawyers: MonitoredLawyer[]; teamUsers: Array<{ id: string; name: string }>; canSeeLawyerFilter: boolean }) {
   const [from, setFrom] = useState(defaultReportFrom);
   const [to, setTo] = useState(defaultReportTo);
   const [status, setStatus] = useState("");
   const [lawyerId, setLawyerId] = useState("");
+  const [assignedUserId, setAssignedUserId] = useState("");
   const [tribunal, setTribunal] = useState("");
   const [report, setReport] = useState<PublicationReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -520,6 +522,7 @@ function PublicationsReportPanel({ lawyers, canSeeLawyerFilter }: { lawyers: Mon
       const params = new URLSearchParams({ from, to });
       if (status) params.set("status", status);
       if (lawyerId) params.set("lawyerId", lawyerId);
+      if (assignedUserId) params.set("assignedUserId", assignedUserId);
       if (tribunal) params.set("tribunal", tribunal);
       const result = await api<PublicationReport>("/api/publications/report?" + params.toString());
       setReport(result);
@@ -528,7 +531,7 @@ function PublicationsReportPanel({ lawyers, canSeeLawyerFilter }: { lawyers: Mon
     } finally {
       setLoading(false);
     }
-  }, [from, to, status, lawyerId, tribunal]);
+  }, [from, to, status, lawyerId, assignedUserId, tribunal]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -541,6 +544,7 @@ function PublicationsReportPanel({ lawyers, canSeeLawyerFilter }: { lawyers: Mon
         <label>Período<div className="publication-report-period"><input type="date" value={from} max={to} onChange={(event) => setFrom(event.target.value)} aria-label="Data inicial" /><span>até</span><input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} aria-label="Data final" /></div></label>
         <label>Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Todos</option>{Object.entries(operationalLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         {canSeeLawyerFilter && <label>Advogado<select value={lawyerId} onChange={(event) => setLawyerId(event.target.value)}><option value="">Todos</option>{lawyers.map((lawyer) => <option key={lawyer.id} value={lawyer.id}>{lawyer.fullName}</option>)}</select></label>}
+        <label>Responsável<select value={assignedUserId} onChange={(event) => setAssignedUserId(event.target.value)}><option value="">Todos</option>{teamUsers.map((teamUser) => <option key={teamUser.id} value={teamUser.id}>{teamUser.name}</option>)}</select></label>
         <label>Tribunal<select value={tribunal} onChange={(event) => setTribunal(event.target.value)}><option value="">Todos</option>{tribunalOptions.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
       </div>
       {error && <div className="client-notice error" role="status">{error}</div>}
@@ -554,6 +558,7 @@ function PublicationsReportPanel({ lawyers, canSeeLawyerFilter }: { lawyers: Mon
         <div className="publication-report-grid">
           <ReportBreakdown title="Por status" items={report.byStatus.map((item) => ({ label: operationalLabels[item.status] ?? item.status, total: item.total }))} />
           <ReportBreakdown title="Por advogado responsável" items={report.byLawyer.map((item) => ({ label: item.lawyerName, total: item.total }))} empty="Nenhuma intimação com advogado vinculado no período." />
+          <ReportBreakdown title="Por responsável interno" items={report.byAssignee.map((item) => ({ label: item.assignedUserName, total: item.total }))} empty="Nenhuma intimação com responsável interno no período." />
           <ReportBreakdown title="Por tribunal" items={report.byTribunal.map((item) => ({ label: item.tribunal, total: item.total }))} />
         </div>
         {deadlineTotal > 0 && report.deadlines.noDeadline > 0 && <p className="publication-report-note">{report.deadlines.noDeadline} {report.deadlines.noDeadline === 1 ? "intimação" : "intimações"} no período ainda sem prazo legal confirmado — não entram no cálculo de cumprido/perdido.</p>}
@@ -572,16 +577,18 @@ function ReportBreakdown({ title, items, empty }: { title: string; items: Array<
   </div>;
 }
 
-function PublicationReportModal({ lawyers, canSeeLawyerFilter, onClose }: { lawyers: MonitoredLawyer[]; canSeeLawyerFilter: boolean; onClose: () => void }) {
+const emptyPublicationFilters = { status: "", lawyerId: "", assignedUserId: "", tribunal: "", communicationType: "" };
+
+function PublicationReportModal({ lawyers, teamUsers, canSeeLawyerFilter, onClose }: { lawyers: MonitoredLawyer[]; teamUsers: Array<{ id: string; name: string }>; canSeeLawyerFilter: boolean; onClose: () => void }) {
   const [from, setFrom] = useState(defaultReportFrom);
   const [to, setTo] = useState(defaultReportTo);
-  const [status, setStatus] = useState("");
-  const [lawyerId, setLawyerId] = useState("");
-  const [tribunal, setTribunal] = useState("");
+  const [filters, setFilters] = useState(emptyPublicationFilters);
   const [report, setReport] = useState<PublicationReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [printing, setPrinting] = useState(false);
+  const { status, lawyerId, assignedUserId, tribunal, communicationType } = filters;
+  function setFilter<K extends keyof typeof emptyPublicationFilters>(key: K, value: string) { setFilters((current) => ({ ...current, [key]: value })); }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -590,7 +597,9 @@ function PublicationReportModal({ lawyers, canSeeLawyerFilter, onClose }: { lawy
       const params = new URLSearchParams({ from, to });
       if (status) params.set("status", status);
       if (lawyerId) params.set("lawyerId", lawyerId);
+      if (assignedUserId) params.set("assignedUserId", assignedUserId);
       if (tribunal) params.set("tribunal", tribunal);
+      if (communicationType) params.set("communicationType", communicationType);
       const result = await api<PublicationReport>("/api/publications/report?" + params.toString());
       setReport(result);
     } catch (reason) {
@@ -598,7 +607,7 @@ function PublicationReportModal({ lawyers, canSeeLawyerFilter, onClose }: { lawy
     } finally {
       setLoading(false);
     }
-  }, [from, to, status, lawyerId, tribunal]);
+  }, [from, to, status, lawyerId, assignedUserId, tribunal, communicationType]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -614,38 +623,56 @@ function PublicationReportModal({ lawyers, canSeeLawyerFilter, onClose }: { lawy
 
   const tribunalOptions = report?.byTribunal.map((item) => item.tribunal) ?? [];
   const lawyerName = lawyerId ? lawyers.find((lawyer) => lawyer.id === lawyerId)?.fullName ?? null : null;
+  const assigneeName = assignedUserId ? teamUsers.find((teamUser) => teamUser.id === assignedUserId)?.name ?? null : null;
+  const hasFilters = Boolean(status || lawyerId || assignedUserId || tribunal || communicationType);
 
   return <>
-    <ActionModal title="Gerar relatório em PDF" subtitle="Escolha o período e os filtros. O relatório abre a tela de impressão do navegador para você salvar como PDF." onClose={onClose}>
+    <ActionModal className="report-modal" title="Gerar relatório em PDF" subtitle="Escolha o período e refine os filtros. O relatório abre a tela de impressão do navegador para você salvar como PDF." onClose={onClose}>
       <div className="modal-form publication-report-modal-form">
-        <div className="form-grid thirds">
-          <label>Data inicial<input type="date" value={from} max={to} onChange={(event) => setFrom(event.target.value)} /></label>
-          <label>Data final<input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} /></label>
-          <label>Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Todos</option>{Object.entries(operationalLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-        </div>
-        <div className="form-grid thirds">
-          {canSeeLawyerFilter && <label>Advogado<select value={lawyerId} onChange={(event) => setLawyerId(event.target.value)}><option value="">Todos</option>{lawyers.map((lawyer) => <option key={lawyer.id} value={lawyer.id}>{lawyer.fullName}</option>)}</select></label>}
-          <label>Tribunal<select value={tribunal} onChange={(event) => setTribunal(event.target.value)}><option value="">Todos</option>{tribunalOptions.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-        </div>
+        <section className="modal-form-section modal-form-section-primary">
+          <header><div><span>Período</span><small>Define a janela de disponibilização/publicação considerada no relatório.</small></div><CalendarDays size={18} /></header>
+          <div className="form-grid thirds">
+            <label><span>Data inicial</span><input type="date" value={from} max={to} onChange={(event) => setFrom(event.target.value)} /></label>
+            <label><span>Data final</span><input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} /></label>
+            <label><span>Tipo de comunicação</span><input value={communicationType} onChange={(event) => setFilter("communicationType", event.target.value)} placeholder="Ex.: Intimação, Citação" /></label>
+          </div>
+        </section>
+        <section className="modal-form-section">
+          <header><div><span>Filtros</span><small>Combine quantos filtros precisar antes de gerar o PDF.</small></div><Search size={18} /></header>
+          <div className="form-grid thirds">
+            <label><span>Status</span><select value={status} onChange={(event) => setFilter("status", event.target.value)}><option value="">Todos</option>{Object.entries(operationalLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            {canSeeLawyerFilter && <label><span>Advogado</span><select value={lawyerId} onChange={(event) => setFilter("lawyerId", event.target.value)}><option value="">Todos</option>{lawyers.map((lawyer) => <option key={lawyer.id} value={lawyer.id}>{lawyer.fullName}</option>)}</select></label>}
+            <label><span>Responsável</span><select value={assignedUserId} onChange={(event) => setFilter("assignedUserId", event.target.value)}><option value="">Todos</option>{teamUsers.map((teamUser) => <option key={teamUser.id} value={teamUser.id}>{teamUser.name}</option>)}</select></label>
+            <label><span>Tribunal</span><select value={tribunal} onChange={(event) => setFilter("tribunal", event.target.value)}><option value="">Todos</option>{tribunalOptions.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+          </div>
+          {hasFilters && <button type="button" className="report-clear-filters" onClick={() => setFilters(emptyPublicationFilters)}><X size={12} /> Limpar filtros</button>}
+        </section>
         {error && <p className="message-action-error" role="alert">{error}</p>}
-        {!loading && report && <p className="publication-report-preview">{report.total} {report.total === 1 ? "intimação encontrada" : "intimações encontradas"} no período selecionado.</p>}
+        {!loading && report && <div className="publication-report-preview-box">
+          <p className="publication-report-preview"><FileText size={14} /> {report.total} {report.total === 1 ? "intimação encontrada" : "intimações encontradas"} no período selecionado.</p>
+          <div className="publication-report-preview-kpis">
+            <span className="on-time"><CheckCircle2 size={13} /> {report.deadlines.onTime} cumpridos</span>
+            <span className="missed"><AlertTriangle size={13} /> {report.deadlines.missed} perdidos</span>
+            <span className="pending"><Clock3 size={13} /> {report.deadlines.pending} em aberto</span>
+          </div>
+        </div>}
         <div className="modal-actions"><button type="button" className="outline" onClick={onClose}>Cancelar</button><button type="button" className="primary" disabled={loading || !report} onClick={() => setPrinting(true)}><Printer size={15} /> Gerar PDF</button></div>
       </div>
     </ActionModal>
     {printing && report && createPortal(
-      <PublicationReportPrintView report={report} from={from} to={to} statusLabel={status ? operationalLabels[status] ?? status : "Todos"} lawyerName={lawyerName} tribunal={tribunal || "Todos"} />,
+      <PublicationReportPrintView report={report} from={from} to={to} statusLabel={status ? operationalLabels[status] ?? status : "Todos"} lawyerName={lawyerName} assigneeName={assigneeName} tribunal={tribunal || "Todos"} communicationType={communicationType || "Todos"} />,
       document.body,
     )}
   </>;
 }
 
-function PublicationReportPrintView({ report, from, to, statusLabel, lawyerName, tribunal }: { report: PublicationReport; from: string; to: string; statusLabel: string; lawyerName: string | null; tribunal: string }) {
+function PublicationReportPrintView({ report, from, to, statusLabel, lawyerName, assigneeName, tribunal, communicationType }: { report: PublicationReport; from: string; to: string; statusLabel: string; lawyerName: string | null; assigneeName: string | null; tribunal: string; communicationType: string }) {
   return <div className="publication-report-print">
     <header>
       <strong>Karrer — Central de Intimações</strong>
       <h1>Relatório de intimações</h1>
       <p>Período: {dateLabel(from)} a {dateLabel(to)}</p>
-      <p>Filtros — Status: {statusLabel} · Advogado: {lawyerName ?? "Todos"} · Tribunal: {tribunal}</p>
+      <p>Filtros — Status: {statusLabel} · Advogado: {lawyerName ?? "Todos"} · Responsável: {assigneeName ?? "Todos"} · Tribunal: {tribunal} · Comunicação: {communicationType}</p>
       <p>Gerado em {new Date().toLocaleString("pt-BR")}</p>
     </header>
     <section className="publication-report-print-kpis">
@@ -656,6 +683,7 @@ function PublicationReportPrintView({ report, from, to, statusLabel, lawyerName,
     </section>
     <PublicationReportPrintTable title="Por status" rows={report.byStatus.map((item) => [operationalLabels[item.status] ?? item.status, item.total])} />
     <PublicationReportPrintTable title="Por advogado responsável" rows={report.byLawyer.map((item) => [item.lawyerName, item.total])} />
+    <PublicationReportPrintTable title="Por responsável interno" rows={report.byAssignee.map((item) => [item.assignedUserName, item.total])} />
     <PublicationReportPrintTable title="Por tribunal" rows={report.byTribunal.map((item) => [item.tribunal, item.total])} />
   </div>;
 }

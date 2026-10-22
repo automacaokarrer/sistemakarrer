@@ -259,7 +259,7 @@
 .publication-report-period { display: flex; align-items: center; gap: 7px; }
 .publication-report-period input { min-height: 36px; padding: 0 10px; border: 1px solid #ddd2c5; border-radius: 8px; background: #fff; color: #51473c; font-size: 12px; }
 .publication-report-period span { color: #958b81; font-size: 11px; text-transform: none; }
-.publication-report-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.publication-report-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
 .publication-report-breakdown { padding: 16px 18px; }
 .publication-report-breakdown > strong { display: block; margin-bottom: 12px; color: #302b27; font: 600 12px "Montserrat", sans-serif; }
 .publication-report-breakdown ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 9px; }
@@ -280,7 +280,16 @@
   .publication-report-period { flex-wrap: wrap; }
 }
 
-.publication-report-preview { margin: 0; color: #594f43; font-size: 12px; }
+.publication-report-preview { display: flex; align-items: center; gap: 6px; margin: 0; color: #594f43; font-size: 12px; font-weight: 700; }
+.publication-report-preview-box { display: grid; gap: 9px; padding: 13px 15px; border: 1px solid #e2d9ce; border-radius: 12px; background: #fffdfa; }
+.publication-report-preview-kpis { display: flex; flex-wrap: wrap; gap: 8px; }
+.publication-report-preview-kpis span { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.publication-report-preview-kpis .on-time { background: #e7f3e6; color: #37713a; }
+.publication-report-preview-kpis .missed { background: #fbe7e2; color: #a2432b; }
+.publication-report-preview-kpis .pending { background: #f3ecd9; color: #8a6c23; }
+.report-clear-filters { justify-self: start; display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; padding: 0; border: none; background: none; color: #a2432b; font-size: 11px; font-weight: 700; cursor: pointer; }
+.report-clear-filters:hover { text-decoration: underline; }
+.report-modal .modal-form-section + .modal-form-section { margin-top: 2px; }
 
 .publication-report-print { display: none; }
 

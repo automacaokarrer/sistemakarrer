@@ -1029,6 +1029,34 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
 .calendar-agenda-note div { display: grid; gap: 3px; }
 .calendar-agenda-note strong { color: #6b4f31; font-size: 11px; }
 .calendar-agenda-note small { color: #8b7a68; font-size: 10px; line-height: 1.45; }
+.calendar-report-modal.action-modal { width: min(100%, 650px); }
+.calendar-report-print { display: none; }
+@media print {
+  body > *:not(.calendar-report-print) { display: none !important; }
+  .calendar-report-print { display: block !important; max-width: 760px; margin: 0 auto; padding: 24px; color: #2b2522; font-family: "Montserrat", sans-serif; }
+  .calendar-report-print header { margin-bottom: 20px; padding-bottom: 14px; border-bottom: 2px solid #2b2522; }
+  .calendar-report-print header strong { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #8a7c69; }
+  .calendar-report-print header h1 { margin: 4px 0 10px; font-size: 24px; }
+  .calendar-report-print header p { margin: 2px 0; font-size: 11px; color: #51473c; }
+  .calendar-report-print-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 22px; }
+  .calendar-report-print-kpis div { padding: 10px; border: 1px solid #d8cebe; border-radius: 8px; text-align: center; }
+  .calendar-report-print-kpis strong { display: block; font-size: 20px; }
+  .calendar-report-print-kpis span { font-size: 9px; color: #6b6055; text-transform: uppercase; letter-spacing: .04em; }
+  .calendar-report-print-table { margin-bottom: 22px; break-inside: avoid; }
+  .calendar-report-print-table h2, .calendar-report-print-list h2 { margin: 0 0 8px; font-size: 13px; border-bottom: 1px solid #d8cebe; padding-bottom: 4px; }
+  .calendar-report-print-table table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .calendar-report-print-table td { padding: 5px 4px; border-bottom: 1px solid #ece4d8; }
+  .calendar-report-print-table td:last-child { width: 60px; text-align: right; font-weight: 700; }
+  .calendar-report-print-list article { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid #ece4d8; break-inside: avoid; }
+  .calendar-report-print-list article header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; padding: 0; border: 0; }
+  .calendar-report-print-list article header strong { font-size: 13px; }
+  .calendar-report-print-list article p { margin: 3px 0 0; font-size: 11px; line-height: 1.5; }
+  .calendar-report-print-meta { color: #6b6055; }
+  .calendar-report-print-excerpt { font-style: italic; color: #4a4038; }
+  .tag-intimacao, .tag-compromisso { padding: 2px 8px; border-radius: 999px; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+  .tag-intimacao { background: #fbe7e2; color: #a2432b; }
+  .tag-compromisso { background: #e7f0fb; color: #2f5fa2; }
+}
 .calendar-shell { overflow: hidden; border-color: #e5ddd2; background: #fff; }
 .calendar-grid-scroll { overflow-x: auto; }
 .calendar-weekdays, .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(118px, 1fr)); min-width: 826px; }
