@@ -12,8 +12,16 @@
 .welcome-card-body { min-width: 0; }
 .welcome-card-body h2 { margin: 0 0 4px; font: 500 16px "Montserrat", sans-serif; color: #302b27; }
 .welcome-card-body > p { margin: 0 0 10px; color: #776e65; font-size: 12px; }
-.welcome-card-body ul { margin: 0; padding-left: 16px; display: grid; gap: 5px; color: #594f43; font-size: 12px; line-height: 1.45; }
-.welcome-card-body li::marker { color: #956d36; }
+.welcome-card-cta { font-size: 11px; font-weight: 600; color: #956d36; text-decoration: underline; text-underline-offset: 2px; }
+
+.welcome-tutorial-modal { width: min(560px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 64px)); display: flex; flex-direction: column; }
+.welcome-tutorial-body { overflow-y: auto; }
+.welcome-tutorial-intro { margin: 0 0 16px; color: #594f43; font-size: 13px; line-height: 1.55; }
+.welcome-tutorial-heading { display: block; margin: 14px 0 8px; color: #302b27; font: 600 11px "Montserrat", sans-serif; text-transform: uppercase; letter-spacing: .06em; }
+.welcome-tutorial-body ol { margin: 0; padding-left: 20px; display: grid; gap: 9px; color: #43392f; font-size: 13px; line-height: 1.5; }
+.welcome-tutorial-body ol li::marker { color: #956d36; font-weight: 600; }
+.welcome-tutorial-tips { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: #594f43; font-size: 12px; line-height: 1.5; }
+.welcome-tutorial-tips li::marker { color: #956d36; }
 
 @media (max-width: 620px) {
   .welcome-page { padding: 20px 16px; }

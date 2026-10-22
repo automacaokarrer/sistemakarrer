@@ -40,7 +40,7 @@ import { getZApiHealth } from "./zapi";
 import { confirmCalendarSuggestion, createCalendarEvent, deleteCalendarEvent, listCalendarEvents, rejectCalendarSuggestion, updateCalendarEvent, updateCalendarSuggestion } from "./calendar";
 import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
-import { completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, listMonitoredLawyers, listPublications, markPublicationRead, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
+import { backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, listMonitoredLawyers, listPublications, markPublicationRead, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
 import { createProcess, getProcess, listProcessOptions, listProcesses, updateProcess } from "./processes";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
@@ -228,6 +228,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAdmin(user);
     const lookbackDays = url.searchParams.get("days") ? Number(url.searchParams.get("days")) : undefined;
     return json(await syncPublications(env, user, { lookbackDays }));
+  }
+  if (method === "POST" && pathname === "/api/publications/backfill-deadlines") {
+    requireAdmin(user);
+    return backfillPublicationDeadlines(env, user);
   }
   if (method === "POST" && pathname === "/api/publications") {
     requireAdmin(user);

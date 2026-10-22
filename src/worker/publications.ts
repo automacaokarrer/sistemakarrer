@@ -216,11 +216,25 @@ export function calculateInternalDeadlines(start: string, days: number, method: 
 }
 
 export function extractDeadline(text: string): { days: number; method: CountingMethod; sourceText: string } | null {
-  const match = text.match(/\b(\d{1,3})(?:\s*\([^)]{1,60}\))?\s+dia(?:s)?\s+(úteis?|útil|uteis?|util|corridos?)\b/i);
-  if (!match) return null;
-  const days = Number(match[1]);
-  if (!Number.isInteger(days) || days < 1 || days > 999) return null;
-  return { days, method: /corridos/i.test(match[2]) ? "calendar" : "business", sourceText: match[0].trim() };
+  const withMethod = text.match(/\b(\d{1,3})(?:\s*\([^)]{1,60}\))?\s+dia(?:s)?\s+(úteis?|útil|uteis?|util|corridos?)\b/i);
+  if (withMethod) {
+    const days = Number(withMethod[1]);
+    if (Number.isInteger(days) && days >= 1 && days <= 999) {
+      return { days, method: /corridos/i.test(withMethod[2]) ? "calendar" : "business", sourceText: withMethod[0].trim() };
+    }
+  }
+  // Textos como "no prazo de 15 (quinze) dias." não trazem a palavra "úteis"/"corridos" explícita.
+  // A regra geral do CPC (art. 219, de aplicação subsidiária também na Justiça do Trabalho) é contar
+  // em dias úteis quando a lei ou a decisão não especifica "corridos"; ainda assim, o prazo sugerido
+  // continua marcado como "aguardando validação" até o advogado confirmar.
+  const bare = text.match(/\bprazo\s+de\s+(\d{1,3})(?:\s*\([^)]{1,60}\))?\s+dia(?:s)?\b/i);
+  if (bare) {
+    const days = Number(bare[1]);
+    if (Number.isInteger(days) && days >= 1 && days <= 999) {
+      return { days, method: "business", sourceText: bare[0].trim() };
+    }
+  }
+  return null;
 }
 
 function stripMarkup(value: unknown): string {
@@ -424,7 +438,7 @@ async function ensureCalendarSuggestion(env: AppEnv, publicationId: string, dead
     .bind(crypto.randomUUID(), publicationId, deadlineId, kind, eventTitle, description, dueOn, nextCalendarDay(dueOn), now()).run();
 }
 
-async function storeDeadlines(env: AppEnv, publicationId: string, availableOn: string | null, publishedOn: string | null, analysis: PublicationAnalysis): Promise<void> {
+async function storeDeadlines(env: AppEnv, publicationId: string, availableOn: string | null, publishedOn: string | null, analysis: Pick<PublicationAnalysis, "deadline">): Promise<void> {
   if (availableOn) {
     const id = await upsertDeadline(env, publicationId, { kind: "availability", dueOn: availableOn, ruleKey: "djen_source_date", status: "suggested", notes: "Data informada pela fonte oficial; não é, por si só, vencimento legal." });
     await ensureCalendarSuggestion(env, publicationId, id, "availability", availableOn, null, "Data informada pela fonte oficial; não é, por si só, vencimento legal.");
@@ -448,6 +462,23 @@ async function storeDeadlines(env: AppEnv, publicationId: string, availableOn: s
   await ensureCalendarSuggestion(env, publicationId, criticalId, "critical", dates.critical, analysis.deadline.sourceText, "Meta operacional, não prazo legal.");
   const legalId = await upsertDeadline(env, publicationId, { kind: "legal", dueOn: dates.legal, daysCount: analysis.deadline.days, countingMethod: analysis.deadline.method, ruleKey: "suggested_from_explicit_text", sourceText: analysis.deadline.sourceText, notes: "Prazo sugerido — aguardando validação jurídica." });
   await ensureCalendarSuggestion(env, publicationId, legalId, "legal", dates.legal, analysis.deadline.sourceText, "Prazo sugerido — aguardando validação jurídica.");
+}
+
+export async function backfillPublicationDeadlines(env: AppEnv, user: SessionUser): Promise<Response> {
+  const rows = await env.DB.prepare(`SELECT id, available_on AS availableOn, published_on AS publishedOn, original_text AS originalText
+    FROM judicial_publications
+    WHERE source = 'djen' AND cancelled_at IS NULL AND original_text IS NOT NULL
+      AND id NOT IN (SELECT publication_id FROM publication_deadlines WHERE kind = 'legal')`)
+    .all<{ id: string; availableOn: string | null; publishedOn: string | null; originalText: string }>();
+  let updated = 0;
+  for (const row of rows.results) {
+    const deadline = extractDeadline(row.originalText);
+    if (!deadline) continue;
+    await storeDeadlines(env, row.id, row.availableOn, row.publishedOn, { deadline });
+    updated += 1;
+  }
+  await audit(env, user, "publications.backfill_deadlines", "judicial_publication", null, { scanned: rows.results.length, updated });
+  return json({ scanned: rows.results.length, updated });
 }
 
 async function matchingLawyers(env: AppEnv, text: string, current: LawyerRow): Promise<LawyerRow[]> {

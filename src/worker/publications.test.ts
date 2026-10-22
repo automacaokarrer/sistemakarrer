@@ -21,6 +21,20 @@ describe("normalização das publicações judiciais", () => {
     expect(extractDeadline("Texto sem prazo")).toBeNull();
   });
 
+  it("reconhece prazo sem a palavra úteis/corridos, desde que precedido de 'prazo de'", () => {
+    expect(extractDeadline("Intime-se a parte Recorrida para apresentar contrarrazões no prazo de 15 (quinze) dias.")).toMatchObject({ days: 15, method: "business" });
+    expect(extractDeadline("Manifeste-se no prazo de 5 dias.")).toMatchObject({ days: 5, method: "business" });
+  });
+
+  it("não confunde prazo de dias com um prazo em anos ou sem a palavra prazo", () => {
+    expect(extractDeadline("suspensa pelo prazo de 5 (cinco) anos, durante o qual a obrigação poderá ser executada")).toBeNull();
+    expect(extractDeadline("o imóvel foi vistoriado há 30 dias")).toBeNull();
+  });
+
+  it("não inventa prazo quando o despacho só dá ciência, sem determinar providência com prazo", () => {
+    expect(extractDeadline("Fica V. Sa. intimado para tomar ciência do Despacho proferido nos autos. Considerando o encerramento da instrução processual, faça-se concluso o processo para decisão. Cumpra-se.")).toBeNull();
+  });
+
   it("lê o campo de teor usado pela resposta real do DJEN", () => {
     expect(djenItemText({ texto: "<p>Intimação&nbsp;para manifestação.</p>" })).toBe("Intimação para manifestação.");
   });

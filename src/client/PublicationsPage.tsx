@@ -213,6 +213,21 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     }
   }
 
+  async function backfillDeadlines() {
+    if (!window.confirm("Reprocessar o prazo de todas as intimações do DJEN que ainda não têm prazo legal identificado, usando a regra de extração atual? Prazos já confirmados pelo advogado não são alterados.")) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await api<{ scanned: number; updated: number }>("/api/publications/backfill-deadlines", { method: "POST" });
+      setNotice({ message: `Reprocessamento concluído: ${result.scanned} intimações verificadas, ${result.updated} com prazo identificado agora.`, tone: "success" });
+      await load();
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível reprocessar os prazos.", tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submitRead(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
@@ -338,6 +353,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
         <div><span className="eyebrow">Operação jurídica</span><h1>Central de Intimações</h1><p>Monitoramento de publicações, gestão de prazos e acompanhamento de providências.</p></div>
         <div className="publications-actions">
           {currentUser.role === "admin" && <button className="outline" disabled={busy} onClick={() => setAction("manual")}><Plus size={15} /> Nova intimação manual</button>}
+          {currentUser.role === "admin" && <button className="outline" disabled={busy} onClick={() => void backfillDeadlines()}><CalendarDays size={15} /> Reprocessar prazos não identificados</button>}
           <button className="primary" disabled={busy} onClick={() => void sync()}><RefreshCw size={15} className={busy ? "spin" : ""} /> {busy ? "Sincronizando..." : "Sincronizar publicações"}</button>
         </div>
       </header>
