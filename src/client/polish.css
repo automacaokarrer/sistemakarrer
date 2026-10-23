@@ -1454,62 +1454,133 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.zapi-health-summary div {
+.zapi-health-stat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid transparent;
+  border-radius: 14px;
   background: var(--surface-muted, #f7f8fa);
-  border-radius: 12px;
+}
+
+.zapi-health-stat-icon {
   display: grid;
-  gap: 2px;
-  padding: 12px;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 10px;
+  background: #fff;
+  color: #6b625a;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 7%);
 }
 
-.zapi-health-summary strong {
-  font-size: 1.25rem;
+.zapi-health-stat > div {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
 }
 
-.zapi-health-summary span,
-.zapi-health-operation small {
+.zapi-health-stat strong {
+  font-size: 1.2rem;
+  line-height: 1.1;
+}
+
+.zapi-health-stat span,
+.zapi-health-operation-body > strong + span {
   color: var(--muted, #718096);
-  font-size: .78rem;
+  font-size: .76rem;
 }
+
+.zapi-health-stat.is-ok .zapi-health-stat-icon { background: #e8f6ee; color: #167447; }
+.zapi-health-stat.is-danger { background: #fff0ef; border-color: #f3c9c4; }
+.zapi-health-stat.is-danger .zapi-health-stat-icon { background: #fde3e0; color: #b3342f; }
+.zapi-health-stat.is-warning { background: #fff8e9; border-color: #f0dfa8; }
+.zapi-health-stat.is-warning .zapi-health-stat-icon { background: #fdeec4; color: #9a5b00; }
 
 .zapi-health-operations {
   display: grid;
-  gap: 8px;
+  gap: 12px;
 }
 
-.zapi-health-card, .zapi-health-summary, .zapi-health-summary div, .zapi-health-operations { min-width: 0; }
+.zapi-health-operations > strong {
+  color: var(--muted, #718096);
+  font-size: .78rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.zapi-health-card, .zapi-health-summary, .zapi-health-operations { min-width: 0; }
+
+.zapi-health-operation-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 
 .zapi-health-operation {
-  align-items: baseline;
-  border-top: 1px solid var(--border, #e8ebef);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border, #e8ebef);
+  border-radius: 13px;
+  background: #fff;
+}
+
+.zapi-health-operation-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--surface-muted, #f7f8fa);
+  color: #8b6b47;
+}
+
+.zapi-health-operation-body {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 6px;
+}
+
+.zapi-health-operation-body > strong {
+  font-size: .86rem;
+  overflow-wrap: anywhere;
+}
+
+.zapi-health-operation-stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  justify-content: space-between;
-  padding-top: 8px;
-  min-width: 0;
+  gap: 6px;
 }
 
-.zapi-health-operation span {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.zapi-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface-muted, #f3f1ec);
+  color: #6b625a;
+  font-size: .7rem;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
-.zapi-health-operation small {
-  min-width: 0;
-  text-align: right;
-  overflow-wrap: anywhere;
-}
+.zapi-chip.is-danger { background: #fde3e0; color: #b3342f; }
+.zapi-chip.is-warning { background: #fdeec4; color: #9a5b00; }
 
 @media (max-width: 720px) {
   .zapi-health-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .zapi-health-operation {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 3px;
+  .zapi-health-operation-grid {
+    grid-template-columns: 1fr;
   }
 }
 @media (max-width: 767px) {
