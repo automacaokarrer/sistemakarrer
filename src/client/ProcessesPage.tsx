@@ -32,7 +32,7 @@ const emptyForm: ProcessForm = {
 const statusLabels: Record<ProcessStatus, string> = { active: "Ativo", archived: "Arquivado", closed: "Encerrado" };
 const partyLabels: Record<string, string> = { client: "Cliente", active: "Polo ativo", passive: "Polo passivo", third_party: "Terceiro", representative: "Representante", other: "Outra parte" };
 const urgencyLabels: Record<UrgencyLevel, string> = { medio: "Médio", urgente: "Urgente", prioritario: "Prioritário" };
-const timelineIcons: Record<string, typeof FileText> = { created: FileText, updated: Pencil, status_changed: CheckCircle2, publication_linked: Gavel };
+const timelineIcons: Record<string, typeof FileText> = { created: FileText, updated: Pencil, status_changed: CheckCircle2, publication_linked: Gavel, legal_referral_filed: Gavel };
 const detailTabs = [["resumo", "Resumo"], ["parties", "Partes"], ["publications", "Intimações"], ["tasks", "Tarefas e agenda"], ["timeline", "Movimentações"]] as const;
 type DetailTab = typeof detailTabs[number][0];
 

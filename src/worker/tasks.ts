@@ -215,7 +215,7 @@ async function broadcastLegalNotification(env: AppEnv, conversationId: string, m
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
 }
 
-export async function forwardContractToLegal(env: AppEnv, user: SessionUser, conversationId: string): Promise<Response> {
+export async function forwardContractToLegal(env: AppEnv, user: SessionUser, conversationId: string, note?: string | null): Promise<Response> {
   const phone = cleanText(env.KARINY_WHATSAPP_PHONE, 40);
   if (!phone) throw new HttpError("O WhatsApp da Dra. Kariny ainda não está configurado.", 503);
   const assignee = await env.DB.prepare(`SELECT id, name FROM users
@@ -228,10 +228,11 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
     .first<{ id: string; contactId: string; contactName: string; contactPhone: string }>();
   if (!conversation) throw new HttpError("Conversa não encontrada.", 404);
 
+  const attendantNote = cleanText(note, 2000) || null;
   const title = `Dar entrada no processo — ${conversation.contactName}`;
-  const description = `Contrato assinado pelo cliente ${conversation.contactName}. Telefone: ${conversation.contactPhone}. Próximo passo: dar entrada no processo e registrar o andamento no Karrer.`;
+  const description = `Contrato assinado pelo cliente ${conversation.contactName}. Telefone: ${conversation.contactPhone}. Próximo passo: dar entrada no processo e registrar o andamento no Karrer.${attendantNote ? `\n\nObservação do atendente: ${attendantNote}` : ""}`;
   const previousTitle = `Elaborar contrato — ${conversation.contactName}`;
-  const message = `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}\n\nO contrato foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.`;
+  const message = `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}\n\nO contrato foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.${attendantNote ? `\n\nObservação do atendente:\n${attendantNote}` : ""}`;
   const legacyMessage = `Olá, Dra. Kariny! O contrato de ${conversation.contactName} foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.`;
   const existingTask = await env.DB.prepare(`SELECT id FROM tasks
     WHERE conversation_id = ?1 AND assignee_id = ?2 AND title IN (?3, ?4) AND status IN ('todo', 'in_progress')
@@ -247,6 +248,18 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
       VALUES (?1, ?2, ?3, ?4, ?5, 'todo', 'high', ?6, NULL, ?7, ?8, ?8)`)
       .bind(taskId, conversation.contactId, conversationId, title, description, assignee.id, user.id, now).run();
     await audit(env, user, "task.create", "task", taskId, { status: "todo", priority: "high", source: "contract_signed", hasContact: true, hasConversation: true });
+  }
+
+  const existingReferral = await env.DB.prepare(`SELECT id FROM legal_referrals
+    WHERE conversation_id = ?1 AND status = 'pending' ORDER BY created_at DESC LIMIT 1`).bind(conversationId).first<{ id: string }>();
+  const referralNow = new Date().toISOString();
+  if (existingReferral) {
+    await env.DB.prepare("UPDATE legal_referrals SET task_id = ?1, message = COALESCE(?2, message), updated_at = ?3 WHERE id = ?4")
+      .bind(taskId, attendantNote, referralNow, existingReferral.id).run();
+  } else {
+    await env.DB.prepare(`INSERT INTO legal_referrals (id, conversation_id, contact_id, task_id, message, status, created_by, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?7)`)
+      .bind(crypto.randomUUID(), conversationId, conversation.contactId, taskId, attendantNote, user.id, referralNow).run();
   }
 
   const marker = await env.DB.prepare(`SELECT id FROM audit_logs

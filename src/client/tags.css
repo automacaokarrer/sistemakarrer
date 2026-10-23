@@ -23,3 +23,6 @@
 .status-flow-options button svg { flex: 0 0 auto; color: #a87925; }
 .status-flow-modal .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; padding-top: 14px; border-top: 1px solid #eee7df; }
 @media(max-width:767px){.status-flow-trigger{min-width:0}.status-flow-trigger .compact-select-copy em{max-width:calc(100vw - 190px);font-size:7px}.status-flow-options{grid-template-columns:1fr}.status-flow-group>header{display:grid}.status-flow-group>header strong{max-width:none;text-align:left}.status-flow-modal .modal-actions{flex-direction:column-reverse}.status-flow-modal .modal-actions button{width:100%;justify-content:center}}
+.status-flow-forward-message { display: grid; gap: 6px; font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #745a3c; }
+.status-flow-forward-message textarea { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 12px; font-weight: 400; text-transform: none; letter-spacing: normal; color: var(--graphite); resize: vertical; }
+.status-flow-forward-message textarea:focus { outline: 0; border-color: #a87925; box-shadow: 0 0 0 3px rgb(168 121 37 / 14%); }

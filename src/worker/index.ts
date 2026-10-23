@@ -1,6 +1,6 @@
 import { activateUser, authStatus, bootstrap, changePassword, login, logout, recordActivity, requireAdmin, requireAnyPermission, requirePermission, requireSettings, requireUser, resetPassword, touchPresence } from "./auth";
 export { ChatRoom } from "./chat-room";
-import { HttpError, error, json, routeMatch } from "./http";
+import { HttpError, error, json, readJson, routeMatch } from "./http";
 import {
   addNote,
   createContact,
@@ -42,6 +42,7 @@ import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask }
 import { handleCalendarWebhook } from "./calendar";
 import { backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
 import { createProcess, getProcess, listProcessOptions, listProcesses, processAlerts, updateProcess } from "./processes";
+import { legalReferralHistory, listLegalReferrals, updateLegalReferral } from "./legal-referrals";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
   return json(payload, { status, headers: { "Set-Cookie": cookie } });
@@ -446,7 +447,23 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   const legalForward = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/legal-forward$/);
   if (legalForward && method === "POST") {
     requireAnyPermission(user, ["chat", "leads"]);
-    return forwardContractToLegal(env, user, legalForward[1]);
+    const body = await readJson<{ message?: string }>(request).catch(() => ({ message: undefined }));
+    return forwardContractToLegal(env, user, legalForward[1], body.message ?? null);
+  }
+
+  if (method === "GET" && pathname === "/api/legal-referrals") {
+    requireAnyPermission(user, ["leads", "publications", "settings"]);
+    return listLegalReferrals(env);
+  }
+  const legalReferral = routeMatch(pathname, /^\/api\/legal-referrals\/([^/]+)$/);
+  if (legalReferral && method === "PATCH") {
+    requireAnyPermission(user, ["leads", "publications", "settings"]);
+    return updateLegalReferral(request, env, user, decodeURIComponent(legalReferral[1]));
+  }
+  const legalReferralHistoryRoute = routeMatch(pathname, /^\/api\/legal-referrals\/([^/]+)\/history$/);
+  if (legalReferralHistoryRoute && method === "GET") {
+    requireAnyPermission(user, ["leads", "publications", "settings"]);
+    return legalReferralHistory(env, decodeURIComponent(legalReferralHistoryRoute[1]));
   }
 
   const conversationTags = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/tags$/);

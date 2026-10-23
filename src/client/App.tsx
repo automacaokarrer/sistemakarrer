@@ -39,6 +39,7 @@ import {
   Printer,
   Search,
   RefreshCw,
+  Scale,
   Send,
   Settings,
   ShieldCheck,
@@ -60,10 +61,11 @@ import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUs
 import { TeamChat } from "./TeamChat";
 import { PublicationsPage } from "./PublicationsPage";
 import { ProcessesPage } from "./ProcessesPage";
+import { LegalPage } from "./LegalPage";
 import { WelcomePage } from "./WelcomePage";
 import { playNotificationSound, primeNotificationSound } from "./notification-sound";
 
-type View = "welcome" | "chat" | "leads" | "clients" | "processes" | "drive" | "calendar" | "tasks" | "publications" | "lead" | "settings" | "activity";
+type View = "welcome" | "chat" | "leads" | "clients" | "processes" | "drive" | "calendar" | "tasks" | "publications" | "legal" | "lead" | "settings" | "activity";
 type PendingAttachment = { id: string; file: File; kind: "image" | "audio" | "document"; previewUrl: string | null; duration?: number };
 type LinkPreviewData = { url: string; title: string; description: string | null; siteName: string };
 type ConversationFilter = "all" | "mine" | "unassigned" | "unread" | "hot" | "archived";
@@ -79,7 +81,7 @@ const activationRequiresPassword = new URLSearchParams(location.search).get("inv
 const urlPattern = /https?:\/\/[^\s<>]+/gi;
 const trailingUrlPunctuation = /[),.!?;:]+$/;
 const linkPreviewCache = new Map<string, Promise<LinkPreviewData | null>>();
-const dashboardViews = new Set<View>(["welcome", "chat", "leads", "clients", "processes", "drive", "calendar", "tasks", "publications", "settings", "activity"]);
+const dashboardViews = new Set<View>(["welcome", "chat", "leads", "clients", "processes", "drive", "calendar", "tasks", "publications", "legal", "settings", "activity"]);
 
 function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "welcome") return true;
@@ -90,6 +92,7 @@ function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "drive") return user.role === "admin";
   if (view === "calendar" || view === "tasks") return user.permissions.chat || user.permissions.leads;
   if (view === "publications") return user.permissions.publications || user.role === "admin";
+  if (view === "legal") return user.permissions.leads || user.permissions.publications || user.role === "admin";
   return user.role === "admin";
 }
 
@@ -442,6 +445,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "calendar" && (user.permissions.chat || user.permissions.leads) && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "tasks" && (user.permissions.chat || user.permissions.leads) && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "publications" && (user.permissions.publications || user.role === "admin") && <PublicationsPage currentUser={user} />}
+        {view === "legal" && (user.permissions.leads || user.permissions.publications || user.role === "admin") && <LegalPage onOpenLead={(conversationId) => { setSelectedId(conversationId); navigate("lead", conversationId); }} onOpenProcess={(processId) => { setProcessOpenId(processId); navigate("processes"); }} />}
         {view === "settings" && user.role === "admin" && <SettingsPage currentUser={user} />}
         {view === "activity" && user.role === "admin" && <ActivityPage />}
       </main>
@@ -649,6 +653,7 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
     { id: "calendar", label: "Agenda", icon: CalendarDays, allowed: user.permissions.chat || user.permissions.leads },
     { id: "tasks", label: "Tarefas", icon: ListTodo, allowed: user.permissions.chat || user.permissions.leads },
     { id: "publications", label: "Intimações", icon: Gavel, allowed: user.permissions.publications || user.role === "admin" },
+    { id: "legal", label: "Jurídico", icon: Scale, allowed: user.permissions.leads || user.permissions.publications || user.role === "admin" },
   ];
   const items = allItems.filter((item) => item.allowed);
   return (
@@ -708,7 +713,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
       setActionError(reason instanceof Error ? reason.message : "Não foi possível direcionar o atendimento.");
     } finally { setAssigning(false); }
   }
-  async function updateStatusFlow(status: ServiceStatus, stage: LeadStage | null, forwardToLegalTeam = false) {
+  async function updateStatusFlow(status: ServiceStatus, stage: LeadStage | null, forwardToLegalTeam = false, forwardMessage = "") {
     if (!selected || updatingStatus) return;
     const currentStage = leadStageValue(selected.stage);
     if (status === selected.serviceStatus && (stage === null || stage === currentStage) && !forwardToLegalTeam) return;
@@ -716,7 +721,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
     setActionError("");
     try {
       await api(`/api/conversations/${selected.id}/status`, { method: "PATCH", body: JSON.stringify({ status, ...(stage ? { stage } : {}) }) });
-      if (forwardToLegalTeam) await api(`/api/conversations/${selected.id}/legal-forward`, { method: "POST" });
+      if (forwardToLegalTeam) await api(`/api/conversations/${selected.id}/legal-forward`, { method: "POST", body: JSON.stringify({ message: forwardMessage.trim() || null }) });
       await onRefresh();
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : "Não foi possível atualizar o status e a etapa do lead.");
@@ -786,7 +791,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
   );
 }
 
-function ConversationPanel({ conversation, attendants, canAssign, canManageLuna, assigning, updatingStatus, updatingLuna, actionError, onAssign, onStatusFlow, onToggleLuna, onBack, onOpenLead, onRefresh, onArchive }: { conversation: Conversation; attendants: Array<{ id: string; name: string }>; canAssign: boolean; canManageLuna: boolean; assigning: boolean; updatingStatus: boolean; updatingLuna: boolean; actionError: string; onAssign: (userId: string) => Promise<void>; onStatusFlow: (status: ServiceStatus, stage: LeadStage | null, forwardToLegalTeam?: boolean) => Promise<void>; onToggleLuna: () => Promise<void>; onBack: () => void; onOpenLead: () => void; onRefresh: () => Promise<void>; onArchive: (archived: boolean) => Promise<void> }) {
+function ConversationPanel({ conversation, attendants, canAssign, canManageLuna, assigning, updatingStatus, updatingLuna, actionError, onAssign, onStatusFlow, onToggleLuna, onBack, onOpenLead, onRefresh, onArchive }: { conversation: Conversation; attendants: Array<{ id: string; name: string }>; canAssign: boolean; canManageLuna: boolean; assigning: boolean; updatingStatus: boolean; updatingLuna: boolean; actionError: string; onAssign: (userId: string) => Promise<void>; onStatusFlow: (status: ServiceStatus, stage: LeadStage | null, forwardToLegalTeam?: boolean, forwardMessage?: string) => Promise<void>; onToggleLuna: () => Promise<void>; onBack: () => void; onOpenLead: () => void; onRefresh: () => Promise<void>; onArchive: (archived: boolean) => Promise<void> }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [assignmentEvents, setAssignmentEvents] = useState<AssignmentEvent[]>([]);
   const [text, setText] = useState("");
@@ -808,6 +813,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
   const [statusDraft, setStatusDraft] = useState<ServiceStatus>(conversation.serviceStatus);
   const [leadStageDraft, setLeadStageDraft] = useState<LeadStage | "">(leadStageValue(conversation.stage) ?? "");
   const [forwardToLegalDraft, setForwardToLegalDraft] = useState(false);
+  const [forwardMessageDraft, setForwardMessageDraft] = useState("");
   const [statusFlowError, setStatusFlowError] = useState("");
   const [statusFlowSaving, setStatusFlowSaving] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -1014,7 +1020,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
     setStatusFlowSaving(true);
     setStatusFlowError("");
     try {
-      await onStatusFlow(statusDraft, leadStageDraft || null, leadStageDraft === "contract_signed" && forwardToLegalDraft);
+      await onStatusFlow(statusDraft, leadStageDraft || null, leadStageDraft === "contract_signed" && forwardToLegalDraft, forwardMessageDraft);
       setStatusFlowModal(false);
     } catch (reason) {
       setStatusFlowError(reason instanceof Error ? reason.message : "Não foi possível atualizar o status e a etapa do lead.");
@@ -1237,7 +1243,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
         <img src={openImage.url} alt={openImage.alt} />
       </div>}
       {tagModal && <Modal title="Etiquetas do lead" subtitle="Organize o atendimento. Toda alteração fica registrada no histórico." onClose={() => setTagModal(false)}><div className="tag-manager"><div className="tag-manager-grid">{tagData.tags.map((tag) => <button type="button" className="tag-choice" aria-pressed={tag.selected} disabled={Boolean(tagBusy)} onClick={() => void toggleTag(tag)} key={tag.id}><i style={{ backgroundColor: tag.color }} />{tag.name}{tag.selected && <Check size={13} />}</button>)}</div>{tagError && <p className="tag-manager-error" role="alert">{tagError}</p>}<h3>Histórico de alterações</h3><div className="tag-history">{tagData.history.map((entry) => <div className="tag-history-item" key={entry.id}><i style={{ backgroundColor: entry.color }} /><span><strong>{entry.name}</strong><small>{entry.action === "added" ? "Adicionada" : "Removida"} por {entry.actorName}</small></span><time>{new Date(entry.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</time></div>)}{!tagData.history.length && <p className="tag-history-empty">Nenhuma alteração registrada.</p>}</div></div></Modal>}
-      {statusFlowModal && <Modal className="status-flow-modal" title="Status do atendimento" subtitle="Atualize o andamento da conversa e a etapa do lead no mesmo lugar. As alterações serão refletidas no Chat e na ficha do lead." onClose={() => { if (!statusFlowSaving) setStatusFlowModal(false); }}><div className="status-flow-manager"><section className="status-flow-group"><header><div><span>Status da conversa</span><small>Indica em que ponto está o atendimento no Chat.</small></div><strong>{serviceStatusLabel[statusDraft]}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Status da conversa">{Object.entries(serviceStatusLabel).map(([value, label]) => <button type="button" key={value} className={statusDraft === value ? "selected" : ""} aria-pressed={statusDraft === value} onClick={() => { setStatusDraft(value as ServiceStatus); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{label}</span>{statusDraft === value && <Check size={16} />}</button>)}</div></section><section className="status-flow-group"><header><div><span>Etapa do lead</span><small>Essa etapa será atualizada no cadastro e exibida junto do status.</small></div><strong>{leadStageLabel(leadStageDraft)}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Etapa do lead"><button type="button" className={!leadStageDraft ? "selected" : ""} aria-pressed={!leadStageDraft} onClick={() => { setLeadStageDraft(""); setForwardToLegalDraft(false); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Não classificado</span>{!leadStageDraft && <Check size={16} />}</button>{leadStageOptions.map((option) => <button type="button" key={option.value} className={leadStageDraft === option.value ? "selected" : ""} aria-pressed={leadStageDraft === option.value} onClick={() => { setLeadStageDraft(option.value); setForwardToLegalDraft(false); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{option.label}</span>{leadStageDraft === option.value && <Check size={16} />}</button>)}</div></section>{leadStageDraft === "contract_signed" && <section className="status-flow-group"><header><div><span>Próximo passo</span><small>Cria a tarefa e avisa a Dra. Kariny pelo WhatsApp institucional.</small></div><strong>{forwardToLegalDraft ? "Encaminhar para Jurídico" : "Não encaminhar"}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Encaminhamento jurídico"><button type="button" className={forwardToLegalDraft ? "selected" : ""} aria-pressed={forwardToLegalDraft} onClick={() => { setForwardToLegalDraft((current) => !current); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Encaminhar para a equipe jurídica dar entrada no processo</span>{forwardToLegalDraft && <Check size={16} />}</button></div></section>}{statusFlowError && <p className="tag-manager-error" role="alert">{statusFlowError}</p>}<div className="modal-actions"><button type="button" className="outline" onClick={() => setStatusFlowModal(false)} disabled={statusFlowSaving}>Cancelar</button><button type="button" className="primary" onClick={() => void saveStatusFlow()} disabled={statusFlowSaving}>{statusFlowSaving ? "Salvando..." : "Salvar status"}</button></div></div></Modal>}
+      {statusFlowModal && <Modal className="status-flow-modal" title="Status do atendimento" subtitle="Atualize o andamento da conversa e a etapa do lead no mesmo lugar. As alterações serão refletidas no Chat e na ficha do lead." onClose={() => { if (!statusFlowSaving) setStatusFlowModal(false); }}><div className="status-flow-manager"><section className="status-flow-group"><header><div><span>Status da conversa</span><small>Indica em que ponto está o atendimento no Chat.</small></div><strong>{serviceStatusLabel[statusDraft]}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Status da conversa">{Object.entries(serviceStatusLabel).map(([value, label]) => <button type="button" key={value} className={statusDraft === value ? "selected" : ""} aria-pressed={statusDraft === value} onClick={() => { setStatusDraft(value as ServiceStatus); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{label}</span>{statusDraft === value && <Check size={16} />}</button>)}</div></section><section className="status-flow-group"><header><div><span>Etapa do lead</span><small>Essa etapa será atualizada no cadastro e exibida junto do status.</small></div><strong>{leadStageLabel(leadStageDraft)}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Etapa do lead"><button type="button" className={!leadStageDraft ? "selected" : ""} aria-pressed={!leadStageDraft} onClick={() => { setLeadStageDraft(""); setForwardToLegalDraft(false); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Não classificado</span>{!leadStageDraft && <Check size={16} />}</button>{leadStageOptions.map((option) => <button type="button" key={option.value} className={leadStageDraft === option.value ? "selected" : ""} aria-pressed={leadStageDraft === option.value} onClick={() => { setLeadStageDraft(option.value); setForwardToLegalDraft(false); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{option.label}</span>{leadStageDraft === option.value && <Check size={16} />}</button>)}</div></section>{leadStageDraft === "contract_signed" && <section className="status-flow-group"><header><div><span>Próximo passo</span><small>Cria a tarefa e avisa a Dra. Kariny pelo WhatsApp institucional.</small></div><strong>{forwardToLegalDraft ? "Encaminhar para Jurídico" : "Não encaminhar"}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Encaminhamento jurídico"><button type="button" className={forwardToLegalDraft ? "selected" : ""} aria-pressed={forwardToLegalDraft} onClick={() => { setForwardToLegalDraft((current) => !current); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Encaminhar para a equipe jurídica dar entrada no processo</span>{forwardToLegalDraft && <Check size={16} />}</button></div>{forwardToLegalDraft && <label className="status-flow-forward-message">Mensagem para a equipe jurídica (opcional)<textarea value={forwardMessageDraft} onChange={(event) => setForwardMessageDraft(event.target.value)} placeholder="Ex.: Cliente pediu urgência, documentos já estão no Drive." rows={3} disabled={statusFlowSaving} /></label>}</section>}{statusFlowError && <p className="tag-manager-error" role="alert">{statusFlowError}</p>}<div className="modal-actions"><button type="button" className="outline" onClick={() => setStatusFlowModal(false)} disabled={statusFlowSaving}>Cancelar</button><button type="button" className="primary" onClick={() => void saveStatusFlow()} disabled={statusFlowSaving}>{statusFlowSaving ? "Salvando..." : "Salvar status"}</button></div></div></Modal>}
     </div>
   );
 }

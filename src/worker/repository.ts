@@ -252,14 +252,28 @@ export async function listConversationNotes(env: AppEnv, conversationId: string)
   return json({ notes: result.results });
 }
 
-export async function listConversationTimeline(env: AppEnv, conversationId: string): Promise<Response> {
+export interface ConversationTimelineRow {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  metadataJson: string | null;
+  createdAt: string;
+  actorName: string;
+}
+
+export async function conversationTimelineRows(env: AppEnv, conversationId: string): Promise<ConversationTimelineRow[]> {
   const result = await env.DB.prepare(`SELECT a.id, a.action, a.entity_type AS entityType, a.entity_id AS entityId,
       a.metadata_json AS metadataJson, a.created_at AS createdAt, COALESCE(u.name, 'Sistema') AS actorName
     FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
     WHERE (a.entity_type = 'conversation' AND a.entity_id = ?1)
       OR (a.entity_type = 'message' AND a.entity_id IN (SELECT id FROM messages WHERE conversation_id = ?1))
-    ORDER BY a.created_at DESC LIMIT 300`).bind(conversationId).all();
-  return json({ timeline: result.results });
+    ORDER BY a.created_at DESC LIMIT 300`).bind(conversationId).all<ConversationTimelineRow>();
+  return result.results;
+}
+
+export async function listConversationTimeline(env: AppEnv, conversationId: string): Promise<Response> {
+  return json({ timeline: await conversationTimelineRows(env, conversationId) });
 }
 
 interface AssignmentEventRow {

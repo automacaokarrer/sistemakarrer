@@ -1,0 +1,69 @@
+.legal-page { min-width: 0; }
+.legal-hero { display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 28px 30px; border: 1px solid #eadfd2; border-radius: 20px; background: linear-gradient(135deg, #fffdfa, #f5eee5); box-shadow: 0 12px 32px rgb(83 59 36 / 6%); }
+.legal-hero h1 { margin: 6px 0 5px; color: #30271f; font-size: clamp(26px, 3vw, 38px); font-weight: 500; letter-spacing: -.03em; }
+.legal-hero p { margin: 0; max-width: 560px; color: #806e5e; font-size: 13px; line-height: 1.5; }
+
+.legal-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.legal-kpis > div { padding: 16px 18px; border: 1px solid #eadfd2; border-radius: 14px; background: #fffdfa; }
+.legal-kpis span { display: block; color: #967b5e; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.legal-kpis strong { display: block; margin-top: 8px; color: #32291f; font-size: 25px; font-weight: 500; }
+
+.legal-referral-list { display: grid; gap: 14px; margin-top: 4px; }
+.legal-empty { display: grid; place-items: center; gap: 10px; min-height: 200px; padding: 20px; color: #8b7968; text-align: center; }
+.legal-empty strong { color: #403429; font-size: 16px; }
+.legal-empty p { margin: 0; font-size: 12px; max-width: 360px; }
+
+.legal-referral-card { display: grid; gap: 12px; padding: 18px 20px; border: 1px solid #eadfd2; border-left: 4px solid #c99842; }
+.legal-referral-card.is-filed { border-left-color: #3d7a4f; }
+
+.legal-referral-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.legal-referral-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.legal-referral-avatar { display: grid; flex: 0 0 auto; width: 36px; height: 36px; place-items: center; border-radius: 50%; background: #f3eadc; color: #8a6a3d; font-size: 14px; font-weight: 800; }
+.legal-referral-identity strong { display: block; overflow: hidden; color: #332a22; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.legal-referral-identity small { color: #8b7968; font-size: 11px; }
+
+.legal-referral-status { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+.legal-referral-status.pending { background: #fff4df; color: #9a5b00; }
+.legal-referral-status.filed { background: #e8f6ee; color: #167447; }
+
+.legal-referral-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.legal-referral-tag { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px; background: #f3eadc; color: #8a6a3d; font-size: 10.5px; font-weight: 700; }
+.legal-referral-tag.contract { background: #e8f6ee; color: #167447; }
+.legal-referral-tag.process { background: #eef3fb; color: #2f5fa2; }
+.legal-referral-tag.publications.criminal { background: #2b1210; color: #ffb9b2; }
+
+.legal-referral-message { position: relative; display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; margin: 0; padding: 12px 36px 12px 14px; border: 1px solid #e8dfd4; border-left: 3px solid #c9a86f; border-radius: 10px; background: #fffdfa; }
+.legal-referral-message svg { margin-top: 2px; color: #a9895d; }
+.legal-referral-message p { grid-column: 2; margin: 0; color: #4e433a; font-size: 12.5px; line-height: 1.5; font-style: italic; }
+.legal-referral-message cite { grid-column: 2; color: #96856f; font-size: 10.5px; font-style: normal; }
+.legal-referral-message-edit-button { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 7px; background: transparent; color: #a9895d; cursor: pointer; }
+.legal-referral-message-edit-button:hover { background: #f3eadc; }
+.legal-referral-message-empty { margin: 0; color: #96856f; font-size: 12px; font-style: italic; }
+.legal-referral-message-empty button { margin-left: 4px; border: 0; background: transparent; color: #a87925; font-size: 12px; font-style: normal; font-weight: 700; cursor: pointer; text-decoration: underline; }
+
+.legal-referral-message-edit { display: grid; gap: 8px; }
+.legal-referral-message-edit textarea { padding: 10px 12px; border: 1px solid var(--line, #e3d8cc); border-radius: 10px; font: inherit; font-size: 12.5px; resize: vertical; }
+.legal-referral-message-edit-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.legal-referral-actions { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid #f0e9e1; }
+.legal-referral-actions > strong { color: #967b5e; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.legal-referral-actions-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.legal-referral-actions-row button { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.legal-referral-filed-note { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; color: #167447; font-size: 11.5px; font-weight: 700; }
+
+.legal-history-backdrop { position: fixed; z-index: 90; inset: 0; display: grid; place-items: center; padding: 24px; background: rgb(37 30 25 / 68%); }
+.legal-history-modal { width: min(100%, 640px); max-height: min(720px, calc(100vh - 32px)); overflow: hidden; display: flex; flex-direction: column; border: 1px solid #eadfd2; border-radius: 18px; background: #fffdfa; box-shadow: 0 24px 70px rgb(24 18 12 / 30%); }
+.legal-history-modal > header { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px; border-bottom: 1px solid #eee5d8; background: linear-gradient(135deg, #4f3020, #3c261b); }
+.legal-history-modal > header h2 { margin: 2px 0 4px; color: #fff4df; font-size: 17px; }
+.legal-history-modal > header p { margin: 0; color: #d8bf9b; font-size: 11px; }
+.legal-history-modal > header .eyebrow { color: #e8c98e; }
+.legal-history-modal > header button { margin-left: auto; color: #ebd3aa; }
+.legal-history-body { min-height: 0; overflow-y: auto; padding: 16px 20px 20px; }
+
+@media (max-width: 720px) {
+  .legal-hero { flex-direction: column; align-items: stretch; }
+  .legal-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .legal-referral-head { flex-wrap: wrap; }
+  .legal-referral-actions-row { flex-direction: column; align-items: stretch; }
+  .legal-referral-filed-note { margin-right: 0; }
+}

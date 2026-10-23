@@ -7,6 +7,7 @@ import "./polish.css";
 import "./tags.css";
 import "./publications.css";
 import "./processes.css";
+import "./legal.css";
 import "./modal-theme.css";
 import "./welcome.css";
 

@@ -296,6 +296,32 @@ export interface ProcessAlert {
   urgencyLevel: UrgencyLevel;
 }
 
+export type LegalReferralStatus = "pending" | "filed";
+
+export interface LegalReferral {
+  id: string;
+  conversationId: string;
+  contactId: string;
+  taskId: string | null;
+  message: string | null;
+  status: LegalReferralStatus;
+  filedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  createdByName: string;
+  contactName: string | null;
+  contactPhone: string;
+  conversationClassification: Classification;
+  taskStatus: TaskStatus | null;
+  process: { id: string; internalCode: string; title: string; status: string } | null;
+  publicationCount: number;
+  criminalPublicationCount: number;
+}
+
+export type LegalReferralTimelineItem =
+  | { kind: "conversation"; id: string; action: string; entityType: string; entityId: string | null; metadataJson: string | null; actorName: string; createdAt: string }
+  | { kind: "process"; id: string; eventType: string; title: string; description: string | null; source: string; actorName: string; createdAt: string };
+
 export type ProcessStatus = "active" | "archived" | "closed";
 export type ProcessNature = "judicial" | "administrative";
 

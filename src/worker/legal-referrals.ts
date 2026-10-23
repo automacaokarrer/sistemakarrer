@@ -1,0 +1,144 @@
+import { HttpError, cleanText, json, readJson } from "./http";
+import { audit, conversationTimelineRows } from "./repository";
+import { criminalConditionSql } from "./publications";
+import { logProcessTimeline } from "./process-timeline";
+import type { AppEnv, SessionUser } from "./types";
+
+type ReferralStatus = "pending" | "filed";
+
+interface LegalReferralRow {
+  id: string;
+  conversationId: string;
+  contactId: string;
+  taskId: string | null;
+  message: string | null;
+  status: ReferralStatus;
+  filedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  createdByName: string;
+  contactName: string | null;
+  contactPhone: string;
+  conversationClassification: string;
+  taskStatus: string | null;
+  processId: string | null;
+}
+
+async function linkedProcessId(env: AppEnv, contactId: string): Promise<string | null> {
+  const row = await env.DB.prepare(`SELECT pp.process_id AS processId FROM process_parties pp
+    JOIN legal_processes lp ON lp.id = pp.process_id
+    WHERE pp.contact_id = ?1 AND pp.role = 'client' ORDER BY lp.updated_at DESC LIMIT 1`)
+    .bind(contactId).first<{ processId: string }>();
+  return row?.processId ?? null;
+}
+
+export async function listLegalReferrals(env: AppEnv): Promise<Response> {
+  const rows = await env.DB.prepare(`SELECT lr.id, lr.conversation_id AS conversationId, lr.contact_id AS contactId,
+      lr.task_id AS taskId, lr.message, lr.status, lr.filed_at AS filedAt, lr.created_at AS createdAt, lr.updated_at AS updatedAt,
+      COALESCE(cu.name, 'Sistema') AS createdByName, c.name AS contactName, c.phone AS contactPhone,
+      conv.classification AS conversationClassification, t.status AS taskStatus,
+      (SELECT pp.process_id FROM process_parties pp JOIN legal_processes lp ON lp.id = pp.process_id
+        WHERE pp.contact_id = lr.contact_id AND pp.role = 'client' ORDER BY lp.updated_at DESC LIMIT 1) AS processId
+    FROM legal_referrals lr
+    JOIN contacts c ON c.id = lr.contact_id
+    JOIN conversations conv ON conv.id = lr.conversation_id
+    LEFT JOIN tasks t ON t.id = lr.task_id
+    LEFT JOIN users cu ON cu.id = lr.created_by
+    ORDER BY lr.status ASC, lr.created_at DESC LIMIT 300`).all<LegalReferralRow>();
+
+  const processIds = [...new Set(rows.results.map((row) => row.processId).filter((id): id is string => Boolean(id)))];
+  const processMap = new Map<string, { internalCode: string; title: string; status: string }>();
+  const publicationMap = new Map<string, { total: number; criminalTotal: number }>();
+  if (processIds.length > 0) {
+    const placeholders = processIds.map((_, index) => `?${index + 1}`).join(", ");
+    const processRows = await env.DB.prepare(`SELECT id, internal_code AS internalCode, title, status
+      FROM legal_processes WHERE id IN (${placeholders})`).bind(...processIds)
+      .all<{ id: string; internalCode: string; title: string; status: string }>();
+    for (const row of processRows.results) processMap.set(row.id, { internalCode: row.internalCode, title: row.title, status: row.status });
+    const publicationRows = await env.DB.prepare(`SELECT process_id AS processId, COUNT(*) AS total,
+        SUM(CASE WHEN ${criminalConditionSql("jp")} THEN 1 ELSE 0 END) AS criminalTotal
+      FROM judicial_publications jp WHERE process_id IN (${placeholders}) GROUP BY process_id`).bind(...processIds)
+      .all<{ processId: string; total: number; criminalTotal: number }>();
+    for (const row of publicationRows.results) publicationMap.set(row.processId, { total: row.total, criminalTotal: row.criminalTotal });
+  }
+
+  const referrals = rows.results.map((row) => {
+    const { processId, ...rest } = row;
+    const process = processId ? processMap.get(processId) ?? null : null;
+    const publications = processId ? publicationMap.get(processId) ?? { total: 0, criminalTotal: 0 } : { total: 0, criminalTotal: 0 };
+    return {
+      ...rest,
+      process: process && processId ? { id: processId, internalCode: process.internalCode, title: process.title, status: process.status } : null,
+      publicationCount: publications.total,
+      criminalPublicationCount: publications.criminalTotal,
+    };
+  });
+  return json({ referrals });
+}
+
+export async function updateLegalReferral(request: Request, env: AppEnv, user: SessionUser, id: string): Promise<Response> {
+  const body = await readJson<{ status?: string; message?: string }>(request);
+  const referral = await env.DB.prepare("SELECT id, contact_id AS contactId, status FROM legal_referrals WHERE id = ?1")
+    .bind(id).first<{ id: string; contactId: string; status: ReferralStatus }>();
+  if (!referral) throw new HttpError("Encaminhamento não encontrado.", 404);
+
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  let index = 1;
+  const now = new Date().toISOString();
+
+  if (body.message !== undefined) {
+    fields.push(`message = ?${index++}`);
+    values.push(cleanText(body.message, 2000));
+  }
+
+  let nextStatus = referral.status;
+  if (body.status !== undefined) {
+    if (body.status !== "pending" && body.status !== "filed") throw new HttpError("Status de encaminhamento inválido.", 422);
+    nextStatus = body.status;
+    fields.push(`status = ?${index++}`);
+    values.push(nextStatus);
+    fields.push(`filed_at = ?${index++}`);
+    values.push(nextStatus === "filed" ? now : null);
+  }
+
+  if (fields.length === 0) throw new HttpError("Nenhuma alteração informada.", 422);
+  fields.push(`updated_at = ?${index++}`);
+  values.push(now);
+  values.push(id);
+  await env.DB.prepare(`UPDATE legal_referrals SET ${fields.join(", ")} WHERE id = ?${index}`).bind(...values).run();
+
+  if (body.status !== undefined && nextStatus !== referral.status) {
+    await audit(env, user, "legal.referral.status.update", "legal_referral", id, { status: nextStatus });
+    if (nextStatus === "filed") {
+      const processId = await linkedProcessId(env, referral.contactId);
+      if (processId) await logProcessTimeline(env, processId, "legal_referral_filed", "Processo protocolado", "Encaminhamento jurídico marcado como protocolado.", "internal", user.id);
+    }
+  }
+  return json({ ok: true });
+}
+
+export async function legalReferralHistory(env: AppEnv, id: string): Promise<Response> {
+  const referral = await env.DB.prepare("SELECT id, conversation_id AS conversationId, contact_id AS contactId FROM legal_referrals WHERE id = ?1")
+    .bind(id).first<{ id: string; conversationId: string; contactId: string }>();
+  if (!referral) throw new HttpError("Encaminhamento não encontrado.", 404);
+
+  const conversationEvents = await conversationTimelineRows(env, referral.conversationId);
+  const processId = await linkedProcessId(env, referral.contactId);
+  const processEvents = processId
+    ? (await env.DB.prepare(`SELECT pt.id, pt.event_type AS eventType, pt.title, pt.description, pt.source,
+        pt.happened_at AS happenedAt, COALESCE(u.name, 'Sistema') AS actorName
+      FROM process_timeline pt LEFT JOIN users u ON u.id = pt.created_by
+      WHERE pt.process_id = ?1 ORDER BY pt.happened_at DESC LIMIT 100`).bind(processId)
+        .all<{ id: string; eventType: string; title: string; description: string | null; source: string; happenedAt: string; actorName: string }>()).results
+    : [];
+
+  const timeline = [
+    ...conversationEvents.map((item) => ({ kind: "conversation" as const, id: item.id, action: item.action, entityType: item.entityType,
+      entityId: item.entityId, metadataJson: item.metadataJson, actorName: item.actorName, createdAt: item.createdAt })),
+    ...processEvents.map((item) => ({ kind: "process" as const, id: item.id, eventType: item.eventType, title: item.title,
+      description: item.description, source: item.source, actorName: item.actorName, createdAt: item.happenedAt })),
+  ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  return json({ timeline, processId });
+}

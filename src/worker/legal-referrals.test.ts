@@ -1,0 +1,134 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import { legalReferralHistory, listLegalReferrals, updateLegalReferral } from "./legal-referrals";
+import type { AppEnv, SessionUser } from "./types";
+
+function buildEnv(sqlite: DatabaseSync): AppEnv {
+  const prepare = (query: string) => ({
+    all: async () => ({ results: sqlite.prepare(query).all() }),
+    bind: (...values: unknown[]) => ({
+      query, values,
+      first: async () => sqlite.prepare(query).get(...values as []),
+      all: async () => ({ results: sqlite.prepare(query).all(...values as []) }),
+      run: async () => ({ meta: { changes: Number(sqlite.prepare(query).run(...values as []).changes) } }),
+    }),
+  });
+  return { DB: { prepare } } as unknown as AppEnv;
+}
+
+function loadSchema(sqlite: DatabaseSync): void {
+  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0039_legal_referrals.sql"]) {
+    sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
+  }
+}
+
+function insertUser(sqlite: DatabaseSync, id: string): void {
+  sqlite.prepare("INSERT OR IGNORE INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, 'hash', 'salt')").run(id, `Usuário ${id}`, `${id}@karrer.test`);
+}
+
+function insertContactAndConversation(sqlite: DatabaseSync, contactId: string, conversationId: string, phone: string, name: string): void {
+  sqlite.prepare("INSERT INTO contacts (id, phone, name) VALUES (?, ?, ?)").run(contactId, phone, name);
+  sqlite.prepare("INSERT INTO conversations (id, contact_id) VALUES (?, ?)").run(conversationId, contactId);
+}
+
+function insertReferral(sqlite: DatabaseSync, id: string, conversationId: string, contactId: string, createdBy: string, message: string | null = null): void {
+  insertUser(sqlite, createdBy);
+  sqlite.prepare(`INSERT INTO legal_referrals (id, conversation_id, contact_id, message, status, created_by) VALUES (?, ?, ?, ?, 'pending', ?)`)
+    .run(id, conversationId, contactId, message, createdBy);
+}
+
+function insertProcess(sqlite: DatabaseSync, id: string, internalCode: string, title: string): void {
+  sqlite.prepare(`INSERT INTO legal_processes (id, internal_code, title) VALUES (?, ?, ?)`).run(id, internalCode, title);
+}
+
+function linkContactToProcess(sqlite: DatabaseSync, processId: string, contactId: string): void {
+  sqlite.prepare(`INSERT INTO process_parties (id, process_id, contact_id, name, role) VALUES (?, ?, ?, 'Cliente', 'client')`)
+    .run(`party-${processId}-${contactId}`, processId, contactId);
+}
+
+function insertPublication(sqlite: DatabaseSync, id: string, processId: string, courtBody: string | null = null): void {
+  sqlite.prepare(`INSERT INTO judicial_publications (id, content_hash, original_text, process_id, court_body) VALUES (?, ?, ?, ?, ?)`)
+    .run(id, `hash-${id}`, "Texto da publicação.", processId, courtBody);
+}
+
+describe("encaminhamentos para o jurídico (/api/legal-referrals)", () => {
+  it("lista encaminhamentos e traz processo e intimações vinculadas pelo contato", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      insertContactAndConversation(sqlite, "contact-1", "conv-1", "5592999990000", "Cliente Teste");
+      insertReferral(sqlite, "ref-1", "conv-1", "contact-1", "attendant-1", "Cliente pediu urgência.");
+      insertProcess(sqlite, "proc-1", "KRR-0001", "Processo do cliente");
+      linkContactToProcess(sqlite, "proc-1", "contact-1");
+      insertPublication(sqlite, "pub-1", "proc-1", "2ª Vara Criminal de Manaus");
+      insertPublication(sqlite, "pub-2", "proc-1", "1ª Vara Cível");
+
+      const env = buildEnv(sqlite);
+      const result = await (await listLegalReferrals(env)).json() as { referrals: Array<{ id: string; message: string | null; process: { internalCode: string } | null; publicationCount: number; criminalPublicationCount: number }> };
+      expect(result.referrals).toHaveLength(1);
+      expect(result.referrals[0].message).toBe("Cliente pediu urgência.");
+      expect(result.referrals[0].process?.internalCode).toBe("KRR-0001");
+      expect(result.referrals[0].publicationCount).toBe(2);
+      expect(result.referrals[0].criminalPublicationCount).toBe(1);
+    } finally { sqlite.close(); }
+  });
+
+  it("marca como protocolado, grava a data e registra na linha do tempo do processo vinculado", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      insertContactAndConversation(sqlite, "contact-1", "conv-1", "5592999990000", "Cliente Teste");
+      insertReferral(sqlite, "ref-1", "conv-1", "contact-1", "attendant-1");
+      insertProcess(sqlite, "proc-1", "KRR-0001", "Processo do cliente");
+      linkContactToProcess(sqlite, "proc-1", "contact-1");
+      insertUser(sqlite, "lawyer-1");
+
+      const env = buildEnv(sqlite);
+      const request = new Request("https://example.test/api/legal-referrals/ref-1", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "filed" }) });
+      await updateLegalReferral(request, env, { id: "lawyer-1" } as SessionUser, "ref-1");
+
+      const row = sqlite.prepare("SELECT status, filed_at AS filedAt FROM legal_referrals WHERE id = 'ref-1'").get() as { status: string; filedAt: string | null };
+      expect(row.status).toBe("filed");
+      expect(row.filedAt).toBeTruthy();
+
+      const timeline = sqlite.prepare("SELECT event_type AS eventType FROM process_timeline WHERE process_id = 'proc-1'").all() as Array<{ eventType: string }>;
+      expect(timeline.some((item) => item.eventType === "legal_referral_filed")).toBe(true);
+    } finally { sqlite.close(); }
+  });
+
+  it("permite editar a observação do atendente sem alterar o status", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      insertContactAndConversation(sqlite, "contact-1", "conv-1", "5592999990000", "Cliente Teste");
+      insertReferral(sqlite, "ref-1", "conv-1", "contact-1", "attendant-1", "Observação original.");
+
+      const env = buildEnv(sqlite);
+      const request = new Request("https://example.test/api/legal-referrals/ref-1", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "Observação atualizada." }) });
+      await updateLegalReferral(request, env, { id: "attendant-1" } as SessionUser, "ref-1");
+
+      const row = sqlite.prepare("SELECT message, status FROM legal_referrals WHERE id = 'ref-1'").get() as { message: string; status: string };
+      expect(row.message).toBe("Observação atualizada.");
+      expect(row.status).toBe("pending");
+    } finally { sqlite.close(); }
+  });
+
+  it("combina eventos da conversa e do processo vinculado no histórico do lead", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      insertContactAndConversation(sqlite, "contact-1", "conv-1", "5592999990000", "Cliente Teste");
+      insertReferral(sqlite, "ref-1", "conv-1", "contact-1", "attendant-1");
+      insertProcess(sqlite, "proc-1", "KRR-0001", "Processo do cliente");
+      linkContactToProcess(sqlite, "proc-1", "contact-1");
+      sqlite.prepare(`INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id) VALUES ('audit-1', NULL, 'legal.contract.forward.message', 'conversation', 'conv-1')`).run();
+      sqlite.prepare(`INSERT INTO process_timeline (id, process_id, event_type, title, source, happened_at) VALUES ('tl-1', 'proc-1', 'created', 'Processo cadastrado', 'system', '2026-01-01T00:00:00.000Z')`).run();
+
+      const env = buildEnv(sqlite);
+      const result = await (await legalReferralHistory(env, "ref-1")).json() as { timeline: Array<{ kind: string }> };
+      expect(result.timeline.map((item) => item.kind).sort()).toEqual(["conversation", "process"]);
+    } finally { sqlite.close(); }
+  });
+});
