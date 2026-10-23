@@ -416,6 +416,8 @@ export interface Task {
   publicationId: string | null;
   publicationCnj: string | null;
   isCriminal: boolean;
+  processInternalCode: string | null;
+  processTitle: string | null;
 }
 
 export type PublicationOperationalStatus = "new" | "in_analysis" | "action_started" | "awaiting_documents" | "awaiting_guidance" | "action_done" | "acknowledged_no_action" | "completed";

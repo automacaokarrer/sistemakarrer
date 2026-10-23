@@ -3,7 +3,7 @@ import { audit } from "./repository";
 import { googleFetch } from "./drive";
 import { socksFetch } from "./socks-fetch-cf";
 import { holidaysFromDate } from "./holidays";
-import { logProcessTimeline } from "./process-timeline";
+import { logProcessTimeline, propagateProcessToTasks } from "./process-timeline";
 import type { AppEnv, SessionUser } from "./types";
 
 const DJEN_API = "https://comunicaapi.pje.jus.br/api/v1";
@@ -394,6 +394,7 @@ async function linkProcess(env: AppEnv, publicationId: string, cnj: string | nul
   if (!process) return null;
   await env.DB.prepare("UPDATE judicial_publications SET process_id = ?1, updated_at = ?2 WHERE id = ?3").bind(process.id, now(), publicationId).run();
   await logProcessTimeline(env, process.id, "publication_linked", "Nova intimação vinculada automaticamente", `CNJ ${formatCnj(cnj)} identificado no teor da publicação.`, "judicial", null);
+  await propagateProcessToTasks(env, process.id);
   return process.id;
 }
 
@@ -913,6 +914,7 @@ export async function linkPublicationProcess(request: Request, env: AppEnv, user
   await env.DB.prepare("UPDATE judicial_publications SET process_id = ?1, updated_at = ?2 WHERE id = ?3").bind(processId, now(), publicationId).run();
   await recordAction(env, user, publicationId, "process_linked", { observation: processId });
   await logProcessTimeline(env, processId, "publication_linked", "Intimação vinculada manualmente", `Vínculo feito por ${user.name}.`, "judicial", user.id);
+  await propagateProcessToTasks(env, processId);
   return json({ ok: true, processId });
 }
 

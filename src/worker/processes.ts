@@ -1,7 +1,7 @@
 import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
 import { matchContactIdByDocument, parseProcessTypeDetails, processTypeDetailsJson, processTypeValue } from "./process-type";
-import { logProcessTimeline } from "./process-timeline";
+import { logProcessTimeline, propagateProcessToTasks } from "./process-timeline";
 import { isCriminalPublication, publicationUrgencyLevel } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -153,7 +153,10 @@ async function connectExistingPublications(env: AppEnv, processId: string, norma
   const result = await env.DB.prepare("UPDATE judicial_publications SET process_id = ?1, updated_at = ?2 WHERE process_id IS NULL AND (cnj_number = ?3 OR cnj_number = ?4)")
     .bind(processId, new Date().toISOString(), formatted, normalizedCnj).run();
   const linked = result.meta.changes ?? 0;
-  if (linked > 0) await logProcessTimeline(env, processId, "publication_linked", linked === 1 ? "Intimação já existente vinculada ao processo" : `${linked} intimações já existentes vinculadas ao processo`, "Vínculo identificado pelo número CNJ ao salvar o processo.", "judicial", null);
+  if (linked > 0) {
+    await logProcessTimeline(env, processId, "publication_linked", linked === 1 ? "Intimação já existente vinculada ao processo" : `${linked} intimações já existentes vinculadas ao processo`, "Vínculo identificado pelo número CNJ ao salvar o processo.", "judicial", null);
+    await propagateProcessToTasks(env, processId);
+  }
 }
 
 function generatedCode(): string {

@@ -28,6 +28,8 @@ type TaskRow = {
   publicationCnj: string | null;
   publicationCourtBody: string | null;
   publicationProceduralClass: string | null;
+  processInternalCode: string | null;
+  processTitle: string | null;
 };
 
 const taskSelect = `SELECT t.id, t.process_id AS processId, t.contact_id AS contactId, c.name AS contactName, c.phone AS contactPhone,
@@ -37,8 +39,9 @@ const taskSelect = `SELECT t.id, t.process_id AS processId, t.contact_id AS cont
   (SELECT pt.publication_id FROM publication_tasks pt WHERE pt.task_id = t.id LIMIT 1) AS publicationId,
   (SELECT jp.cnj_number FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationCnj,
   (SELECT jp.court_body FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationCourtBody,
-  (SELECT jp.procedural_class FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationProceduralClass
-  FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users a ON a.id = t.assignee_id`;
+  (SELECT jp.procedural_class FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationProceduralClass,
+  lp.internal_code AS processInternalCode, lp.title AS processTitle
+  FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN legal_processes lp ON lp.id = t.process_id`;
 
 function presentTask<T extends TaskRow>(row: T): Omit<T, "publicationCourtBody" | "publicationProceduralClass"> & { isCriminal: boolean } {
   const { publicationCourtBody, publicationProceduralClass, ...rest } = row;

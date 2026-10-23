@@ -16,3 +16,14 @@ export async function logProcessTimeline(
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
   ).bind(crypto.randomUUID(), processId, eventType, title, description, source, new Date().toISOString(), userId).run();
 }
+
+// Mantem tasks.process_id em dia quando uma intimacao ja vinculada a tarefas
+// e associada (ou reassociada) a um processo depois que as tarefas ja existiam.
+export async function propagateProcessToTasks(env: AppEnv, processId: string): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE tasks SET process_id = ?1, updated_at = ?2
+     WHERE process_id IS NULL AND id IN (
+       SELECT pt.task_id FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE jp.process_id = ?1
+     )`,
+  ).bind(processId, new Date().toISOString()).run();
+}
