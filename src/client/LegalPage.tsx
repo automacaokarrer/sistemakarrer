@@ -1,4 +1,4 @@
-import { AlertTriangle, BriefcaseBusiness, Building2, Calendar, CheckCircle2, Clock3, FileText, Gavel, History, ListTodo, LoaderCircle, Mail, MapPin, MessageCircle, MessageSquare, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowRightLeft, BriefcaseBusiness, Building2, Calendar, CheckCircle2, Clock3, FileText, Gavel, History, ListTodo, LoaderCircle, Mail, MapPin, MessageCircle, MessageSquare, Paperclip, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, Users, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import type { LegalReferral, LegalReferralTimelineItem } from "./types";
@@ -234,10 +234,21 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
           </> : historyLoading ? <div className="legal-empty"><LoaderCircle className="spin" size={20} /> Carregando histórico...</div>
             : historyItems.length === 0 ? <div className="legal-empty"><MessageCircle size={22} /><p>Nenhum evento registrado ainda.</p></div>
             : <div className="process-timeline-block">{historyItems.map((item) => {
-              const Icon = item.kind === "conversation" ? conversationTimelineIcon[item.action] ?? History : processTimelineIcon[item.eventType] ?? History;
-              const title = item.kind === "conversation" ? conversationTimelineLabel[item.action] ?? item.action : item.title;
+              const isMilestone = item.kind === "conversation" && item.stage === "contract_signed";
+              const Icon = isMilestone ? CheckCircle2
+                : item.kind === "conversation" ? conversationTimelineIcon[item.action] ?? History
+                : item.kind === "process" ? processTimelineIcon[item.eventType] ?? History
+                : item.kind === "assignment" ? ArrowRightLeft
+                : Paperclip;
+              const title = isMilestone ? "Contrato assinado"
+                : item.kind === "conversation" ? (item.stageLabel ? `Etapa do lead: ${item.stageLabel}` : conversationTimelineLabel[item.action] ?? item.action)
+                : item.kind === "process" ? item.title
+                : item.kind === "assignment" ? (item.fromUserName ? `${item.fromUserName} repassou para ${item.toUserName}` : `Atendimento atribuído a ${item.toUserName}`)
+                : `Documento enviado: ${item.fileName}`;
               const description = item.kind === "process" ? item.description : null;
-              return <div className="process-timeline-row" key={`${item.kind}-${item.id}`}><span className="process-timeline-icon"><Icon size={14} /></span><div><strong>{title}</strong><time>{item.actorName} · {formatDateTime(item.createdAt)} · {item.kind === "conversation" ? "Chat" : "Processo"}</time>{description && <p>{description}</p>}</div></div>;
+              const actorName = item.kind === "assignment" ? item.toUserName : item.actorName;
+              const source = item.kind === "conversation" ? "Chat" : item.kind === "assignment" ? "Atendimento" : item.kind === "document" ? "Documentos" : "Processo";
+              return <div className={`process-timeline-row${isMilestone ? " is-milestone" : ""}`} key={`${item.kind}-${item.id}`}><span className="process-timeline-icon"><Icon size={14} /></span><div><strong>{title}</strong><time>{actorName} · {formatDateTime(item.createdAt)} · {source}</time>{description && <p>{description}</p>}</div></div>;
             })}</div>}
         </div>
       </section>

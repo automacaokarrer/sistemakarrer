@@ -70,6 +70,11 @@
 .legal-detail-line { display: inline-flex; align-items: center; gap: 5px; }
 .process-detail-grid section small { display: flex; align-items: center; gap: 5px; }
 
+.legal-history-body .process-timeline-row.is-milestone { margin: 4px -14px; padding: 12px 14px; border-top: 0; border-radius: 12px; background: linear-gradient(135deg, #eaf7ee, #f6fbf4); }
+.legal-history-body .process-timeline-row.is-milestone + .process-timeline-row { border-top: 0; }
+.legal-history-body .process-timeline-row.is-milestone .process-timeline-icon { background: #d6f0dd; color: #167447; }
+.legal-history-body .process-timeline-row.is-milestone strong { color: #1a6b43; }
+
 @media (max-width: 720px) {
   .legal-hero { flex-direction: column; align-items: stretch; }
   .legal-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

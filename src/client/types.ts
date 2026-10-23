@@ -328,8 +328,10 @@ export interface LegalReferral {
 }
 
 export type LegalReferralTimelineItem =
-  | { kind: "conversation"; id: string; action: string; entityType: string; entityId: string | null; metadataJson: string | null; actorName: string; createdAt: string }
-  | { kind: "process"; id: string; eventType: string; title: string; description: string | null; source: string; actorName: string; createdAt: string };
+  | { kind: "conversation"; id: string; action: string; entityType: string; entityId: string | null; metadataJson: string | null; actorName: string; createdAt: string; stage: string | null; stageLabel: string | null }
+  | { kind: "process"; id: string; eventType: string; title: string; description: string | null; source: string; actorName: string; createdAt: string }
+  | { kind: "assignment"; id: string; fromUserName: string | null; toUserName: string; createdAt: string }
+  | { kind: "document"; id: string; fileName: string; mimeType: string; actorName: string; createdAt: string };
 
 export type ProcessStatus = "active" | "archived" | "closed";
 export type ProcessNature = "judicial" | "administrative";

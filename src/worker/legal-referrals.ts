@@ -131,12 +131,40 @@ export async function updateLegalReferral(request: Request, env: AppEnv, user: S
   return json({ ok: true });
 }
 
+const noisyConversationActions = new Set(["message.send", "message.edit", "message.delete_for_everyone", "conversation.assign"]);
+
+const stageLabel: Record<string, string> = {
+  documentation_received: "Documentação recebida",
+  awaiting_contract: "Aguardando contrato",
+  awaiting_declaration: "Aguardando declaração",
+  contract_received: "Contrato recebido",
+  contract_signed: "Contrato assinado",
+  not_viable: "Sem viabilidade",
+};
+
+function stageFromMetadata(metadataJson: string | null): string | null {
+  if (!metadataJson) return null;
+  try {
+    const parsed = JSON.parse(metadataJson) as { stage?: unknown };
+    return typeof parsed.stage === "string" ? parsed.stage : null;
+  } catch { return null; }
+}
+
 export async function legalReferralHistory(env: AppEnv, id: string): Promise<Response> {
   const referral = await env.DB.prepare("SELECT id, conversation_id AS conversationId, contact_id AS contactId FROM legal_referrals WHERE id = ?1")
     .bind(id).first<{ id: string; conversationId: string; contactId: string }>();
   if (!referral) throw new HttpError("Encaminhamento não encontrado.", 404);
 
-  const conversationEvents = await conversationTimelineRows(env, referral.conversationId);
+  const conversationEvents = (await conversationTimelineRows(env, referral.conversationId))
+    .filter((item) => !noisyConversationActions.has(item.action));
+  const assignmentEvents = await env.DB.prepare(`SELECT id, from_user_name AS fromUserName, to_user_name AS toUserName, created_at AS createdAt
+      FROM conversation_assignment_events WHERE conversation_id = ?1 ORDER BY created_at DESC`).bind(referral.conversationId)
+    .all<{ id: string; fromUserName: string | null; toUserName: string; createdAt: string }>();
+  const documentEvents = await env.DB.prepare(`SELECT d.id, d.file_name AS fileName, d.mime_type AS mimeType, d.created_at AS createdAt,
+      COALESCE(u.name, 'Sistema') AS actorName
+    FROM contact_documents d LEFT JOIN users u ON u.id = d.uploaded_by
+    WHERE d.contact_id = ?1 ORDER BY d.created_at DESC`).bind(referral.contactId)
+    .all<{ id: string; fileName: string; mimeType: string; createdAt: string; actorName: string }>();
   const processId = await linkedProcessId(env, referral.contactId);
   const processEvents = processId
     ? (await env.DB.prepare(`SELECT pt.id, pt.event_type AS eventType, pt.title, pt.description, pt.source,
@@ -147,8 +175,14 @@ export async function legalReferralHistory(env: AppEnv, id: string): Promise<Res
     : [];
 
   const timeline = [
-    ...conversationEvents.map((item) => ({ kind: "conversation" as const, id: item.id, action: item.action, entityType: item.entityType,
-      entityId: item.entityId, metadataJson: item.metadataJson, actorName: item.actorName, createdAt: item.createdAt })),
+    ...conversationEvents.map((item) => {
+      const stage = (item.action === "conversation.flow.update" || item.action === "lead.stage.update") ? stageFromMetadata(item.metadataJson) : null;
+      return { kind: "conversation" as const, id: item.id, action: item.action, entityType: item.entityType,
+        entityId: item.entityId, metadataJson: item.metadataJson, actorName: item.actorName, createdAt: item.createdAt,
+        stage, stageLabel: stage ? stageLabel[stage] ?? stage : null };
+    }),
+    ...assignmentEvents.results.map((item) => ({ kind: "assignment" as const, id: item.id, fromUserName: item.fromUserName, toUserName: item.toUserName, createdAt: item.createdAt })),
+    ...documentEvents.results.map((item) => ({ kind: "document" as const, id: item.id, fileName: item.fileName, mimeType: item.mimeType, actorName: item.actorName, createdAt: item.createdAt })),
     ...processEvents.map((item) => ({ kind: "process" as const, id: item.id, eventType: item.eventType, title: item.title,
       description: item.description, source: item.source, actorName: item.actorName, createdAt: item.happenedAt })),
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));

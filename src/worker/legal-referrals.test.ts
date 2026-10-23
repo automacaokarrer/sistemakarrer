@@ -19,7 +19,7 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0039_legal_referrals.sql"]) {
+  for (const migration of ["0001_initial.sql", "0004_user_profiles.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0034_conversation_assignment_events.sql", "0039_legal_referrals.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
   }
 }
@@ -142,20 +142,31 @@ describe("encaminhamentos para o jurídico (/api/legal-referrals)", () => {
     } finally { sqlite.close(); }
   });
 
-  it("combina eventos da conversa e do processo vinculado no histórico do lead", async () => {
+  it("combina eventos da conversa, atendentes, documentos e do processo vinculado no histórico do lead", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
       loadSchema(sqlite);
+      insertUser(sqlite, "attendant-2");
       insertContactAndConversation(sqlite, "contact-1", "conv-1", "5592999990000", "Cliente Teste");
       insertReferral(sqlite, "ref-1", "conv-1", "contact-1", "attendant-1");
       insertProcess(sqlite, "proc-1", "KRR-0001", "Processo do cliente");
       linkContactToProcess(sqlite, "proc-1", "contact-1");
       sqlite.prepare(`INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id) VALUES ('audit-1', NULL, 'legal.contract.forward.message', 'conversation', 'conv-1')`).run();
+      sqlite.prepare(`INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id, metadata_json) VALUES ('audit-2', NULL, 'conversation.flow.update', 'conversation', 'conv-1', '{"status":"in_progress","stage":"contract_signed"}')`).run();
+      sqlite.prepare(`INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id) VALUES ('audit-3', NULL, 'message.send', 'message', 'msg-1')`).run();
+      sqlite.prepare(`INSERT INTO conversation_assignment_events (id, conversation_id, to_user_id, to_user_name) VALUES ('assign-1', 'conv-1', 'attendant-2', 'Atendente Dois')`).run();
+      sqlite.prepare(`INSERT INTO contact_documents (id, contact_id, drive_file_id, file_name, mime_type, uploaded_by) VALUES ('doc-1', 'contact-1', 'drive-1', 'contrato-assinado.pdf', 'application/pdf', 'attendant-1')`).run();
       sqlite.prepare(`INSERT INTO process_timeline (id, process_id, event_type, title, source, happened_at) VALUES ('tl-1', 'proc-1', 'created', 'Processo cadastrado', 'system', '2026-01-01T00:00:00.000Z')`).run();
 
       const env = buildEnv(sqlite);
-      const result = await (await legalReferralHistory(env, "ref-1")).json() as { timeline: Array<{ kind: string }> };
-      expect(result.timeline.map((item) => item.kind).sort()).toEqual(["conversation", "process"]);
+      const result = await (await legalReferralHistory(env, "ref-1")).json() as { timeline: Array<{ kind: string; action?: string; stage?: string | null }> };
+      const kinds = result.timeline.map((item) => item.kind).sort();
+      expect(kinds).toEqual(["assignment", "conversation", "conversation", "document", "process"]);
+      // mensagens individuais e "conversation.assign" são ruído e não devem aparecer aqui
+      expect(result.timeline.some((item) => item.action === "message.send")).toBe(false);
+      expect(result.timeline.some((item) => item.action === "conversation.assign")).toBe(false);
+      const stageEvent = result.timeline.find((item) => item.kind === "conversation" && item.action === "conversation.flow.update");
+      expect(stageEvent?.stage).toBe("contract_signed");
     } finally { sqlite.close(); }
   });
 });
