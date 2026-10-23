@@ -278,6 +278,10 @@ export interface CalendarEvent {
   deadlineId?: string | null;
   deadlineKind?: "availability" | "publication" | "start" | "ideal" | "critical" | "legal" | null;
   suggestionStatus?: "pending" | "confirmed" | "rejected" | null;
+  isTask?: boolean;
+  taskId?: string;
+  taskStatus?: TaskStatus;
+  taskPriority?: TaskPriority;
   createdAt: string;
   updatedAt: string;
 }

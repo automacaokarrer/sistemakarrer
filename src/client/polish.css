@@ -1121,6 +1121,18 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
 .calendar-event-availability { background: #fbfcfd; box-shadow: inset 3px 0 #39709a; }
 .calendar-event-availability:hover { background: #eef5fa; }
 .calendar-event-availability .calendar-event-open, .calendar-event-availability .calendar-event-open strong { color: #3d6f8f; font-weight: 600; }
+.calendar-event-row.calendar-event-task { background: #f6f4fd; box-shadow: inset 3px 0 #7c6fc9; }
+.calendar-event-row.calendar-event-task:hover { background: #efebfb; }
+.calendar-event-row.calendar-event-task .calendar-event-open { color: #5c4f9e; cursor: default; }
+.calendar-event-row.calendar-event-task .calendar-event-open span { display: flex; align-items: center; gap: 3px; color: #7c6fc9; }
+.calendar-event-row.calendar-event-task .calendar-event-open strong { color: #46396b; font-weight: 600; }
+.calendar-event-row.calendar-event-task.priority-urgent { box-shadow: inset 3px 0 #a74337; }
+.calendar-event-row.calendar-event-task.priority-urgent .calendar-event-open span { color: #a74337; }
+.calendar-event-row.calendar-event-task.priority-high { box-shadow: inset 3px 0 #c2843c; }
+.calendar-event-row.calendar-event-task.priority-high .calendar-event-open span { color: #c2843c; }
+.calendar-event-row.calendar-event-task.priority-low { box-shadow: inset 3px 0 #8a9b8e; }
+.calendar-day-event-detail.calendar-event-task { cursor: default; }
+.calendar-day-event-detail.calendar-event-task span { color: #7c6fc9; }
 .calendar-event-row.calendar-event-criminal, .calendar-day-event-detail.calendar-event-criminal { background: #241011; box-shadow: inset 4px 0 #e04b43; animation: calendar-urgent-pulse-criminal 1.35s ease-in-out infinite; }
 .calendar-event-row.calendar-event-criminal:hover, .calendar-day-event-detail.calendar-event-criminal:hover { background: #2e1516; }
 .calendar-event-row.calendar-event-criminal .calendar-event-open, .calendar-event-row.calendar-event-criminal .calendar-event-open strong, .calendar-day-event-detail.calendar-event-criminal strong { color: #fff4f3; }

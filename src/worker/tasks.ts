@@ -69,14 +69,18 @@ export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promi
   const status = cleanText(url.searchParams.get("status"), 30);
   const assigneeId = cleanText(url.searchParams.get("assigneeId"), 160);
   const conversationId = cleanText(url.searchParams.get("conversationId"), 160);
+  const dueFrom = cleanText(url.searchParams.get("dueFrom"), 40);
+  const dueTo = cleanText(url.searchParams.get("dueTo"), 40);
   const conditions: string[] = [];
   const values: string[] = [];
   if (url.searchParams.get("mine") === "1") { conditions.push(`t.assignee_id = ?${values.length + 1}`); values.push(user.id); }
   if (status) { conditions.push(`t.status = ?${values.length + 1}`); values.push(status); }
   if (assigneeId) { conditions.push(`t.assignee_id = ?${values.length + 1}`); values.push(assigneeId); }
   if (conversationId) { conditions.push(`t.conversation_id = ?${values.length + 1}`); values.push(conversationId); }
+  if (dueFrom) { conditions.push(`t.due_at >= ?${values.length + 1}`); values.push(dueFrom); }
+  if (dueTo) { conditions.push(`t.due_at < ?${values.length + 1}`); values.push(dueTo); }
   const page = Math.max(1, Math.min(Number(url.searchParams.get("page") ?? 1) || 1, 500));
-  const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? 20) || 20, 50));
+  const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? 20) || 20, 200));
   const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
   const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM tasks t${where}`).bind(...values).first<{ total: number }>();
   const offset = (page - 1) * limit;
