@@ -13,7 +13,9 @@
 .legal-empty strong { color: #403429; font-size: 16px; }
 .legal-empty p { margin: 0; font-size: 12px; max-width: 360px; }
 
-.legal-referral-card { display: grid; gap: 12px; padding: 18px 20px; border: 1px solid #eadfd2; border-left: 4px solid #c99842; }
+.legal-referral-card { display: grid; gap: 12px; padding: 18px 20px; border: 1px solid #eadfd2; border-left: 4px solid #c99842; cursor: pointer; transition: box-shadow .16s ease, border-color .16s ease; }
+.legal-referral-card:hover { border-color: #d9c5a8; box-shadow: 0 10px 24px rgb(83 59 36 / 8%); }
+.legal-referral-card:focus-visible { outline: 2px solid #a87925; outline-offset: 2px; }
 .legal-referral-card.is-filed { border-left-color: #3d7a4f; }
 
 .legal-referral-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -52,13 +54,21 @@
 .legal-referral-filed-note { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; color: #167447; font-size: 11.5px; font-weight: 700; }
 
 .legal-history-backdrop { position: fixed; z-index: 90; inset: 0; display: grid; place-items: center; padding: 24px; background: rgb(37 30 25 / 68%); }
-.legal-history-modal { width: min(100%, 640px); max-height: min(720px, calc(100vh - 32px)); overflow: hidden; display: flex; flex-direction: column; border: 1px solid #eadfd2; border-radius: 18px; background: #fffdfa; box-shadow: 0 24px 70px rgb(24 18 12 / 30%); }
+.legal-history-modal { width: min(100%, 720px); max-height: min(780px, calc(100vh - 32px)); overflow: hidden; display: flex; flex-direction: column; border: 1px solid #eadfd2; border-radius: 18px; background: #fffdfa; box-shadow: 0 24px 70px rgb(24 18 12 / 30%); }
 .legal-history-modal > header { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px; border-bottom: 1px solid #eee5d8; background: linear-gradient(135deg, #4f3020, #3c261b); }
-.legal-history-modal > header h2 { margin: 2px 0 4px; color: #fff4df; font-size: 17px; }
+.legal-history-modal > header > div { min-width: 0; flex: 1; }
+.legal-history-modal > header h2 { margin: 2px 0 4px; overflow: hidden; color: #fff4df; font-size: 17px; text-overflow: ellipsis; white-space: nowrap; }
 .legal-history-modal > header p { margin: 0; color: #d8bf9b; font-size: 11px; }
 .legal-history-modal > header .eyebrow { color: #e8c98e; }
-.legal-history-modal > header button { margin-left: auto; color: #ebd3aa; }
+.legal-history-modal > header .legal-referral-status { flex: 0 0 auto; margin-top: 2px; }
+.legal-history-modal > header button.icon-button { flex: 0 0 auto; margin-left: 4px; color: #ebd3aa; }
+.legal-history-modal .process-detail-tabs { flex: 0 0 auto; background: #fffdfa; }
 .legal-history-body { min-height: 0; overflow-y: auto; padding: 16px 20px 20px; }
+.legal-history-body .legal-referral-tags { margin-bottom: 12px; }
+.legal-history-body .legal-referral-message { margin-bottom: 16px; }
+.legal-history-body .legal-referral-actions { margin-top: 16px; padding-top: 14px; }
+.legal-detail-line { display: inline-flex; align-items: center; gap: 5px; }
+.process-detail-grid section small { display: flex; align-items: center; gap: 5px; }
 
 @media (max-width: 720px) {
   .legal-hero { flex-direction: column; align-items: stretch; }

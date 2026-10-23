@@ -75,6 +75,33 @@ describe("encaminhamentos para o jurídico (/api/legal-referrals)", () => {
     } finally { sqlite.close(); }
   });
 
+  it("traz dados do contato, responsável, tarefa e processo (e-mail/cpf sempre lidos ao vivo da tabela contacts)", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      insertUser(sqlite, "assignee-1");
+      insertUser(sqlite, "lawyer-1");
+      sqlite.prepare("INSERT INTO contacts (id, phone, name, email, cpf, city, state) VALUES ('contact-1', '5592999990000', 'Cliente Teste', 'cliente@teste.com', '11144477735', 'Manaus', 'AM')").run();
+      sqlite.prepare("INSERT INTO conversations (id, contact_id, assignee_id) VALUES ('conv-1', 'contact-1', 'assignee-1')").run();
+      insertReferral(sqlite, "ref-1", "conv-1", "contact-1", "attendant-1");
+      sqlite.prepare("INSERT INTO tasks (id, contact_id, conversation_id, title, status, priority, assignee_id) VALUES ('task-1', 'contact-1', 'conv-1', 'Dar entrada no processo', 'todo', 'high', 'lawyer-1')").run();
+      sqlite.prepare("UPDATE legal_referrals SET task_id = 'task-1' WHERE id = 'ref-1'").run();
+      sqlite.prepare("INSERT INTO legal_processes (id, internal_code, title, court, comarca) VALUES ('proc-1', 'KRR-0001', 'Processo do cliente', '2ª Vara Cível', 'Manaus')").run();
+      linkContactToProcess(sqlite, "proc-1", "contact-1");
+
+      const env = buildEnv(sqlite);
+      const result = await (await listLegalReferrals(env)).json() as { referrals: Array<Record<string, unknown>> };
+      const referral = result.referrals[0];
+      expect(referral.contactEmail).toBe("cliente@teste.com");
+      expect(referral.contactCpf).toBe("11144477735");
+      expect(referral.assigneeName).toBe("Usuário assignee-1");
+      expect(referral.taskTitle).toBe("Dar entrada no processo");
+      expect(referral.taskAssigneeName).toBe("Usuário lawyer-1");
+      expect((referral.process as { court: string; comarca: string }).court).toBe("2ª Vara Cível");
+      expect((referral.process as { court: string; comarca: string }).comarca).toBe("Manaus");
+    } finally { sqlite.close(); }
+  });
+
   it("marca como protocolado, grava a data e registra na linha do tempo do processo vinculado", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {

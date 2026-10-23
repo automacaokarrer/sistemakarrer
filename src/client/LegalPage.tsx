@@ -1,4 +1,4 @@
-import { AlertTriangle, BriefcaseBusiness, CheckCircle2, Clock3, FileText, Gavel, History, LoaderCircle, MessageCircle, MessageSquare, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, X } from "lucide-react";
+import { AlertTriangle, BriefcaseBusiness, Building2, Calendar, CheckCircle2, Clock3, FileText, Gavel, History, ListTodo, LoaderCircle, Mail, MapPin, MessageCircle, MessageSquare, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, Users, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import type { LegalReferral, LegalReferralTimelineItem } from "./types";
@@ -41,6 +41,11 @@ const processTimelineIcon: Record<string, typeof FileText> = {
   legal_referral_filed: Gavel,
 };
 
+const classificationLabel: Record<string, string> = { hot: "Quente", warm: "Morno", cold: "Frio" };
+const taskStatusLabel: Record<string, string> = { todo: "A fazer", in_progress: "Em andamento", done: "Concluída", cancelled: "Cancelada" };
+const detailTabs = [["resumo", "Resumo"], ["historico", "Histórico"]] as const;
+type DetailTab = typeof detailTabs[number][0];
+
 function formatDate(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
@@ -62,9 +67,11 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [messageDraft, setMessageDraft] = useState("");
-  const [historyFor, setHistoryFor] = useState<LegalReferral | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<DetailTab>("resumo");
   const [historyItems, setHistoryItems] = useState<LegalReferralTimelineItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadedFor, setHistoryLoadedFor] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -101,20 +108,30 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
     } finally { setBusyId(null); }
   }
 
-  async function openHistory(referral: LegalReferral) {
-    setHistoryFor(referral);
+  function openDetail(referral: LegalReferral) {
+    setDetailId(referral.id);
+    setDetailTab("resumo");
+  }
+
+  const loadHistory = useCallback(async (referralId: string) => {
     setHistoryLoading(true);
     setHistoryItems([]);
     try {
-      const result = await api<{ timeline: LegalReferralTimelineItem[] }>(`/api/legal-referrals/${referral.id}/history`);
+      const result = await api<{ timeline: LegalReferralTimelineItem[] }>(`/api/legal-referrals/${referralId}/history`);
       setHistoryItems(Array.isArray(result.timeline) ? result.timeline : []);
+      setHistoryLoadedFor(referralId);
     } catch (reason) {
       setNotice({ tone: "error", message: reason instanceof Error ? reason.message : "Não foi possível carregar o histórico." });
     } finally { setHistoryLoading(false); }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (detailId && detailTab === "historico" && historyLoadedFor !== detailId) void loadHistory(detailId);
+  }, [detailId, detailTab, historyLoadedFor, loadHistory]);
 
   const pendingCount = referrals.filter((item) => item.status === "pending").length;
   const filedCount = referrals.filter((item) => item.status === "filed").length;
+  const detail = detailId ? referrals.find((item) => item.id === detailId) ?? null : null;
 
   return <section className="page legal-page">
     <header className="legal-hero">
@@ -132,7 +149,7 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
         : referrals.length === 0 ? <div className="card legal-empty"><Scale size={28} /><strong>Nenhum encaminhamento ainda</strong><p>Quando um atendente marcar "Contrato assinado" e encaminhar para o jurídico no Chat, o lead aparece aqui.</p></div>
         : referrals.map((referral) => {
           const busy = busyId === referral.id;
-          return <article className={`card legal-referral-card${referral.status === "filed" ? " is-filed" : ""}`} key={referral.id}>
+          return <article className={`card legal-referral-card${referral.status === "filed" ? " is-filed" : ""}`} key={referral.id} onClick={() => openDetail(referral)} role="button" tabIndex={0} aria-label={`Ver detalhes de ${referral.contactName ?? referral.contactPhone}`} onKeyDown={(event) => { if (event.key === "Enter") openDetail(referral); }}>
             <header className="legal-referral-head">
               <div className="legal-referral-identity"><span className="legal-referral-avatar">{(referral.contactName ?? referral.contactPhone).slice(0, 1).toUpperCase()}</span><div><strong>{referral.contactName ?? referral.contactPhone}</strong><small>{referral.contactPhone}</small></div></div>
               <span className={`legal-referral-status ${referral.status}`}>{referral.status === "filed" ? <><CheckCircle2 size={12} /> Protocolado</> : <><Clock3 size={12} /> Aguardando protocolo</>}</span>
@@ -142,31 +159,79 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
               {referral.process && <span className="legal-referral-tag process"><BriefcaseBusiness size={12} /> {referral.process.internalCode}</span>}
               {referral.publicationCount > 0 && <span className={`legal-referral-tag publications${referral.criminalPublicationCount > 0 ? " criminal" : ""}`}>{referral.criminalPublicationCount > 0 ? <AlertTriangle size={12} /> : <Gavel size={12} />} {referral.publicationCount} {referral.publicationCount === 1 ? "intimação" : "intimações"}{referral.criminalPublicationCount > 0 ? " · Criminal" : ""}</span>}
             </div>
-            {editingId === referral.id ? <div className="legal-referral-message-edit">
+            {editingId === referral.id ? <div className="legal-referral-message-edit" onClick={(event) => event.stopPropagation()}>
               <textarea value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} rows={3} placeholder="Observação para a equipe jurídica" disabled={busy} />
               <div className="legal-referral-message-edit-actions"><button type="button" className="outline" onClick={() => setEditingId(null)} disabled={busy}>Cancelar</button><button type="button" className="primary" onClick={() => void saveMessage(referral)} disabled={busy}>{busy ? "Salvando..." : "Salvar"}</button></div>
-            </div> : referral.message ? <blockquote className="legal-referral-message"><MessageSquare size={13} /><p>{referral.message}</p><cite>{referral.createdByName} · {formatDateTime(referral.createdAt)}</cite><button type="button" className="legal-referral-message-edit-button" onClick={() => { setEditingId(referral.id); setMessageDraft(referral.message ?? ""); }} disabled={busy}><Pencil size={12} /></button></blockquote>
-              : <p className="legal-referral-message-empty">Nenhuma observação enviada pelo atendente. <button type="button" onClick={() => { setEditingId(referral.id); setMessageDraft(""); }} disabled={busy}>Adicionar</button></p>}
+            </div> : referral.message ? <blockquote className="legal-referral-message"><MessageSquare size={13} /><p>{referral.message}</p><cite>{referral.createdByName} · {formatDateTime(referral.createdAt)}</cite><button type="button" className="legal-referral-message-edit-button" onClick={(event) => { event.stopPropagation(); setEditingId(referral.id); setMessageDraft(referral.message ?? ""); }} disabled={busy}><Pencil size={12} /></button></blockquote>
+              : <p className="legal-referral-message-empty">Nenhuma observação enviada pelo atendente. <button type="button" onClick={(event) => { event.stopPropagation(); setEditingId(referral.id); setMessageDraft(""); }} disabled={busy}>Adicionar</button></p>}
             <div className="legal-referral-actions">
               <strong>Ações</strong>
               <div className="legal-referral-actions-row">
                 {referral.status === "pending"
-                  ? <button type="button" className="primary" onClick={() => void setStatus(referral, "filed")} disabled={busy}>{busy ? "Salvando..." : "Marcar como protocolado"}</button>
+                  ? <button type="button" className="primary" onClick={(event) => { event.stopPropagation(); void setStatus(referral, "filed"); }} disabled={busy}>{busy ? "Salvando..." : "Marcar como protocolado"}</button>
                   : <><span className="legal-referral-filed-note"><CheckCircle2 size={13} /> Protocolado em {formatDateTime(referral.filedAt)}</span>
-                    {referral.process && <button type="button" className="outline" onClick={() => onOpenProcess(referral.process!.id)}><BriefcaseBusiness size={13} /> Ver processo</button>}
-                    <button type="button" className="outline" onClick={() => void setStatus(referral, "pending")} disabled={busy}>Reabrir</button></>}
-                <button type="button" className="outline" onClick={() => onOpenLead(referral.conversationId)}><Send size={13} /> Abrir lead</button>
-                <button type="button" className="outline" onClick={() => void openHistory(referral)}><History size={13} /> Histórico</button>
+                    {referral.process && <button type="button" className="outline" onClick={(event) => { event.stopPropagation(); onOpenProcess(referral.process!.id); }}><BriefcaseBusiness size={13} /> Ver processo</button>}
+                    <button type="button" className="outline" onClick={(event) => { event.stopPropagation(); void setStatus(referral, "pending"); }} disabled={busy}>Reabrir</button></>}
+                <button type="button" className="outline" onClick={(event) => { event.stopPropagation(); onOpenLead(referral.conversationId); }}><Send size={13} /> Abrir lead</button>
+                <button type="button" className="outline" onClick={(event) => { event.stopPropagation(); openDetail(referral); }}><History size={13} /> Ver detalhes</button>
               </div>
             </div>
           </article>;
         })}
     </div>
-    {historyFor && <div className="legal-history-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setHistoryFor(null)}>
+    {detail && <div className="legal-history-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setDetailId(null)}>
       <section className="legal-history-modal">
-        <header><div><span className="eyebrow">Histórico do lead</span><h2>{historyFor.contactName ?? historyFor.contactPhone}</h2><p>Eventos do Chat{historyFor.process ? " e do processo vinculado" : ""}, em ordem cronológica.</p></div><button type="button" className="icon-button" onClick={() => setHistoryFor(null)} aria-label="Fechar"><X size={18} /></button></header>
+        <header>
+          <div><span className="eyebrow">Encaminhamento jurídico</span><h2>{detail.contactName ?? detail.contactPhone}</h2><p>{detail.contactPhone}{detail.contactCity ? ` · ${detail.contactCity}${detail.contactState ? `/${detail.contactState}` : ""}` : ""}</p></div>
+          <span className={`legal-referral-status ${detail.status}`}>{detail.status === "filed" ? <><CheckCircle2 size={12} /> Protocolado</> : <><Clock3 size={12} /> Aguardando protocolo</>}</span>
+          <button type="button" className="icon-button" onClick={() => setDetailId(null)} aria-label="Fechar"><X size={18} /></button>
+        </header>
+        <div className="process-detail-tabs">{detailTabs.map(([value, label]) => <button type="button" key={value} className={detailTab === value ? "active" : ""} onClick={() => setDetailTab(value)}>{label}</button>)}</div>
         <div className="legal-history-body">
-          {historyLoading ? <div className="legal-empty"><LoaderCircle className="spin" size={20} /> Carregando histórico...</div>
+          {detailTab === "resumo" ? <>
+            <div className="legal-referral-tags">
+              <span className="legal-referral-tag contract"><CheckCircle2 size={12} /> Contrato assinado</span>
+              {detail.process && <span className="legal-referral-tag process"><BriefcaseBusiness size={12} /> {detail.process.internalCode}</span>}
+              {detail.publicationCount > 0 && <span className={`legal-referral-tag publications${detail.criminalPublicationCount > 0 ? " criminal" : ""}`}>{detail.criminalPublicationCount > 0 ? <AlertTriangle size={12} /> : <Gavel size={12} />} {detail.publicationCount} {detail.publicationCount === 1 ? "intimação" : "intimações"}{detail.criminalPublicationCount > 0 ? " · Criminal" : ""}</span>}
+            </div>
+            {detail.message ? <blockquote className="legal-referral-message"><MessageSquare size={13} /><p>{detail.message}</p><cite>{detail.createdByName} · {formatDateTime(detail.createdAt)}</cite></blockquote>
+              : <p className="legal-referral-message-empty">Nenhuma observação enviada pelo atendente.</p>}
+            <div className="process-detail-grid">
+              <section><span><Users size={11} /> Contato</span>
+                {detail.contactEmail && <strong className="legal-detail-line"><Mail size={12} /> {detail.contactEmail}</strong>}
+                {detail.contactCpf && <small>CPF {detail.contactCpf}</small>}
+                {(detail.contactCity || detail.contactState) && <small><MapPin size={11} /> {[detail.contactCity, detail.contactState].filter(Boolean).join("/")}</small>}
+                {detail.contactBank && <small><Building2 size={11} /> {detail.contactBank}</small>}
+                {!detail.contactEmail && !detail.contactCpf && !detail.contactCity && !detail.contactBank && <small>Sem dados adicionais cadastrados.</small>}
+              </section>
+              <section><span><UserCheck size={11} /> Atendimento</span>
+                <strong>{detail.assigneeName ?? "Sem responsável"}</strong>
+                <small>Classificação: {classificationLabel[detail.conversationClassification] ?? detail.conversationClassification}</small>
+                <small>Encaminhado por {detail.createdByName} em {formatDateTime(detail.createdAt)}</small>
+              </section>
+              {detail.taskTitle && <section><span><ListTodo size={11} /> Tarefa jurídica</span>
+                <strong>{detail.taskTitle}</strong>
+                <small>Status: {taskStatusLabel[detail.taskStatus ?? ""] ?? detail.taskStatus ?? "—"}{detail.taskAssigneeName ? ` · ${detail.taskAssigneeName}` : ""}</small>
+                {detail.taskDueAt && <small><Calendar size={11} /> Prazo {formatDateTime(detail.taskDueAt)}</small>}
+              </section>}
+              {detail.process && <section><span><BriefcaseBusiness size={11} /> Processo vinculado</span>
+                <strong>{detail.process.title}</strong>
+                <small>{detail.process.internalCode} · {detail.process.status === "active" ? "Ativo" : detail.process.status === "archived" ? "Arquivado" : "Encerrado"}</small>
+                {(detail.process.court || detail.process.comarca) && <small>{[detail.process.court, detail.process.comarca].filter(Boolean).join(" · ")}</small>}
+              </section>}
+            </div>
+            <div className="legal-referral-actions">
+              <strong>Ações</strong>
+              <div className="legal-referral-actions-row">
+                {detail.status === "pending"
+                  ? <button type="button" className="primary" onClick={() => void setStatus(detail, "filed")} disabled={busyId === detail.id}>{busyId === detail.id ? "Salvando..." : "Marcar como protocolado"}</button>
+                  : <><span className="legal-referral-filed-note"><CheckCircle2 size={13} /> Protocolado em {formatDateTime(detail.filedAt)}</span>
+                    {detail.process && <button type="button" className="outline" onClick={() => onOpenProcess(detail.process!.id)}><BriefcaseBusiness size={13} /> Ver processo</button>}
+                    <button type="button" className="outline" onClick={() => void setStatus(detail, "pending")} disabled={busyId === detail.id}>Reabrir</button></>}
+                <button type="button" className="outline" onClick={() => onOpenLead(detail.conversationId)}><Send size={13} /> Abrir lead</button>
+              </div>
+            </div>
+          </> : historyLoading ? <div className="legal-empty"><LoaderCircle className="spin" size={20} /> Carregando histórico...</div>
             : historyItems.length === 0 ? <div className="legal-empty"><MessageCircle size={22} /><p>Nenhum evento registrado ainda.</p></div>
             : <div className="process-timeline-block">{historyItems.map((item) => {
               const Icon = item.kind === "conversation" ? conversationTimelineIcon[item.action] ?? History : processTimelineIcon[item.eventType] ?? History;

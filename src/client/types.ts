@@ -311,9 +311,18 @@ export interface LegalReferral {
   createdByName: string;
   contactName: string | null;
   contactPhone: string;
+  contactCpf: string | null;
+  contactEmail: string | null;
+  contactCity: string | null;
+  contactState: string | null;
+  contactBank: string | null;
   conversationClassification: Classification;
+  assigneeName: string | null;
+  taskTitle: string | null;
   taskStatus: TaskStatus | null;
-  process: { id: string; internalCode: string; title: string; status: string } | null;
+  taskDueAt: string | null;
+  taskAssigneeName: string | null;
+  process: { id: string; internalCode: string; title: string; status: string; court: string | null; comarca: string | null } | null;
   publicationCount: number;
   criminalPublicationCount: number;
 }

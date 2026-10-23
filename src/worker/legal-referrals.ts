@@ -19,8 +19,17 @@ interface LegalReferralRow {
   createdByName: string;
   contactName: string | null;
   contactPhone: string;
+  contactCpf: string | null;
+  contactEmail: string | null;
+  contactCity: string | null;
+  contactState: string | null;
+  contactBank: string | null;
   conversationClassification: string;
+  assigneeName: string | null;
+  taskTitle: string | null;
   taskStatus: string | null;
+  taskDueAt: string | null;
+  taskAssigneeName: string | null;
   processId: string | null;
 }
 
@@ -36,25 +45,29 @@ export async function listLegalReferrals(env: AppEnv): Promise<Response> {
   const rows = await env.DB.prepare(`SELECT lr.id, lr.conversation_id AS conversationId, lr.contact_id AS contactId,
       lr.task_id AS taskId, lr.message, lr.status, lr.filed_at AS filedAt, lr.created_at AS createdAt, lr.updated_at AS updatedAt,
       COALESCE(cu.name, 'Sistema') AS createdByName, c.name AS contactName, c.phone AS contactPhone,
-      conv.classification AS conversationClassification, t.status AS taskStatus,
+      c.cpf AS contactCpf, c.email AS contactEmail, c.city AS contactCity, c.state AS contactState, c.bank AS contactBank,
+      conv.classification AS conversationClassification, au.name AS assigneeName,
+      t.title AS taskTitle, t.status AS taskStatus, t.due_at AS taskDueAt, tu.name AS taskAssigneeName,
       (SELECT pp.process_id FROM process_parties pp JOIN legal_processes lp ON lp.id = pp.process_id
         WHERE pp.contact_id = lr.contact_id AND pp.role = 'client' ORDER BY lp.updated_at DESC LIMIT 1) AS processId
     FROM legal_referrals lr
     JOIN contacts c ON c.id = lr.contact_id
     JOIN conversations conv ON conv.id = lr.conversation_id
+    LEFT JOIN users au ON au.id = conv.assignee_id
     LEFT JOIN tasks t ON t.id = lr.task_id
+    LEFT JOIN users tu ON tu.id = t.assignee_id
     LEFT JOIN users cu ON cu.id = lr.created_by
     ORDER BY lr.status ASC, lr.created_at DESC LIMIT 300`).all<LegalReferralRow>();
 
   const processIds = [...new Set(rows.results.map((row) => row.processId).filter((id): id is string => Boolean(id)))];
-  const processMap = new Map<string, { internalCode: string; title: string; status: string }>();
+  const processMap = new Map<string, { internalCode: string; title: string; status: string; court: string | null; comarca: string | null }>();
   const publicationMap = new Map<string, { total: number; criminalTotal: number }>();
   if (processIds.length > 0) {
     const placeholders = processIds.map((_, index) => `?${index + 1}`).join(", ");
-    const processRows = await env.DB.prepare(`SELECT id, internal_code AS internalCode, title, status
+    const processRows = await env.DB.prepare(`SELECT id, internal_code AS internalCode, title, status, court, comarca
       FROM legal_processes WHERE id IN (${placeholders})`).bind(...processIds)
-      .all<{ id: string; internalCode: string; title: string; status: string }>();
-    for (const row of processRows.results) processMap.set(row.id, { internalCode: row.internalCode, title: row.title, status: row.status });
+      .all<{ id: string; internalCode: string; title: string; status: string; court: string | null; comarca: string | null }>();
+    for (const row of processRows.results) processMap.set(row.id, { internalCode: row.internalCode, title: row.title, status: row.status, court: row.court, comarca: row.comarca });
     const publicationRows = await env.DB.prepare(`SELECT process_id AS processId, COUNT(*) AS total,
         SUM(CASE WHEN ${criminalConditionSql("jp")} THEN 1 ELSE 0 END) AS criminalTotal
       FROM judicial_publications jp WHERE process_id IN (${placeholders}) GROUP BY process_id`).bind(...processIds)
@@ -68,7 +81,7 @@ export async function listLegalReferrals(env: AppEnv): Promise<Response> {
     const publications = processId ? publicationMap.get(processId) ?? { total: 0, criminalTotal: 0 } : { total: 0, criminalTotal: 0 };
     return {
       ...rest,
-      process: process && processId ? { id: processId, internalCode: process.internalCode, title: process.title, status: process.status } : null,
+      process: process && processId ? { id: processId, internalCode: process.internalCode, title: process.title, status: process.status, court: process.court, comarca: process.comarca } : null,
       publicationCount: publications.total,
       criminalPublicationCount: publications.criminalTotal,
     };
