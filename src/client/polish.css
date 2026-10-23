@@ -1321,6 +1321,8 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
 .task-publication-badge { background: #f3eadc; color: #8a5b2e; }
 .task-publication-badge.criminal { background: #2b1210; color: #ffb9b2; text-transform: uppercase; }
 .task-process-badge { background: #eef3fb; color: #2f5fa2; }
+.task-link-badge { background: #edf5ee; color: #3d7a4f; cursor: pointer; text-decoration: none; }
+.task-link-badge:hover { background: #e0efe3; }
 .task-card footer time.overdue { color: #a74337; font-weight: 800; }
 .task-card-top, .task-card footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .task-priority-pill { padding: 2px 8px; border-radius: 999px; background: #f1e9db; color: #8b6a49; font-size: 9px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }

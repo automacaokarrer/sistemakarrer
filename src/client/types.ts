@@ -418,6 +418,7 @@ export interface Task {
   isCriminal: boolean;
   processInternalCode: string | null;
   processTitle: string | null;
+  linkUrl: string | null;
 }
 
 export type PublicationOperationalStatus = "new" | "in_analysis" | "action_started" | "awaiting_documents" | "awaiting_guidance" | "action_done" | "acknowledged_no_action" | "completed";

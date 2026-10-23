@@ -30,10 +30,11 @@ type TaskRow = {
   publicationProceduralClass: string | null;
   processInternalCode: string | null;
   processTitle: string | null;
+  linkUrl: string | null;
 };
 
 const taskSelect = `SELECT t.id, t.process_id AS processId, t.contact_id AS contactId, c.name AS contactName, c.phone AS contactPhone,
-  t.conversation_id AS conversationId, t.title, t.description, t.status, t.priority,
+  t.conversation_id AS conversationId, t.title, t.description, t.status, t.priority, t.link_url AS linkUrl,
   t.assignee_id AS assigneeId, a.name AS assigneeName, t.due_at AS dueAt,
   t.created_by AS createdBy, t.created_at AS createdAt, t.updated_at AS updatedAt, t.completed_at AS completedAt,
   (SELECT pt.publication_id FROM publication_tasks pt WHERE pt.task_id = t.id LIMIT 1) AS publicationId,
@@ -68,6 +69,13 @@ function dateValue(value: unknown, required = false): string | null {
   return date.toISOString();
 }
 
+function linkUrlValue(value: unknown): string | null {
+  const text = cleanText(value, 2000);
+  if (!text) return null;
+  if (!/^https?:\/\//i.test(text)) throw new HttpError("Informe um link válido, começando com http:// ou https://.", 422);
+  return text;
+}
+
 export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promise<Response> {
   const status = cleanText(url.searchParams.get("status"), 30);
   const assigneeId = cleanText(url.searchParams.get("assigneeId"), 160);
@@ -93,7 +101,7 @@ export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promi
 }
 
 export async function createTask(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
-  const input = await readJson<{ title?: unknown; description?: unknown; status?: unknown; priority?: unknown; assigneeId?: unknown; dueAt?: unknown; contactId?: unknown; conversationId?: unknown; processId?: unknown }>(request);
+  const input = await readJson<{ title?: unknown; description?: unknown; status?: unknown; priority?: unknown; assigneeId?: unknown; dueAt?: unknown; contactId?: unknown; conversationId?: unknown; processId?: unknown; linkUrl?: unknown }>(request);
   const title = cleanText(input.title, 240, true)!;
   const description = cleanText(input.description, 4000);
   const status = taskStatus(input.status);
@@ -103,12 +111,13 @@ export async function createTask(request: Request, env: AppEnv, user: SessionUse
   const contactId = cleanText(input.contactId, 160);
   const conversationId = cleanText(input.conversationId, 160);
   const processId = cleanText(input.processId, 160);
+  const linkUrl = linkUrlValue(input.linkUrl);
   if (processId && !await env.DB.prepare("SELECT id FROM legal_processes WHERE id = ?1").bind(processId).first()) throw new HttpError("Processo não encontrado.", 404);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  await env.DB.prepare(`INSERT INTO tasks (id, process_id, contact_id, conversation_id, title, description, status, priority, assignee_id, due_at, created_by, completed_at, created_at, updated_at)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, CASE WHEN ?7 = 'done' THEN ?12 ELSE NULL END, ?12, ?12)`)
-    .bind(id, processId, contactId, conversationId, title, description, status, priority, assigneeId, dueAt, user.id, now).run();
+  await env.DB.prepare(`INSERT INTO tasks (id, process_id, contact_id, conversation_id, title, description, status, priority, assignee_id, due_at, link_url, created_by, completed_at, created_at, updated_at)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, CASE WHEN ?7 = 'done' THEN ?13 ELSE NULL END, ?13, ?13)`)
+    .bind(id, processId, contactId, conversationId, title, description, status, priority, assigneeId, dueAt, linkUrl, user.id, now).run();
   await audit(env, user, "task.create", "task", id, { status, priority, hasContact: Boolean(contactId), hasConversation: Boolean(conversationId) });
   return json({ task: { id } }, { status: 201 });
 }
@@ -139,7 +148,7 @@ async function syncPublicationStatusFromTask(env: AppEnv, user: SessionUser, tas
 export async function updateTask(request: Request, env: AppEnv, user: SessionUser, taskId: string): Promise<Response> {
   const row = await env.DB.prepare(`${taskSelect} WHERE t.id = ?1`).bind(taskId).first<TaskRow>();
   if (!row) throw new HttpError("Tarefa não encontrada.", 404);
-  const input = await readJson<{ title?: unknown; description?: unknown; status?: unknown; priority?: unknown; assigneeId?: unknown; dueAt?: unknown; contactId?: unknown; conversationId?: unknown; processId?: unknown }>(request);
+  const input = await readJson<{ title?: unknown; description?: unknown; status?: unknown; priority?: unknown; assigneeId?: unknown; dueAt?: unknown; contactId?: unknown; conversationId?: unknown; processId?: unknown; linkUrl?: unknown }>(request);
   const title = input.title === undefined ? row.title : cleanText(input.title, 240, true)!;
   const description = input.description === undefined ? row.description : cleanText(input.description, 4000);
   const status = taskStatus(input.status, row.status);
@@ -149,11 +158,12 @@ export async function updateTask(request: Request, env: AppEnv, user: SessionUse
   const contactId = input.contactId === undefined ? row.contactId : cleanText(input.contactId, 160);
   const conversationId = input.conversationId === undefined ? row.conversationId : cleanText(input.conversationId, 160);
   const processId = input.processId === undefined ? row.processId : cleanText(input.processId, 160);
+  const linkUrl = input.linkUrl === undefined ? row.linkUrl : linkUrlValue(input.linkUrl);
   if (processId && !await env.DB.prepare("SELECT id FROM legal_processes WHERE id = ?1").bind(processId).first()) throw new HttpError("Processo não encontrado.", 404);
   const now = new Date().toISOString();
   await env.DB.prepare(`UPDATE tasks SET title = ?1, description = ?2, status = ?3, priority = ?4, assignee_id = ?5, due_at = ?6,
-    contact_id = ?7, conversation_id = ?8, process_id = ?9, completed_at = CASE WHEN ?3 = 'done' THEN COALESCE(completed_at, ?10) ELSE NULL END, updated_at = ?10 WHERE id = ?11`)
-    .bind(title, description, status, priority, assigneeId, dueAt, contactId, conversationId, processId, now, taskId).run();
+    contact_id = ?7, conversation_id = ?8, process_id = ?9, link_url = ?10, completed_at = CASE WHEN ?3 = 'done' THEN COALESCE(completed_at, ?11) ELSE NULL END, updated_at = ?11 WHERE id = ?12`)
+    .bind(title, description, status, priority, assigneeId, dueAt, contactId, conversationId, processId, linkUrl, now, taskId).run();
   await audit(env, user, "task.update", "task", taskId, { status, priority });
   if (status === "done") await syncPublicationStatusFromTask(env, user, taskId);
   return json({ ok: true });

@@ -1,0 +1,1 @@
+ALTER TABLE tasks ADD COLUMN link_url TEXT;
