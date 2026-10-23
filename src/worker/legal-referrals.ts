@@ -91,8 +91,8 @@ export async function listLegalReferrals(env: AppEnv): Promise<Response> {
 
 export async function updateLegalReferral(request: Request, env: AppEnv, user: SessionUser, id: string): Promise<Response> {
   const body = await readJson<{ status?: string; message?: string }>(request);
-  const referral = await env.DB.prepare("SELECT id, contact_id AS contactId, status FROM legal_referrals WHERE id = ?1")
-    .bind(id).first<{ id: string; contactId: string; status: ReferralStatus }>();
+  const referral = await env.DB.prepare("SELECT id, conversation_id AS conversationId, contact_id AS contactId, status FROM legal_referrals WHERE id = ?1")
+    .bind(id).first<{ id: string; conversationId: string; contactId: string; status: ReferralStatus }>();
   if (!referral) throw new HttpError("Encaminhamento não encontrado.", 404);
 
   const fields: string[] = [];
@@ -122,7 +122,7 @@ export async function updateLegalReferral(request: Request, env: AppEnv, user: S
   await env.DB.prepare(`UPDATE legal_referrals SET ${fields.join(", ")} WHERE id = ?${index}`).bind(...values).run();
 
   if (body.status !== undefined && nextStatus !== referral.status) {
-    await audit(env, user, "legal.referral.status.update", "legal_referral", id, { status: nextStatus });
+    await audit(env, user, "legal.referral.status.update", "conversation", referral.conversationId, { status: nextStatus });
     if (nextStatus === "filed") {
       const processId = await linkedProcessId(env, referral.contactId);
       if (processId) await logProcessTimeline(env, processId, "legal_referral_filed", "Processo protocolado", "Encaminhamento jurídico marcado como protocolado.", "internal", user.id);
@@ -131,7 +131,7 @@ export async function updateLegalReferral(request: Request, env: AppEnv, user: S
   return json({ ok: true });
 }
 
-const noisyConversationActions = new Set(["message.send", "message.edit", "message.delete_for_everyone", "conversation.assign"]);
+const noisyConversationActions = new Set(["message.send", "message.edit", "message.delete_for_everyone", "message.recipient_mismatch", "conversation.assign", "luna.weekend_auto_reply"]);
 
 const stageLabel: Record<string, string> = {
   documentation_received: "Documentação recebida",

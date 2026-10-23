@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRightLeft, BriefcaseBusiness, Building2, Calendar, CheckCircle2, Clock3, FileText, Gavel, History, ListTodo, LoaderCircle, Mail, MapPin, MessageCircle, MessageSquare, Paperclip, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, Users, X } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, ArrowRightLeft, Bot, BriefcaseBusiness, Building2, Calendar, CheckCircle2, Clock3, FileText, Gavel, History, ListTodo, LoaderCircle, Mail, MapPin, MessageCircle, MessageSquare, Paperclip, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, Users, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import type { LegalReferral, LegalReferralTimelineItem } from "./types";
@@ -16,6 +16,12 @@ const conversationTimelineLabel: Record<string, string> = {
   "legal.contract.forward.message": "Encaminhado para o jurídico",
   "task.create": "Tarefa criada",
   "legal.referral.status.update": "Status do encaminhamento atualizado",
+  "conversation.archive": "Conversa arquivada",
+  "conversation.unarchive": "Conversa reaberta",
+  "conversation.luna.enable": "Atendimento automático (Luna) ativado",
+  "conversation.luna.disable": "Atendimento automático (Luna) desativado",
+  "conversation.tag.add": "Etiqueta adicionada",
+  "conversation.tag.remove": "Etiqueta removida",
 };
 
 const conversationTimelineIcon: Record<string, typeof MessageSquare> = {
@@ -31,6 +37,12 @@ const conversationTimelineIcon: Record<string, typeof MessageSquare> = {
   "legal.contract.forward.message": Gavel,
   "task.create": CheckCircle2,
   "legal.referral.status.update": Gavel,
+  "conversation.archive": Archive,
+  "conversation.unarchive": ArchiveRestore,
+  "conversation.luna.enable": Bot,
+  "conversation.luna.disable": Bot,
+  "conversation.tag.add": Tag,
+  "conversation.tag.remove": Tag,
 };
 
 const processTimelineIcon: Record<string, typeof FileText> = {
@@ -45,6 +57,14 @@ const classificationLabel: Record<string, string> = { hot: "Quente", warm: "Morn
 const taskStatusLabel: Record<string, string> = { todo: "A fazer", in_progress: "Em andamento", done: "Concluída", cancelled: "Cancelada" };
 const detailTabs = [["resumo", "Resumo"], ["historico", "Histórico"]] as const;
 type DetailTab = typeof detailTabs[number][0];
+
+function referralStatusFromMetadata(metadataJson: string | null): "pending" | "filed" | null {
+  if (!metadataJson) return null;
+  try {
+    const parsed = JSON.parse(metadataJson) as { status?: unknown };
+    return parsed.status === "pending" || parsed.status === "filed" ? parsed.status : null;
+  } catch { return null; }
+}
 
 function formatDate(value: string | null | undefined): string {
   if (!value) return "—";
@@ -234,13 +254,16 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
           </> : historyLoading ? <div className="legal-empty"><LoaderCircle className="spin" size={20} /> Carregando histórico...</div>
             : historyItems.length === 0 ? <div className="legal-empty"><MessageCircle size={22} /><p>Nenhum evento registrado ainda.</p></div>
             : <div className="process-timeline-block">{historyItems.map((item) => {
-              const isMilestone = item.kind === "conversation" && item.stage === "contract_signed";
+              const referralStatus = item.kind === "conversation" && item.action === "legal.referral.status.update" ? referralStatusFromMetadata(item.metadataJson) : null;
+              const isMilestone = (item.kind === "conversation" && item.stage === "contract_signed") || referralStatus === "filed";
               const Icon = isMilestone ? CheckCircle2
                 : item.kind === "conversation" ? conversationTimelineIcon[item.action] ?? History
                 : item.kind === "process" ? processTimelineIcon[item.eventType] ?? History
                 : item.kind === "assignment" ? ArrowRightLeft
                 : Paperclip;
-              const title = isMilestone ? "Contrato assinado"
+              const title = item.kind === "conversation" && item.stage === "contract_signed" ? "Contrato assinado"
+                : referralStatus === "filed" ? "Processo marcado como protocolado"
+                : referralStatus === "pending" ? "Encaminhamento reaberto"
                 : item.kind === "conversation" ? (item.stageLabel ? `Etapa do lead: ${item.stageLabel}` : conversationTimelineLabel[item.action] ?? item.action)
                 : item.kind === "process" ? item.title
                 : item.kind === "assignment" ? (item.fromUserName ? `${item.fromUserName} repassou para ${item.toUserName}` : `Atendimento atribuído a ${item.toUserName}`)

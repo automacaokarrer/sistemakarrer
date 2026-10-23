@@ -122,6 +122,11 @@ describe("encaminhamentos para o jurídico (/api/legal-referrals)", () => {
 
       const timeline = sqlite.prepare("SELECT event_type AS eventType FROM process_timeline WHERE process_id = 'proc-1'").all() as Array<{ eventType: string }>;
       expect(timeline.some((item) => item.eventType === "legal_referral_filed")).toBe(true);
+
+      // o status tambem precisa aparecer na timeline da conversa, mesmo quando nao ha processo vinculado
+      const auditRow = sqlite.prepare("SELECT entity_type AS entityType, entity_id AS entityId FROM audit_logs WHERE action = 'legal.referral.status.update'").get() as { entityType: string; entityId: string };
+      expect(auditRow.entityType).toBe("conversation");
+      expect(auditRow.entityId).toBe("conv-1");
     } finally { sqlite.close(); }
   });
 
