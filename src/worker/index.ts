@@ -41,7 +41,7 @@ import { calendarReport, confirmCalendarSuggestion, createCalendarEvent, deleteC
 import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
 import { backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
-import { createProcess, getProcess, listProcessOptions, listProcesses, processAlerts, updateProcess } from "./processes";
+import { createProcess, getProcess, listProcessOptions, listProcesses, processAlerts, processesReport, updateProcess } from "./processes";
 import { legalReferralHistory, listLegalReferrals, updateLegalReferral } from "./legal-referrals";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
@@ -198,6 +198,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/processes/alerts") {
     requireAnyPermission(user, ["clients", "leads", "publications", "settings"]);
     return processAlerts(env, user);
+  }
+  if (method === "GET" && pathname === "/api/processes/report") {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return processesReport(env, url);
   }
   if (method === "GET" && pathname === "/api/processes") {
     requireAnyPermission(user, ["clients", "leads", "settings"]);

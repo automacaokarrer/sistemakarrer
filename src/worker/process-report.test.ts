@@ -1,0 +1,127 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import { createProcess, processesReport } from "./processes";
+import type { AppEnv, SessionUser } from "./types";
+
+function buildEnv(sqlite: DatabaseSync): AppEnv {
+  const prepare = (query: string) => ({
+    all: async () => ({ results: sqlite.prepare(query).all() }),
+    bind: (...values: unknown[]) => ({
+      query, values,
+      first: async () => sqlite.prepare(query).get(...values as []),
+      all: async () => ({ results: sqlite.prepare(query).all(...values as []) }),
+      run: async () => ({ meta: { changes: Number(sqlite.prepare(query).run(...values as []).changes) } }),
+    }),
+  });
+  return {
+    DB: {
+      prepare,
+      batch: async (statements: Array<{ query: string; values: unknown[] }>) => {
+        sqlite.exec("BEGIN");
+        try {
+          for (const statement of statements) sqlite.prepare(statement.query).run(...statement.values as []);
+          sqlite.exec("COMMIT");
+        } catch (error) { sqlite.exec("ROLLBACK"); throw error; }
+      },
+    },
+    CHAT_ROOMS: { getByName: () => ({ broadcast: async () => undefined }) },
+  } as unknown as AppEnv;
+}
+
+function loadSchema(sqlite: DatabaseSync): void {
+  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql"]) {
+    sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
+  }
+}
+
+async function seed(env: AppEnv, user: SessionUser) {
+  const alpha = await createProcess(new Request("https://example.test/api/processes", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "Ação de cobrança Alpha", status: "active", processType: "consumer", responsibleUserId: user.id, cnjNumber: "0000001-23.2026.8.04.0001", parties: [{ name: "Ana Paula Souza", role: "client" }] }),
+  }), env, user).then((response) => response.json() as Promise<{ processId: string; internalCode: string }>);
+  const beta = await createProcess(new Request("https://example.test/api/processes", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "Reclamação trabalhista Beta", status: "archived", processType: "labor", parties: [{ name: "Bruno Lima", role: "client" }] }),
+  }), env, user).then((response) => response.json() as Promise<{ processId: string; internalCode: string }>);
+  return { alpha, beta };
+}
+
+describe("relatório de processos", () => {
+  it("filtra por código interno e devolve só os processos daquele código", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Usuário de teste", "test@example.test", "hash", "salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1" } as SessionUser;
+      const { alpha } = await seed(env, user);
+
+      const response = await processesReport(env, new URL(`https://example.test/api/processes/report?code=${encodeURIComponent(alpha.internalCode)}`));
+      expect(response.status).toBe(200);
+      const body = await response.json() as { total: number; processes: Array<{ internalCode: string }> };
+      expect(body.total).toBe(1);
+      expect(body.processes).toHaveLength(1);
+      expect(body.processes[0].internalCode).toBe(alpha.internalCode);
+    } finally { sqlite.close(); }
+  });
+
+  it("filtra pelo número do processo (CNJ) tanto formatado quanto só com dígitos", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Usuário de teste", "test@example.test", "hash", "salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1" } as SessionUser;
+      await seed(env, user);
+
+      const byDigits = await processesReport(env, new URL("https://example.test/api/processes/report?cnjNumber=00000012320268040001"));
+      const byDigitsBody = await byDigits.json() as { total: number };
+      expect(byDigitsBody.total).toBe(1);
+
+      const byFormatted = await processesReport(env, new URL(`https://example.test/api/processes/report?cnjNumber=${encodeURIComponent("0000001-23.2026.8.04.0001")}`));
+      const byFormattedBody = await byFormatted.json() as { total: number };
+      expect(byFormattedBody.total).toBe(1);
+    } finally { sqlite.close(); }
+  });
+
+  it("filtra por parte e por status, e agrega por status/tipo/responsável", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Usuário de teste", "test@example.test", "hash", "salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1" } as SessionUser;
+      await seed(env, user);
+
+      const byParty = await processesReport(env, new URL("https://example.test/api/processes/report?party=bruno"));
+      const byPartyBody = await byParty.json() as { total: number; processes: Array<{ clientNames: string | null }> };
+      expect(byPartyBody.total).toBe(1);
+      expect(byPartyBody.processes[0].clientNames).toBe("Bruno Lima");
+
+      const all = await processesReport(env, new URL("https://example.test/api/processes/report"));
+      const allBody = await all.json() as {
+        total: number;
+        byStatus: Array<{ status: string; total: number }>;
+        byProcessType: Array<{ processType: string; total: number }>;
+        byResponsible: Array<{ responsibleUserName: string; total: number }>;
+      };
+      expect(allBody.total).toBe(2);
+      expect(allBody.byStatus.sort((a, b) => a.status.localeCompare(b.status))).toEqual([
+        { status: "active", total: 1 },
+        { status: "archived", total: 1 },
+      ]);
+      expect(allBody.byProcessType.find((item) => item.processType === "consumer")).toMatchObject({ total: 1 });
+      expect(allBody.byResponsible.find((item) => item.responsibleUserName === "Usuário de teste")).toMatchObject({ total: 1 });
+      expect(allBody.byResponsible.find((item) => item.responsibleUserName === "Sem responsável")).toMatchObject({ total: 1 });
+
+      const onlyActive = await processesReport(env, new URL("https://example.test/api/processes/report?status=active"));
+      const onlyActiveBody = await onlyActive.json() as { total: number };
+      expect(onlyActiveBody.total).toBe(1);
+    } finally { sqlite.close(); }
+  });
+});

@@ -246,6 +246,61 @@ export async function listProcesses(env: AppEnv, url: URL): Promise<Response> {
   });
 }
 
+export async function processesReport(env: AppEnv, url: URL): Promise<Response> {
+  const code = cleanText(url.searchParams.get("code"), 120);
+  const cnjNumber = cleanText(url.searchParams.get("cnjNumber"), 120);
+  const party = cleanText(url.searchParams.get("party"), 160);
+  const status = cleanText(url.searchParams.get("status"), 30);
+  const processType = cleanText(url.searchParams.get("processType"), 40);
+  const responsibleUserId = cleanText(url.searchParams.get("responsibleUserId"), 160);
+  const lawyerId = cleanText(url.searchParams.get("lawyerId"), 160);
+  const createdFrom = dateOnly(url.searchParams.get("createdFrom"));
+  const createdTo = dateOnly(url.searchParams.get("createdTo"));
+
+  const values: Array<string | number> = [];
+  const conditions = ["1 = 1"];
+  if (code) { conditions.push(`p.internal_code LIKE ?${values.length + 1}`); values.push(`%${code.replace(/[%_]/g, "")}%`); }
+  if (cnjNumber) {
+    const digits = cnjNumber.replace(/\D/g, "");
+    const index = values.length + 1;
+    conditions.push(`(p.cnj_number LIKE ?${index} OR p.normalized_cnj LIKE ?${index + 1})`);
+    values.push(`%${cnjNumber.replace(/[%_]/g, "")}%`, digits ? `%${digits}%` : "%%");
+  }
+  if (party) { conditions.push(`EXISTS (SELECT 1 FROM process_parties pp WHERE pp.process_id = p.id AND pp.name LIKE ?${values.length + 1})`); values.push(`%${party.replace(/[%_]/g, "")}%`); }
+  if (status) { conditions.push(`p.status = ?${values.length + 1}`); values.push(status); }
+  if (processType) { conditions.push(`p.process_type = ?${values.length + 1}`); values.push(processType); }
+  if (responsibleUserId) { conditions.push(`p.responsible_user_id = ?${values.length + 1}`); values.push(responsibleUserId); }
+  if (lawyerId) { conditions.push(`EXISTS (SELECT 1 FROM process_lawyers pl_r WHERE pl_r.process_id = p.id AND pl_r.lawyer_id = ?${values.length + 1})`); values.push(lawyerId); }
+  if (createdFrom) { conditions.push(`date(p.created_at) >= ?${values.length + 1}`); values.push(createdFrom); }
+  if (createdTo) { conditions.push(`date(p.created_at) <= ?${values.length + 1}`); values.push(createdTo); }
+  const where = conditions.join(" AND ");
+
+  const [totalRow, rows, byStatus, byProcessType, byResponsible] = await Promise.all([
+    env.DB.prepare(`SELECT COUNT(*) AS total FROM legal_processes p WHERE ${where}`).bind(...values).first<{ total: number }>(),
+    env.DB.prepare(`SELECT p.id, p.internal_code AS internalCode, p.cnj_number AS cnjNumber, p.title, p.status, p.process_type AS processType,
+        COALESCE(responsible.name, 'Sem responsável') AS responsibleUserName, p.updated_at AS updatedAt,
+        (SELECT GROUP_CONCAT(pp.name, ', ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'client') AS clientNames
+      FROM legal_processes p LEFT JOIN users responsible ON responsible.id = p.responsible_user_id
+      WHERE ${where} ORDER BY p.updated_at DESC LIMIT 500`).bind(...values).all<{
+        id: string; internalCode: string; cnjNumber: string | null; title: string; status: ProcessStatus; processType: string | null;
+        responsibleUserName: string; updatedAt: string; clientNames: string | null;
+      }>(),
+    env.DB.prepare(`SELECT p.status, COUNT(*) AS total FROM legal_processes p WHERE ${where} GROUP BY p.status ORDER BY total DESC`).bind(...values).all<{ status: ProcessStatus; total: number }>(),
+    env.DB.prepare(`SELECT COALESCE(p.process_type, '') AS processType, COUNT(*) AS total FROM legal_processes p WHERE ${where} GROUP BY COALESCE(p.process_type, '') ORDER BY total DESC`).bind(...values).all<{ processType: string; total: number }>(),
+    env.DB.prepare(`SELECT COALESCE(responsible.name, 'Sem responsável') AS responsibleUserName, COUNT(*) AS total
+      FROM legal_processes p LEFT JOIN users responsible ON responsible.id = p.responsible_user_id
+      WHERE ${where} GROUP BY COALESCE(responsible.name, 'Sem responsável') ORDER BY total DESC`).bind(...values).all<{ responsibleUserName: string; total: number }>(),
+  ]);
+
+  return json({
+    total: Number(totalRow?.total ?? 0),
+    processes: rows.results.map((row) => ({ ...row, clientNames: row.clientNames ?? null })),
+    byStatus: byStatus.results,
+    byProcessType: byProcessType.results,
+    byResponsible: byResponsible.results,
+  });
+}
+
 export async function getProcess(env: AppEnv, processId: string): Promise<Response> {
   const process = await processQuery(env, processId);
   if (!process) throw new HttpError("Processo não encontrado.", 404);

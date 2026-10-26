@@ -2,6 +2,7 @@
 .processes-hero { display: flex; align-items: end; justify-content: space-between; gap: 24px; padding: 28px 30px; border: 1px solid #eadfd2; border-radius: 20px; background: linear-gradient(135deg, #fffdfa, #f5eee5); box-shadow: 0 12px 32px rgb(83 59 36 / 6%); }
 .processes-hero h1 { margin: 6px 0 5px; color: #30271f; font-size: clamp(28px, 3vw, 42px); font-weight: 500; letter-spacing: -.03em; }
 .processes-hero p { margin: 0; color: #806e5e; font-size: 14px; }
+.processes-hero-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .process-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
 .process-kpis > div { padding: 16px 18px; border: 1px solid #eadfd2; border-radius: 14px; background: #fffdfa; }
 .process-kpis span { display: block; color: #967b5e; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
@@ -111,6 +112,29 @@
 .process-timeline-row time { color: #a68964; font-size: 10px; font-weight: 700; }
 .process-timeline-row p { margin: 2px 0 0; color: #6b5d4e; font-size: 11px; line-height: 1.5; }
 .process-loading-modal { display: flex; align-items: center; gap: 10px; padding: 24px; border-radius: 14px; background: #fffdfa; color: #6f5b48; }
+.process-report-modal .process-form-hint { margin-top: 8px; margin-bottom: 0; }
+.process-report-preview-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.process-report-preview-chips .process-status { font-size: 11px; }
+
+.process-report-print { display: none; }
+
+@media print {
+  body > *:not(.process-report-print) { display: none !important; }
+  .process-report-print { display: block !important; max-width: 920px; margin: 0 auto; padding: 24px; color: #2b2522; font-family: "Montserrat", sans-serif; }
+  .process-report-print header { margin-bottom: 20px; padding-bottom: 14px; border-bottom: 2px solid #2b2522; }
+  .process-report-print header strong { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #8a7c69; }
+  .process-report-print header h1 { margin: 4px 0 10px; font-size: 24px; }
+  .process-report-print header p { margin: 2px 0; font-size: 11px; color: #51473c; }
+  .process-report-print-kpis { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
+  .process-report-print-kpis div { min-width: 110px; padding: 10px; border: 1px solid #d8cebe; border-radius: 8px; text-align: center; }
+  .process-report-print-kpis strong { display: block; font-size: 20px; }
+  .process-report-print-kpis span { font-size: 9px; color: #6b6055; text-transform: uppercase; letter-spacing: .04em; }
+  .process-report-print-table { margin-bottom: 18px; break-inside: avoid; }
+  .process-report-print-table h2 { margin: 0 0 8px; font-size: 13px; border-bottom: 1px solid #d8cebe; padding-bottom: 4px; }
+  .process-report-print-table table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+  .process-report-print-table th { padding: 5px 4px; border-bottom: 1px solid #2b2522; text-align: left; font-size: 9px; text-transform: uppercase; letter-spacing: .03em; }
+  .process-report-print-table td { padding: 5px 4px; border-bottom: 1px solid #ece4d8; }
+}
 @media (max-width: 760px) {
   .processes-hero, .process-toolbar, .process-pagination, .process-card footer { align-items: stretch; flex-direction: column; }
   .process-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
