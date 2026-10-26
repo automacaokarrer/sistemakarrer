@@ -374,6 +374,25 @@ async function uploadFile(env: AppEnv, folderId: string | undefined, contactId: 
   return result as DriveFile & { id: string };
 }
 
+export async function createDriveFolder(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
+  const input = await readJson<{ name?: unknown; parentId?: unknown }>(request);
+  const name = safeFileName(input.name);
+  const parentId = cleanText(input.parentId, 200);
+  if (parentId && !validDriveId(parentId)) throw new HttpError("Pasta do Google Drive inválida.", 422);
+  const metadata: Record<string, unknown> = { name, mimeType: "application/vnd.google-apps.folder" };
+  if (parentId && parentId !== "root") metadata.parents = [parentId];
+  const response = await driveFetch(env, `${DRIVE_API}/files?supportsAllDrives=true&fields=id,name,mimeType,size,webViewLink,modifiedTime,parents,iconLink`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(metadata),
+  });
+  await assertDriveResponse(response, "Não foi possível criar a pasta no Google Drive.");
+  const result = await response.json().catch(() => null) as (DriveFile & { id: string }) | null;
+  if (!result?.id) throw new HttpError("O Google Drive não retornou a pasta criada.", 502);
+  await audit(env, user, "drive.folder.create", "drive_file", result.id, { parentId: parentId ?? "root" });
+  return json({ file: driveBrowserFile(result) }, { status: 201 });
+}
+
 export function validateContactDocumentFiles(files: Array<Pick<File, "size">>): void {
   const totalSize = files.reduce((total, file) => total + file.size, 0);
   if (files.length > 10) throw new HttpError("Envie no máximo 10 arquivos.", 413);
