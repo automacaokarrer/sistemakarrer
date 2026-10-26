@@ -50,6 +50,14 @@
 .process-form-grid textarea { min-height: 76px; resize: vertical; }
 .process-form-grid input:focus, .process-form-grid select:focus, .process-form-grid textarea:focus { border-color: #ad8a62; box-shadow: 0 0 0 3px rgb(173 138 98 / 15%); }
 .process-type-extra-fields { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin-top: -3px; padding: 10px 12px; border: 1px dashed #dfd3c5; border-radius: 10px; background: #fbf8f3; }
+.select-or-custom select { margin-bottom: 0; }
+.client-autocomplete { position: relative; }
+.client-autocomplete-menu { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; max-height: 220px; overflow: auto; border: 1px solid #e4d7c7; border-radius: 10px; background: #fff; box-shadow: 0 14px 30px rgb(28 19 12 / 16%); }
+.client-autocomplete-menu button { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 12px; border: 0; border-bottom: 1px solid #f1e9dd; background: none; text-align: left; cursor: pointer; }
+.client-autocomplete-menu button:last-child { border-bottom: 0; }
+.client-autocomplete-menu button:hover, .client-autocomplete-menu button:focus { background: #faf4ea; }
+.client-autocomplete-menu strong { color: #332a22; font-size: 12px; font-weight: 700; }
+.client-autocomplete-menu small { color: #89786a; font-size: 11px; font-weight: 400; }
 .process-lawyer-picker > span { color: #725f4f; }
 .process-lawyer-picker > div { display: grid; gap: 7px; padding: 10px; border: 1px solid #e5dacd; border-radius: 9px; background: #fcfaf7; }
 .process-lawyer-picker > div label { display: flex; grid-template-columns: none; align-items: center; gap: 7px; color: #635448; font-size: 11px; font-weight: 500; }

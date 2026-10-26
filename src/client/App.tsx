@@ -404,7 +404,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", ping); };
   }, [view]);
   useEffect(() => {
-    if (view === "clients" || view === "drive" || view === "calendar" || view === "tasks") void loadContacts();
+    if (view === "clients" || view === "drive" || view === "calendar" || view === "tasks" || view === "processes") void loadContacts();
   }, [loadContacts, view]);
   const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
 
@@ -441,7 +441,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "leads" && user.permissions.leads && <LeadsPage currentUserId={user.id} conversations={conversations} onOpen={(id) => { setSelectedId(id); navigate("lead", id); }} onRefresh={reloadConversations} />}
         {view === "lead" && user.permissions.leads && <LeadDetail conversation={selected} onBack={() => navigate("leads")} onChat={() => user.permissions.chat && navigate("chat")} onEdit={() => { if (selected) { setClientEditId(selected.contactId); navigate("clients"); } }} canEdit={user.permissions.clients} onRefresh={reloadConversations} />}
         {view === "clients" && user.permissions.clients && <ClientsPage contacts={contacts} googleDrive={googleDrive} canManageDrive={user.role === "admin"} initialSelectedId={clientEditId} onRefresh={refreshClients} />}
-        {view === "processes" && (user.permissions.clients || user.permissions.leads || user.role === "admin") && <ProcessesPage currentUser={user} initialProcessId={processOpenId} onInitialProcessOpened={() => setProcessOpenId(null)} />}
+        {view === "processes" && (user.permissions.clients || user.permissions.leads || user.role === "admin") && <ProcessesPage currentUser={user} contacts={contacts} initialProcessId={processOpenId} onInitialProcessOpened={() => setProcessOpenId(null)} />}
         {view === "drive" && user.role === "admin" && <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => navigate("clients")} />}
         {view === "calendar" && (user.permissions.chat || user.permissions.leads) && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "tasks" && (user.permissions.chat || user.permissions.leads) && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}

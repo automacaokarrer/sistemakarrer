@@ -93,4 +93,31 @@ describe("sincronização entre cadastro de clientes e processos por CPF", () =>
         .toMatchObject({ processType: "labor", detailsJson: JSON.stringify({ employer: "Karrer Logística" }) });
     } finally { sqlite.close(); }
   });
+
+  it("vincula o cliente já cadastrado direto pelo contactId escolhido no autocomplete, sem depender do CPF bater", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Usuário de teste", "test@example.test", "test-hash", "test-salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1" } as SessionUser;
+
+      const contactRequest = new Request("https://example.test/api/contacts", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Ana Paula Souza", phone: "5592977776666", cpf: "111.444.777-35" }),
+      });
+      const contactResponse = await createContact(contactRequest, env, user);
+      const contact = await contactResponse.json() as { id: string };
+
+      // Party sent without "document" at all — the link must come purely from the contactId
+      // the autocomplete suggestion carried, not from a CPF-string match (which wouldn't fire here).
+      const processRequest = new Request("https://example.test/api/processes", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Ação de indenização", parties: [{ name: "Ana Paula Souza", role: "client", contactId: contact.id }] }),
+      });
+      await createProcess(processRequest, env, user);
+      expect(sqlite.prepare("SELECT contact_id AS contactId FROM process_parties WHERE role = 'client'").get()).toMatchObject({ contactId: contact.id });
+    } finally { sqlite.close(); }
+  });
 });
