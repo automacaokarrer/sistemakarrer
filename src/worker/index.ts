@@ -314,12 +314,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return listContactDocuments(env);
   }
   if (method === "GET" && pathname === "/api/drive/files") {
-    requirePermission(user, "clients");
     ctx.waitUntil(ensureDriveWatch(env).catch((reason) => console.error(JSON.stringify({ event: "drive.watch.ensure_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
     return listDriveFiles(env, url);
   }
   if (method === "GET" && pathname === "/api/drive/ws") {
-    requireAdmin(user);
     return env.CHAT_ROOMS.getByName(DRIVE_ROOM).fetch(request);
   }
   if (method === "GET" && pathname === "/api/drive/connect") {
@@ -331,21 +329,17 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return completeDriveOAuth(request, env, user);
   }
   if (method === "POST" && pathname === "/api/drive/files") {
-    requirePermission(user, "clients");
     return uploadDriveFiles(request, env, user, url);
   }
   const driveFile = routeMatch(pathname, /^\/api\/drive\/files\/([^/]+)$/);
   if (method === "PATCH" && driveFile) {
-    requirePermission(user, "clients");
     return renameDriveFile(request, env, user, driveFile[1]);
   }
   if (method === "DELETE" && driveFile) {
-    requirePermission(user, "clients");
     return deleteDriveFile(env, user, driveFile[1]);
   }
   const driveFileDownload = routeMatch(pathname, /^\/api\/drive\/files\/([^/]+)\/download$/);
   if (method === "GET" && driveFileDownload) {
-    requirePermission(user, "clients");
     return downloadDriveFile(env, driveFileDownload[1], url.searchParams.get("filename"));
   }
   const documentDownload = routeMatch(pathname, /^\/api\/documents\/([^/]+)\/download$/);

@@ -90,7 +90,7 @@ function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "leads") return user.permissions.leads;
   if (view === "clients") return user.permissions.clients;
   if (view === "processes") return user.permissions.clients || user.permissions.leads || user.role === "admin";
-  if (view === "drive") return user.role === "admin";
+  if (view === "drive") return true;
   if (view === "calendar" || view === "tasks") return user.permissions.chat || user.permissions.leads;
   if (view === "publications") return user.permissions.publications || user.role === "admin";
   if (view === "legal") return user.permissions.leads || user.permissions.publications || user.role === "admin";
@@ -440,9 +440,9 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "chat" && user.permissions.chat && <ChatPage currentUser={user} conversations={conversations} selected={selected} onSelect={setSelectedId} onOpenLead={() => selected ? navigate("lead", selected.id) : navigate("lead")} onRefresh={reloadConversations} />}
         {view === "leads" && user.permissions.leads && <LeadsPage currentUserId={user.id} conversations={conversations} onOpen={(id) => { setSelectedId(id); navigate("lead", id); }} onRefresh={reloadConversations} />}
         {view === "lead" && user.permissions.leads && <LeadDetail conversation={selected} onBack={() => navigate("leads")} onChat={() => user.permissions.chat && navigate("chat")} onEdit={() => { if (selected) { setClientEditId(selected.contactId); navigate("clients"); } }} canEdit={user.permissions.clients} onRefresh={reloadConversations} />}
-        {view === "clients" && user.permissions.clients && <ClientsPage contacts={contacts} googleDrive={googleDrive} canManageDrive={user.role === "admin"} initialSelectedId={clientEditId} onRefresh={refreshClients} />}
+        {view === "clients" && user.permissions.clients && <ClientsPage contacts={contacts} googleDrive={googleDrive} canManageDrive onRefresh={refreshClients} initialSelectedId={clientEditId} />}
         {view === "processes" && (user.permissions.clients || user.permissions.leads || user.role === "admin") && <ProcessesPage currentUser={user} contacts={contacts} initialProcessId={processOpenId} onInitialProcessOpened={() => setProcessOpenId(null)} />}
-        {view === "drive" && user.role === "admin" && <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => navigate("clients")} />}
+        {view === "drive" && <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => navigate("clients")} />}
         {view === "calendar" && (user.permissions.chat || user.permissions.leads) && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "tasks" && (user.permissions.chat || user.permissions.leads) && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "publications" && (user.permissions.publications || user.role === "admin") && <PublicationsPage currentUser={user} />}
@@ -650,7 +650,7 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
     { id: "leads", label: "Leads", icon: Users, allowed: user.permissions.leads },
     { id: "clients", label: "Cadastro de clientes", icon: Plus, allowed: user.permissions.clients },
     { id: "processes", label: "Processos", icon: BriefcaseBusiness, allowed: user.permissions.clients || user.permissions.leads || user.role === "admin" },
-    { id: "drive", label: "Google Drive", icon: HardDrive, allowed: user.role === "admin" },
+    { id: "drive", label: "Google Drive", icon: HardDrive, allowed: true },
     { id: "calendar", label: "Agenda", icon: CalendarDays, allowed: user.permissions.chat || user.permissions.leads },
     { id: "tasks", label: "Tarefas", icon: ListTodo, allowed: user.permissions.chat || user.permissions.leads },
     { id: "publications", label: "Intimações", icon: Gavel, allowed: user.permissions.publications || user.role === "admin" },
