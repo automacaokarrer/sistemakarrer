@@ -115,6 +115,25 @@
 .process-report-modal .process-form-hint { margin-top: 8px; margin-bottom: 0; }
 .process-report-preview-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .process-report-preview-chips .process-status { font-size: 11px; }
+.process-multiselect { position: relative; display: grid; gap: 10px; }
+.process-multiselect-trigger { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; padding: 10px 14px; border: 1px solid #dfd3c5; border-radius: 10px; background: #fff; color: #41362d; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.process-multiselect-trigger:hover { border-color: #ad8a62; }
+.process-multiselect-trigger svg { flex: 0 0 auto; color: #89786a; }
+.process-multiselect-menu { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; display: flex; flex-direction: column; max-height: 320px; border: 1px solid #e4d7c7; border-radius: 10px; background: #fff; box-shadow: 0 14px 30px rgb(28 19 12 / 16%); }
+.process-multiselect-menu > input { flex: 0 0 auto; margin: 10px; width: calc(100% - 20px); min-height: 38px; padding: 8px 10px; border: 1px solid #dfd3c5; border-radius: 8px; font: inherit; outline: 0; }
+.process-multiselect-menu > input:focus { border-color: #ad8a62; }
+.process-multiselect-options { flex: 1 1 auto; overflow-y: auto; }
+.process-multiselect-option { display: flex; align-items: flex-start; gap: 9px; padding: 9px 14px; cursor: pointer; }
+.process-multiselect-option:hover { background: #faf4ea; }
+.process-multiselect-option input[type="checkbox"] { margin-top: 2px; flex: 0 0 auto; }
+.process-multiselect-option span { display: grid; gap: 2px; overflow: hidden; }
+.process-multiselect-option strong { color: #332a22; font-size: 12px; font-weight: 700; }
+.process-multiselect-option small { color: #89786a; font-size: 11px; font-weight: 400; }
+.process-multiselect-empty { margin: 0; padding: 14px; color: #89786a; font-size: 12px; text-align: center; }
+.process-multiselect-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.process-multiselect-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 999px; background: #f1e9dd; color: #594f43; font-size: 11px; font-weight: 700; }
+.process-multiselect-chip button { display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: #e4d7c7; color: #594f43; cursor: pointer; }
+.process-multiselect-chip button:hover { background: #d8c5ab; }
 
 .process-report-print { display: none; }
 

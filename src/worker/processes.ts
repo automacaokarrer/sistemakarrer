@@ -256,9 +256,11 @@ export async function processesReport(env: AppEnv, url: URL): Promise<Response> 
   const lawyerId = cleanText(url.searchParams.get("lawyerId"), 160);
   const createdFrom = dateOnly(url.searchParams.get("createdFrom"));
   const createdTo = dateOnly(url.searchParams.get("createdTo"));
+  const processIds = (cleanText(url.searchParams.get("processIds"), 4000) ?? "").split(",").map((value) => value.trim()).filter(Boolean).slice(0, 200);
 
   const values: Array<string | number> = [];
   const conditions = ["1 = 1"];
+  if (processIds.length > 0) { conditions.push(`p.id IN (${processIds.map((_, index) => `?${values.length + index + 1}`).join(", ")})`); values.push(...processIds); }
   if (code) { conditions.push(`p.internal_code LIKE ?${values.length + 1}`); values.push(`%${code.replace(/[%_]/g, "")}%`); }
   if (cnjNumber) {
     const digits = cnjNumber.replace(/\D/g, "");

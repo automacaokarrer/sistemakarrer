@@ -68,6 +68,28 @@ describe("relatório de processos", () => {
     } finally { sqlite.close(); }
   });
 
+  it("filtra por uma seleção explícita de processos (checklist do relatório)", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Usuário de teste", "test@example.test", "hash", "salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1" } as SessionUser;
+      const { alpha, beta } = await seed(env, user);
+
+      const response = await processesReport(env, new URL(`https://example.test/api/processes/report?processIds=${alpha.processId},${beta.processId}`));
+      const body = await response.json() as { total: number; processes: Array<{ id: string }> };
+      expect(body.total).toBe(2);
+      expect(body.processes.map((process) => process.id).sort()).toEqual([alpha.processId, beta.processId].sort());
+
+      const singleResponse = await processesReport(env, new URL(`https://example.test/api/processes/report?processIds=${alpha.processId}`));
+      const singleBody = await singleResponse.json() as { total: number; processes: Array<{ id: string }> };
+      expect(singleBody.total).toBe(1);
+      expect(singleBody.processes[0].id).toBe(alpha.processId);
+    } finally { sqlite.close(); }
+  });
+
   it("filtra pelo número do processo (CNJ) tanto formatado quanto só com dígitos", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
