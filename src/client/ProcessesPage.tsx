@@ -11,7 +11,7 @@ type UserOption = { id: string; name: string; professionalRole: string | null };
 type ProcessDetail = ProcessSummary & {
   lawyerDetails: Array<{ id: string; fullName: string; oabNumber: string; oabState: string; relationType: string }>;
   parties: ProcessParty[];
-  tasks: Array<{ id: string; title: string; description: string | null; status: string; priority: string; dueAt: string | null; assigneeName: string | null }>;
+  tasks: Array<{ id: string; title: string; description: string | null; status: string; priority: string; dueAt: string | null; assigneeName: string | null; createdByName: string | null }>;
   publications: Array<{ id: string; cnjNumber: string | null; tribunal: string | null; courtBody: string | null; proceduralClass: string | null; communicationType: string | null; status: string; publishedOn: string | null; originalText: string; isCriminal: boolean; urgencyLevel: UrgencyLevel | null }>;
   events: Array<{ id: string; title: string; startsAt: string; endsAt: string; allDay: number; htmlLink: string | null }>;
   timeline: Array<{ id: string; eventType: string; title: string; description: string | null; source: string; happenedAt: string; createdByName: string | null }>;
@@ -476,7 +476,7 @@ function ProcessDetailModal({ process, users, onClose, onEdit, onDelete, onTaskC
             <div className="process-task-form-actions"><button type="button" className="outline" onClick={() => setShowTaskForm(false)} disabled={taskBusy}>Cancelar</button><button type="submit" className="primary" disabled={taskBusy}>{taskBusy ? "Salvando..." : "Criar tarefa"}</button></div>
           </form>}
           {process.tasks.length === 0 && process.events.length === 0 ? <p>Ainda não há tarefas ou eventos vinculados a este processo.</p> : <>
-            {process.tasks.map((task) => <div className="process-linked-row" key={`task-${task.id}`}><Clock3 size={15} /><span>{task.title}<small>{task.assigneeName || "Sem responsável"}{task.dueAt ? ` · prazo ${formatDate(task.dueAt)}` : ""}</small></span><b>{task.status}</b></div>)}
+            {process.tasks.map((task) => <div className="process-linked-row" key={`task-${task.id}`}><Clock3 size={15} /><span>{task.title}<small>{task.assigneeName || "Sem responsável"}{task.dueAt ? ` · prazo ${formatDate(task.dueAt)}` : ""}{task.createdByName ? ` · criada por ${task.createdByName}` : ""}</small></span><b>{task.status}</b></div>)}
             {process.events.map((event) => <div className="process-linked-row" key={`event-${event.id}`}><CalendarDays size={15} /><span>{event.title}<small>{formatDate(event.startsAt)}</small></span><b>Agenda</b></div>)}
           </>}
         </section>}

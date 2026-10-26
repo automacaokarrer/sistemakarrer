@@ -1,0 +1,63 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import { listTasks } from "./tasks";
+import { getProcess } from "./processes";
+import type { AppEnv, SessionUser } from "./types";
+
+function buildEnv(sqlite: DatabaseSync): AppEnv {
+  const prepare = (query: string) => ({
+    all: async () => ({ results: sqlite.prepare(query).all() }),
+    bind: (...values: unknown[]) => ({
+      query, values,
+      first: async () => sqlite.prepare(query).get(...values as []),
+      all: async () => ({ results: sqlite.prepare(query).all(...values as []) }),
+      run: async () => ({ meta: { changes: Number(sqlite.prepare(query).run(...values as []).changes) } }),
+    }),
+  });
+  return { DB: { prepare } } as unknown as AppEnv;
+}
+
+function loadSchema(sqlite: DatabaseSync): void {
+  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0042_tasks_link_url.sql"]) {
+    sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
+  }
+}
+
+describe("nome de quem criou a tarefa (para achar tarefas delegadas a outra pessoa)", () => {
+  it("GET /api/tasks traz createdByName mesmo quando a tarefa está atribuída a outra pessoa", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('user-kariny', 'Kariny', 'kariny@karrer.test', 'hash', 'salt')").run();
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('user-rodrigo', 'Rodrigo', 'rodrigo@karrer.test', 'hash', 'salt')").run();
+      sqlite.prepare("INSERT INTO tasks (id, title, status, priority, assignee_id, created_by) VALUES ('task-1', 'Analisar matéria', 'todo', 'normal', 'user-rodrigo', 'user-kariny')").run();
+
+      const env = buildEnv(sqlite);
+      const url = new URL("https://example.test/api/tasks?limit=200");
+      const result = await (await listTasks(env, url, { id: "user-kariny" } as SessionUser)).json() as { tasks: Array<{ id: string; assigneeName: string | null; createdByName: string | null }> };
+      expect(result.tasks).toHaveLength(1);
+      expect(result.tasks[0].assigneeName).toBe("Rodrigo");
+      expect(result.tasks[0].createdByName).toBe("Kariny");
+    } finally { sqlite.close(); }
+  });
+
+  it("ficha do processo também traz createdByName nas tarefas vinculadas", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('user-kariny', 'Kariny', 'kariny@karrer.test', 'hash', 'salt')").run();
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('user-rodrigo', 'Rodrigo', 'rodrigo@karrer.test', 'hash', 'salt')").run();
+      const now = new Date().toISOString();
+      sqlite.prepare("INSERT INTO legal_processes (id, internal_code, title, nature, status, created_by, created_at, updated_at) VALUES ('proc-1', 'KRR-2026-TESTE', 'Processo teste', 'judicial', 'active', 'user-kariny', ?, ?)").run(now, now);
+      sqlite.prepare("INSERT INTO tasks (id, title, status, priority, process_id, assignee_id, created_by) VALUES ('task-1', 'Analisar matéria', 'todo', 'normal', 'proc-1', 'user-rodrigo', 'user-kariny')").run();
+
+      const env = buildEnv(sqlite);
+      const result = await (await getProcess(env, "proc-1")).json() as { process: { tasks: Array<{ assigneeName: string | null; createdByName: string | null }> } };
+      expect(result.process.tasks).toHaveLength(1);
+      expect(result.process.tasks[0].assigneeName).toBe("Rodrigo");
+      expect(result.process.tasks[0].createdByName).toBe("Kariny");
+    } finally { sqlite.close(); }
+  });
+});

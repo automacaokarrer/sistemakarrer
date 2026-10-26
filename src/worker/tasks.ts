@@ -21,6 +21,7 @@ type TaskRow = {
   assigneeName: string | null;
   dueAt: string | null;
   createdBy: string | null;
+  createdByName: string | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
@@ -36,13 +37,13 @@ type TaskRow = {
 const taskSelect = `SELECT t.id, t.process_id AS processId, t.contact_id AS contactId, c.name AS contactName, c.phone AS contactPhone,
   t.conversation_id AS conversationId, t.title, t.description, t.status, t.priority, t.link_url AS linkUrl,
   t.assignee_id AS assigneeId, a.name AS assigneeName, t.due_at AS dueAt,
-  t.created_by AS createdBy, t.created_at AS createdAt, t.updated_at AS updatedAt, t.completed_at AS completedAt,
+  t.created_by AS createdBy, creator.name AS createdByName, t.created_at AS createdAt, t.updated_at AS updatedAt, t.completed_at AS completedAt,
   (SELECT pt.publication_id FROM publication_tasks pt WHERE pt.task_id = t.id LIMIT 1) AS publicationId,
   (SELECT jp.cnj_number FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationCnj,
   (SELECT jp.court_body FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationCourtBody,
   (SELECT jp.procedural_class FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationProceduralClass,
   lp.internal_code AS processInternalCode, lp.title AS processTitle
-  FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN legal_processes lp ON lp.id = t.process_id`;
+  FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN users creator ON creator.id = t.created_by LEFT JOIN legal_processes lp ON lp.id = t.process_id`;
 
 function presentTask<T extends TaskRow>(row: T): Omit<T, "publicationCourtBody" | "publicationProceduralClass"> & { isCriminal: boolean } {
   const { publicationCourtBody, publicationProceduralClass, ...rest } = row;

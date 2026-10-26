@@ -410,6 +410,7 @@ export interface Task {
   assigneeName: string | null;
   dueAt: string | null;
   createdBy: string | null;
+  createdByName: string | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
