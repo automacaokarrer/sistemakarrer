@@ -1022,6 +1022,12 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
 .planning-toolbar .icon-button { width: 34px; height: 34px; border-color: #dcd1c3; background: #fff; color: #6e604f; font-size: 22px; }
 .planning-toolbar > .outline { margin-left: 12px; min-height: 34px; padding: 7px 12px; font-size: 11px; }
 .planning-form, .task-form { margin-bottom: 18px; padding: 21px 24px; }
+.task-form .form-section { padding: 18px 0; border-top: 1px solid #ece4d8; }
+.task-form .planning-form-heading + .form-section { border-top: 0; padding-top: 0; }
+.task-form .form-section-header { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; }
+.task-form .form-section-header svg { flex: 0 0 auto; margin-top: 1px; color: #a17a4d; }
+.task-form .form-section-header strong { display: block; color: #3f362d; font-size: 13px; letter-spacing: .01em; }
+.task-form .form-section-header small { display: block; margin-top: 2px; color: #8b7d6c; font-size: 11px; line-height: 1.4; }
 .planning-form-heading { display: flex; align-items: center; gap: 11px; margin-bottom: 16px; color: #6e5639; }
 .planning-form-heading svg { color: #a97b42; }
 .planning-form-heading div { display: grid; gap: 3px; }

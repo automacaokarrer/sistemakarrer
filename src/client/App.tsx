@@ -2062,14 +2062,59 @@ function CalendarDayEventsModal({ day, events, onClose, onSelect, onSelectTask }
 
 void CalendarDayEventsModal;
 
-function processDisplayLabel(process: ProcessSummary): string {
-  return `${process.internalCode} · ${process.cnjNumber ?? "CNJ não informado"}`;
+function LinkAutocompleteField<T>({ name, items, getId, getLabel, getSubLabel, matchText, placeholder, defaultValue, defaultLabel, disabled }: {
+  name: string;
+  items: T[];
+  getId: (item: T) => string;
+  getLabel: (item: T) => string;
+  getSubLabel?: (item: T) => string | null;
+  matchText: (item: T) => string;
+  placeholder: string;
+  defaultValue?: string | null;
+  defaultLabel?: string | null;
+  disabled?: boolean;
+}) {
+  const initial = items.find((item) => getId(item) === defaultValue);
+  const [selectedId, setSelectedId] = useState(defaultValue ?? "");
+  const [query, setQuery] = useState(initial ? getLabel(initial) : defaultValue && defaultLabel ? defaultLabel : "");
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
+  const trimmed = query.trim();
+  const suggestions = (trimmed ? items.filter((item) => matchesSearch(matchText(item), trimmed)) : items).slice(0, 8);
+  function select(item: T) {
+    setSelectedId(getId(item));
+    setQuery(getLabel(item));
+    setOpen(false);
+  }
+  function clear() {
+    setSelectedId("");
+    setQuery("");
+    setOpen(false);
+  }
+  return <div ref={rootRef} className="process-autocomplete">
+    <input value={query} disabled={disabled} autoComplete="off" placeholder={placeholder}
+      onChange={(event) => { setQuery(event.target.value); setSelectedId(""); setOpen(true); }} onFocus={() => setOpen(true)} />
+    {selectedId && !disabled && <button type="button" className="process-autocomplete-clear" aria-label="Remover vínculo" onClick={clear}><X size={13} /></button>}
+    <input type="hidden" name={name} value={selectedId} />
+    {open && !disabled && suggestions.length > 0 && <div className="client-autocomplete-menu" role="listbox">
+      {suggestions.map((item) => <button type="button" key={getId(item)} role="option" onClick={() => select(item)}>
+        <strong>{getLabel(item)}</strong>{getSubLabel?.(item) && <small>{getSubLabel(item)}</small>}
+      </button>)}
+    </div>}
+  </div>;
 }
 
 function ProcessAutocompleteField({ name, processes, defaultValue, defaultLabel, disabled }: { name: string; processes: ProcessSummary[]; defaultValue?: string | null; defaultLabel?: string | null; disabled?: boolean }) {
   const initial = processes.find((process) => process.id === defaultValue);
   const [selectedId, setSelectedId] = useState(defaultValue ?? "");
-  const [query, setQuery] = useState(initial ? processDisplayLabel(initial) : defaultValue && defaultLabel ? defaultLabel : "");
+  const [query, setQuery] = useState(initial ? initial.internalCode : defaultValue && defaultLabel ? defaultLabel : "");
+  const [cnj, setCnj] = useState(initial?.cnjNumber ?? "");
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -2082,25 +2127,30 @@ function ProcessAutocompleteField({ name, processes, defaultValue, defaultLabel,
   const suggestions = (trimmed ? processes.filter((process) => matchesSearch(`${process.internalCode} ${process.cnjNumber ?? ""} ${process.title}`, trimmed)) : processes).slice(0, 8);
   function select(process: ProcessSummary) {
     setSelectedId(process.id);
-    setQuery(processDisplayLabel(process));
+    setQuery(process.internalCode);
+    setCnj(process.cnjNumber ?? "");
     setOpen(false);
   }
   function clear() {
     setSelectedId("");
     setQuery("");
+    setCnj("");
     setOpen(false);
   }
-  return <div ref={rootRef} className="process-autocomplete">
-    <input value={query} disabled={disabled} autoComplete="off" placeholder="Código interno ou número do processo"
-      onChange={(event) => { setQuery(event.target.value); setSelectedId(""); setOpen(true); }} onFocus={() => setOpen(true)} />
-    {selectedId && !disabled && <button type="button" className="process-autocomplete-clear" aria-label="Remover vínculo com processo" onClick={clear}><X size={13} /></button>}
-    <input type="hidden" name={name} value={selectedId} />
-    {open && !disabled && suggestions.length > 0 && <div className="client-autocomplete-menu" role="listbox">
-      {suggestions.map((process) => <button type="button" key={process.id} role="option" onClick={() => select(process)}>
-        <strong>{process.internalCode} · {process.cnjNumber ?? "CNJ não informado"}</strong><small>{process.title}</small>
-      </button>)}
-    </div>}
-  </div>;
+  return <>
+    <label>Processo<div ref={rootRef} className="process-autocomplete">
+      <input value={query} disabled={disabled} autoComplete="off" placeholder="Código interno, número ou título"
+        onChange={(event) => { setQuery(event.target.value); setSelectedId(""); setCnj(""); setOpen(true); }} onFocus={() => setOpen(true)} />
+      {selectedId && !disabled && <button type="button" className="process-autocomplete-clear" aria-label="Remover vínculo com processo" onClick={clear}><X size={13} /></button>}
+      <input type="hidden" name={name} value={selectedId} />
+      {open && !disabled && suggestions.length > 0 && <div className="client-autocomplete-menu" role="listbox">
+        {suggestions.map((process) => <button type="button" key={process.id} role="option" onClick={() => select(process)}>
+          <strong>{process.internalCode} · {process.cnjNumber ?? "CNJ não informado"}</strong><small>{process.title}</small>
+        </button>)}
+      </div>}
+    </div></label>
+    <label>Número do processo<input value={cnj} readOnly placeholder={selectedId ? "CNJ não informado" : "Selecione um processo ao lado"} /></label>
+  </>;
 }
 
 function TaskEditModal({ task, attendants, processes, busy, onClose, onSave, onDelete }: {
@@ -2137,7 +2187,7 @@ function TaskEditModal({ task, attendants, processes, busy, onClose, onSave, onD
         <label>Status<select name="status" defaultValue={task.status} disabled={busy}>{Object.entries(taskStatusLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
         <label>Prioridade<select name="priority" defaultValue={task.priority} disabled={busy}>{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
         <label>Prazo<input name="dueAt" type="datetime-local" defaultValue={task.dueAt ? calendarFieldValue(new Date(task.dueAt)) : ""} disabled={busy} /></label>
-        <label>Processo<ProcessAutocompleteField name="processId" processes={processes} defaultValue={task.processId} defaultLabel={task.processInternalCode ?? task.processTitle} disabled={busy} /></label>
+        <ProcessAutocompleteField name="processId" processes={processes} defaultValue={task.processId} defaultLabel={task.processInternalCode ?? task.processTitle} disabled={busy} />
         <label className="planning-form-wide">Link (pasta, documento etc.) — opcional<input name="linkUrl" type="url" defaultValue={task.linkUrl ?? ""} placeholder="https://drive.google.com/..." disabled={busy} /></label>
         <div className="task-edit-actions">
           <button type="button" className="danger-button" onClick={onDelete} disabled={busy}><Trash2 size={14} /> Excluir</button>
@@ -2699,7 +2749,7 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
     setAssigneeFilter(value);
     setColumnPages({ todo: 1, in_progress: 1, done: 1, cancelled: 1 });
   }
-  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Operação da equipe</span><h1>Tarefas e demandas</h1><p>Encaminhe pendências diretamente para um responsável, lead ou conversa.</p></div><div className="planning-actions"><label className="calendar-user-filter"><UserCheck size={13} /><select value={assigneeFilter} onChange={(event) => changeAssigneeFilter(event.target.value)} aria-label="Filtrar por usuário"><option value="">Todos os usuários</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><button className="outline" onClick={() => void load()}>Atualizar</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<form className="card task-form" onSubmit={create}><div className="planning-form-heading"><ListTodo size={20} /><div><strong>Nova demanda</strong><small>Use o vínculo para manter a tarefa no contexto do atendimento.</small></div></div><div className="planning-form-grid"><label>Título<input name="title" required placeholder="Ex.: Conferir contrato e retornar ao cliente" /></label><label>Responsável<select name="assigneeId" defaultValue={currentUser.id}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal">{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label><label>Cliente<select name="contactId"><option value="">Sem vínculo</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select></label><label>Conversa/Lead<select name="conversationId"><option value="">Sem vínculo</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.name}</option>)}</select></label><label>Processo<ProcessAutocompleteField key={formResetKey} name="processId" processes={processes} /></label><label className="planning-form-wide">Link (pasta, documento etc.) — opcional<input name="linkUrl" type="url" placeholder="https://drive.google.com/..." /></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Detalhes da demanda" /></label></div><div className="form-actions"><button className="primary" disabled={busy}>{busy ? "Encaminhando..." : "Criar tarefa"}</button></div></form><div className="task-board">{loading ? <div className="card empty"><LoaderCircle className="spin" size={18} /> Carregando tarefas...</div> : taskStatuses.map((status) => { const column = columns[status]; const columnTasks = column.tasks; const StatusIcon = taskStatusIcons[status]; return <section className="task-column" key={status}><header><h2><StatusIcon size={14} /> {taskStatusLabels[status]}</h2><span>{column.pagination.total}</span></header>{columnTasks.length === 0 ? <Empty text="Nenhuma tarefa nesta etapa." /> : columnTasks.map((task) => { const overdue = isTaskOverdue(task); return <article className={`card task-card priority-${task.priority}${overdue ? " overdue" : ""}${task.isCriminal ? " criminal" : ""}${task.status === "done" ? " status-done" : ""}`} key={task.id} onClick={() => setEditingTask(task)}><div className="task-card-top"><span className="task-priority-pill">{taskPriorityLabels[task.priority]}</span><button title="Excluir tarefa" onClick={(event) => { event.stopPropagation(); void remove(task); }}><Trash2 size={14} /></button></div><strong>{task.title}</strong><div className="task-progress" aria-label={`Progresso: ${taskProgress(task.status)}%`}><span style={{ width: `${taskProgress(task.status)}%` }} /></div>{task.description && <p>{task.description}</p>}<div className="task-card-badges">{task.publicationId && <span className={`task-publication-badge${task.isCriminal ? " criminal" : ""}`}>{task.isCriminal ? <AlertTriangle size={11} /> : <Gavel size={11} />} {task.isCriminal ? "Criminal" : "Intimação"}{task.publicationCnj ? ` · ${task.publicationCnj}` : ""}</span>}{task.processId && <span className="task-process-badge"><BriefcaseBusiness size={11} /> {task.processInternalCode ?? task.processTitle ?? "Processo vinculado"}</span>}{task.linkUrl && <a className="task-link-badge" href={task.linkUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} title={task.linkUrl}><Folder size={11} /> Abrir link</a>}</div><small>{task.contactName ? `${task.contactName} · ${task.contactPhone ?? "Telefone indisponível"}` : task.contactPhone ?? (task.conversationId ? "Conversa vinculada" : "Sem vínculo")}</small><footer><span className="task-card-assignee"><UserCheck size={11} /> {task.assigneeName ?? "Sem responsável"}</span>{task.dueAt && <time className={overdue ? "overdue" : ""}><Clock3 size={11} /> {overdue ? "Atrasada · " : ""}{localDateTime(task.dueAt)}</time>}</footer><div className="task-card-actions">{status !== "todo" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "todo"); }}>A fazer</button>}{status !== "in_progress" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "in_progress"); }}>Em andamento</button>}{status !== "done" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "done"); }}><CheckCircle2 size={13} /> Concluir</button>}</div></article>; })}{column.pagination.pages > 1 && <nav className="task-pagination" aria-label={`Paginação de ${taskStatusLabels[status]}`}><span>Página {column.pagination.page} de {column.pagination.pages}</span><div><button type="button" className="outline" disabled={column.pagination.page <= 1} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] - 1 }))}>Anterior</button><button type="button" className="outline" disabled={column.pagination.page >= column.pagination.pages} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] + 1 }))}>Próxima</button></div></nav>}</section>; })}</div>{editingTask && <TaskEditModal task={editingTask} attendants={attendants} processes={processes} busy={taskEditBusy} onClose={() => setEditingTask(null)} onSave={(changes) => void saveTaskEdit(changes)} onDelete={() => void removeEditingTask()} />}</section>;
+  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Operação da equipe</span><h1>Tarefas e demandas</h1><p>Encaminhe pendências diretamente para um responsável, lead ou conversa.</p></div><div className="planning-actions"><label className="calendar-user-filter"><UserCheck size={13} /><select value={assigneeFilter} onChange={(event) => changeAssigneeFilter(event.target.value)} aria-label="Filtrar por usuário"><option value="">Todos os usuários</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><button className="outline" onClick={() => void load()}>Atualizar</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<form className="card task-form" onSubmit={create}><div className="planning-form-heading"><ListTodo size={20} /><div><strong>Nova demanda</strong><small>Use o vínculo para manter a tarefa no contexto do atendimento.</small></div></div><FormSection icon={<ListTodo size={18} />} title="Detalhes da tarefa"><div className="planning-form-grid"><label className="planning-form-wide">Título<input name="title" required placeholder="Ex.: Conferir contrato e retornar ao cliente" /></label><label>Responsável<select name="assigneeId" defaultValue={currentUser.id}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal">{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label></div></FormSection><FormSection icon={<Users size={18} />} title="Vínculos" subtitle="Opcional — mantém a tarefa no contexto do cliente, conversa ou processo."><div className="planning-form-grid"><label>Cliente<LinkAutocompleteField key={formResetKey} name="contactId" items={contacts} getId={(contact) => contact.id} getLabel={(contact) => contact.name ?? contact.phone} getSubLabel={(contact) => contact.name ? contact.phone : null} matchText={(contact) => `${contact.name ?? ""} ${contact.phone}`} placeholder="Nome ou telefone do cliente" /></label><label>Conversa/Lead<LinkAutocompleteField key={formResetKey} name="conversationId" items={conversations} getId={(conversation) => conversation.id} getLabel={(conversation) => conversation.name} getSubLabel={(conversation) => conversation.phone} matchText={(conversation) => `${conversation.name} ${conversation.phone}`} placeholder="Nome ou telefone da conversa" /></label><ProcessAutocompleteField key={formResetKey} name="processId" processes={processes} /></div></FormSection><FormSection icon={<FileText size={18} />} title="Observações"><div className="planning-form-grid"><label className="planning-form-wide">Link (pasta, documento etc.) — opcional<input name="linkUrl" type="url" placeholder="https://drive.google.com/..." /></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Detalhes da demanda" /></label></div></FormSection><div className="form-actions"><button className="primary" disabled={busy}>{busy ? "Encaminhando..." : "Criar tarefa"}</button></div></form><div className="task-board">{loading ? <div className="card empty"><LoaderCircle className="spin" size={18} /> Carregando tarefas...</div> : taskStatuses.map((status) => { const column = columns[status]; const columnTasks = column.tasks; const StatusIcon = taskStatusIcons[status]; return <section className="task-column" key={status}><header><h2><StatusIcon size={14} /> {taskStatusLabels[status]}</h2><span>{column.pagination.total}</span></header>{columnTasks.length === 0 ? <Empty text="Nenhuma tarefa nesta etapa." /> : columnTasks.map((task) => { const overdue = isTaskOverdue(task); return <article className={`card task-card priority-${task.priority}${overdue ? " overdue" : ""}${task.isCriminal ? " criminal" : ""}${task.status === "done" ? " status-done" : ""}`} key={task.id} onClick={() => setEditingTask(task)}><div className="task-card-top"><span className="task-priority-pill">{taskPriorityLabels[task.priority]}</span><button title="Excluir tarefa" onClick={(event) => { event.stopPropagation(); void remove(task); }}><Trash2 size={14} /></button></div><strong>{task.title}</strong><div className="task-progress" aria-label={`Progresso: ${taskProgress(task.status)}%`}><span style={{ width: `${taskProgress(task.status)}%` }} /></div>{task.description && <p>{task.description}</p>}<div className="task-card-badges">{task.publicationId && <span className={`task-publication-badge${task.isCriminal ? " criminal" : ""}`}>{task.isCriminal ? <AlertTriangle size={11} /> : <Gavel size={11} />} {task.isCriminal ? "Criminal" : "Intimação"}{task.publicationCnj ? ` · ${task.publicationCnj}` : ""}</span>}{task.processId && <span className="task-process-badge"><BriefcaseBusiness size={11} /> {task.processInternalCode ?? task.processTitle ?? "Processo vinculado"}</span>}{task.linkUrl && <a className="task-link-badge" href={task.linkUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} title={task.linkUrl}><Folder size={11} /> Abrir link</a>}</div><small>{task.contactName ? `${task.contactName} · ${task.contactPhone ?? "Telefone indisponível"}` : task.contactPhone ?? (task.conversationId ? "Conversa vinculada" : "Sem vínculo")}</small><footer><span className="task-card-assignee"><UserCheck size={11} /> {task.assigneeName ?? "Sem responsável"}</span>{task.dueAt && <time className={overdue ? "overdue" : ""}><Clock3 size={11} /> {overdue ? "Atrasada · " : ""}{localDateTime(task.dueAt)}</time>}</footer><div className="task-card-actions">{status !== "todo" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "todo"); }}>A fazer</button>}{status !== "in_progress" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "in_progress"); }}>Em andamento</button>}{status !== "done" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "done"); }}><CheckCircle2 size={13} /> Concluir</button>}</div></article>; })}{column.pagination.pages > 1 && <nav className="task-pagination" aria-label={`Paginação de ${taskStatusLabels[status]}`}><span>Página {column.pagination.page} de {column.pagination.pages}</span><div><button type="button" className="outline" disabled={column.pagination.page <= 1} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] - 1 }))}>Anterior</button><button type="button" className="outline" disabled={column.pagination.page >= column.pagination.pages} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] + 1 }))}>Próxima</button></div></nav>}</section>; })}</div>{editingTask && <TaskEditModal task={editingTask} attendants={attendants} processes={processes} busy={taskEditBusy} onClose={() => setEditingTask(null)} onSave={(changes) => void saveTaskEdit(changes)} onDelete={() => void removeEditingTask()} />}</section>;
 }
 
 function formatDocumentSize(size: number | null): string {
