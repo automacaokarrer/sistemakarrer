@@ -399,3 +399,11 @@ export async function createProcess(request: Request, env: AppEnv, user: Session
 export async function updateProcess(request: Request, env: AppEnv, user: SessionUser, processId: string): Promise<Response> {
   return writeProcess(request, env, user, processId);
 }
+
+export async function deleteProcess(env: AppEnv, user: SessionUser, processId: string): Promise<Response> {
+  const existing = await env.DB.prepare("SELECT internal_code AS internalCode FROM legal_processes WHERE id = ?1").bind(processId).first<{ internalCode: string }>();
+  if (!existing) throw new HttpError("Processo não encontrado.", 404);
+  await audit(env, user, "process.delete", "legal_process", processId, { internalCode: existing.internalCode });
+  await env.DB.prepare("DELETE FROM legal_processes WHERE id = ?1").bind(processId).run();
+  return json({ ok: true });
+}
