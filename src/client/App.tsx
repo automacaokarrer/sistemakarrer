@@ -58,7 +58,7 @@ import { matchesSearch } from "./search";
 import { leadStageLabel, leadStageOptions, leadStageValue } from "./types";
 import { bankOptions } from "./banks";
 import { processTypeExtraFields, processTypeOptions } from "./processType";
-import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ProcessAlert, ServiceStatus, Task, TaskPriority, TaskStatus, User, ZApiHealth } from "./types";
+import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ProcessAlert, ProcessSummary, ServiceStatus, Task, TaskPriority, TaskStatus, User, ZApiHealth } from "./types";
 import { TeamChat } from "./TeamChat";
 import { PublicationsPage } from "./PublicationsPage";
 import { ProcessesPage } from "./ProcessesPage";
@@ -1863,6 +1863,7 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
   const [draftEndAt, setDraftEndAt] = useState(() => calendarFieldValue(new Date(Date.now() + 7200000)));
   const [userFilter, setUserFilter] = useState("");
   const [tasksForMonth, setTasksForMonth] = useState<Task[]>([]);
+  const [taskProcesses, setTaskProcesses] = useState<ProcessSummary[]>([]);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [taskBusy, setTaskBusy] = useState(false);
   const taskEvents = useMemo<CalendarEvent[]>(() => tasksForMonth.filter((task) => task.dueAt).map((task) => ({
@@ -1923,6 +1924,9 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
       .catch(() => api<{ attendants: Array<{ id: string; name: string }> }>("/api/leads/attendants"))
       .then((result) => setAttendants(result.attendants))
       .catch(() => setAttendants([]));
+    void api<{ processes: ProcessSummary[] }>("/api/processes?limit=50")
+      .then((result) => setTaskProcesses(Array.isArray(result.processes) ? result.processes : []))
+      .catch(() => setTaskProcesses([]));
   }, []);
   function openNewForDay(day: Date) {
     const start = new Date(day);
@@ -2010,7 +2014,7 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
     <div className="card calendar-shell"><div className="calendar-grid-scroll"><div className="calendar-weekdays">{weekdays.map((weekday) => <span key={weekday}>{weekday}</span>)}</div><div className="calendar-grid">{loading ? <div className="calendar-loading"><LoaderCircle className="spin" size={20} /> Carregando agenda...</div> : gridDays.map((day) => { const key = calendarDateKey(day); const dayEvents = eventsByDay.get(key) ?? []; const isCurrentMonth = day.getMonth() === month.getMonth(); const isToday = key === todayKey; return <article className={`calendar-day${isCurrentMonth ? "" : " calendar-day-muted"}${isToday ? " calendar-day-today" : ""}`} key={key}><button type="button" className={`calendar-day-number${isToday ? " is-today" : ""}`} onClick={() => openNewForDay(day)} aria-label={`Criar compromisso em ${day.toLocaleDateString("pt-BR")}`}>{day.getDate()}</button><div className="calendar-day-events">{dayEvents.slice(0, 4).map((item) => { if (item.isTask) return <div className={`calendar-event-row calendar-event-task priority-${item.taskPriority ?? "normal"}`} key={item.id}><button type="button" className="calendar-event-open" title={item.title} onClick={() => { const task = tasksForMonth.find((entry) => entry.id === item.taskId); if (task) setEditingTask(task); }}><span><ListTodo size={10} /> Tarefa{item.responsibleName ? ` · ${item.responsibleName}` : ""}</span><strong>{item.title}</strong></button></div>; const suggestion = item.source === "suggestion"; const rowClass = item.isCriminal ? "calendar-event-row calendar-event-criminal" : `calendar-event-row${suggestion ? ` calendar-event-suggestion calendar-event-${item.deadlineKind ?? "source"}` : ""}`; const criminalMeta = item.isCriminal ? [item.courtBody ?? item.tribunal, item.cnjNumber].filter(Boolean).join(" · ") : ""; return <div className={rowClass} key={item.id}><button type="button" className="calendar-event-open" onClick={() => setSelectedEvent(item)} title={item.title}><span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(item.deadlineKind)}` : item.allDay ? "Dia inteiro" : new Date(item.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}{item.isCriminal && <b className="calendar-event-criminal-tag"><AlertTriangle size={9} /> Criminal</b>}</span><strong>{item.title}</strong>{criminalMeta && <small className="calendar-event-criminal-meta">{criminalMeta}</small>}</button>{suggestion ? <button type="button" className="calendar-event-confirm" onClick={() => void confirmSuggestion(item)} aria-label={`Confirmar ${item.title}`} title="Confirmar na agenda" disabled={busy}><Check size={12} /></button> : <button type="button" className="calendar-event-remove" onClick={() => void remove(item)} aria-label={`Excluir ${item.title}`}>×</button>}</div>; })}{dayEvents.length > 4 && <button type="button" className="calendar-more" onClick={() => setExpandedDay({ day, events: dayEvents })}>+{dayEvents.length - 4} mais</button>}</div></article>; })}</div></div></div>
     {selectedEvent && <CalendarEventModal event={selectedEvent} attendants={attendants} onClose={() => setSelectedEvent(null)} onDelete={() => void remove(selectedEvent)} onConfirm={() => void confirmSuggestion(selectedEvent)} onReject={() => void rejectSuggestion(selectedEvent)} onUpdate={(changes) => updateSuggestion(selectedEvent, changes)} onUpdateAssignee={(assigneeId) => updateAssignee(selectedEvent, assigneeId)} />}
     {expandedDay && <CalendarDayEventsModal day={expandedDay.day} events={expandedDay.events} onClose={() => setExpandedDay(null)} onSelect={(event) => { setExpandedDay(null); setSelectedEvent(event); }} onSelectTask={(taskId) => { const task = tasksForMonth.find((entry) => entry.id === taskId); if (task) { setExpandedDay(null); setEditingTask(task); } }} />}
-    {editingTask && <TaskEditModal task={editingTask} attendants={attendants} busy={taskBusy} onClose={() => setEditingTask(null)} onSave={(changes) => void saveTask(editingTask, changes)} onDelete={() => void removeTask(editingTask)} />}
+    {editingTask && <TaskEditModal task={editingTask} attendants={attendants} processes={taskProcesses} busy={taskBusy} onClose={() => setEditingTask(null)} onSave={(changes) => void saveTask(editingTask, changes)} onDelete={() => void removeTask(editingTask)} />}
     {reportModalOpen && <CalendarReportModal attendants={attendants} onClose={() => setReportModalOpen(false)} />}
   </section>;
 }
@@ -2055,9 +2059,10 @@ function CalendarDayEventsModal({ day, events, onClose, onSelect, onSelectTask }
 
 void CalendarDayEventsModal;
 
-function TaskEditModal({ task, attendants, busy, onClose, onSave, onDelete }: {
+function TaskEditModal({ task, attendants, processes, busy, onClose, onSave, onDelete }: {
   task: Task;
   attendants: Array<{ id: string; name: string }>;
+  processes: ProcessSummary[];
   busy: boolean;
   onClose: () => void;
   onSave: (changes: Record<string, string | null>) => void;
@@ -2073,6 +2078,7 @@ function TaskEditModal({ task, attendants, busy, onClose, onSave, onDelete }: {
       status: String(form.get("status") ?? task.status),
       priority: String(form.get("priority") ?? task.priority),
       assigneeId: String(form.get("assigneeId") ?? "") || null,
+      processId: String(form.get("processId") ?? "") || null,
       dueAt: dueAtRaw ? new Date(dueAtRaw).toISOString() : null,
       linkUrl: String(form.get("linkUrl") ?? "").trim() || null,
     });
@@ -2087,6 +2093,7 @@ function TaskEditModal({ task, attendants, busy, onClose, onSave, onDelete }: {
         <label>Status<select name="status" defaultValue={task.status} disabled={busy}>{Object.entries(taskStatusLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
         <label>Prioridade<select name="priority" defaultValue={task.priority} disabled={busy}>{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
         <label>Prazo<input name="dueAt" type="datetime-local" defaultValue={task.dueAt ? calendarFieldValue(new Date(task.dueAt)) : ""} disabled={busy} /></label>
+        <label>Processo<select name="processId" defaultValue={task.processId ?? ""} disabled={busy}><option value="">Sem vínculo</option>{task.processId && !processes.some((process) => process.id === task.processId) && <option value={task.processId}>{task.processInternalCode ?? task.processTitle ?? "Processo vinculado"}</option>}{processes.map((process) => <option key={process.id} value={process.id}>{process.internalCode} — {process.title}</option>)}</select></label>
         <label className="planning-form-wide">Link (pasta, documento etc.) — opcional<input name="linkUrl" type="url" defaultValue={task.linkUrl ?? ""} placeholder="https://drive.google.com/..." disabled={busy} /></label>
         <div className="task-edit-actions">
           <button type="button" className="danger-button" onClick={onDelete} disabled={busy}><Trash2 size={14} /> Excluir</button>
@@ -2567,6 +2574,7 @@ void TasksPageLegacy;
 function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact[]; conversations: Conversation[]; currentUser: User }) {
   const [columns, setColumns] = useState<Record<TaskStatus, TaskColumn>>(emptyTaskColumns);
   const [attendants, setAttendants] = useState<Array<{ id: string; name: string }>>([]);
+  const [processes, setProcesses] = useState<ProcessSummary[]>([]);
   const [columnPages, setColumnPages] = useState<Record<TaskStatus, number>>({ todo: 1, in_progress: 1, done: 1, cancelled: 1 });
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [loading, setLoading] = useState(true);
@@ -2575,7 +2583,7 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [taskResults, attendantResult] = await Promise.all([
+      const [taskResults, attendantResult, processResult] = await Promise.all([
         Promise.all(taskStatuses.map(async (status) => {
           const params = new URLSearchParams({ status, page: String(columnPages[status]), limit: "20" });
           if (assigneeFilter) params.set("assigneeId", assigneeFilter);
@@ -2583,18 +2591,21 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
           return [status, result] as const;
         })),
         api<{ attendants: Array<{ id: string; name: string }> }>(currentUser.permissions.chat ? "/api/chat/attendants" : "/api/leads/attendants"),
+        api<{ processes: ProcessSummary[] }>("/api/processes?limit=50").catch(() => ({ processes: [] })),
       ]);
       const nextColumns = emptyTaskColumns();
       for (const [status, result] of taskResults) nextColumns[status] = result;
       setColumns(nextColumns);
       setAttendants(attendantResult.attendants);
+      setProcesses(Array.isArray(processResult.processes) ? processResult.processes : []);
     } finally { setLoading(false); }
   }, [columnPages, assigneeFilter, currentUser.permissions.chat]);
   useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar as tarefas.", tone: "error" })); }, [load]);
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setNotice(null);
-    const form = new FormData(event.currentTarget);
-    try { await api("/api/tasks", { method: "POST", body: JSON.stringify(Object.fromEntries(form.entries())) }); window.dispatchEvent(new Event("karrer:tasks-updated")); event.currentTarget.reset(); if (columnPages.todo === 1) await load(); else setColumnPages((current) => ({ ...current, todo: 1 })); setNotice({ message: "Demanda encaminhada para a equipe.", tone: "success" }); }
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try { await api("/api/tasks", { method: "POST", body: JSON.stringify(Object.fromEntries(form.entries())) }); window.dispatchEvent(new Event("karrer:tasks-updated")); formElement.reset(); if (columnPages.todo === 1) await load(); else setColumnPages((current) => ({ ...current, todo: 1 })); setNotice({ message: "Demanda encaminhada para a equipe.", tone: "success" }); }
     catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível criar a tarefa.", tone: "error" }); }
     finally { setBusy(false); }
   }
@@ -2624,7 +2635,7 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
     setAssigneeFilter(value);
     setColumnPages({ todo: 1, in_progress: 1, done: 1, cancelled: 1 });
   }
-  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Operação da equipe</span><h1>Tarefas e demandas</h1><p>Encaminhe pendências diretamente para um responsável, lead ou conversa.</p></div><div className="planning-actions"><label className="calendar-user-filter"><UserCheck size={13} /><select value={assigneeFilter} onChange={(event) => changeAssigneeFilter(event.target.value)} aria-label="Filtrar por usuário"><option value="">Todos os usuários</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><button className="outline" onClick={() => void load()}>Atualizar</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<form className="card task-form" onSubmit={create}><div className="planning-form-heading"><ListTodo size={20} /><div><strong>Nova demanda</strong><small>Use o vínculo para manter a tarefa no contexto do atendimento.</small></div></div><div className="planning-form-grid"><label>Título<input name="title" required placeholder="Ex.: Conferir contrato e retornar ao cliente" /></label><label>Responsável<select name="assigneeId" defaultValue={currentUser.id}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal">{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label><label>Cliente<select name="contactId"><option value="">Sem vínculo</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select></label><label>Conversa/Lead<select name="conversationId"><option value="">Sem vínculo</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.name}</option>)}</select></label><label className="planning-form-wide">Link (pasta, documento etc.) — opcional<input name="linkUrl" type="url" placeholder="https://drive.google.com/..." /></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Detalhes da demanda" /></label></div><div className="form-actions"><button className="primary" disabled={busy}>{busy ? "Encaminhando..." : "Criar tarefa"}</button></div></form><div className="task-board">{loading ? <div className="card empty"><LoaderCircle className="spin" size={18} /> Carregando tarefas...</div> : taskStatuses.map((status) => { const column = columns[status]; const columnTasks = column.tasks; const StatusIcon = taskStatusIcons[status]; return <section className="task-column" key={status}><header><h2><StatusIcon size={14} /> {taskStatusLabels[status]}</h2><span>{column.pagination.total}</span></header>{columnTasks.length === 0 ? <Empty text="Nenhuma tarefa nesta etapa." /> : columnTasks.map((task) => { const overdue = isTaskOverdue(task); return <article className={`card task-card priority-${task.priority}${overdue ? " overdue" : ""}${task.isCriminal ? " criminal" : ""}${task.status === "done" ? " status-done" : ""}`} key={task.id}><div className="task-card-top"><span className="task-priority-pill">{taskPriorityLabels[task.priority]}</span><button title="Excluir tarefa" onClick={() => void remove(task)}><Trash2 size={14} /></button></div><strong>{task.title}</strong><div className="task-progress" aria-label={`Progresso: ${taskProgress(task.status)}%`}><span style={{ width: `${taskProgress(task.status)}%` }} /></div>{task.description && <p>{task.description}</p>}<div className="task-card-badges">{task.publicationId && <span className={`task-publication-badge${task.isCriminal ? " criminal" : ""}`}>{task.isCriminal ? <AlertTriangle size={11} /> : <Gavel size={11} />} {task.isCriminal ? "Criminal" : "Intimação"}{task.publicationCnj ? ` · ${task.publicationCnj}` : ""}</span>}{task.processId && <span className="task-process-badge"><BriefcaseBusiness size={11} /> {task.processInternalCode ?? task.processTitle ?? "Processo vinculado"}</span>}{task.linkUrl && <a className="task-link-badge" href={task.linkUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} title={task.linkUrl}><Folder size={11} /> Abrir link</a>}</div><small>{task.contactName ? `${task.contactName} · ${task.contactPhone ?? "Telefone indisponível"}` : task.contactPhone ?? (task.conversationId ? "Conversa vinculada" : "Sem vínculo")}</small><footer><span className="task-card-assignee"><UserCheck size={11} /> {task.assigneeName ?? "Sem responsável"}</span>{task.dueAt && <time className={overdue ? "overdue" : ""}><Clock3 size={11} /> {overdue ? "Atrasada · " : ""}{localDateTime(task.dueAt)}</time>}</footer><div className="task-card-actions">{status !== "todo" && <button onClick={() => void updateStatus(task, "todo")}>A fazer</button>}{status !== "in_progress" && <button onClick={() => void updateStatus(task, "in_progress")}>Em andamento</button>}{status !== "done" && <button onClick={() => void updateStatus(task, "done")}><CheckCircle2 size={13} /> Concluir</button>}</div></article>; })}{column.pagination.pages > 1 && <nav className="task-pagination" aria-label={`Paginação de ${taskStatusLabels[status]}`}><span>Página {column.pagination.page} de {column.pagination.pages}</span><div><button type="button" className="outline" disabled={column.pagination.page <= 1} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] - 1 }))}>Anterior</button><button type="button" className="outline" disabled={column.pagination.page >= column.pagination.pages} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] + 1 }))}>Próxima</button></div></nav>}</section>; })}</div></section>;
+  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Operação da equipe</span><h1>Tarefas e demandas</h1><p>Encaminhe pendências diretamente para um responsável, lead ou conversa.</p></div><div className="planning-actions"><label className="calendar-user-filter"><UserCheck size={13} /><select value={assigneeFilter} onChange={(event) => changeAssigneeFilter(event.target.value)} aria-label="Filtrar por usuário"><option value="">Todos os usuários</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><button className="outline" onClick={() => void load()}>Atualizar</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<form className="card task-form" onSubmit={create}><div className="planning-form-heading"><ListTodo size={20} /><div><strong>Nova demanda</strong><small>Use o vínculo para manter a tarefa no contexto do atendimento.</small></div></div><div className="planning-form-grid"><label>Título<input name="title" required placeholder="Ex.: Conferir contrato e retornar ao cliente" /></label><label>Responsável<select name="assigneeId" defaultValue={currentUser.id}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal">{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label><label>Cliente<select name="contactId"><option value="">Sem vínculo</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select></label><label>Conversa/Lead<select name="conversationId"><option value="">Sem vínculo</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.name}</option>)}</select></label><label>Processo<select name="processId"><option value="">Sem vínculo</option>{processes.map((process) => <option key={process.id} value={process.id}>{process.internalCode} — {process.title}</option>)}</select></label><label className="planning-form-wide">Link (pasta, documento etc.) — opcional<input name="linkUrl" type="url" placeholder="https://drive.google.com/..." /></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Detalhes da demanda" /></label></div><div className="form-actions"><button className="primary" disabled={busy}>{busy ? "Encaminhando..." : "Criar tarefa"}</button></div></form><div className="task-board">{loading ? <div className="card empty"><LoaderCircle className="spin" size={18} /> Carregando tarefas...</div> : taskStatuses.map((status) => { const column = columns[status]; const columnTasks = column.tasks; const StatusIcon = taskStatusIcons[status]; return <section className="task-column" key={status}><header><h2><StatusIcon size={14} /> {taskStatusLabels[status]}</h2><span>{column.pagination.total}</span></header>{columnTasks.length === 0 ? <Empty text="Nenhuma tarefa nesta etapa." /> : columnTasks.map((task) => { const overdue = isTaskOverdue(task); return <article className={`card task-card priority-${task.priority}${overdue ? " overdue" : ""}${task.isCriminal ? " criminal" : ""}${task.status === "done" ? " status-done" : ""}`} key={task.id}><div className="task-card-top"><span className="task-priority-pill">{taskPriorityLabels[task.priority]}</span><button title="Excluir tarefa" onClick={() => void remove(task)}><Trash2 size={14} /></button></div><strong>{task.title}</strong><div className="task-progress" aria-label={`Progresso: ${taskProgress(task.status)}%`}><span style={{ width: `${taskProgress(task.status)}%` }} /></div>{task.description && <p>{task.description}</p>}<div className="task-card-badges">{task.publicationId && <span className={`task-publication-badge${task.isCriminal ? " criminal" : ""}`}>{task.isCriminal ? <AlertTriangle size={11} /> : <Gavel size={11} />} {task.isCriminal ? "Criminal" : "Intimação"}{task.publicationCnj ? ` · ${task.publicationCnj}` : ""}</span>}{task.processId && <span className="task-process-badge"><BriefcaseBusiness size={11} /> {task.processInternalCode ?? task.processTitle ?? "Processo vinculado"}</span>}{task.linkUrl && <a className="task-link-badge" href={task.linkUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} title={task.linkUrl}><Folder size={11} /> Abrir link</a>}</div><small>{task.contactName ? `${task.contactName} · ${task.contactPhone ?? "Telefone indisponível"}` : task.contactPhone ?? (task.conversationId ? "Conversa vinculada" : "Sem vínculo")}</small><footer><span className="task-card-assignee"><UserCheck size={11} /> {task.assigneeName ?? "Sem responsável"}</span>{task.dueAt && <time className={overdue ? "overdue" : ""}><Clock3 size={11} /> {overdue ? "Atrasada · " : ""}{localDateTime(task.dueAt)}</time>}</footer><div className="task-card-actions">{status !== "todo" && <button onClick={() => void updateStatus(task, "todo")}>A fazer</button>}{status !== "in_progress" && <button onClick={() => void updateStatus(task, "in_progress")}>Em andamento</button>}{status !== "done" && <button onClick={() => void updateStatus(task, "done")}><CheckCircle2 size={13} /> Concluir</button>}</div></article>; })}{column.pagination.pages > 1 && <nav className="task-pagination" aria-label={`Paginação de ${taskStatusLabels[status]}`}><span>Página {column.pagination.page} de {column.pagination.pages}</span><div><button type="button" className="outline" disabled={column.pagination.page <= 1} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] - 1 }))}>Anterior</button><button type="button" className="outline" disabled={column.pagination.page >= column.pagination.pages} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] + 1 }))}>Próxima</button></div></nav>}</section>; })}</div></section>;
 }
 
 function formatDocumentSize(size: number | null): string {
@@ -2731,7 +2742,8 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
   function goToFolder(index: number) { const folder = folderTrail[index]; if (!folder) return; setParentId(folder.id); setFolderTrail((current) => current.slice(0, index + 1)); setAppliedSearch(""); setSearch(""); setNextPageToken(null); }
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const input = event.currentTarget.elements.namedItem("files");
+    const formElement = event.currentTarget;
+    const input = formElement.elements.namedItem("files");
     const selected = input instanceof HTMLInputElement ? [...(input.files ?? [])] : [];
     if (!selected.length) return;
     setBusy(true); setNotice(null);
@@ -2742,7 +2754,7 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
       if (contactId) uploadParams.set("contactId", contactId);
       const params = uploadParams.toString() ? `?${uploadParams}` : "";
       await api(`/api/drive/files${params}`, { method: "POST", body: form });
-      event.currentTarget.reset(); await load(); publishDriveChange(); setNotice({ message: `${selected.length} arquivo(s) enviado(s) ao Google Drive.`, tone: "success" });
+      formElement.reset(); await load(); publishDriveChange(); setNotice({ message: `${selected.length} arquivo(s) enviado(s) ao Google Drive.`, tone: "success" });
     } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível enviar os arquivos.", tone: "error" }); }
     finally { setBusy(false); }
   }
@@ -2811,7 +2823,8 @@ function DocumentsPanel({ contacts, googleDrive, onBack }: { contacts: Contact[]
   useEffect(() => { if (!selectedContactId && contacts[0]) setSelectedContactId(contacts[0].id); }, [contacts, selectedContactId]);
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const input = event.currentTarget.elements.namedItem("documents");
+    const formElement = event.currentTarget;
+    const input = formElement.elements.namedItem("documents");
     const files = input instanceof HTMLInputElement ? [...(input.files ?? [])] : [];
     if (!selectedContactId || !files.length) return;
     setBusy(true); setNotice(null);
@@ -2820,7 +2833,7 @@ function DocumentsPanel({ contacts, googleDrive, onBack }: { contacts: Contact[]
       files.forEach((file) => form.append("documents", file));
       await api(`/api/contacts/${selectedContactId}/documents`, { method: "POST", body: form });
       publishDriveChange();
-      event.currentTarget.reset();
+      formElement.reset();
       await load();
       setNotice({ message: `${files.length} documento(s) enviado(s) ao Google Drive.`, tone: "success" });
     } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível enviar os documentos.", tone: "error" }); }
