@@ -73,7 +73,7 @@ function requireDriveConfiguration(env: AppEnv): {
   privateKey?: string;
   folderId?: string;
 } {
-  if (env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET && env.GOOGLE_OAUTH_REFRESH_TOKEN) {
+  if (env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET) {
     return {
       mode: "oauth",
       clientId: env.GOOGLE_OAUTH_CLIENT_ID,
@@ -96,13 +96,16 @@ function requireDriveConfiguration(env: AppEnv): {
 async function accessToken(env: AppEnv): Promise<string> {
   const configuration = requireDriveConfiguration(env);
   if (configuration.mode === "oauth") {
+    const stored = await env.DB.prepare("SELECT refresh_token AS refreshToken FROM google_oauth_tokens WHERE id = 'default'").first<{ refreshToken: string }>();
+    const refreshToken = stored?.refreshToken ?? configuration.refreshToken;
+    if (!refreshToken) throw new HttpError("O Google Drive ainda não foi autorizado. Clique em reconectar.", 503);
     const response = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         client_id: configuration.clientId!,
         client_secret: configuration.clientSecret!,
-        refresh_token: configuration.refreshToken!,
+        refresh_token: refreshToken,
         grant_type: "refresh_token",
       }),
     });
@@ -151,6 +154,73 @@ async function driveFetch(env: AppEnv, url: string, init: RequestInit = {}): Pro
 
 export async function googleFetch(env: AppEnv, url: string, init: RequestInit = {}): Promise<Response> {
   return driveFetch(env, url, init);
+}
+
+const GOOGLE_OAUTH_SCOPES = "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly";
+
+function appBaseUrl(env: AppEnv): string {
+  if (!env.APP_BASE_URL) throw new HttpError("A URL base do aplicativo não está configurada.", 503);
+  return env.APP_BASE_URL;
+}
+
+function driveOAuthRedirectUri(env: AppEnv): string {
+  return `${appBaseUrl(env)}/api/drive/oauth-callback`;
+}
+
+export async function startDriveOAuth(env: AppEnv, user: SessionUser): Promise<Response> {
+  if (!env.GOOGLE_OAUTH_CLIENT_ID) throw new HttpError("O Google Drive ainda não foi configurado pelo administrador.", 503);
+  const state = base64Url(crypto.getRandomValues(new Uint8Array(24)));
+  const now = new Date();
+  await env.DB.prepare("DELETE FROM google_oauth_states WHERE created_at < ?1").bind(new Date(now.getTime() - 10 * 60 * 1000).toISOString()).run();
+  await env.DB.prepare("INSERT INTO google_oauth_states (state, created_by, created_at) VALUES (?1, ?2, ?3)").bind(state, user.id, now.toISOString()).run();
+  const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  authUrl.searchParams.set("client_id", env.GOOGLE_OAUTH_CLIENT_ID);
+  authUrl.searchParams.set("redirect_uri", driveOAuthRedirectUri(env));
+  authUrl.searchParams.set("response_type", "code");
+  authUrl.searchParams.set("scope", GOOGLE_OAUTH_SCOPES);
+  authUrl.searchParams.set("access_type", "offline");
+  authUrl.searchParams.set("prompt", "consent");
+  authUrl.searchParams.set("state", state);
+  return Response.redirect(authUrl.toString(), 302);
+}
+
+export async function completeDriveOAuth(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
+  const url = new URL(request.url);
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  const errorParam = url.searchParams.get("error");
+  const back = (status: "connected" | "error", message?: string) => {
+    const target = new URL(appBaseUrl(env));
+    target.searchParams.set("view", "drive");
+    target.searchParams.set("driveAuth", status);
+    if (message) target.searchParams.set("driveAuthMessage", message);
+    return Response.redirect(target.toString(), 302);
+  };
+  if (errorParam) return back("error", "Autorização cancelada no Google.");
+  if (!code || !state) return back("error", "Resposta inválida do Google.");
+  const stateRow = await env.DB.prepare("SELECT state FROM google_oauth_states WHERE state = ?1 AND created_by = ?2").bind(state, user.id).first();
+  await env.DB.prepare("DELETE FROM google_oauth_states WHERE state = ?1").bind(state).run();
+  if (!stateRow) return back("error", "Link de autorização expirado. Tente novamente.");
+  if (!env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) throw new HttpError("O Google Drive ainda não foi configurado pelo administrador.", 503);
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: env.GOOGLE_OAUTH_CLIENT_ID,
+      client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+      redirect_uri: driveOAuthRedirectUri(env),
+      grant_type: "authorization_code",
+    }),
+  });
+  const result = await response.json().catch(() => null) as { refresh_token?: string } | null;
+  if (!response.ok || !result?.refresh_token) return back("error", "O Google não retornou autorização de acesso contínuo. Tente novamente e aceite todas as permissões.");
+  const now = new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO google_oauth_tokens (id, refresh_token, updated_at, updated_by) VALUES ('default', ?1, ?2, ?3)
+    ON CONFLICT(id) DO UPDATE SET refresh_token = excluded.refresh_token, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
+    .bind(result.refresh_token, now, user.id).run();
+  await audit(env, user, "drive.oauth.reconnect", "drive", "default", {});
+  return back("connected");
 }
 
 type DriveWatchRow = {

@@ -28,7 +28,7 @@ import {
 import type { AppEnv } from "./types";
 import { handleZApiWebhook } from "./webhook";
 import { createUser, deleteUser, getUserAvatar, listChatAttendants, listLeadAttendants, listUsers, registerUser, sendPasswordReset, updateUserAccess } from "./settings";
-import { deleteContactDocument, deleteDriveFile, downloadContactDocument, downloadDriveFile, ensureDriveWatch, handleDriveWebhook, listContactDocuments, listDriveFiles, renameContactDocument, renameDriveFile, uploadContactDocuments, uploadDriveFiles } from "./drive";
+import { completeDriveOAuth, deleteContactDocument, deleteDriveFile, downloadContactDocument, downloadDriveFile, ensureDriveWatch, handleDriveWebhook, listContactDocuments, listDriveFiles, renameContactDocument, renameDriveFile, startDriveOAuth, uploadContactDocuments, uploadDriveFiles } from "./drive";
 import { DRIVE_ROOM, INBOX_ROOM, TEAM_ROOM } from "./realtime";
 import { handleLunaRequest } from "./luna";
 import { listConversationTags, updateConversationTag } from "./tags";
@@ -321,6 +321,14 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/drive/ws") {
     requireAdmin(user);
     return env.CHAT_ROOMS.getByName(DRIVE_ROOM).fetch(request);
+  }
+  if (method === "GET" && pathname === "/api/drive/connect") {
+    requireAdmin(user);
+    return startDriveOAuth(env, user);
+  }
+  if (method === "GET" && pathname === "/api/drive/oauth-callback") {
+    requireAdmin(user);
+    return completeDriveOAuth(request, env, user);
   }
   if (method === "POST" && pathname === "/api/drive/files") {
     requirePermission(user, "clients");

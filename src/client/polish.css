@@ -800,6 +800,8 @@ input:focus, select:focus, textarea:focus { border-color: #9b805e !important; bo
 .drive-workspace:has(.client-notice.error) .drive-connected { border-color: #f1c5c5; background: #fff0f0; color: #a33b3b; font-size: 0; }
 .drive-workspace:has(.client-notice.error) .drive-connected::after { content: "Autorização necessária"; font-size: 11px; }
 .drive-workspace:has(.client-notice.error) .drive-connected i { background: #cf4d4d; }
+.drive-reconnect { min-height: 29px; padding: 0 12px; border-color: #e0a3a3; color: #a33b3b; font-size: 11px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.drive-reconnect:hover { background: #fff0f0; border-color: #cf4d4d; }
 .drive-summary { display: flex; align-items: baseline; gap: 8px; margin: 22px 2px 12px; color: var(--muted); font-size: 12px; }
 .drive-summary strong { color: var(--graphite); font-size: 20px; }
 .drive-summary b { width: 1px; height: 18px; margin: 0 8px; background: #ddd3c7; }
