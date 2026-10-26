@@ -1031,6 +1031,10 @@ button:focus-visible, a:focus-visible { outline: 3px solid rgb(201 152 66 / 38%)
 .planning-form-grid label { display: grid; gap: 6px; color: #51483e; font-size: 11px; font-weight: 600; }
 .planning-form-grid input, .planning-form-grid select, .planning-form-grid textarea { width: 100%; min-height: 40px; padding: 9px 11px; border: 1px solid #ddd3c6; border-radius: 9px; background: #fff; color: #332e29; font-size: 12px; outline: 0; }
 .planning-form-grid textarea { min-height: 70px; resize: vertical; }
+.process-autocomplete { position: relative; }
+.process-autocomplete input { padding-right: 30px; }
+.process-autocomplete-clear { position: absolute; top: 50%; right: 8px; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: #f1e9dd; color: #89786a; transform: translateY(-50%); cursor: pointer; }
+.process-autocomplete-clear:hover { background: #e4d7c7; color: #51483e; }
 .planning-form-wide { grid-column: 1 / -1; }
 .planning-list { overflow: hidden; }
 .calendar-month-toolbar { justify-content: flex-start; margin-bottom: 16px; padding: 0 4px; }
