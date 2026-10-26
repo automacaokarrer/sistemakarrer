@@ -753,14 +753,17 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
     }
   }
   useEffect(() => setActionError(""), [selected?.id]);
+  const searching = search.trim().length > 0;
   const filtered = conversations.filter((item) => {
+    if (!matchesSearch(`${item.name} ${item.phone}`, search)) return false;
+    if (searching) return true;
     const matchesArchive = filter === "archived" ? item.archived : !item.archived;
     const matchesFilter = filter === "archived" || filter === "all"
       || (filter === "mine" && item.assigneeId === currentUser.id)
       || (filter === "unassigned" && !item.assigneeId)
       || (filter === "unread" && item.unreadCount > 0)
       || (filter === "hot" && item.classification === "hot");
-    return matchesArchive && matchesFilter && matchesSearch(`${item.name} ${item.phone}`, search);
+    return matchesArchive && matchesFilter;
   }).sort((left, right) => {
     if (sort !== "waiting") return 0;
     if (left.waitingSince && right.waitingSince) return new Date(left.waitingSince).getTime() - new Date(right.waitingSince).getTime();
@@ -3233,7 +3236,7 @@ function formatWaitingTime(waitingSince: string, now: number): string {
 function ConversationRow({ conversation, active, now, onClick }: { conversation: Conversation; active: boolean; now: number; onClick: () => void }) {
   const displayName = conversationDisplayName(conversation);
   const stage = leadStageValue(conversation.stage);
-  return <button className={`conversation-row ${active ? "active" : ""}`} onClick={onClick}><Avatar name={displayName} imageUrl={conversation.avatarUrl} online={conversation.online} size="sm" /><span><strong>{displayName}</strong><small>{conversation.lastMessageType === "audio" ? "Áudio" : conversation.lastMessage ?? leadStageLabel(conversation.stage)}</small><span className="conversation-meta"><em className={`conversation-service-status ${conversation.serviceStatus}`}>{serviceStatusLabel[conversation.serviceStatus]}</em>{stage && <em className="conversation-lead-stage">{leadStageLabel(stage)}</em>}{conversation.lunaAutonomousEnabled && <em className="conversation-luna"><Bot size={11} />Luna ativa</em>}{conversation.waitingSince && <em className="conversation-waiting"><Clock3 size={11} />Aguardando há {formatWaitingTime(conversation.waitingSince, now)}</em>}{conversation.assigneeName && <em className="conversation-assignee"><i />{conversation.assigneeName} atendendo</em>}</span></span><time>{formatTime(conversation.lastMessageAt)}{conversation.unreadCount > 0 && <b aria-label={`${conversation.unreadCount} ${conversation.unreadCount === 1 ? "mensagem não lida" : "mensagens não lidas"}`}>{conversation.unreadCount}</b>}</time></button>;
+  return <button className={`conversation-row ${active ? "active" : ""}`} onClick={onClick}><Avatar name={displayName} imageUrl={conversation.avatarUrl} online={conversation.online} size="sm" /><span><strong>{displayName}</strong><small>{conversation.lastMessageType === "audio" ? "Áudio" : conversation.lastMessage ?? leadStageLabel(conversation.stage)}</small><span className="conversation-meta">{conversation.archived && <em className="conversation-archived"><Archive size={11} />Arquivada</em>}<em className={`conversation-service-status ${conversation.serviceStatus}`}>{serviceStatusLabel[conversation.serviceStatus]}</em>{stage && <em className="conversation-lead-stage">{leadStageLabel(stage)}</em>}{conversation.lunaAutonomousEnabled && <em className="conversation-luna"><Bot size={11} />Luna ativa</em>}{conversation.waitingSince && <em className="conversation-waiting"><Clock3 size={11} />Aguardando há {formatWaitingTime(conversation.waitingSince, now)}</em>}{conversation.assigneeName && <em className="conversation-assignee"><i />{conversation.assigneeName} atendendo</em>}</span></span><time>{formatTime(conversation.lastMessageAt)}{conversation.unreadCount > 0 && <b aria-label={`${conversation.unreadCount} ${conversation.unreadCount === 1 ? "mensagem não lida" : "mensagens não lidas"}`}>{conversation.unreadCount}</b>}</time></button>;
 }
 function Brand() { return <div className="brand"><img src="/karrer-logo.png" alt="Karrer & Advogados" /></div>; }
 function Avatar({ name, imageUrl, online, size = "md", onClick }: { name: string | null; imageUrl?: string | null; online?: boolean; size?: "xs" | "sm" | "md"; onClick?: () => void }) { const [failed, setFailed] = useState(false); useEffect(() => setFailed(false), [imageUrl]); const content = <>{imageUrl && !failed ? <img src={imageUrl} alt={`Foto de ${name ?? "usuário"}`} loading="lazy" onError={() => setFailed(true)} /> : initials(name)}{online && <i />}</>; return onClick ? <button type="button" className={`avatar avatar-button ${size}`} aria-label={`Abrir foto de ${name ?? "usuário"}`} onClick={onClick}>{content}</button> : <div className={`avatar ${size}`}>{content}</div>; }
