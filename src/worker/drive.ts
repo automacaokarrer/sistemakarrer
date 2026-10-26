@@ -464,20 +464,44 @@ function validDriveId(value: string): boolean {
   return value === "root" || /^[A-Za-z0-9_-]{10,200}$/.test(value);
 }
 
+function stripAccents(value: string): string {
+  return value.normalize("NFD").replace(/[̀-ͯ]/g, "");
+}
+
+const DRIVE_SORT_ORDER_BY: Record<string, string> = {
+  name_asc: "folder,name_natural",
+  name_desc: "folder,name_natural desc",
+  modified_desc: "folder,modifiedTime desc",
+  modified_asc: "folder,modifiedTime",
+};
+
+const DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder";
+
 export async function listDriveFiles(env: AppEnv, url: URL): Promise<Response> {
   requireDriveConfiguration(env);
   const search = cleanText(url.searchParams.get("search"), 120) ?? "";
   const parentId = cleanText(url.searchParams.get("parentId"), 200) ?? "root";
   const pageToken = cleanText(url.searchParams.get("pageToken"), 2048) ?? "";
   const allFiles = url.searchParams.get("all") === "1";
+  const type = url.searchParams.get("type") === "folder" ? "folder" : url.searchParams.get("type") === "file" ? "file" : "all";
+  const sort = DRIVE_SORT_ORDER_BY[url.searchParams.get("sort") ?? ""] ? url.searchParams.get("sort")! : "name_asc";
   if (!validDriveId(parentId)) throw new HttpError("Pasta do Google Drive inválida.", 422);
   const clauses = ["trashed = false"];
-  if (!allFiles) clauses.push(`'${escapeDriveQuery(parentId)}' in parents`);
-  if (search) clauses.push(`name contains '${escapeDriveQuery(search)}'`);
+  // Com uma busca ativa, procura em todo o Drive (não só na pasta aberta) — o usuário não precisa marcar "Todo o Drive" manualmente.
+  if (!allFiles && !search) clauses.push(`'${escapeDriveQuery(parentId)}' in parents`);
+  if (search) {
+    const term = escapeDriveQuery(search);
+    const foldedTerm = escapeDriveQuery(stripAccents(search));
+    const terms = foldedTerm === term ? [term] : [term, foldedTerm];
+    const searchClause = terms.map((item) => `name contains '${item}' or fullText contains '${item}'`).join(" or ");
+    clauses.push(`(${searchClause})`);
+  }
+  if (type === "folder") clauses.push(`mimeType = '${DRIVE_FOLDER_MIME}'`);
+  else if (type === "file") clauses.push(`mimeType != '${DRIVE_FOLDER_MIME}'`);
   const params = new URLSearchParams({
     q: clauses.join(" and "),
-    pageSize: "100",
-    orderBy: "folder,name_natural",
+    pageSize: "30",
+    orderBy: DRIVE_SORT_ORDER_BY[sort],
     spaces: "drive",
     supportsAllDrives: "true",
     includeItemsFromAllDrives: "true",

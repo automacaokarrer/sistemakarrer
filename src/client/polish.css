@@ -747,6 +747,18 @@ input:focus, select:focus, textarea:focus { border-color: #9b805e !important; bo
 .drive-search-all { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
 .drive-search-all input { accent-color: #8c6c48; }
 .drive-new-folder { min-height: 38px; white-space: nowrap; }
+.drive-type-filter { display: inline-flex; border: 1px solid #d8d2c5; border-radius: 8px; overflow: hidden; }
+.drive-type-filter button { min-height: 38px; padding: 0 12px; border: 0; border-right: 1px solid #d8d2c5; background: #fff; color: var(--muted); font-size: 12px; cursor: pointer; }
+.drive-type-filter button:last-child { border-right: 0; }
+.drive-type-filter button.active { background: var(--graphite); color: #fff; }
+.drive-sort-select { min-height: 38px; padding: 0 10px; border: 1px solid #d8d2c5; border-radius: 8px; background: #fff; color: var(--graphite); font-size: 12px; }
+.drive-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; color: #87776a; font-size: 12px; }
+.drive-pagination button { display: inline-flex; align-items: center; gap: 4px; min-height: 34px; }
+.drive-folder-form { display: grid; gap: 14px; min-width: min(420px, 80vw); }
+.drive-folder-form label { display: grid; gap: 6px; font-size: 12px; font-weight: 600; color: var(--graphite); }
+.drive-folder-form input { min-height: 40px; padding: 0 12px; border: 1px solid #d8d2c5; border-radius: 8px; outline: 0; font: inherit; }
+.drive-folder-form input:focus { border-color: var(--graphite); box-shadow: 0 0 0 2px #2b2b2b13; }
+.drive-folder-form .form-actions { margin-top: 0; }
 .drive-folder-link { overflow: hidden; padding: 0; border: 0; background: transparent; color: var(--graphite); font: inherit; font-weight: 700; text-align: left; text-decoration: underline; text-decoration-color: #c3a980; text-underline-offset: 3px; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .drive-folder-link:hover { color: #795f40; }
 .drive-browser-page { padding-top: 22px; }
@@ -810,7 +822,7 @@ input:focus, select:focus, textarea:focus { border-color: #9b805e !important; bo
 .drive-workspace-tabs button { display: inline-flex; align-items: center; gap: 7px; min-height: 42px; padding: 0 2px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .drive-workspace-tabs button.active { border-bottom-color: #3b3027; color: var(--graphite); font-weight: 700; }
 .drive-management-toolbar { align-items: center; min-height: 42px; margin-bottom: 24px; }
-.drive-toolbar-actions { display: flex; align-items: center; gap: 9px; }
+.drive-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
 .drive-toolbar-actions .search-box { margin: 0; }
 .drive-folder-section, .drive-document-section { margin-top: 22px; }
 .drive-folder-section > header, .drive-document-section > header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
