@@ -54,6 +54,7 @@ import {
 import { ClipboardEvent, FocusEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, initials } from "./api";
+import { matchesSearch } from "./search";
 import { leadStageLabel, leadStageOptions, leadStageValue } from "./types";
 import { bankOptions } from "./banks";
 import { processTypeExtraFields, processTypeOptions } from "./processType";
@@ -759,7 +760,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
       || (filter === "unassigned" && !item.assigneeId)
       || (filter === "unread" && item.unreadCount > 0)
       || (filter === "hot" && item.classification === "hot");
-    return matchesArchive && matchesFilter && `${item.name} ${item.phone}`.toLowerCase().includes(search.toLowerCase());
+    return matchesArchive && matchesFilter && matchesSearch(`${item.name} ${item.phone}`, search);
   }).sort((left, right) => {
     if (sort !== "waiting") return 0;
     if (left.waitingSince && right.waitingSince) return new Date(left.waitingSince).getTime() - new Date(right.waitingSince).getTime();
@@ -1434,8 +1435,7 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
     const person = teamById.get(id);
     return { id, name, avatarUrl: person?.avatarUrl ?? null, online: id === currentUserId || Boolean(person?.online), activeCount: person?.activeCount ?? 0, waitingCount: person?.waitingCount ?? 0, average, count: replies.length };
   });
-  const normalizedSearch = search.trim().toLocaleLowerCase("pt-BR");
-  const leads = periodLeads.filter((item) => (filter === "all" || item.classification === filter) && `${item.name} ${item.phone} ${item.stage} ${item.assigneeName ?? ""}`.toLocaleLowerCase("pt-BR").includes(normalizedSearch));
+  const leads = periodLeads.filter((item) => (filter === "all" || item.classification === filter) && matchesSearch(`${item.name} ${item.phone} ${item.stage} ${item.assigneeName ?? ""}`, search));
   const totalPages = Math.max(1, Math.ceil(leads.length / leadsPerPage));
   const currentPage = Math.min(page, totalPages);
   const firstLeadIndex = (currentPage - 1) * leadsPerPage;
@@ -2848,8 +2848,7 @@ function DocumentsPanel({ contacts, googleDrive, onBack }: { contacts: Contact[]
       setNotice({ message: "Documento excluído do Google Drive.", tone: "success" });
     } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir o documento.", tone: "error" }); }
   }
-  const normalizedSearch = search.trim().toLocaleLowerCase("pt-BR");
-  const visible = documents.filter((item) => !normalizedSearch || `${item.fileName} ${item.contactName ?? ""} ${item.contactPhone}`.toLocaleLowerCase("pt-BR").includes(normalizedSearch));
+  const visible = documents.filter((item) => matchesSearch(`${item.fileName} ${item.contactName ?? ""} ${item.contactPhone}`, search));
   if (!googleDrive) return <section className="page documents-page"><div className="page-heading"><div><span className="eyebrow">Armazenamento</span><h1>Documentos</h1><p>O Google Drive institucional ainda aguarda configuração.</p></div><button className="outline" onClick={onBack}>Cadastro de clientes</button></div><div className="card documents-disabled"><FileText size={28} /><h2>Drive aguardando o administrador</h2><p>Quando os três secrets institucionais estiverem configurados, os documentos poderão ser enviados para a pasta controlada pela Karrer.</p></div></section>;
   return <section className="page documents-page"><header className="documents-hero"><div><span className="eyebrow">Google Drive institucional</span><h1>Documentos</h1><p>Arquivos vinculados aos clientes, com catálogo no CRM.</p></div><div className="documents-hero-actions"><button className="outline" onClick={onBack}>Cadastro</button><form className="documents-upload" onSubmit={upload}><select value={selectedContactId} onChange={(event) => setSelectedContactId(event.target.value)} disabled={!contacts.length || busy} aria-label="Cliente do documento"><option value="">Selecione o cliente</option>{contacts.map((contact) => <option value={contact.id} key={contact.id}>{contact.name ?? contact.phone}</option>)}</select><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Enviar documentos"}<input name="documents" type="file" multiple disabled={!selectedContactId || busy} /></label><button className="primary" disabled={!selectedContactId || busy}>Salvar</button></form></div></header><div className="documents-toolbar"><div><strong>{documents.length}</strong> arquivos sincronizados</div><div className="search-box"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar arquivo ou cliente" /></div></div>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="card documents-table"><div className="documents-table-head"><span>Arquivo</span><span>Cliente</span><span>Atualizado</span><span>Ações</span></div>{loading ? <div className="empty"><LoaderCircle className="spin" size={18} /> Carregando documentos...</div> : visible.map((item) => <div className="documents-row" key={item.id}><div className="document-name"><FileText size={18} /><span><strong>{item.fileName}</strong><small>{item.mimeType} · {formatDocumentSize(item.fileSize)}</small></span></div><span>{item.contactName ?? item.contactPhone}</span><time>{formatTime(item.updatedAt || item.createdAt)}</time><div className="document-actions"><button className="icon-button" title="Baixar" aria-label={`Baixar ${item.fileName}`} onClick={() => void download(item)}><Download size={15} /></button><button className="icon-button" title="Renomear" aria-label={`Renomear ${item.fileName}`} onClick={() => void rename(item)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${item.fileName}`} onClick={() => void remove(item)}><Trash2 size={15} /></button></div></div>)}{!loading && !visible.length && <Empty text={search ? "Nenhum documento corresponde à busca." : "Nenhum documento enviado ao Drive."} />}</div></section>;
 }
@@ -2864,7 +2863,7 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
   const [documentCount, setDocumentCount] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
   const selected = contacts.find((contact) => contact.id === selectedId) ?? null;
-  const visible = contacts.filter((contact) => `${contact.name} ${contact.phone}`.toLowerCase().includes(search.toLowerCase()));
+  const visible = contacts.filter((contact) => matchesSearch(`${contact.name} ${contact.phone}`, search));
   const completeContacts = contacts.filter((contact) => contact.profileComplete).length;
   const pendingContacts = contacts.length - completeContacts;
   const bankContacts = contacts.filter((contact) => Boolean(contact.bank)).length;
