@@ -906,11 +906,15 @@ export async function createPublicationTask(request: Request, env: AppEnv, user:
   const dueAt = cleanText(input.dueAt, 80);
   const taskId = crypto.randomUUID();
   const stamp = now();
-  await env.DB.batch([
+  const statements = [
     env.DB.prepare("INSERT INTO tasks (id, process_id, title, description, status, priority, assignee_id, due_at, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'todo', ?5, ?6, ?7, ?8, ?9, ?9)").bind(taskId, publication.processId, title, cleanText(input.description, 4000), priority, assigneeId, dueAt, user.id, stamp),
     env.DB.prepare("INSERT INTO publication_tasks (publication_id, task_id) VALUES (?1, ?2)").bind(publicationId, taskId),
-  ]);
-  await recordAction(env, user, publicationId, "status", { observation: "Tarefa criada e vinculada à publicação." });
+  ];
+  if (publication.operationalStatus === "new") {
+    statements.push(env.DB.prepare("UPDATE judicial_publications SET operational_status = 'action_started', last_consulted_at = ?1, updated_at = ?1 WHERE id = ?2").bind(stamp, publicationId));
+  }
+  await env.DB.batch(statements);
+  await recordAction(env, user, publicationId, "status", { observation: "Tarefa criada e vinculada à publicação. Saiu de 'Novas' para 'Em andamento'." });
   return json({ taskId }, { status: 201 });
 }
 
