@@ -48,6 +48,7 @@ describe("normalização das publicações judiciais", () => {
 
   it("lê o campo de teor usado pela resposta real do DJEN", () => {
     expect(djenItemText({ texto: "<p>Intimação&nbsp;para manifestação.</p>" })).toBe("Intimação para manifestação.");
+    expect(djenItemText({ texto: "<p>DistribuiÃ§Ã£o&nbsp;Processual do Segundo Grau.</p>" })).toBe("Distribuição Processual do Segundo Grau.");
   });
 
   it("classifica o assunto jurídico em vez de deixar tudo como publicação genérica", () => {

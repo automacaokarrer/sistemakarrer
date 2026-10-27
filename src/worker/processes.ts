@@ -3,6 +3,7 @@ import { audit } from "./repository";
 import { matchContactIdByDocument, parseProcessTypeDetails, processTypeDetailsJson, processTypeValue } from "./process-type";
 import { logProcessTimeline, propagateProcessToTasks } from "./process-timeline";
 import { isCriminalPublication, publicationUrgencyLevel } from "./publications";
+import { repairMojibake } from "./text-normalization";
 import type { AppEnv, SessionUser } from "./types";
 
 type ProcessStatus = "active" | "archived" | "closed";
@@ -351,6 +352,7 @@ export async function getProcess(env: AppEnv, processId: string): Promise<Respon
       tasks: tasks.results,
       publications: publications.results.map(({ legalOn, legalStatus, criticalOn, ...row }) => ({
         ...row,
+        originalText: repairMojibake(row.originalText),
         isCriminal: isCriminalPublication(row.courtBody, row.proceduralClass),
         urgencyLevel: row.status === "completed" ? null : publicationUrgencyLevel(legalStatus === "confirmed" && legalOn ? legalOn : criticalOn ?? legalOn ?? null),
       })),

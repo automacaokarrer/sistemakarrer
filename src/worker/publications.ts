@@ -4,6 +4,7 @@ import { googleFetch } from "./drive";
 import { socksFetch } from "./socks-fetch-cf";
 import { holidaysFromDate } from "./holidays";
 import { logProcessTimeline, propagateProcessToTasks } from "./process-timeline";
+import { repairMojibake, repairMojibakeJson } from "./text-normalization";
 import type { AppEnv, SessionUser } from "./types";
 
 const DJEN_API = "https://comunicaapi.pje.jus.br/api/v1";
@@ -355,7 +356,7 @@ function itemString(item: DjenItem, keys: string[]): string | null {
 }
 
 export function djenItemText(item: DjenItem): string {
-  return stripMarkup(item.text ?? item.texto ?? item.conteudo ?? item.conteudoComunicacao ?? "");
+  return repairMojibake(stripMarkup(item.text ?? item.texto ?? item.conteudo ?? item.conteudoComunicacao ?? ""));
 }
 function itemText(item: DjenItem): string { return djenItemText(item); }
 function sourceId(item: DjenItem): string | null {
@@ -624,12 +625,20 @@ function effectiveDueOn(row: Pick<PublicationRow, "legalOn" | "legalStatus" | "c
 function mapPublication(row: PublicationRow): Record<string, unknown> {
   const { originalText, ...publicRow } = row;
   void originalText;
+  const repairedPublicRow = Object.fromEntries(Object.entries(publicRow).map(([key, value]) => [
+    key,
+    key === "summaryJson" ? repairMojibakeJson(typeof value === "string" ? value : null) : typeof value === "string" ? repairMojibake(value) : value,
+  ]));
+  const summary = parseJson<Record<string, unknown> | null>(typeof repairedPublicRow.summaryJson === "string" ? repairedPublicRow.summaryJson : null, null);
+  const repairedSummary = summary
+    ? Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, typeof value === "string" ? repairMojibake(value) : value]))
+    : null;
   return {
-    ...publicRow,
+    ...repairedPublicRow,
     cnjNumber: formatCnj(row.cnjNumber),
     lawyers: row.lawyerNames ? row.lawyerNames.split(",").filter(Boolean) : [],
-    summary: parseJson(row.summaryJson, null),
-    parties: parseJson(row.partiesJson, []),
+    summary: repairedSummary,
+    parties: parseJson(repairMojibakeJson(row.partiesJson), []),
     needsReview: row.processingStatus === "needs_review" || row.legalStatus !== "confirmed",
     isCriminal: isCriminalPublication(row.courtBody, row.proceduralClass),
     urgencyLevel: row.operationalStatus === "completed" ? null : publicationUrgencyLevel(effectiveDueOn(row)),
@@ -802,13 +811,13 @@ export async function getPublication(env: AppEnv, user: SessionUser, publication
     env.DB.prepare("SELECT pce.calendar_event_id AS calendarEventId, ce.title, ce.starts_at AS startsAt, ce.ends_at AS endsAt, ce.html_link AS htmlLink FROM publication_calendar_events pce JOIN calendar_events ce ON ce.id = pce.calendar_event_id WHERE pce.publication_id = ?1").bind(publicationId).first(),
     env.DB.prepare("SELECT ml.id, ml.full_name AS fullName, ml.oab_number AS oabNumber, ml.oab_state AS oabState, pl.relation_type AS relationType, ml.user_id AS userId FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = ?1 ORDER BY pl.relation_type, ml.full_name").bind(publicationId).all(),
   ]);
-  return json({ publication: { ...mapPublication(row), originalText: row.originalText, deadlines: deadlines.results, actions: actions.results, tasks: tasks.results, calendar: calendar ?? null, lawyerDetails: lawyers.results } });
+  return json({ publication: { ...mapPublication(row), originalText: repairMojibake(row.originalText), deadlines: deadlines.results, actions: actions.results, tasks: tasks.results, calendar: calendar ?? null, lawyerDetails: lawyers.results } });
 }
 
 export async function createManualPublication(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
   if (user.role !== "admin") throw new HttpError("Apenas o administrador pode criar intimações manuais.", 403);
   const input = await readJson<{ originalText?: unknown; cnjNumber?: unknown; tribunal?: unknown; courtBody?: unknown; communicationType?: unknown; documentType?: unknown; publishedOn?: unknown; availableOn?: unknown; officialUrl?: unknown; lawyerId?: unknown; assignedUserId?: unknown }>(request);
-  const text = cleanText(input.originalText, 40000, true)!;
+  const text = repairMojibake(cleanText(input.originalText, 40000, true)!);
   const hash = await hashText("manual|" + text + "|" + crypto.randomUUID());
   const cnj = normalizeCnj(input.cnjNumber);
   const analysis = heuristicAnalysis(text, "");

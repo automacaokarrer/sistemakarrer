@@ -3,6 +3,7 @@ import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
 import { googleFetch } from "./drive";
 import { criminalConditionSql, isCriminalPublication } from "./publications";
+import { repairMojibake, repairMojibakeJson } from "./text-normalization";
 import type { AppEnv, SessionUser } from "./types";
 
 const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
@@ -330,7 +331,15 @@ export async function listCalendarEvents(env: AppEnv, url: URL, ctx?: ExecutionC
   ]);
   const allEvents = [...result.results, ...suggestions.results]
     .sort((left, right) => left.startsAt.localeCompare(right.startsAt) || left.title.localeCompare(right.title))
-    .map((event) => ({ ...event, isCriminal: isCriminalPublication(event.courtBody, event.proceduralClass) }));
+    .map((event) => ({
+      ...event,
+      title: repairMojibake(event.title),
+      description: event.description ? repairMojibake(event.description) : event.description,
+      originalText: event.originalText ? repairMojibake(event.originalText) : event.originalText,
+      summaryJson: repairMojibakeJson(event.summaryJson),
+      suggestedAction: event.suggestedAction ? repairMojibake(event.suggestedAction) : event.suggestedAction,
+      isCriminal: isCriminalPublication(event.courtBody, event.proceduralClass),
+    }));
   return json({ events: allEvents });
 }
 
@@ -388,8 +397,8 @@ export async function calendarReport(env: AppEnv, url: URL): Promise<Response> {
 
   const events = rows.results.map((row) => ({
     id: row.id,
-    title: row.title,
-    description: row.description,
+    title: repairMojibake(row.title),
+    description: row.description ? repairMojibake(row.description) : row.description,
     startsAt: row.startsAt,
     endsAt: row.endsAt,
     allDay: Boolean(row.allDay),
@@ -401,7 +410,10 @@ export async function calendarReport(env: AppEnv, url: URL): Promise<Response> {
     processTitle: row.processTitle,
     isCriminal: isCriminalPublication(row.courtBody, row.proceduralClass),
     responsibleName: row.responsibleName ?? row.assignedUserName,
-    excerpt: row.originalText ? (row.originalText.length > 260 ? `${row.originalText.slice(0, 260).trim()}…` : row.originalText.trim()) : null,
+    excerpt: row.originalText ? (() => {
+      const originalText = repairMojibake(row.originalText);
+      return originalText.length > 260 ? `${originalText.slice(0, 260).trim()}…` : originalText.trim();
+    })() : null,
   }));
 
   const byType = new Map<string, number>();
