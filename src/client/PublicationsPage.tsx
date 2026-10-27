@@ -160,6 +160,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
   const [processes, setProcesses] = useState<ProcessSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [selected, setSelected] = useState<DetailPublication | null>(null);
   const [detailTab, setDetailTab] = useState<"summary" | "original" | "tasks" | "history" | "deadlines">("summary");
@@ -211,7 +212,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
   }
 
   async function sync() {
-    setBusy(true);
+    setSyncBusy(true);
     setNotice(null);
     try {
       const result = await api<{ status: string; imported: number; updated: number; errors: string[] }>("/api/publications/sync?days=7", { method: "POST" });
@@ -220,13 +221,13 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível sincronizar o DJEN.", tone: "error" });
     } finally {
-      setBusy(false);
+      setSyncBusy(false);
     }
   }
 
   async function backfillDeadlines() {
     if (!window.confirm("Reprocessar o prazo de todas as intimações do DJEN que ainda não têm prazo legal identificado, usando a regra de extração atual? Prazos já confirmados pelo advogado não são alterados.")) return;
-    setBusy(true);
+    setSyncBusy(true);
     setNotice(null);
     try {
       const result = await api<{ scanned: number; updated: number }>("/api/publications/backfill-deadlines", { method: "POST" });
@@ -235,7 +236,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível reprocessar os prazos.", tone: "error" });
     } finally {
-      setBusy(false);
+      setSyncBusy(false);
     }
   }
 
@@ -246,13 +247,16 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     const form = new FormData(event.currentTarget);
     try {
       await api("/api/publications/" + encodeURIComponent(selected.id) + "/read", { method: "POST", body: JSON.stringify({ situation: form.get("situation"), observation: form.get("observation") }) });
-      setAction(null);
-      setNotice({ message: "Ciência registrada no histórico.", tone: "success" });
-      await load();
-      await openPublication({ ...selected, operationalStatus: String(form.get("situation")) as JudicialPublication["operationalStatus"] });
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível registrar a ciência.", tone: "error" });
-    } finally { setBusy(false); }
+      setBusy(false);
+      return;
+    }
+    setAction(null);
+    setNotice({ message: "Ciência registrada no histórico.", tone: "success" });
+    await load().catch(() => undefined);
+    await openPublication({ ...selected, operationalStatus: String(form.get("situation")) as JudicialPublication["operationalStatus"] }).catch(() => undefined);
+    setBusy(false);
   }
 
   async function submitComplete(event: FormEvent<HTMLFormElement>) {
@@ -262,13 +266,16 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     const form = new FormData(event.currentTarget);
     try {
       await api("/api/publications/" + encodeURIComponent(selected.id) + "/complete", { method: "POST", body: JSON.stringify({ whatWasDone: form.get("whatWasDone"), doneAt: form.get("doneAt"), protocolStatus: form.get("protocolStatus"), protocolNumber: form.get("protocolNumber"), protocolDate: form.get("protocolDate"), resolved: form.get("resolved") === "yes" }) });
-      setAction(null);
-      setNotice({ message: "Providência registrada no histórico.", tone: "success" });
-      await load();
-      setSelected(null);
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível concluir a providência.", tone: "error" });
-    } finally { setBusy(false); }
+      setBusy(false);
+      return;
+    }
+    setAction(null);
+    setNotice({ message: "Providência registrada no histórico.", tone: "success" });
+    await load().catch(() => undefined);
+    setSelected(null);
+    setBusy(false);
   }
 
   async function createCalendar(deadlineId?: string) {
@@ -346,9 +353,16 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     const form = new FormData(event.currentTarget);
     try {
       await api("/api/publications/" + encodeURIComponent(selected.id) + "/process", { method: "POST", body: JSON.stringify({ processId: form.get("processId") || null, cnjNumber: form.get("cnjNumber"), title: form.get("title"), court: form.get("court") }) });
-      setAction(null); setNotice({ message: "Processo vinculado à intimação.", tone: "success" }); await load(); await openPublication(selected);
-    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível vincular o processo.", tone: "error" }); }
-    finally { setBusy(false); }
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível vincular o processo.", tone: "error" });
+      setBusy(false);
+      return;
+    }
+    setAction(null);
+    setNotice({ message: "Processo vinculado à intimação.", tone: "success" });
+    await load().catch(() => undefined);
+    await openPublication(selected).catch(() => undefined);
+    setBusy(false);
   }
 
   async function updateLawyer(lawyer: MonitoredLawyer, userId: string) {
@@ -373,10 +387,10 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
       <header className="publications-hero">
         <div><span className="eyebrow">Operação jurídica</span><h1>Central de Intimações</h1><p>Monitoramento de publicações, gestão de prazos e acompanhamento de providências.</p></div>
         <div className="publications-actions">
-          {currentUser.role === "admin" && <button className="outline" disabled={busy} onClick={() => setAction("manual")}><Plus size={15} /> Nova intimação manual</button>}
-          {currentUser.role === "admin" && <button className="outline" disabled={busy} onClick={() => void backfillDeadlines()}><CalendarDays size={15} /> Reprocessar prazos não identificados</button>}
-          <button className="outline" disabled={busy} onClick={() => setReportModalOpen(true)}><Printer size={15} /> Gerar relatório</button>
-          <button className="primary" disabled={busy} onClick={() => void sync()}><RefreshCw size={15} className={busy ? "spin" : ""} /> {busy ? "Sincronizando..." : "Sincronizar publicações"}</button>
+          {currentUser.role === "admin" && <button className="outline" disabled={syncBusy} onClick={() => setAction("manual")}><Plus size={15} /> Nova intimação manual</button>}
+          {currentUser.role === "admin" && <button className="outline" disabled={syncBusy} onClick={() => void backfillDeadlines()}><CalendarDays size={15} /> Reprocessar prazos não identificados</button>}
+          <button className="outline" disabled={syncBusy} onClick={() => setReportModalOpen(true)}><Printer size={15} /> Gerar relatório</button>
+          <button className="primary" disabled={syncBusy} onClick={() => void sync()}><RefreshCw size={15} className={syncBusy ? "spin" : ""} /> {syncBusy ? "Sincronizando..." : "Sincronizar publicações"}</button>
         </div>
       </header>
       {notice && <div className={"client-notice " + notice.tone} role="status">{notice.message}</div>}
