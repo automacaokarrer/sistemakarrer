@@ -309,20 +309,30 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     const dueOn = String(form.get("dueOn") ?? "").trim();
     const dueAt = dueOn ? new Date(dueOn + "T09:00:00-04:00").toISOString() : null;
     try {
+      await api("/api/publications/" + encodeURIComponent(selected.id) + "/tasks", { method: "POST", body: JSON.stringify({ title: form.get("title"), description: form.get("description"), priority: form.get("priority"), assigneeId: form.get("assigneeId") || null, dueAt }) });
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível salvar a tarefa.", tone: "error" });
+      setBusy(false);
+      return;
+    }
+
+    let directedToAgenda = false;
+    let followUpWarning = "";
+    try {
       const legalDeadline = selected.deadlines?.find((deadline) => deadline.kind === "legal");
-      let directedToAgenda = false;
       if (legalDeadline && dueOn) {
         await api("/api/publications/" + encodeURIComponent(selected.id) + "/deadlines/" + encodeURIComponent(legalDeadline.id) + "/validate", { method: "POST", body: JSON.stringify({ status: "confirmed", dueOn, notes: null }) });
         if (!selected.calendar) await api("/api/publications/" + encodeURIComponent(selected.id) + "/calendar", { method: "POST", body: JSON.stringify({ deadlineId: legalDeadline.id }) });
         directedToAgenda = true;
       }
-      await api("/api/publications/" + encodeURIComponent(selected.id) + "/tasks", { method: "POST", body: JSON.stringify({ title: form.get("title"), description: form.get("description"), priority: form.get("priority"), assigneeId: form.get("assigneeId") || null, dueAt }) });
-      setAction(null);
-      setNotice({ message: directedToAgenda ? "Prazo direcionado: tarefa criada e enviada para a agenda institucional." : "Tarefa criada e vinculada à intimação.", tone: "success" });
-      await load();
-      await openPublication(selected);
-    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível direcionar o prazo.", tone: "error" }); }
-    finally { setBusy(false); }
+    } catch (reason) {
+      followUpWarning = reason instanceof Error ? reason.message : "não foi possível concluir o prazo ou a agenda";
+    }
+    setAction(null);
+    setNotice({ message: followUpWarning ? `Tarefa criada e vinculada à intimação, mas ${followUpWarning}.` : directedToAgenda ? "Prazo confirmado, tarefa criada e enviada para a agenda institucional." : "Tarefa criada e vinculada à intimação.", tone: followUpWarning ? "error" : "success" });
+    await load().catch(() => undefined);
+    await openPublication(selected).catch(() => undefined);
+    setBusy(false);
   }
 
   async function submitProcess(event: FormEvent<HTMLFormElement>) {

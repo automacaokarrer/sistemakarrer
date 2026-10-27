@@ -2,8 +2,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, isCriminalPublication, nextBusinessDay, normalizeCnj, publicationsReport, publicationSubject, publicationUrgencyLevel } from "./publications";
+import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, isCriminalPublication, manausDate, nextBusinessDay, normalizeCnj, publicationsReport, publicationSubject, publicationUrgencyLevel } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
+
+describe("fuso operacional de intimações", () => {
+  it("considera o dia de Manaus para exibir o que foi recebido hoje", () => {
+    expect(manausDate(new Date("2026-10-27T03:59:59.000Z"))).toBe("2026-10-26");
+    expect(manausDate(new Date("2026-10-27T04:00:00.000Z"))).toBe("2026-10-27");
+  });
+});
 
 describe("normalização das publicações judiciais", () => {
   it("normaliza e formata número CNJ", () => {

@@ -20,7 +20,7 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0042_tasks_link_url.sql"]) {
+  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0039_legal_referrals.sql", "0042_tasks_link_url.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
   }
 }
@@ -58,6 +58,22 @@ describe("nome de quem criou a tarefa (para achar tarefas delegadas a outra pess
       expect(result.process.tasks).toHaveLength(1);
       expect(result.process.tasks[0].assigneeName).toBe("Rodrigo");
       expect(result.process.tasks[0].createdByName).toBe("Kariny");
+    } finally { sqlite.close(); }
+  });
+
+  it("identifica como encaminhamento jurídico a tarefa gerada pelo fluxo de contrato assinado", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('user-maninho', 'Maninho', 'maninho@karrer.test', 'hash', 'salt')").run();
+      sqlite.prepare("INSERT INTO contacts (id, name, phone) VALUES ('contact-1', 'Cliente', '92999999999')").run();
+      sqlite.prepare("INSERT INTO conversations (id, contact_id, stage) VALUES ('conversation-1', 'contact-1', 'contract_signed')").run();
+      sqlite.prepare("INSERT INTO tasks (id, title, status, priority, contact_id, conversation_id, created_by) VALUES ('task-contract', 'Dar entrada no processo — Cliente', 'todo', 'high', 'contact-1', 'conversation-1', 'user-maninho')").run();
+      sqlite.prepare("INSERT INTO legal_referrals (id, conversation_id, contact_id, task_id, status, created_by) VALUES ('ref-1', 'conversation-1', 'contact-1', 'task-contract', 'pending', 'user-maninho')").run();
+
+      const env = buildEnv(sqlite);
+      const result = await (await listTasks(env, new URL("https://example.test/api/tasks?limit=200"), { id: "user-maninho" } as SessionUser)).json() as { tasks: Array<{ id: string; createdByName: string | null; creationSource: string | null }> };
+      expect(result.tasks).toContainEqual(expect.objectContaining({ id: "task-contract", createdByName: "Encaminhamento jurídico", creationSource: "contract_signed" }));
     } finally { sqlite.close(); }
   });
 });

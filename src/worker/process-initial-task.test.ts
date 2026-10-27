@@ -1,0 +1,73 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import { createProcess, getProcess } from "./processes";
+import type { AppEnv, SessionUser } from "./types";
+
+function buildEnv(sqlite: DatabaseSync): AppEnv {
+  const prepare = (query: string) => ({
+    all: async () => ({ results: sqlite.prepare(query).all() }),
+    bind: (...values: unknown[]) => ({
+      query, values,
+      first: async () => sqlite.prepare(query).get(...values as []),
+      all: async () => ({ results: sqlite.prepare(query).all(...values as []) }),
+      run: async () => ({ meta: { changes: Number(sqlite.prepare(query).run(...values as []).changes) } }),
+    }),
+  });
+  return {
+    DB: {
+      prepare,
+      batch: async (statements: Array<{ query: string; values: unknown[] }>) => {
+        sqlite.exec("BEGIN");
+        try {
+          for (const statement of statements) sqlite.prepare(statement.query).run(...statement.values as []);
+          sqlite.exec("COMMIT");
+        } catch (error) { sqlite.exec("ROLLBACK"); throw error; }
+      },
+    },
+    CHAT_ROOMS: { getByName: () => ({ broadcast: async () => undefined }) },
+  } as unknown as AppEnv;
+}
+
+function loadSchema(sqlite: DatabaseSync): void {
+  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0039_legal_referrals.sql"]) {
+    sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
+  }
+}
+
+describe("tarefa inicial do cadastro de processo", () => {
+  it("salva processo e tarefa inicial no mesmo lote e retorna a confirmação", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Kariny", "kariny@example.test", "hash", "salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1", name: "Kariny" } as SessionUser;
+      const response = await createProcess(new Request("https://example.test/api/processes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: "Processo com tarefa inicial",
+          initialTaskTitle: "Conferir providência inicial",
+          initialTaskAssigneeId: "user-1",
+          initialTaskPriority: "high",
+          initialTaskDueAt: "2026-11-01",
+          parties: [],
+        }),
+      }), env, user);
+
+      expect(response.status).toBe(200);
+      const result = await response.json() as { processId: string; initialTaskCreated: boolean };
+      expect(result.initialTaskCreated).toBe(true);
+      expect(sqlite.prepare("SELECT title, process_id AS processId, status, priority, assignee_id AS assigneeId, created_by AS createdBy, due_at AS dueAt FROM tasks WHERE process_id = ?").get(result.processId))
+        .toMatchObject({ title: "Conferir providência inicial", processId: result.processId, status: "todo", priority: "high", assigneeId: "user-1", createdBy: "user-1", dueAt: "2026-11-01T00:00:00.000Z" });
+      expect(sqlite.prepare("SELECT action, entity_type AS entityType FROM audit_logs WHERE entity_id = ? ORDER BY created_at").all(result.processId)).toEqual([{ action: "process.create", entityType: "legal_process" }]);
+      expect(sqlite.prepare("SELECT action, entity_type AS entityType FROM audit_logs WHERE entity_type = 'task' ORDER BY created_at").all()).toEqual([{ action: "task.create", entityType: "task" }]);
+
+      const detail = await getProcess(env, result.processId);
+      expect((await detail.json() as { process: { tasks: Array<{ title: string }> } }).process.tasks).toEqual([{ title: "Conferir providência inicial", description: null, status: "todo", priority: "high", dueAt: "2026-11-01T00:00:00.000Z", assigneeName: "Kariny", createdByName: "Kariny", creationSource: null, id: expect.any(String) }]);
+    } finally { sqlite.close(); }
+  });
+});

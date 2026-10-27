@@ -11,7 +11,7 @@ type UserOption = { id: string; name: string; professionalRole: string | null };
 type ProcessDetail = ProcessSummary & {
   lawyerDetails: Array<{ id: string; fullName: string; oabNumber: string; oabState: string; relationType: string }>;
   parties: ProcessParty[];
-  tasks: Array<{ id: string; title: string; description: string | null; status: string; priority: string; dueAt: string | null; assigneeName: string | null; createdByName: string | null }>;
+  tasks: Array<{ id: string; title: string; description: string | null; status: string; priority: string; dueAt: string | null; assigneeName: string | null; createdByName: string | null; creationSource: "contract_signed" | null }>;
   publications: Array<{ id: string; cnjNumber: string | null; tribunal: string | null; courtBody: string | null; proceduralClass: string | null; communicationType: string | null; status: string; publishedOn: string | null; originalText: string; isCriminal: boolean; urgencyLevel: UrgencyLevel | null }>;
   events: Array<{ id: string; title: string; startsAt: string; endsAt: string; allDay: number; htmlLink: string | null }>;
   timeline: Array<{ id: string; eventType: string; title: string; description: string | null; source: string; happenedAt: string; createdByName: string | null }>;
@@ -146,14 +146,9 @@ export function ProcessesPage({ currentUser, contacts, initialProcessId = null, 
     event.preventDefault(); setSaving(true); setNotice(null);
     const body = { ...form, cnjNumber: form.cnjNumber || null, parties: processParties(form) };
     try {
-      const result = await api<{ processId: string; linkedContactName: string | null }>(editingId ? `/api/processes/${encodeURIComponent(editingId)}` : "/api/processes", { method: editingId ? "PATCH" : "POST", body: JSON.stringify(body) });
+      const result = await api<{ processId: string; linkedContactName: string | null; initialTaskCreated?: boolean }>(editingId ? `/api/processes/${encodeURIComponent(editingId)}` : "/api/processes", { method: editingId ? "PATCH" : "POST", body: JSON.stringify(body) });
       let baseMessage = editingId ? "Processo atualizado." : "Processo cadastrado com sucesso.";
-      if (!editingId && form.initialTaskTitle.trim()) {
-        try {
-          await api("/api/tasks", { method: "POST", body: JSON.stringify({ title: form.initialTaskTitle.trim(), assigneeId: form.initialTaskAssigneeId || null, priority: form.initialTaskPriority, dueAt: form.initialTaskDueAt || null, processId: result.processId }) });
-          baseMessage += " Tarefa inicial criada.";
-        } catch (reason) { baseMessage += ` Porém a tarefa inicial não pôde ser criada: ${reason instanceof Error ? reason.message : "erro desconhecido"}.`; }
-      }
+      if (!editingId && result.initialTaskCreated) baseMessage += " Tarefa inicial criada.";
       setShowForm(false); setPage(1); await load();
       setNotice({ message: result.linkedContactName ? `${baseMessage} Vinculado ao cliente: ${result.linkedContactName}.` : baseMessage, tone: "success" });
     }
@@ -476,7 +471,7 @@ function ProcessDetailModal({ process, users, onClose, onEdit, onDelete, onTaskC
             <div className="process-task-form-actions"><button type="button" className="outline" onClick={() => setShowTaskForm(false)} disabled={taskBusy}>Cancelar</button><button type="submit" className="primary" disabled={taskBusy}>{taskBusy ? "Salvando..." : "Criar tarefa"}</button></div>
           </form>}
           {process.tasks.length === 0 && process.events.length === 0 ? <p>Ainda não há tarefas ou eventos vinculados a este processo.</p> : <>
-            {process.tasks.map((task) => <div className="process-linked-row" key={`task-${task.id}`}><Clock3 size={15} /><span>{task.title}<small>{task.assigneeName || "Sem responsável"}{task.dueAt ? ` · prazo ${formatDate(task.dueAt)}` : ""}{task.createdByName ? ` · criada por ${task.createdByName}` : ""}</small></span><b>{task.status}</b></div>)}
+            {process.tasks.map((task) => <div className="process-linked-row" key={`task-${task.id}`}><Clock3 size={15} /><span>{task.title}<small>{task.assigneeName || "Sem responsável"}{task.dueAt ? ` · prazo ${formatDate(task.dueAt)}` : ""}{task.creationSource === "contract_signed" ? " · gerada pelo encaminhamento jurídico" : task.createdByName ? ` · criada por ${task.createdByName}` : ""}</small></span><b>{task.status}</b></div>)}
             {process.events.map((event) => <div className="process-linked-row" key={`event-${event.id}`}><CalendarDays size={15} /><span>{event.title}<small>{formatDate(event.startsAt)}</small></span><b>Agenda</b></div>)}
           </>}
         </section>}

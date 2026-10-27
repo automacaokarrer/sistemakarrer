@@ -101,6 +101,22 @@ function processNature(value: unknown, fallback: ProcessNature = "judicial"): Pr
   return value;
 }
 
+type TaskPriority = "low" | "normal" | "high" | "urgent";
+
+function taskPriority(value: unknown): TaskPriority {
+  if (value === undefined || value === null || value === "") return "normal";
+  if (value !== "low" && value !== "normal" && value !== "high" && value !== "urgent") throw new HttpError("Prioridade da tarefa inválida.", 422);
+  return value;
+}
+
+function taskDueAt(value: unknown): string | null {
+  const text = cleanText(value, 80);
+  if (!text) return null;
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) throw new HttpError("Prazo da tarefa inválido.", 422);
+  return date.toISOString();
+}
+
 function partyRole(value: unknown): PartyRole {
   if (value === "client" || value === "active" || value === "passive" || value === "third_party" || value === "representative" || value === "other") return value;
   return "other";
@@ -309,7 +325,7 @@ export async function getProcess(env: AppEnv, processId: string): Promise<Respon
   const [parties, lawyers, tasks, publications, events, timeline] = await Promise.all([
     env.DB.prepare("SELECT id, contact_id AS contactId, name, role, document, email, phone, notes, created_at AS createdAt FROM process_parties WHERE process_id = ?1 ORDER BY CASE role WHEN 'client' THEN 1 WHEN 'active' THEN 2 WHEN 'passive' THEN 3 ELSE 4 END, name COLLATE NOCASE").bind(processId).all(),
     env.DB.prepare("SELECT ml.id, ml.full_name AS fullName, ml.oab_number AS oabNumber, ml.oab_state AS oabState, pl.relation_type AS relationType FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.process_id = ?1 ORDER BY pl.relation_type, ml.full_name").bind(processId).all(),
-    env.DB.prepare("SELECT t.id, t.title, t.description, t.status, t.priority, t.due_at AS dueAt, u.name AS assigneeName, creator.name AS createdByName FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id LEFT JOIN users creator ON creator.id = t.created_by WHERE t.process_id = ?1 ORDER BY t.status, t.due_at IS NULL, t.due_at ASC, t.updated_at DESC LIMIT 100").bind(processId).all(),
+    env.DB.prepare("SELECT t.id, t.title, t.description, t.status, t.priority, t.due_at AS dueAt, u.name AS assigneeName, CASE WHEN EXISTS (SELECT 1 FROM legal_referrals lr WHERE lr.task_id = t.id) THEN 'Encaminhamento jurídico' ELSE creator.name END AS createdByName, CASE WHEN EXISTS (SELECT 1 FROM legal_referrals lr WHERE lr.task_id = t.id) THEN 'contract_signed' ELSE NULL END AS creationSource FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id LEFT JOIN users creator ON creator.id = t.created_by WHERE t.process_id = ?1 ORDER BY t.status, t.due_at IS NULL, t.due_at ASC, t.updated_at DESC LIMIT 100").bind(processId).all(),
     env.DB.prepare(`SELECT p.id, p.cnj_number AS cnjNumber, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass,
         p.communication_type AS communicationType, p.operational_status AS status, p.published_on AS publishedOn, p.original_text AS originalText,
         (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalOn,
@@ -366,6 +382,14 @@ async function writeProcess(request: Request, env: AppEnv, user: SessionUser, pr
     field(input.comarca, 160), field(input.courtDivision, 240), field(input.courtBody, 240), field(input.instance, 80), dateOnly(input.distributionDate), dateOnly(input.filingDate), dateOnly(input.requestDate),
     field(input.notes, 6000), field(input.internalNotes, 6000), newStatus, field(input.responsibleUserId, 160),
   ];
+  const initialTaskTitle = !existing ? cleanText(input.initialTaskTitle, 240) : null;
+  const initialTaskAssigneeId = initialTaskTitle ? field(input.initialTaskAssigneeId, 160) : null;
+  const initialTaskPriority = initialTaskTitle ? taskPriority(input.initialTaskPriority) : null;
+  const initialTaskDueAt = initialTaskTitle ? taskDueAt(input.initialTaskDueAt) : null;
+  const initialTaskId = initialTaskTitle ? crypto.randomUUID() : null;
+  if (initialTaskAssigneeId && !await env.DB.prepare("SELECT id FROM users WHERE id = ?1 AND active = 1").bind(initialTaskAssigneeId).first()) {
+    throw new HttpError("Responsável da tarefa não encontrado.", 404);
+  }
   if (existing) {
     await env.DB.prepare(`UPDATE legal_processes SET internal_code = ?1, normalized_cnj = ?2, cnj_number = ?3, protocol_number = ?4, title = ?5,
       nature = ?6, legal_area = ?7, action_group = ?8, action_type = ?9, process_type = ?10, process_type_details_json = ?11,
@@ -378,18 +402,27 @@ async function writeProcess(request: Request, env: AppEnv, user: SessionUser, pr
       await logProcessTimeline(env, id, "updated", "Dados do processo atualizados", `Alteração feita por ${user.name}.`, "internal", user.id);
     }
   } else {
-    await env.DB.prepare(`INSERT INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, protocol_number, title, nature, legal_area, action_group, action_type, process_type, process_type_details_json, subject, phase, stage, situation, court, branch, comarca, court_division, court_body, instance, distribution_date, filing_date, request_date, notes, internal_notes, status, responsible_user_id, created_by, created_at, updated_at)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)`)
-      .bind(id, ...fields, user.id, now, now).run();
-    await env.DB.prepare("INSERT INTO process_timeline (id, process_id, event_type, title, description, source, happened_at, created_by) VALUES (?1, ?2, 'created', 'Processo cadastrado', 'Cadastro inicial do processo no sistema.', 'system', ?3, ?4)").bind(crypto.randomUUID(), id, now, user.id).run();
+    const statements = [
+      env.DB.prepare(`INSERT INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, protocol_number, title, nature, legal_area, action_group, action_type, process_type, process_type_details_json, subject, phase, stage, situation, court, branch, comarca, court_division, court_body, instance, distribution_date, filing_date, request_date, notes, internal_notes, status, responsible_user_id, created_by, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)`)
+        .bind(id, ...fields, user.id, now, now),
+      env.DB.prepare("INSERT INTO process_timeline (id, process_id, event_type, title, description, source, happened_at, created_by) VALUES (?1, ?2, 'created', 'Processo cadastrado', 'Cadastro inicial do processo no sistema.', 'system', ?3, ?4)").bind(crypto.randomUUID(), id, now, user.id),
+    ];
+    if (initialTaskId && initialTaskTitle && initialTaskPriority) {
+      statements.push(env.DB.prepare(`INSERT INTO tasks (id, process_id, title, description, status, priority, assignee_id, due_at, created_by, created_at, updated_at)
+        VALUES (?1, ?2, ?3, NULL, 'todo', ?4, ?5, ?6, ?7, ?8, ?8)`)
+        .bind(initialTaskId, id, initialTaskTitle, initialTaskPriority, initialTaskAssigneeId, initialTaskDueAt, user.id, now));
+    }
+    await env.DB.batch(statements);
   }
   await saveParties(env, id, input.parties);
   await saveLawyers(env, id, input.lawyerIds);
   await connectExistingPublications(env, id, normalizedCnj);
+  if (initialTaskId) await audit(env, user, "task.create", "task", initialTaskId, { source: "process.initial", priority: initialTaskPriority });
   const linkedClient = await env.DB.prepare(`SELECT c.id, c.name FROM process_parties pp JOIN contacts c ON c.id = pp.contact_id
     WHERE pp.process_id = ?1 AND pp.role = 'client' AND pp.contact_id IS NOT NULL LIMIT 1`).bind(id).first<{ id: string; name: string | null }>();
   await audit(env, user, processId ? "process.update" : "process.create", "legal_process", id, { hasCnj: Boolean(normalizedCnj), linkedContact: Boolean(linkedClient) });
-  return json({ ok: true, processId: id, internalCode, linkedContactId: linkedClient?.id ?? null, linkedContactName: linkedClient?.name ?? null });
+  return json({ ok: true, processId: id, internalCode, initialTaskCreated: Boolean(initialTaskId), linkedContactId: linkedClient?.id ?? null, linkedContactName: linkedClient?.name ?? null });
 }
 
 export async function createProcess(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {

@@ -140,6 +140,19 @@ function parseJson<T>(value: string | null | undefined, fallback: T): T {
 
 function now(): string { return new Date().toISOString(); }
 
+const MANAUS_TIME_ZONE = "America/Manaus";
+
+export function manausDate(value: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: MANAUS_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(value);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
 export function normalizeCnj(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const digits = value.replace(/\D/g, "");
@@ -643,7 +656,8 @@ async function recordAction(env: AppEnv, user: SessionUser, publicationId: strin
 export async function publicationSummary(env: AppEnv, user: SessionUser): Promise<Response> {
   const values: Array<string | number> = [];
   const scope = scopeWhere(user, values);
-  const stats = await env.DB.prepare("SELECT SUM(CASE WHEN date(p.created_at) = date('now') THEN 1 ELSE 0 END) AS receivedToday, SUM(CASE WHEN p.operational_status IN ('new', 'in_analysis') THEN 1 ELSE 0 END) AS awaitingReading, SUM(CASE WHEN p.operational_status IN ('action_started', 'awaiting_documents', 'awaiting_guidance') THEN 1 ELSE 0 END) AS pendingAction, SUM(CASE WHEN d.due_on IS NOT NULL AND d.due_on BETWEEN date('now') AND date('now', '+7 day') AND d.kind IN ('ideal', 'critical', 'legal') AND d.status != 'invalidated' THEN 1 ELSE 0 END) AS upcomingDeadlines, SUM(CASE WHEN p.operational_status != 'completed' AND (d.status = 'suggested' OR d.due_on < date('now')) THEN 1 ELSE 0 END) AS critical, SUM(CASE WHEN p.operational_status = 'completed' THEN 1 ELSE 0 END) AS completed FROM judicial_publications p LEFT JOIN publication_deadlines d ON d.publication_id = p.id AND d.kind = 'legal' WHERE " + scope).bind(...values).first<Record<string, number>>();
+  const todayInManaus = manausDate();
+  const stats = await env.DB.prepare("SELECT SUM(CASE WHEN date(p.created_at, '-4 hours') = ?" + (values.length + 1) + " THEN 1 ELSE 0 END) AS receivedToday, SUM(CASE WHEN p.operational_status IN ('new', 'in_analysis') THEN 1 ELSE 0 END) AS awaitingReading, SUM(CASE WHEN p.operational_status IN ('action_started', 'awaiting_documents', 'awaiting_guidance') THEN 1 ELSE 0 END) AS pendingAction, SUM(CASE WHEN d.due_on IS NOT NULL AND d.due_on BETWEEN date('now', '-4 hours') AND date('now', '-4 hours', '+7 day') AND d.kind IN ('ideal', 'critical', 'legal') AND d.status != 'invalidated' THEN 1 ELSE 0 END) AS upcomingDeadlines, SUM(CASE WHEN p.operational_status != 'completed' AND (d.status = 'suggested' OR d.due_on < date('now', '-4 hours')) THEN 1 ELSE 0 END) AS critical, SUM(CASE WHEN p.operational_status = 'completed' THEN 1 ELSE 0 END) AS completed FROM judicial_publications p LEFT JOIN publication_deadlines d ON d.publication_id = p.id AND d.kind = 'legal' WHERE " + scope).bind(...values, todayInManaus).first<Record<string, number>>();
   const lastSync = await env.DB.prepare("SELECT id, source, started_at AS startedAt, finished_at AS finishedAt, status, window_start AS windowStart, window_end AS windowEnd, request_count AS requestCount, imported_count AS importedCount, updated_count AS updatedCount, error_message AS errorMessage FROM publication_sync_logs ORDER BY started_at DESC LIMIT 1").first();
   const source = await env.DB.prepare("SELECT active, interval_minutes AS intervalMinutes, lookback_days AS lookbackDays FROM publication_settings WHERE id = 'default'").first<{ active: number; intervalMinutes: number; lookbackDays: number }>();
   return json({
@@ -685,7 +699,7 @@ export async function updateMonitoredLawyer(request: Request, env: AppEnv, user:
 }
 
 export async function publicationsReport(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
-  const today = now().slice(0, 10);
+  const today = manausDate();
   const from = dateOnly(url.searchParams.get("from")) ?? new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
   const to = dateOnly(url.searchParams.get("to")) ?? today;
   if (from > to) throw new HttpError("A data inicial deve ser anterior ou igual à data final.", 422);
@@ -892,8 +906,10 @@ export async function createPublicationTask(request: Request, env: AppEnv, user:
   const dueAt = cleanText(input.dueAt, 80);
   const taskId = crypto.randomUUID();
   const stamp = now();
-  await env.DB.prepare("INSERT INTO tasks (id, process_id, title, description, status, priority, assignee_id, due_at, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'todo', ?5, ?6, ?7, ?8, ?9, ?9)").bind(taskId, publication.processId, title, cleanText(input.description, 4000), priority, assigneeId, dueAt, user.id, stamp).run();
-  await env.DB.prepare("INSERT INTO publication_tasks (publication_id, task_id) VALUES (?1, ?2)").bind(publicationId, taskId).run();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO tasks (id, process_id, title, description, status, priority, assignee_id, due_at, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'todo', ?5, ?6, ?7, ?8, ?9, ?9)").bind(taskId, publication.processId, title, cleanText(input.description, 4000), priority, assigneeId, dueAt, user.id, stamp),
+    env.DB.prepare("INSERT INTO publication_tasks (publication_id, task_id) VALUES (?1, ?2)").bind(publicationId, taskId),
+  ]);
   await recordAction(env, user, publicationId, "status", { observation: "Tarefa criada e vinculada à publicação." });
   return json({ taskId }, { status: 201 });
 }

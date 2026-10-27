@@ -2685,7 +2685,7 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
     try {
       const [taskResults, attendantResult, processResult] = await Promise.all([
         Promise.all(taskStatuses.map(async (status) => {
-          const params = new URLSearchParams({ status, page: String(columnPages[status]), limit: "20" });
+          const params = new URLSearchParams({ status, page: String(columnPages[status]), limit: "50" });
           if (assigneeFilter) params.set("assigneeId", assigneeFilter);
           const result = await api<{ tasks: Task[]; pagination: TaskPagination }>(`/api/tasks?${params.toString()}`);
           return [status, result] as const;
