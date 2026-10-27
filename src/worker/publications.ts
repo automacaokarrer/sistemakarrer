@@ -802,7 +802,7 @@ export async function getPublication(env: AppEnv, user: SessionUser, publication
     env.DB.prepare("SELECT pce.calendar_event_id AS calendarEventId, ce.title, ce.starts_at AS startsAt, ce.ends_at AS endsAt, ce.html_link AS htmlLink FROM publication_calendar_events pce JOIN calendar_events ce ON ce.id = pce.calendar_event_id WHERE pce.publication_id = ?1").bind(publicationId).first(),
     env.DB.prepare("SELECT ml.id, ml.full_name AS fullName, ml.oab_number AS oabNumber, ml.oab_state AS oabState, pl.relation_type AS relationType, ml.user_id AS userId FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = ?1 ORDER BY pl.relation_type, ml.full_name").bind(publicationId).all(),
   ]);
-  return json({ publication: { ...mapPublication(row), originalText: row.originalText, deadlines: deadlines.results, actions: actions.results, tasks: tasks.results, calendar: calendar ?? null, lawyers: lawyers.results } });
+  return json({ publication: { ...mapPublication(row), originalText: row.originalText, deadlines: deadlines.results, actions: actions.results, tasks: tasks.results, calendar: calendar ?? null, lawyerDetails: lawyers.results } });
 }
 
 export async function createManualPublication(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {

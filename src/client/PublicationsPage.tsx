@@ -18,10 +18,11 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
-import type { JudicialPublication, MonitoredLawyer, PublicationAction, PublicationDeadline, PublicationTask, User } from "./types";
+import { matchesSearch } from "./search";
+import type { JudicialPublication, MonitoredLawyer, ProcessSummary, PublicationAction, PublicationDeadline, PublicationTask, User } from "./types";
 
 type Notice = { message: string; tone: "success" | "error" };
 type Tab = "all" | "new" | "pending" | "in_progress" | "critical" | "completed" | "report";
@@ -30,6 +31,7 @@ type DetailPublication = JudicialPublication & {
   deadlines: PublicationDeadline[];
   actions: PublicationAction[];
   tasks: PublicationTask[];
+  lawyerDetails: Array<{ id: string; fullName: string; oabNumber: string; oabState: string; relationType: string; userId: string | null }>;
 };
 
 const tabLabels: Array<[Tab, string]> = [["all", "Todas"], ["new", "Novas"], ["pending", "Pendentes"], ["in_progress", "Em andamento"], ["critical", "Críticas"], ["completed", "Concluídas"], ["report", "Relatório"]];
@@ -155,6 +157,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
   const [summary, setSummary] = useState<{ stats: Record<string, number>; source: { name: string; active: boolean; intervalMinutes: number; scheduleLabel?: string; lookbackDays: number; lastSync: { status?: string; finishedAt?: string | null; errorMessage?: string | null } | null } } | null>(null);
   const [lawyers, setLawyers] = useState<MonitoredLawyer[]>([]);
   const [teamUsers, setTeamUsers] = useState<Array<{ id: string; name: string }>>([]);
+  const [processes, setProcesses] = useState<ProcessSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -195,6 +198,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
   }, [appliedQuery, criminalOnly, currentUser.permissions.leads, currentUser.role, page, tab]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void api<{ processes: ProcessSummary[] }>("/api/processes?limit=200").then((result) => setProcesses(result.processes)).catch(() => undefined); }, []);
 
   async function openPublication(publication: JudicialPublication) {
     try {
@@ -393,7 +397,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
       {action === "read" && selected && <ActionModal title="Registrar ciência" subtitle="Ler a publicação não encerra automaticamente a demanda." onClose={() => setAction(null)}><form className="modal-form" onSubmit={(event) => void submitRead(event)}><label>Situação<select name="situation" defaultValue="in_analysis">{situationOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Observação obrigatória<textarea name="observation" required minLength={3} placeholder="Explique a ciência ou a providência iniciada." /></label><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Registrar ciência</button></div></form></ActionModal>}
       {action === "complete" && selected && <ActionModal className="complete-action-modal" title="Registrar providência" subtitle="Documente a atuação realizada para manter o histórico completo e encerrar a demanda com segurança." context={<div className="action-modal-context"><div><span>Sobre o quê?</span><strong>{publicationSubject(selected)}</strong></div><div><span>Processo</span><strong>{selected.cnjNumber ?? "Não identificado"}</strong></div></div>} onClose={() => setAction(null)}><CompleteActionForm busy={busy} onClose={() => setAction(null)} onSubmit={submitComplete} /></ActionModal>}
       {action === "task" && selected && <DirectTaskModal publication={selected} teamUsers={teamUsers} busy={busy} onClose={() => setAction(null)} onSubmit={submitTask} />}
-      {action === "process" && selected && <ActionModal className="process-link-modal" title="Vincular processo à intimação" subtitle="Associe esta intimação a um processo existente ou crie o vínculo usando o número CNJ." context={<div className="action-modal-context process-link-context"><div><span>Intimação</span><strong>{publicationSubject(selected)}</strong></div><div><span>Responsável</span><strong>{selected.assignedUserName ?? (selected.lawyers.join(", ") || "A definir")}</strong></div></div>} onClose={() => setAction(null)}><form className="modal-form process-link-form" onSubmit={(event) => void submitProcess(event)}><section className="process-link-section process-link-existing"><header><div><strong>Processo já cadastrado</strong><small>Use o ID interno quando o processo já estiver no CRM.</small></div><Link2 size={18} /></header><label><span>ID do processo existente</span><small>Opcional — use este campo ou preencha os dados abaixo.</small><input name="processId" placeholder="Cole o ID interno do processo" /></label></section><div className="process-link-divider"><span>ou informe os dados do processo</span></div><section className="process-link-section"><header><div><strong>Novo vínculo pelo CNJ</strong><small>Preencha o número CNJ e complemente os dados para facilitar a identificação.</small></div><FileText size={18} /></header><div className="form-grid process-link-fields"><label className="process-link-cnj"><span>Número CNJ</span><input name="cnjNumber" defaultValue={selected.cnjNumber ?? ""} placeholder="0000000-00.0000.0.00.0000" /></label><label><span>Título do processo</span><input name="title" placeholder="Ex.: Ação penal — Cliente" /></label><label><span>Tribunal</span><input name="court" defaultValue={selected.tribunal ?? ""} placeholder="Ex.: TJAM" /></label></div></section><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Vincular processo</button></div></form></ActionModal>}
+      {action === "process" && selected && <ActionModal className="process-link-modal" title="Vincular processo à intimação" subtitle="Associe esta intimação a um processo existente ou crie o vínculo usando o número CNJ." context={<div className="action-modal-context process-link-context"><div><span>Intimação</span><strong>{publicationSubject(selected)}</strong></div><div><span>Responsável</span><strong>{selected.assignedUserName ?? (selected.lawyers.join(", ") || "A definir")}</strong></div></div>} onClose={() => setAction(null)}><form className="modal-form process-link-form" onSubmit={(event) => void submitProcess(event)}><section className="process-link-section process-link-existing"><header><div><strong>Processo já cadastrado</strong><small>Use o ID interno quando o processo já estiver no CRM.</small></div><Link2 size={18} /></header><label><span>Buscar processo</span><small>Opcional — busque por código interno, CNJ ou título, ou preencha os dados abaixo para criar um novo vínculo.</small><ProcessLinkSearchField processes={processes} /></label></section><div className="process-link-divider"><span>ou informe os dados do processo</span></div><section className="process-link-section"><header><div><strong>Novo vínculo pelo CNJ</strong><small>Preencha o número CNJ e complemente os dados para facilitar a identificação.</small></div><FileText size={18} /></header><div className="form-grid process-link-fields"><label className="process-link-cnj"><span>Número CNJ</span><input name="cnjNumber" defaultValue={selected.cnjNumber ?? ""} placeholder="0000000-00.0000.0.00.0000" /></label><label><span>Título do processo</span><input name="title" placeholder="Ex.: Ação penal — Cliente" /></label><label><span>Tribunal</span><input name="court" defaultValue={selected.tribunal ?? ""} placeholder="Ex.: TJAM" /></label></div></section><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Vincular processo</button></div></form></ActionModal>}
       {action === "manual" && <ManualPublicationModal busy={busy} lawyers={lawyers} onClose={() => setAction(null)} onSaved={async () => { setAction(null); setNotice({ message: "Intimação manual registrada para revisão.", tone: "success" }); await load(); }} />}
       {reportModalOpen && <PublicationReportModal lawyers={lawyers} teamUsers={teamUsers} canSeeLawyerFilter={currentUser.role === "admin"} onClose={() => setReportModalOpen(false)} />}
     </section>
@@ -425,6 +429,38 @@ function PublicationMetadata({ publication }: { publication: JudicialPublication
 }
 
 function SummaryBlock({ title, text }: { title: string; text: string }) { return <div className="publication-summary-block"><span>{title}</span><p>{text}</p></div>; }
+
+function ProcessLinkSearchField({ processes }: { processes: ProcessSummary[] }) {
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState("");
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
+  const trimmed = query.trim();
+  const suggestions = (trimmed ? processes.filter((process) => matchesSearch(`${process.internalCode} ${process.cnjNumber ?? ""} ${process.title}`, trimmed)) : processes).slice(0, 8);
+  function select(process: ProcessSummary) {
+    setSelectedId(process.id);
+    setQuery(`${process.internalCode} · ${process.title}`);
+    setOpen(false);
+  }
+  function clear() { setSelectedId(""); setQuery(""); setOpen(false); }
+  return <div ref={rootRef} className="client-autocomplete process-link-search">
+    <input value={query} autoComplete="off" placeholder="Buscar por código interno, CNJ ou título"
+      onChange={(event) => { setQuery(event.target.value); setSelectedId(""); setOpen(true); }} onFocus={() => setOpen(true)} />
+    {selectedId && <button type="button" className="process-autocomplete-clear" aria-label="Remover processo selecionado" onClick={clear}><X size={13} /></button>}
+    <input type="hidden" name="processId" value={selectedId} />
+    {open && suggestions.length > 0 && <div className="client-autocomplete-menu" role="listbox">
+      {suggestions.map((process) => <button type="button" key={process.id} role="option" onClick={() => select(process)}>
+        <strong>{process.internalCode} · {process.cnjNumber ?? "CNJ não informado"}</strong><small>{process.title}</small>
+      </button>)}
+    </div>}
+  </div>;
+}
 
 function ActionModal({ title, subtitle, context, children, onClose, className }: { title: string; subtitle: string; context?: ReactNode; children: ReactNode; onClose: () => void; className?: string }) {
   return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className={"modal-card modal-card-with-header action-modal " + (className ?? "")} role="dialog" aria-modal="true" aria-label={title}><header className="modal-card-header action-modal-heading"><div className="modal-mark"><ClipboardCheck size={20} /></div><div><span className="eyebrow">Central de intimações</span><h2>{title}</h2><p>{subtitle}</p></div><button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header><div className="action-modal-body">{context}{children}</div></section></div>;
