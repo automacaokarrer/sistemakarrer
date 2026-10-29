@@ -6,11 +6,12 @@ import type { User } from "./types";
 import { playNotificationSound } from "./notification-sound";
 import "./team-chat.css";
 
-interface Member { id: string; name: string; online: boolean }
+interface Member { id: string; name: string; avatarUrl?: string | null; online: boolean }
 interface TeamMessage {
   id: number;
   authorId: string | null;
   authorName: string;
+  authorAvatarUrl: string | null;
   body: string | null;
   imageUrl: string | null;
   mentionAll: boolean;
@@ -195,14 +196,14 @@ export function TeamChat({ user, open, onClose, onCounts }: {
     <section className="team-chat-panel" role="dialog" aria-label="Chat interno da equipe">
       <header className="team-chat-header"><div><strong>Chat interno</strong><span><i /> {onlineCount} online na equipe</span></div><button type="button" aria-label="Fechar chat interno" onClick={onClose}><X size={19} /></button></header>
       <div className="team-chat-members" aria-label="Equipe online">
-        {members.map((member) => <span key={member.id} className={member.online ? "online" : ""} title={`${member.name} · ${member.online ? "Online" : "Offline"}`}><i />{member.name.split(" ")[0]}</span>)}
+        {members.map((member) => <span key={member.id} className={member.online ? "online" : ""} title={`${member.name} · ${member.online ? "Online" : "Offline"}`}><TeamChatAvatar name={member.name} imageUrl={member.avatarUrl} size="member" /><span>{member.name.split(" ")[0]}</span></span>)}
       </div>
       <div className="team-chat-history">
         {hasMore && <button type="button" className="team-chat-older" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? "Carregando..." : "Carregar mensagens anteriores"}</button>}
         {loading && <p className="team-chat-empty"><LoaderCircle className="spin" size={18} /> Carregando...</p>}
         {!loading && messages.length === 0 && <p className="team-chat-empty">Comece uma conversa com a equipe.</p>}
         {messages.map((message) => <article key={message.id} className={`team-chat-message ${message.authorId === user.id ? "mine" : ""}`}>
-          <span className="team-chat-avatar">{initials(message.authorName)}</span>
+          <TeamChatAvatar name={message.authorName} imageUrl={message.authorAvatarUrl} size="message" />
           <div><header><strong>{message.authorId === user.id ? "Você" : message.authorName}</strong><time>{formatTime(message.createdAt)}</time></header>
             {(message.mentionAll || message.mentions.length > 0) && <div className="team-chat-mentions">{message.mentionAll && <span>@todos</span>}{message.mentions.map((person) => <span key={person.id}>@{person.name}</span>)}</div>}
             {message.body && <p>{message.body}</p>}
@@ -222,4 +223,10 @@ export function TeamChat({ user, open, onClose, onCounts }: {
     </section>
     {openImage && <div className="team-chat-lightbox" role="dialog" aria-label="Print em tamanho completo" onClick={() => setOpenImage(null)}><button type="button" aria-label="Fechar print" onClick={() => setOpenImage(null)}><X size={20} /></button><img src={openImage} alt="Print em tamanho completo" onClick={(event) => event.stopPropagation()} /></div>}
   </>, document.body);
+}
+
+function TeamChatAvatar({ name, imageUrl, size }: { name: string; imageUrl?: string | null; size: "member" | "message" }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [imageUrl]);
+  return <span className={`team-chat-avatar ${size}`}>{imageUrl && !failed ? <img src={imageUrl} alt={`Foto de ${name}`} loading="lazy" onError={() => setFailed(true)} /> : initials(name)}</span>;
 }

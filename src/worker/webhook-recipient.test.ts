@@ -9,7 +9,7 @@ vi.mock("./auth", () => ({ safeEqual: async () => true }));
 
 function testEnvironment() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const file of ["0001_initial.sql", "0006_conversation_waiting.sql", "0014_message_actions.sql", "0021_zapi_delivery_controls.sql"]) {
+  for (const file of ["0001_initial.sql", "0004_user_profiles.sql", "0006_conversation_waiting.sql", "0014_message_actions.sql", "0021_zapi_delivery_controls.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", file), "utf8"));
   }
   const events: Array<{ room: string; event: Record<string, unknown> }> = [];

@@ -34,6 +34,7 @@ type DriveFile = {
   size?: string;
   webViewLink?: string;
   modifiedTime?: string;
+  thumbnailLink?: string;
   parents?: string[];
   iconLink?: string;
   appProperties?: Record<string, string>;
@@ -54,6 +55,7 @@ export interface DriveBrowserFile {
   modifiedAt: string | null;
   parents: string[];
   iconUrl: string | null;
+  thumbnailUrl: string | null;
   isFolder: boolean;
 }
 
@@ -240,7 +242,9 @@ async function stopDriveWatch(env: AppEnv, channel: Pick<DriveWatchRow, "channel
 }
 
 async function getDriveStartPageToken(env: AppEnv): Promise<string | null> {
-  const params = new URLSearchParams({ spaces: "drive", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+  // Esses parâmetros são específicos de files.list. Enviá-los para
+  // changes.getStartPageToken faz o Google rejeitar a criação do watcher.
+  const params = new URLSearchParams({ spaces: "drive" });
   const response = await driveFetch(env, `${DRIVE_CHANGES_API}/getStartPageToken?${params}`);
   if (!response.ok) return null;
   const result = await response.json().catch(() => null) as { startPageToken?: string } | null;
@@ -263,7 +267,7 @@ export async function ensureDriveWatch(env: AppEnv): Promise<void> {
   if (!pageToken) return;
   const channelId = crypto.randomUUID();
   const channelToken = crypto.randomUUID();
-  const params = new URLSearchParams({ pageToken, spaces: "drive", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+  const params = new URLSearchParams({ pageToken, spaces: "drive", includeItemsFromAllDrives: "true" });
   const response = await driveFetch(env, `${DRIVE_CHANGES_API}/watch?${params}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -292,7 +296,6 @@ async function consumeDriveChanges(env: AppEnv, channel: DriveWatchRow): Promise
     const params = new URLSearchParams({
       pageToken,
       spaces: "drive",
-      supportsAllDrives: "true",
       includeItemsFromAllDrives: "true",
       includeCorpusRemovals: "true",
       fields: "nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,parents,trashed,modifiedTime))",
@@ -353,12 +356,47 @@ function downloadName(value: string): string {
   return value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/\s+/g, " ").trim().slice(0, MAX_FILE_NAME_LENGTH) || "documento";
 }
 
+const DRIVE_MIME_BY_EXTENSION: Record<string, string> = {
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  csv: "text/csv",
+  txt: "text/plain",
+};
+
+function mimeTypeFromFileName(fileName: string | null | undefined): string | null {
+  const extension = fileName?.split(".").pop()?.trim().toLowerCase();
+  return extension ? DRIVE_MIME_BY_EXTENSION[extension] ?? null : null;
+}
+
+function resolveDriveMimeType(fileName: string | null | undefined, reportedType: string | null | undefined): string {
+  const reported = reportedType?.split(";", 1)[0].trim().toLowerCase() || "";
+  const inferred = mimeTypeFromFileName(fileName);
+  // File.type pode vir vazio ou como octet-stream ao arrastar do Windows.
+  // Nesses casos a extensão é a fonte confiável para preservar PDFs.
+  if (inferred && (!reported || reported === "application/octet-stream" || reported === "application/binary" || reported === "application/x-pdf")) return inferred;
+  return reported || inferred || "application/octet-stream";
+}
+
 async function uploadFile(env: AppEnv, folderId: string | undefined, contactId: string | null, file: File): Promise<DriveFile & { id: string }> {
   const boundary = `karrer-${crypto.randomUUID()}`;
   const encoder = new TextEncoder();
   const metadata: Record<string, unknown> = { name: safeFileName(file.name), appProperties: contactId ? { karrer_contact_id: contactId } : { karrer_source: "crm" } };
   if (folderId) metadata.parents = [folderId];
-  const prefix = encoder.encode(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${file.type || "application/octet-stream"}\r\n\r\n`);
+  const uploadMimeType = resolveDriveMimeType(file.name, file.type);
+  const prefix = encoder.encode(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${uploadMimeType}\r\n\r\n`);
   const suffix = encoder.encode(`\r\n--${boundary}--`);
   const contents = new Uint8Array(await file.arrayBuffer());
   const body = new Uint8Array(prefix.length + contents.length + suffix.length);
@@ -430,7 +468,7 @@ export async function uploadContactDocuments(request: Request, env: AppEnv, user
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const fileName = driveFile.name ?? safeFileName(file.name);
-    const mimeType = (driveFile.mimeType ?? file.type) || "application/octet-stream";
+    const mimeType = resolveDriveMimeType(fileName, driveFile.mimeType ?? file.type);
     await env.DB.prepare(`INSERT INTO contact_documents
       (id, contact_id, drive_file_id, file_name, mime_type, file_size, drive_web_url, sync_status, sync_last_attempt_at, updated_at, uploaded_by)
       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'synced', ?8, ?8, ?9)`)
@@ -443,15 +481,17 @@ export async function uploadContactDocuments(request: Request, env: AppEnv, user
 }
 
 function driveBrowserFile(file: DriveFile & { id: string }): DriveBrowserFile {
+  const name = file.name ?? "Sem nome";
   return {
     id: file.id,
-    name: file.name ?? "Sem nome",
-    mimeType: file.mimeType ?? "application/octet-stream",
+    name,
+    mimeType: resolveDriveMimeType(name, file.mimeType),
     fileSize: file.size ? Number(file.size) : null,
     webUrl: file.webViewLink ?? null,
     modifiedAt: file.modifiedTime ?? null,
     parents: file.parents ?? [],
     iconUrl: file.iconLink ?? null,
+    thumbnailUrl: file.thumbnailLink ? `/api/drive/files/${encodeURIComponent(file.id)}/thumbnail` : null,
     isFolder: file.mimeType === "application/vnd.google-apps.folder",
   };
 }
@@ -505,7 +545,7 @@ export async function listDriveFiles(env: AppEnv, url: URL): Promise<Response> {
     spaces: "drive",
     supportsAllDrives: "true",
     includeItemsFromAllDrives: "true",
-    fields: "nextPageToken,files(id,name,mimeType,size,webViewLink,modifiedTime,parents,iconLink,appProperties)",
+    fields: "nextPageToken,files(id,name,mimeType,size,webViewLink,modifiedTime,parents,iconLink,thumbnailLink,appProperties)",
   });
   if (pageToken) params.set("pageToken", pageToken);
   const response = await driveFetch(env, `${DRIVE_API}/files?${params}`);
@@ -514,28 +554,61 @@ export async function listDriveFiles(env: AppEnv, url: URL): Promise<Response> {
   return json({ files: (result?.files ?? []).map(driveBrowserFile), nextPageToken: result?.nextPageToken ?? null, parentId, allFiles });
 }
 
-export async function downloadDriveFile(env: AppEnv, fileId: string, requestedName?: string | null): Promise<Response> {
+export async function downloadDriveFile(env: AppEnv, fileId: string, requestedName?: string | null, inline = false): Promise<Response> {
   if (!validDriveId(fileId)) throw new HttpError("Arquivo do Google Drive inválido.", 422);
   const response = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`);
   await assertDriveResponse(response, "Não foi possível baixar o arquivo do Google Drive.");
-  const contentType = response.headers.get("content-type") || "application/octet-stream";
-  const headers = new Headers({ "Cache-Control": "private, no-store", "Content-Disposition": requestedName ? `attachment; filename="${downloadName(requestedName)}"` : "attachment", "Content-Security-Policy": "default-src 'none'", "X-Content-Type-Options": "nosniff", "Content-Type": contentType });
+  const contentType = resolveDriveMimeType(requestedName, response.headers.get("content-type"));
+  const disposition = inline ? "inline" : "attachment";
+  const headers = new Headers({ "Cache-Control": "private, no-store", "Content-Disposition": requestedName ? `${disposition}; filename="${downloadName(requestedName)}"` : disposition, "Content-Security-Policy": "default-src 'none'", "X-Content-Type-Options": "nosniff", "Content-Type": contentType });
   const length = response.headers.get("content-length");
   if (length) headers.set("Content-Length", length);
   return new Response(response.body, { headers });
 }
 
+export async function thumbnailDriveFile(env: AppEnv, fileId: string): Promise<Response> {
+  if (!validDriveId(fileId)) throw new HttpError("Arquivo do Google Drive inválido.", 422);
+  const metadataResponse = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,thumbnailLink`);
+  await assertDriveResponse(metadataResponse, "Não foi possível localizar a miniatura do arquivo.");
+  const metadata = await metadataResponse.json().catch(() => null) as (DriveFile & { id: string }) | null;
+  if (!metadata?.thumbnailLink) throw new HttpError("Este arquivo não possui miniatura disponível.", 404);
+  const thumbnailResponse = await driveFetch(env, metadata.thumbnailLink);
+  await assertDriveResponse(thumbnailResponse, "Não foi possível carregar a miniatura do arquivo.");
+  const headers = new Headers({
+    "Cache-Control": "private, max-age=300",
+    "Content-Security-Policy": "default-src 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Type": thumbnailResponse.headers.get("content-type") || "image/jpeg",
+  });
+  const length = thumbnailResponse.headers.get("content-length");
+  if (length) headers.set("Content-Length", length);
+  return new Response(thumbnailResponse.body, { headers });
+}
+
 export async function renameDriveFile(request: Request, env: AppEnv, user: SessionUser, fileId: string): Promise<Response> {
   if (!validDriveId(fileId)) throw new HttpError("Arquivo do Google Drive inválido.", 422);
-  const input = await readJson<{ name?: unknown }>(request);
-  const name = safeFileName(input.name);
-  const response = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,size,webViewLink,modifiedTime,parents,iconLink`, {
-    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+  const input = await readJson<{ name?: unknown; parentId?: unknown; previousParentId?: unknown }>(request);
+  const hasName = input.name !== undefined;
+  const hasParent = input.parentId !== undefined;
+  if (!hasName && !hasParent) throw new HttpError("Nenhuma alteração foi informada.", 422);
+  const name = hasName ? safeFileName(input.name) : undefined;
+  const parentId = hasParent ? cleanText(input.parentId, 200) : undefined;
+  const previousParentId = hasParent ? cleanText(input.previousParentId, 200) : undefined;
+  if (hasParent && !parentId) throw new HttpError("Pasta de destino do Google Drive inválida.", 422);
+  if (parentId && !validDriveId(parentId)) throw new HttpError("Pasta de destino do Google Drive inválida.", 422);
+  if (previousParentId && !validDriveId(previousParentId)) throw new HttpError("Pasta de origem do Google Drive inválida.", 422);
+  const params = new URLSearchParams({ supportsAllDrives: "true", fields: "id,name,mimeType,size,webViewLink,modifiedTime,parents,iconLink" });
+  if (parentId) {
+    params.set("addParents", parentId);
+    if (previousParentId && previousParentId !== parentId) params.set("removeParents", previousParentId);
+  }
+  const response = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(fileId)}?${params}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(name ? { name } : {}),
   });
-  await assertDriveResponse(response, "Não foi possível renomear o arquivo do Google Drive.");
-  await audit(env, user, "drive.file.rename", "drive_file", fileId, { name });
+  await assertDriveResponse(response, parentId ? "Não foi possível mover o item no Google Drive." : "Não foi possível renomear o arquivo do Google Drive.");
+  await audit(env, user, parentId ? "drive.file.move" : "drive.file.rename", "drive_file", fileId, { ...(name ? { name } : {}), ...(parentId ? { parentId, previousParentId } : {}) });
   const result = await response.json().catch(() => null) as (DriveFile & { id: string }) | null;
-  return json({ file: result ? driveBrowserFile(result) : { id: fileId, name } });
+  return json({ file: result ? driveBrowserFile(result) : { id: fileId, ...(name ? { name } : {}), ...(parentId ? { parents: [parentId] } : {}) } });
 }
 
 export async function deleteDriveFile(env: AppEnv, user: SessionUser, fileId: string): Promise<Response> {
@@ -567,7 +640,7 @@ export async function uploadDriveFiles(request: Request, env: AppEnv, user: Sess
     if (contactId) {
       const now = new Date().toISOString();
       const fileName = driveFile.name ?? safeFileName(file.name);
-      const mimeType = (driveFile.mimeType ?? file.type) || "application/octet-stream";
+      const mimeType = resolveDriveMimeType(fileName, driveFile.mimeType ?? file.type);
       await env.DB.prepare(`INSERT INTO contact_documents
         (id, contact_id, drive_file_id, file_name, mime_type, file_size, drive_web_url, sync_status, sync_last_attempt_at, updated_at, uploaded_by)
         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'synced', ?8, ?8, ?9)`)
@@ -594,7 +667,7 @@ export async function downloadContactDocument(env: AppEnv, documentId: string): 
     "Content-Security-Policy": "default-src 'none'",
     "X-Content-Type-Options": "nosniff",
   });
-  headers.set("Content-Type", document.mimeType || response.headers.get("content-type") || "application/octet-stream");
+  headers.set("Content-Type", resolveDriveMimeType(document.fileName, document.mimeType || response.headers.get("content-type")));
   const length = response.headers.get("content-length");
   if (length) headers.set("Content-Length", length);
   return new Response(response.body, { headers });

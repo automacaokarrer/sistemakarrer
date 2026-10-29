@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { createProcess, getProcess } from "./processes";
+import { createProcess, getProcess, updateProcess } from "./processes";
 import type { AppEnv, SessionUser } from "./types";
 
 function buildEnv(sqlite: DatabaseSync): AppEnv {
@@ -31,7 +31,7 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0039_legal_referrals.sql"]) {
+  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0039_legal_referrals.sql", "0052_process_client_origin.sql", "0053_process_hierarchy_index.sql", "0054_process_drafts.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
   }
 }
@@ -75,6 +75,8 @@ describe("todos os campos do modal 'Novo processo' são gravados no banco", () =
         lawyerIds: ["lawyer-kariny-rodrigues"],
         clientParty: "João da Silva",
         clientDocument: "111.444.777-35",
+        clientOrigin: "person_referral",
+        clientReferrerName: "Maria de Souza",
         activeParty: "João da Silva",
         passiveParty: "Financeira Exemplo S.A.",
         thirdParties: "Testemunha Um\nTestemunha Dois",
@@ -122,6 +124,8 @@ describe("todos os campos do modal 'Novo processo' são gravados no banco", () =
       expect(row.request_date).toBe(body.requestDate);
       expect(row.status).toBe(body.status);
       expect(row.responsible_user_id).toBe(body.responsibleUserId);
+      expect(row.client_origin).toBe(body.clientOrigin);
+      expect(row.client_referrer_name).toBe(body.clientReferrerName);
       expect(row.notes).toBe(body.notes);
       expect(row.internal_notes).toBe(body.internalNotes);
 
@@ -145,8 +149,71 @@ describe("todos os campos do modal 'Novo processo' são gravados no banco", () =
         processTypeDetails: body.processTypeDetails, subject: body.subject, phase: body.phase, stage: body.stage, situation: body.situation,
         court: body.court, branch: body.branch, comarca: body.comarca, courtDivision: body.courtDivision, courtBody: body.courtBody,
         instance: body.instance, distributionDate: body.distributionDate, filingDate: body.filingDate, requestDate: body.requestDate,
-        status: body.status, responsibleUserId: body.responsibleUserId, notes: body.notes, internalNotes: body.internalNotes,
+        status: body.status, responsibleUserId: body.responsibleUserId, clientOrigin: body.clientOrigin, clientReferrerName: body.clientReferrerName, notes: body.notes, internalNotes: body.internalNotes,
       });
+
+      const clearProtocolResponse = await updateProcess(new Request("https://example.test/api/processes/" + created.processId, {
+        method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ protocolNumber: "", parties: [], lawyerIds: [] }),
+      }), env, user, created.processId);
+      expect(clearProtocolResponse.status).toBe(200);
+      expect(sqlite.prepare("SELECT protocol_number AS protocolNumber FROM legal_processes WHERE id = ?").get(created.processId))
+        .toMatchObject({ protocolNumber: null });
+    } finally { sqlite.close(); }
+  });
+
+  it("exige o nome quando a origem é indicação de pessoa e rejeita origens desconhecidas", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Responsável Operacional", "resp@example.test", "hash", "salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1" } as SessionUser;
+      const request = (clientOrigin: string, clientReferrerName?: string) => new Request("https://example.test/api/processes", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Processo de validação", clientOrigin, clientReferrerName, parties: [], lawyerIds: [] }),
+      });
+
+      await expect(createProcess(request("person_referral"), env, user)).rejects.toThrow("Informe o nome da pessoa que indicou o cliente.");
+      await expect(createProcess(request("youtube", "Pessoa"), env, user)).rejects.toThrow("Origem do cliente inválida.");
+      expect((await createProcess(request("facebook"), env, user)).status).toBe(200);
+    } finally { sqlite.close(); }
+  });
+
+  it("vincula multiplos recursos ao mesmo processo principal e rejeita ciclos", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Responsavel Operacional", "resp@example.test", "hash", "salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1", name: "Responsavel Operacional" } as SessionUser;
+      const create = (body: Record<string, unknown>) => createProcess(new Request("https://example.test/api/processes", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parties: [], lawyerIds: [], ...body }),
+      }), env, user);
+
+      const principalResponse = await create({ title: "Processo principal" });
+      const principalId = (await principalResponse.json() as { processId: string }).processId;
+      const firstResourceId = (await (await create({ title: "Agravo de instrumento", originProcessId: principalId })).json() as { processId: string }).processId;
+      const secondResourceId = (await (await create({ title: "Agravo interno", originProcessId: principalId })).json() as { processId: string }).processId;
+
+      const principalDetail = await getProcess(env, principalId);
+      expect((await principalDetail.json() as { process: { childProcesses: Array<{ id: string }> } }).process.childProcesses.map((item) => item.id).sort())
+        .toEqual([firstResourceId, secondResourceId].sort());
+      expect(sqlite.prepare("SELECT origin_process_id AS originProcessId FROM legal_processes WHERE id = ?").get(firstResourceId))
+        .toEqual({ originProcessId: principalId });
+
+      const resourceDetail = await getProcess(env, firstResourceId);
+      expect(await resourceDetail.json()).toMatchObject({ process: { originProcessId: principalId, originProcessInternalCode: expect.any(String), childProcesses: [] } });
+
+      await expect(updateProcess(new Request("https://example.test/api/processes/" + principalId, {
+        method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Processo principal", originProcessId: firstResourceId, parties: [], lawyerIds: [] }),
+      }), env, user, principalId)).rejects.toThrow("ciclo");
+      await expect(updateProcess(new Request("https://example.test/api/processes/" + firstResourceId, {
+        method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Agravo de instrumento", originProcessId: firstResourceId, parties: [], lawyerIds: [] }),
+      }), env, user, firstResourceId)).rejects.toThrow("ciclo");
+      await expect(create({ title: "Recurso sem principal", originProcessId: "processo-inexistente" })).rejects.toThrow(/Processo principal/);
     } finally { sqlite.close(); }
   });
 });

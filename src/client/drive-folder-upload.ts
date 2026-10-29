@@ -3,7 +3,7 @@ export const MAX_TOTAL_FILES = 500;
 const MAX_BATCH_SIZE = 16 * 1024 * 1024;
 const MAX_BATCH_FILES = 10;
 
-export type DroppedEntry = { relativePath: string; file: File };
+export type DroppedEntry = { relativePath: string; file?: File };
 
 export function buildFolderUploadPlan(entries: DroppedEntry[]): { directories: string[]; filesByDirectory: Map<string, File[]> } {
   const directorySet = new Set<string>();
@@ -11,16 +11,18 @@ export function buildFolderUploadPlan(entries: DroppedEntry[]): { directories: s
   for (const entry of entries) {
     const segments = entry.relativePath.split("/").filter(Boolean);
     if (segments.length === 0) continue;
-    segments.pop();
+    const directorySegments = entry.file ? segments.slice(0, -1) : segments;
     let currentPath = "";
-    for (const segment of segments) {
+    for (const segment of directorySegments) {
       currentPath = currentPath ? `${currentPath}/${segment}` : segment;
       directorySet.add(currentPath);
     }
-    const directoryPath = segments.join("/");
-    const list = filesByDirectory.get(directoryPath) ?? [];
-    list.push(entry.file);
-    filesByDirectory.set(directoryPath, list);
+    if (entry.file) {
+      const directoryPath = directorySegments.join("/");
+      const list = filesByDirectory.get(directoryPath) ?? [];
+      list.push(entry.file);
+      filesByDirectory.set(directoryPath, list);
+    }
   }
   const directories = [...directorySet].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
   return { directories, filesByDirectory };

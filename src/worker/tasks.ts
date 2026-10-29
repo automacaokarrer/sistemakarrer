@@ -79,6 +79,24 @@ function linkUrlValue(value: unknown): string | null {
   return text;
 }
 
+async function validateTaskReferences(
+  env: AppEnv,
+  references: { assigneeId: string | null; contactId: string | null; conversationId: string | null; processId: string | null },
+): Promise<void> {
+  if (references.assigneeId && !await env.DB.prepare("SELECT id FROM users WHERE id = ?1 AND active = 1").bind(references.assigneeId).first()) {
+    throw new HttpError("Responsável da tarefa não encontrado ou está inativo.", 422);
+  }
+  if (references.contactId && !await env.DB.prepare("SELECT id FROM contacts WHERE id = ?1").bind(references.contactId).first()) {
+    throw new HttpError("Cliente vinculado à tarefa não encontrado.", 422);
+  }
+  if (references.conversationId && !await env.DB.prepare("SELECT id FROM conversations WHERE id = ?1").bind(references.conversationId).first()) {
+    throw new HttpError("Conversa vinculada à tarefa não encontrada.", 422);
+  }
+  if (references.processId && !await env.DB.prepare("SELECT id FROM legal_processes WHERE id = ?1").bind(references.processId).first()) {
+    throw new HttpError("Processo não encontrado.", 404);
+  }
+}
+
 export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promise<Response> {
   const status = cleanText(url.searchParams.get("status"), 30);
   const assigneeId = cleanText(url.searchParams.get("assigneeId"), 160);
@@ -105,8 +123,8 @@ export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promi
   return json({ tasks: result.results.map(presentTask), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 }
 
-export async function createTask(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
-  const input = await readJson<{ title?: unknown; description?: unknown; status?: unknown; priority?: unknown; assigneeId?: unknown; dueAt?: unknown; contactId?: unknown; conversationId?: unknown; processId?: unknown; linkUrl?: unknown }>(request);
+export async function createTask(request: Request, env: AppEnv, user: SessionUser, forcedProcessId?: string): Promise<Response> {
+  const input = await readJson<{ title?: unknown; description?: unknown; status?: unknown; priority?: unknown; assigneeId?: unknown; dueAt?: unknown; contactId?: unknown; conversationId?: unknown; processId?: unknown; linkUrl?: unknown; idempotencyKey?: unknown }>(request);
   const title = cleanText(input.title, 240, true)!;
   const description = cleanText(input.description, 4000);
   const status = taskStatus(input.status);
@@ -115,14 +133,27 @@ export async function createTask(request: Request, env: AppEnv, user: SessionUse
   const dueAt = dateValue(input.dueAt);
   const contactId = cleanText(input.contactId, 160);
   const conversationId = cleanText(input.conversationId, 160);
-  const processId = cleanText(input.processId, 160);
+  const processId = forcedProcessId ?? cleanText(input.processId, 160);
   const linkUrl = linkUrlValue(input.linkUrl);
-  if (processId && !await env.DB.prepare("SELECT id FROM legal_processes WHERE id = ?1").bind(processId).first()) throw new HttpError("Processo não encontrado.", 404);
+  const idempotencyKey = cleanText(input.idempotencyKey, 160);
+  await validateTaskReferences(env, { assigneeId, contactId, conversationId, processId });
+  if (idempotencyKey) {
+    const existing = await env.DB.prepare("SELECT id FROM tasks WHERE idempotency_key = ?1").bind(idempotencyKey).first<{ id: string }>();
+    if (existing) return json({ task: { id: existing.id }, alreadyExists: true });
+  }
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  await env.DB.prepare(`INSERT INTO tasks (id, process_id, contact_id, conversation_id, title, description, status, priority, assignee_id, due_at, link_url, created_by, completed_at, created_at, updated_at)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, CASE WHEN ?7 = 'done' THEN ?13 ELSE NULL END, ?13, ?13)`)
-    .bind(id, processId, contactId, conversationId, title, description, status, priority, assigneeId, dueAt, linkUrl, user.id, now).run();
+  try {
+    await env.DB.prepare(`INSERT INTO tasks (id, process_id, contact_id, conversation_id, title, description, status, priority, assignee_id, due_at, link_url, idempotency_key, created_by, completed_at, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, CASE WHEN ?7 = 'done' THEN ?14 ELSE NULL END, ?14, ?14)`)
+      .bind(id, processId, contactId, conversationId, title, description, status, priority, assigneeId, dueAt, linkUrl, idempotencyKey, user.id, now).run();
+  } catch (error) {
+    if (idempotencyKey) {
+      const existing = await env.DB.prepare("SELECT id FROM tasks WHERE idempotency_key = ?1").bind(idempotencyKey).first<{ id: string }>();
+      if (existing) return json({ task: { id: existing.id }, alreadyExists: true });
+    }
+    throw error;
+  }
   await audit(env, user, "task.create", "task", id, { status, priority, hasContact: Boolean(contactId), hasConversation: Boolean(conversationId) });
   return json({ task: { id } }, { status: 201 });
 }
@@ -164,7 +195,7 @@ export async function updateTask(request: Request, env: AppEnv, user: SessionUse
   const conversationId = input.conversationId === undefined ? row.conversationId : cleanText(input.conversationId, 160);
   const processId = input.processId === undefined ? row.processId : cleanText(input.processId, 160);
   const linkUrl = input.linkUrl === undefined ? row.linkUrl : linkUrlValue(input.linkUrl);
-  if (processId && !await env.DB.prepare("SELECT id FROM legal_processes WHERE id = ?1").bind(processId).first()) throw new HttpError("Processo não encontrado.", 404);
+  await validateTaskReferences(env, { assigneeId, contactId, conversationId, processId });
   const now = new Date().toISOString();
   await env.DB.prepare(`UPDATE tasks SET title = ?1, description = ?2, status = ?3, priority = ?4, assignee_id = ?5, due_at = ?6,
     contact_id = ?7, conversation_id = ?8, process_id = ?9, link_url = ?10, completed_at = CASE WHEN ?3 = 'done' THEN COALESCE(completed_at, ?11) ELSE NULL END, updated_at = ?11 WHERE id = ?12`)
@@ -250,6 +281,11 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
     .first<{ id: string; contactId: string; contactName: string; contactPhone: string }>();
   if (!conversation) throw new HttpError("Conversa não encontrada.", 404);
 
+  const soleProcess = await env.DB.prepare(`SELECT MIN(lp.id) AS id, COUNT(DISTINCT lp.id) AS total
+    FROM legal_processes lp JOIN process_parties pp ON pp.process_id = lp.id
+    WHERE pp.contact_id = ?1 AND pp.role = 'client' AND lp.status = 'active'`).bind(conversation.contactId).first<{ id: string | null; total: number }>();
+  const processId = Number(soleProcess?.total ?? 0) === 1 ? soleProcess?.id ?? null : null;
+
   const attendantNote = cleanText(note, 2000) || null;
   const title = `Dar entrada no processo — ${conversation.contactName}`;
   const description = `Contrato assinado pelo cliente ${conversation.contactName}. Telefone: ${conversation.contactPhone}. Próximo passo: dar entrada no processo e registrar o andamento no Karrer.${attendantNote ? `\n\nObservação do atendente: ${attendantNote}` : ""}`;
@@ -261,14 +297,14 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
     ORDER BY created_at DESC LIMIT 1`).bind(conversationId, assignee.id, title, previousTitle).first<{ id: string }>();
   let taskId = existingTask?.id ?? null;
   if (taskId) {
-    await env.DB.prepare("UPDATE tasks SET title = ?1, description = ?2, updated_at = ?3 WHERE id = ?4")
-      .bind(title, description, new Date().toISOString(), taskId).run();
+    await env.DB.prepare("UPDATE tasks SET title = ?1, description = ?2, process_id = COALESCE(process_id, ?3), updated_at = ?4 WHERE id = ?5")
+      .bind(title, description, processId, new Date().toISOString(), taskId).run();
   } else {
     taskId = crypto.randomUUID();
     const now = new Date().toISOString();
-    await env.DB.prepare(`INSERT INTO tasks (id, contact_id, conversation_id, title, description, status, priority, assignee_id, due_at, created_by, created_at, updated_at)
-      VALUES (?1, ?2, ?3, ?4, ?5, 'todo', 'high', ?6, NULL, ?7, ?8, ?8)`)
-      .bind(taskId, conversation.contactId, conversationId, title, description, assignee.id, user.id, now).run();
+    await env.DB.prepare(`INSERT INTO tasks (id, process_id, contact_id, conversation_id, title, description, status, priority, assignee_id, due_at, created_by, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'todo', 'high', ?7, NULL, ?8, ?9, ?9)`)
+      .bind(taskId, processId, conversation.contactId, conversationId, title, description, assignee.id, user.id, now).run();
     await audit(env, user, "task.create", "task", taskId, { status: "todo", priority: "high", source: "contract_signed", hasContact: true, hasConversation: true });
   }
 

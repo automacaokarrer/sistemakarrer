@@ -45,7 +45,7 @@
     "head_sampling_rate": 1
   },
   "secrets": {
-    "required": ["OPENAI_API_KEY", "OPENAI_LUNA_AGENT_ID", "WEBSHARE_USER", "WEBSHARE_PASS", "KARINY_WHATSAPP_PHONE"]
+    "required": ["OPENAI_API_KEY", "OPENAI_LUNA_AGENT_ID", "WEBSHARE_USER", "WEBSHARE_PASS", "KARINY_WHATSAPP_PHONE", "THIAGO_WHATSAPP_PHONE"]
   },
   "vars": {
     "APP_NAME": "Karrer Atendimento",

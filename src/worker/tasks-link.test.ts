@@ -19,7 +19,7 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0039_legal_referrals.sql", "0042_tasks_link_url.sql"]) {
+  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0039_legal_referrals.sql", "0042_tasks_link_url.sql", "0047_task_idempotency.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
   }
 }
@@ -50,6 +50,25 @@ describe("campo de link (pasta/documento) nas tarefas", () => {
       const env = buildEnv(sqlite);
       const request = new Request("https://example.test/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Revisar documentos", linkUrl: "javascript:alert(1)" }) });
       await expect(createTask(request, env, { id: "user-1" } as SessionUser)).rejects.toThrow();
+    } finally { sqlite.close(); }
+  });
+
+  it("não cria uma segunda tarefa quando o mesmo envio é repetido", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      insertUser(sqlite, "user-1");
+      const env = buildEnv(sqlite);
+      const makeRequest = () => new Request("https://example.test/api/tasks", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Revisar documentos", priority: "high", idempotencyKey: "task-page-1" }),
+      });
+      const first = await createTask(makeRequest(), env, { id: "user-1" } as SessionUser);
+      const second = await createTask(makeRequest(), env, { id: "user-1" } as SessionUser);
+      expect(first.status).toBe(201);
+      expect(second.status).toBe(200);
+      expect(sqlite.prepare("SELECT COUNT(*) AS total FROM tasks").get()).toMatchObject({ total: 1 });
     } finally { sqlite.close(); }
   });
 

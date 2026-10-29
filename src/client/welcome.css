@@ -1,30 +1,148 @@
-.welcome-page { padding: 28px 32px; }
-.welcome-hero { display: flex; align-items: center; gap: 18px; margin-bottom: 16px; padding: 25px 26px; border: 1px solid rgb(124 101 76 / 14%); border-radius: 17px; background: rgb(255 255 255 / 78%); box-shadow: 0 8px 25px rgb(35 29 24 / 4%); }
-.welcome-hero-mark { display: grid; flex: none; place-items: center; width: 54px; height: 54px; border-radius: 50%; background: #2b2b2b; color: #fff; }
-.welcome-hero h1 { margin: 5px 0 7px; font: 500 30px "Montserrat", sans-serif; color: #302b27; }
-.welcome-hero p { margin: 0; max-width: 640px; color: #776e65; }
-.welcome-tip { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 13px 18px; border: 1px solid #e2d9ce; border-radius: 12px; background: #fffdfa; color: #594f43; font-size: 13px; }
+.welcome-page { max-width: 1520px; margin: 0 auto; padding: 26px 30px 42px; }
+.welcome-hero { display: flex; align-items: center; justify-content: space-between; gap: 28px; margin-bottom: 16px; padding: 28px 30px; border: 1px solid rgb(124 101 76 / 18%); border-radius: 20px; background: linear-gradient(135deg, #fffdfa, #f7f1e8); box-shadow: 0 14px 34px rgb(35 29 24 / 6%); }
+.welcome-hero-main { display: flex; align-items: center; gap: 18px; min-width: 0; }
+.welcome-hero-mark { position: relative; display: grid; flex: none; place-items: center; width: 60px; height: 60px; border: 1px solid #d9c9b5; border-radius: 18px; background: linear-gradient(145deg, #3a332d, #231f1b); color: #f8d78c; box-shadow: 0 10px 24px rgb(50 39 28 / 14%); }
+.welcome-hero-mark::after { position: absolute; inset: -6px; border: 1px solid rgb(178 129 55 / 25%); border-radius: 23px; content: ""; pointer-events: none; }
+.welcome-hero-mark span { position: absolute; right: 9px; bottom: 9px; width: 6px; height: 6px; border: 2px solid #2b2520; border-radius: 50%; background: #e0b45b; box-shadow: 0 0 0 4px rgb(224 180 91 / 16%); }
+.welcome-hero h1 { margin: 5px 0 7px; font: 500 30px "Montserrat", sans-serif; color: #302b27; letter-spacing: -.02em; }
+.welcome-hero p { margin: 0; max-width: 720px; color: #776e65; line-height: 1.5; }
+.welcome-hero-meta { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 15px; }
+.welcome-hero-meta span { display: inline-flex; align-items: center; gap: 6px; color: #806b52; font-size: 11px; font-weight: 700; }
+.welcome-hero-meta svg { color: #b28137; }
+.welcome-hero-actions { display: flex; align-items: center; gap: 16px; flex: none; }
+.welcome-hero-visual { display: grid; gap: 8px; min-width: 138px; padding: 11px 12px; border: 1px solid #e5d5bd; border-radius: 12px; background: rgb(255 255 255 / 42%); }
+.welcome-hero-visual > span { display: flex; align-items: center; gap: 6px; color: #806b52; font-size: 9px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.welcome-hero-visual i { width: 6px; height: 6px; border-radius: 50%; background: #d4a537; box-shadow: 0 0 0 3px rgb(212 165 55 / 14%); }
+.welcome-hero-visual > div { display: flex; align-items: center; gap: 4px; }
+.welcome-hero-visual em { display: block; width: 24px; height: 5px; border-radius: 99px; background: #d7c4a5; }
+.welcome-hero-visual em:first-child { width: 42px; background: #b28137; }
+.welcome-hero-start { flex: none; min-height: 42px; white-space: nowrap; }
+.welcome-tip { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; padding: 13px 18px; border: 1px solid #e2d9ce; border-radius: 12px; background: #fffdfa; color: #594f43; font-size: 13px; line-height: 1.45; }
 .welcome-tip svg { flex: none; color: #956d36; }
-.welcome-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
-.welcome-card { display: flex; align-items: flex-start; gap: 14px; padding: 20px; border: 1px solid #e2d9ce; border-radius: 14px; background: #fff; text-align: left; transition: box-shadow .15s, border-color .15s; }
-.welcome-card:hover { border-color: #c9bda8; box-shadow: 0 8px 25px rgb(35 29 24 / 7%); }
-.welcome-card-icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: #f3ede3; color: #51473c; }
-.welcome-card-body { min-width: 0; }
-.welcome-card-body h2 { margin: 0 0 4px; font: 500 16px "Montserrat", sans-serif; color: #302b27; }
-.welcome-card-body > p { margin: 0 0 10px; color: #776e65; font-size: 12px; }
-.welcome-card-cta { font-size: 11px; font-weight: 600; color: #956d36; text-decoration: underline; text-underline-offset: 2px; }
+.welcome-roadmap { margin-bottom: 26px; padding: 20px 22px; border: 1px solid #e2d9ce; border-radius: 16px; background: #fffdfa; }
+.welcome-section-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 15px; }
+.welcome-section-heading h2 { margin: 4px 0 0; color: #302b27; font: 500 20px "Montserrat", sans-serif; letter-spacing: -.01em; }
+.welcome-section-count { padding: 5px 9px; border: 1px solid #e1d3c0; border-radius: 999px; color: #806b52; font-size: 10px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
+.welcome-roadmap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.welcome-roadmap-grid > div { position: relative; display: flex; align-items: flex-start; gap: 11px; padding: 13px; border: 1px solid #eee5da; border-radius: 12px; background: #faf6f0; }
+.welcome-roadmap-grid > div:not(:last-child)::after { position: absolute; top: 50%; right: -10px; width: 10px; height: 1px; background: #d6c09d; content: ""; }
+.welcome-roadmap-grid > div:not(:last-child)::before { position: absolute; z-index: 1; top: calc(50% - 3px); right: -10px; width: 6px; height: 6px; border-top: 1px solid #b28137; border-right: 1px solid #b28137; content: ""; transform: rotate(45deg); }
+.welcome-roadmap-grid > div > span { color: #b28137; font: 700 17px "Montserrat", sans-serif; }
+.welcome-roadmap-grid strong { color: #43392f; font-size: 12px; }
+.welcome-roadmap-grid p { margin: 4px 0 0; color: #81776c; font-size: 11px; line-height: 1.45; }
+.welcome-modules-heading { margin-bottom: 13px; }
+.welcome-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.welcome-card { position: relative; display: flex; flex-direction: column; align-items: stretch; min-height: 210px; overflow: hidden; padding: 17px; border: 1px solid #e2d9ce; border-radius: 15px; background: #fff; color: inherit; text-align: left; cursor: pointer; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease, background .18s ease; }
+.welcome-card::before { position: absolute; top: 0; right: 18px; left: 18px; height: 2px; border-radius: 0 0 99px 99px; background: var(--welcome-card-accent, #b28137); content: ""; opacity: .25; transition: opacity .18s, transform .18s; }
+.welcome-card::after { position: absolute; top: -70px; right: -65px; width: 145px; height: 145px; border-radius: 50%; background: var(--welcome-card-glow, rgb(178 129 55 / 12%)); content: ""; opacity: .5; transition: transform .25s ease, opacity .25s ease; }
+.welcome-card:hover { transform: translateY(-3px); border-color: #c9bda8; background: #fffdfa; box-shadow: 0 12px 26px rgb(35 29 24 / 9%); }
+.welcome-card:hover::before { opacity: 1; transform: scaleX(1.08); }
+.welcome-card:hover::after { opacity: .9; transform: scale(1.35); }
+.welcome-card:focus-visible, .welcome-hero-start:focus-visible { outline: 3px solid rgb(212 165 55 / 40%); outline-offset: 3px; }
+.welcome-card-top { display: flex; align-items: center; gap: 9px; }
+.welcome-card-number { color: #b3a18d; font: 700 11px "Montserrat", sans-serif; letter-spacing: .08em; }
+.welcome-card-icon { position: relative; z-index: 1; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #e4d6c5; border-radius: 11px; background: #f5ecdf; color: #6e573e; transition: transform .2s ease, box-shadow .2s ease; }
+.welcome-card:hover .welcome-card-icon { transform: rotate(-5deg) scale(1.08); box-shadow: 0 7px 14px rgb(57 43 27 / 15%); }
+.welcome-card-arrow { position: relative; z-index: 1; margin-left: auto; color: var(--welcome-card-accent, #ad8a62); transition: transform .2s ease; }
+.welcome-card:hover .welcome-card-arrow { transform: translate(2px, -2px); }
+.welcome-card-body { display: flex; flex: 1; flex-direction: column; min-width: 0; padding-top: 15px; }
+.welcome-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; color: #9a8060; font-size: 9px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+.welcome-card-meta span:last-child { display: inline-flex; align-items: center; gap: 3px; letter-spacing: 0; text-transform: none; }
+.welcome-card-body h2 { margin: 0 0 5px; color: #302b27; font: 500 15px "Montserrat", sans-serif; line-height: 1.3; }
+.welcome-card-body > p { margin: 0; color: #776e65; font-size: 11px; line-height: 1.45; }
+.welcome-card-guide { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 13px; color: #998872; font-size: 9px; font-weight: 700; }
+.welcome-card-progress { height: 4px; margin-top: 5px; overflow: hidden; border-radius: 99px; background: #eee7dc; }
+.welcome-card-progress i { display: block; height: 100%; border-radius: inherit; background: var(--welcome-card-accent, #b28137); transition: width .3s ease; }
+.welcome-card-footer { display: flex; align-items: center; gap: 5px; margin-top: auto; padding-top: 15px; color: var(--welcome-card-accent, #956d36); font-size: 10px; font-weight: 800; }
+.welcome-card-footer svg { transition: transform .18s ease; }
+.welcome-card:hover .welcome-card-footer svg { transform: translateX(3px); }
+.welcome-card-chat { --welcome-card-accent: #62b9a0; --welcome-card-glow: rgb(98 185 160 / 17%); }
+.welcome-card-leads { --welcome-card-accent: #8d9fe4; --welcome-card-glow: rgb(141 159 228 / 17%); }
+.welcome-card-clients { --welcome-card-accent: #c99355; --welcome-card-glow: rgb(201 147 85 / 17%); }
+.welcome-card-processes { --welcome-card-accent: #d4a537; --welcome-card-glow: rgb(212 165 55 / 17%); }
+.welcome-card-publications { --welcome-card-accent: #c77e8d; --welcome-card-glow: rgb(199 126 141 / 17%); }
+.welcome-card-calendar { --welcome-card-accent: #72a9cf; --welcome-card-glow: rgb(114 169 207 / 17%); }
+.welcome-card-tasks { --welcome-card-accent: #ae86d6; --welcome-card-glow: rgb(174 134 214 / 17%); }
+.welcome-card-drive { --welcome-card-accent: #70ad89; --welcome-card-glow: rgb(112 173 137 / 17%); }
+.welcome-card-activity { --welcome-card-accent: #ab9a73; --welcome-card-glow: rgb(171 154 115 / 17%); }
+.welcome-card-settings { --welcome-card-accent: #b18d72; --welcome-card-glow: rgb(177 141 114 / 17%); }
 
-.welcome-tutorial-modal { width: min(560px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 64px)); display: flex; flex-direction: column; }
-.welcome-tutorial-body { overflow-y: auto; }
-.welcome-tutorial-intro { margin: 0 0 16px; color: #594f43; font-size: 13px; line-height: 1.55; }
-.welcome-tutorial-heading { display: block; margin: 14px 0 8px; color: #302b27; font: 600 11px "Montserrat", sans-serif; text-transform: uppercase; letter-spacing: .06em; }
-.welcome-tutorial-body ol { margin: 0; padding-left: 20px; display: grid; gap: 9px; color: #43392f; font-size: 13px; line-height: 1.5; }
-.welcome-tutorial-body ol li::marker { color: #956d36; font-weight: 600; }
-.welcome-tutorial-tips { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: #594f43; font-size: 12px; line-height: 1.5; }
-.welcome-tutorial-tips li::marker { color: #956d36; }
+.welcome-tutorial-modal { width: min(900px, calc(100vw - 32px)); max-height: min(800px, calc(100vh - 48px)); display: flex; flex-direction: column; }
+.welcome-tutorial-header { align-items: flex-start; }
+.welcome-tutorial-kicker { display: block; margin-bottom: 4px; color: #a27c4d; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.welcome-tutorial-body { overflow-y: auto; padding: 22px 24px 24px; }
+.welcome-tutorial-progress { display: grid; gap: 8px; margin-bottom: 18px; }
+.welcome-tutorial-progress > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.welcome-tutorial-progress span { color: #8a7763; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.welcome-tutorial-progress strong { color: #51473c; font-size: 11px; }
+.welcome-tutorial-progress-track { height: 6px; overflow: hidden; border-radius: 999px; background: #eee5da; }
+.welcome-tutorial-progress-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #b28137, #e0b45b); transition: width .2s ease; }
+.welcome-tutorial-layout { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(280px, .95fr); gap: 18px; align-items: stretch; }
+.welcome-tutorial-step-panel { display: flex; flex-direction: column; justify-content: center; min-height: 250px; padding: 22px; border: 1px solid #e5ddd2; border-radius: 15px; background: #faf6f0; }
+.welcome-tutorial-step-label { color: #a27c4d; font-size: 10px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
+.welcome-tutorial-step-panel h3 { margin: 8px 0 8px; color: #302b27; font: 500 20px "Montserrat", sans-serif; line-height: 1.25; }
+.welcome-tutorial-step-panel p { margin: 0; color: #594f43; font-size: 13px; line-height: 1.6; }
+.welcome-tutorial-dots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 22px; }
+.welcome-tutorial-dots button { display: grid; place-items: center; width: 27px; height: 27px; padding: 0; border: 1px solid #d9c9b5; border-radius: 50%; background: #fffdfa; color: #806b52; font-size: 10px; font-weight: 800; cursor: pointer; }
+.welcome-tutorial-dots button:hover, .welcome-tutorial-dots button.active { border-color: #ad8249; background: #f1dfbe; color: #574128; }
+.welcome-tutorial-intro { margin: 18px 0 0; padding-top: 16px; border-top: 1px solid #eee5da; color: #594f43; font-size: 12px; line-height: 1.55; }
+.welcome-tutorial-tips { margin-top: 15px; padding: 13px 15px; border: 1px solid #e4d7c7; border-radius: 12px; background: #fffaf2; }
+.welcome-tutorial-tips > strong { display: flex; align-items: center; gap: 6px; color: #765629; font-size: 11px; }
+.welcome-tutorial-tips > strong svg { color: #b28137; }
+.welcome-tutorial-tips ul { display: grid; gap: 5px; margin: 8px 0 0; padding-left: 17px; color: #6b5d4e; font-size: 11px; line-height: 1.45; }
+.welcome-tutorial-tips li::marker { color: #b28137; }
+.welcome-tutorial-actions { margin-top: 20px; }
+.welcome-tutorial-actions > div { display: flex; gap: 8px; }
+.welcome-tutorial-actions button { display: inline-flex; align-items: center; gap: 5px; }
 
+.welcome-illustration { position: relative; min-height: 250px; overflow: hidden; border: 1px solid #3e342b; border-radius: 15px; background: linear-gradient(145deg, #2d2823, #191715); box-shadow: inset 0 1px 0 rgb(255 247 237 / 8%), 0 12px 28px rgb(42 31 22 / 13%); }
+.welcome-illustration::before { position: absolute; top: -50px; right: -45px; width: 170px; height: 170px; border-radius: 50%; background: rgb(224 180 91 / 10%); content: ""; }
+.welcome-illustration-topbar { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 13px 15px; border-bottom: 1px solid #453a30; color: #f2dfc3; font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.welcome-illustration-topbar span { display: inline-flex; align-items: center; gap: 6px; }
+.welcome-illustration-topbar i { display: block; width: 7px; height: 7px; border-radius: 50%; background: #e0b45b; box-shadow: 0 0 0 4px rgb(224 180 91 / 13%); }
+.welcome-illustration-topbar svg { color: #d6b982; }
+.welcome-illustration-content { position: relative; display: grid; gap: 17px; padding: 22px 18px 17px; }
+.welcome-illustration-heading { display: grid; gap: 4px; }
+.welcome-illustration-heading span { color: #bda688; font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.welcome-illustration-heading strong { color: #fff8ef; font: 500 18px "Montserrat", sans-serif; letter-spacing: -.02em; }
+.welcome-illustration-list { display: grid; gap: 7px; }
+.welcome-illustration-list > div { display: flex; align-items: center; gap: 9px; min-height: 31px; padding: 6px 8px; border: 1px solid #443930; border-radius: 8px; background: rgb(255 247 237 / 4%); transition: border-color .2s, background .2s; }
+.welcome-illustration-list > div.active { border-color: #ad8249; background: rgb(224 180 91 / 15%); }
+.welcome-illustration-list > div > span { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #c9b28e; font-size: 8px; font-weight: 800; }
+.welcome-illustration-list > div.active > span { background: #e0b45b; color: #33281d; }
+.welcome-illustration-list strong { overflow: hidden; color: #e9dccb; font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.welcome-illustration-list em { width: 31px; height: 4px; margin-left: auto; border-radius: 99px; background: #56483b; }
+.welcome-illustration-cursor { display: inline-flex; align-items: center; gap: 6px; justify-self: start; padding: 5px 8px; border-radius: 7px; background: #34291f; color: #e0b45b; font-size: 9px; font-weight: 800; }
+
+@media (max-width: 1280px) {
+  .welcome-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .welcome-page { padding: 22px 20px 34px; }
+  .welcome-hero { align-items: flex-start; flex-direction: column; }
+  .welcome-hero-actions { align-self: stretch; justify-content: space-between; }
+  .welcome-hero-start { justify-content: center; }
+  .welcome-roadmap-grid { grid-template-columns: 1fr; }
+  .welcome-roadmap-grid > div:not(:last-child)::after,
+  .welcome-roadmap-grid > div:not(:last-child)::before { display: none; }
+  .welcome-tutorial-layout { grid-template-columns: 1fr; }
+  .welcome-illustration { min-height: 220px; }
+}
 @media (max-width: 620px) {
-  .welcome-page { padding: 20px 16px; }
-  .welcome-hero { flex-direction: column; align-items: flex-start; }
+  .welcome-page { padding: 18px 14px 28px; }
+  .welcome-hero { padding: 21px 18px; }
+  .welcome-hero-main { align-items: flex-start; flex-direction: column; }
+  .welcome-hero h1 { font-size: 24px; }
+  .welcome-hero-meta { display: grid; gap: 7px; }
+  .welcome-hero-actions { align-items: stretch; flex-direction: column; }
+  .welcome-hero-visual { min-width: 0; }
   .welcome-grid { grid-template-columns: 1fr; }
+  .welcome-section-heading { align-items: flex-start; flex-direction: column; gap: 7px; }
+  .welcome-section-count { align-self: flex-start; }
+  .welcome-tip { align-items: flex-start; font-size: 12px; }
+  .welcome-tutorial-modal { max-height: calc(100vh - 24px); }
+  .welcome-tutorial-body { padding: 17px; }
+  .welcome-tutorial-step-panel { min-height: 0; padding: 18px; }
+  .welcome-tutorial-actions { align-items: stretch; flex-direction: column; }
+  .welcome-tutorial-actions > div { justify-content: flex-end; }
 }

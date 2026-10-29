@@ -8,6 +8,9 @@ import type { Contact, ProcessNature, ProcessParty, ProcessStatus, ProcessSummar
 
 type LawyerOption = { id: string; fullName: string; oabNumber: string; oabState: string };
 type UserOption = { id: string; name: string; professionalRole: string | null };
+type ParentProcessOption = { id: string; internalCode: string; cnjNumber: string | null; title: string };
+type ProcessClientOrigin = "" | "instagram" | "facebook" | "person_referral";
+type ProcessDraftStatus = "idle" | "loading" | "saving" | "saved" | "error";
 type ProcessDetail = ProcessSummary & {
   lawyerDetails: Array<{ id: string; fullName: string; oabNumber: string; oabState: string; relationType: string }>;
   parties: ProcessParty[];
@@ -15,6 +18,7 @@ type ProcessDetail = ProcessSummary & {
   publications: Array<{ id: string; cnjNumber: string | null; tribunal: string | null; courtBody: string | null; proceduralClass: string | null; communicationType: string | null; status: string; publishedOn: string | null; originalText: string; isCriminal: boolean; urgencyLevel: UrgencyLevel | null }>;
   events: Array<{ id: string; title: string; startsAt: string; endsAt: string; allDay: number; htmlLink: string | null }>;
   timeline: Array<{ id: string; eventType: string; title: string; description: string | null; source: string; happenedAt: string; createdByName: string | null }>;
+  childProcesses: Array<{ id: string; internalCode: string; cnjNumber: string | null; title: string; status: ProcessStatus; originProcessId: string | null }>;
 };
 
 type ProcessForm = {
@@ -22,14 +26,14 @@ type ProcessForm = {
   processType: string; processTypeDetails: Record<string, string>;
   subject: string; phase: string; stage: string; situation: string; court: string; branch: string; comarca: string; courtDivision: string;
   courtBody: string; instance: string; distributionDate: string; filingDate: string; requestDate: string; status: ProcessStatus;
-  responsibleUserId: string; lawyerIds: string[]; clientParty: string; clientDocument: string; clientContactId: string | null; activeParty: string; passiveParty: string; thirdParties: string; notes: string; internalNotes: string;
+  responsibleUserId: string; lawyerIds: string[]; clientParty: string; clientDocument: string; clientContactId: string | null; clientOrigin: ProcessClientOrigin; clientReferrerName: string; originProcessId: string | null; originProcessLabel: string; activeParty: string; passiveParty: string; thirdParties: string; notes: string; internalNotes: string;
   initialTaskTitle: string; initialTaskAssigneeId: string; initialTaskPriority: string; initialTaskDueAt: string;
 };
 
 const emptyForm: ProcessForm = {
   title: "", cnjNumber: "", protocolNumber: "", nature: "judicial", legalArea: "", actionGroup: "", actionType: "", processType: "", processTypeDetails: {}, subject: "", phase: "", stage: "", situation: "",
   court: "", branch: "", comarca: "", courtDivision: "", courtBody: "", instance: "", distributionDate: "", filingDate: "", requestDate: "", status: "active",
-  responsibleUserId: "", lawyerIds: [], clientParty: "", clientDocument: "", clientContactId: null, activeParty: "", passiveParty: "", thirdParties: "", notes: "", internalNotes: "",
+  responsibleUserId: "", lawyerIds: [], clientParty: "", clientDocument: "", clientContactId: null, clientOrigin: "", clientReferrerName: "", originProcessId: null, originProcessLabel: "", activeParty: "", passiveParty: "", thirdParties: "", notes: "", internalNotes: "",
   initialTaskTitle: "", initialTaskAssigneeId: "", initialTaskPriority: "normal", initialTaskDueAt: "",
 };
 
@@ -43,6 +47,7 @@ function formatCpf(value: string | null | undefined): string {
 }
 
 const statusLabels: Record<ProcessStatus, string> = { active: "Ativo", archived: "Arquivado", closed: "Encerrado" };
+const clientOriginLabels: Record<Exclude<ProcessClientOrigin, "">, string> = { instagram: "Instagram", facebook: "Facebook", person_referral: "Indicação" };
 const partyLabels: Record<string, string> = { client: "Cliente", active: "Polo ativo", passive: "Polo passivo", third_party: "Terceiro", representative: "Representante", other: "Outra parte" };
 const urgencyLabels: Record<UrgencyLevel, string> = { medio: "Médio", urgente: "Urgente", prioritario: "Prioritário" };
 const taskPriorityLabels: Record<string, string> = { low: "Baixa", normal: "Normal", high: "Alta", urgent: "Urgente" };
@@ -78,6 +83,21 @@ function processParties(form: ProcessForm): Array<{ name: string; role: string; 
   return parties;
 }
 
+function normalizeProcessDraft(value: unknown): ProcessForm {
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const draft = { ...emptyForm, ...source } as Record<string, unknown>;
+  const textFields = ["title", "cnjNumber", "protocolNumber", "legalArea", "actionGroup", "actionType", "subject", "phase", "stage", "situation", "court", "branch", "comarca", "courtDivision", "courtBody", "instance", "distributionDate", "filingDate", "requestDate", "responsibleUserId", "clientParty", "clientDocument", "clientReferrerName", "originProcessLabel", "activeParty", "passiveParty", "thirdParties", "notes", "internalNotes", "initialTaskTitle", "initialTaskAssigneeId", "initialTaskPriority", "initialTaskDueAt"];
+  for (const key of textFields) if (typeof draft[key] !== "string") draft[key] = emptyForm[key as keyof ProcessForm];
+  draft.nature = draft.nature === "administrative" ? "administrative" : "judicial";
+  draft.status = draft.status === "archived" || draft.status === "closed" ? draft.status : "active";
+  draft.clientOrigin = draft.clientOrigin === "instagram" || draft.clientOrigin === "facebook" || draft.clientOrigin === "person_referral" ? draft.clientOrigin : "";
+  draft.processTypeDetails = draft.processTypeDetails && typeof draft.processTypeDetails === "object" && !Array.isArray(draft.processTypeDetails) ? draft.processTypeDetails : {};
+  draft.lawyerIds = Array.isArray(draft.lawyerIds) ? draft.lawyerIds.filter((id): id is string => typeof id === "string").slice(0, 20) : [];
+  draft.clientContactId = typeof draft.clientContactId === "string" ? draft.clientContactId : null;
+  draft.originProcessId = typeof draft.originProcessId === "string" ? draft.originProcessId : null;
+  return draft as ProcessForm;
+}
+
 export function ProcessesPage({ currentUser, contacts, initialProcessId = null, onInitialProcessOpened }: { currentUser: User; contacts: Contact[]; initialProcessId?: string | null; onInitialProcessOpened?: () => void }) {
   void currentUser;
   const [processes, setProcesses] = useState<ProcessSummary[]>([]);
@@ -93,15 +113,23 @@ export function ProcessesPage({ currentUser, contacts, initialProcessId = null, 
   const [form, setForm] = useState<ProcessForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const taskSubmissionKey = useRef<string | null>(null);
   const [detail, setDetail] = useState<ProcessDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [lawyers, setLawyers] = useState<LawyerOption[]>([]);
   const [users, setUsers] = useState<UserOption[]>([]);
+  const [processOptions, setProcessOptions] = useState<ParentProcessOption[]>([]);
+  const [draftStatus, setDraftStatus] = useState<ProcessDraftStatus>("idle");
+  const [draftUpdatedAt, setDraftUpdatedAt] = useState<string | null>(null);
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const draftHydratedRef = useRef(false);
+  const draftSaveTimerRef = useRef<number | null>(null);
+  const draftSavePromiseRef = useRef<Promise<unknown> | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ page: String(page), limit: "12" });
+      const params = new URLSearchParams({ page: String(page), limit: status ? "12" : "50" });
       if (appliedSearch) params.set("q", appliedSearch);
       if (status) params.set("status", status);
       const result = await api<{ processes: ProcessSummary[]; pagination: typeof pagination }>(`/api/processes?${params}`);
@@ -111,9 +139,49 @@ export function ProcessesPage({ currentUser, contacts, initialProcessId = null, 
   }, [appliedSearch, page, status]);
 
   useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar os processos.", tone: "error" })); }, [load]);
-  useEffect(() => { void api<{ lawyers: LawyerOption[]; users: UserOption[] }>("/api/processes/options").then((result) => { setLawyers(result.lawyers); setUsers(result.users); }).catch(() => undefined); }, []);
+  useEffect(() => { void api<{ lawyers: LawyerOption[]; users: UserOption[]; processes?: ParentProcessOption[] }>("/api/processes/options").then((result) => { setLawyers(result.lawyers); setUsers(result.users); setProcessOptions(result.processes ?? []); }).catch(() => undefined); }, []);
 
-  function openNew() { setEditingId(null); setForm(emptyForm); setShowForm(true); setNotice(null); }
+  useEffect(() => {
+    if (!showForm || editingId || !draftHydratedRef.current) return;
+    if (draftSaveTimerRef.current !== null) window.clearTimeout(draftSaveTimerRef.current);
+    if (JSON.stringify(form) === JSON.stringify(emptyForm)) { setDraftStatus("idle"); return; }
+    draftSaveTimerRef.current = window.setTimeout(() => {
+      setDraftStatus("saving");
+      const request = api<{ draftId: string | null; updatedAt: string }>("/api/processes/draft", { method: "PUT", body: JSON.stringify({ payload: form }) });
+      draftSavePromiseRef.current = request;
+      void request.then((result) => { setDraftId(result.draftId); setDraftUpdatedAt(result.updatedAt); setDraftStatus("saved"); }).catch(() => setDraftStatus("error")).finally(() => { if (draftSavePromiseRef.current === request) draftSavePromiseRef.current = null; });
+    }, 700);
+    return () => { if (draftSaveTimerRef.current !== null) window.clearTimeout(draftSaveTimerRef.current); };
+  }, [editingId, form, showForm]);
+
+  async function openNew() {
+    taskSubmissionKey.current = null;
+    draftHydratedRef.current = false;
+    setEditingId(null); setForm(emptyForm); setDraftId(null); setDraftUpdatedAt(null); setDraftStatus("loading"); setNotice(null);
+    try {
+      const result = await api<{ draft: { id: string; payload: unknown; updatedAt: string } | null }>("/api/processes/draft");
+      if (result.draft) {
+        setForm(normalizeProcessDraft(result.draft.payload));
+        setDraftId(result.draft.id); setDraftUpdatedAt(result.draft.updatedAt); setDraftStatus("saved");
+      } else setDraftStatus("idle");
+    } catch { setDraftStatus("error"); }
+    finally { draftHydratedRef.current = true; setShowForm(true); }
+  }
+  function closeForm() {
+    if (draftSaveTimerRef.current !== null) window.clearTimeout(draftSaveTimerRef.current);
+    draftHydratedRef.current = false;
+    setShowForm(false); setDraftStatus("idle");
+  }
+  async function discardDraft() {
+    if (draftSaveTimerRef.current !== null) window.clearTimeout(draftSaveTimerRef.current);
+    draftHydratedRef.current = false;
+    if (draftSavePromiseRef.current) await draftSavePromiseRef.current;
+    try {
+      await api("/api/processes/draft", { method: "DELETE" });
+      setForm(emptyForm); setDraftId(null); setDraftUpdatedAt(null); setDraftStatus("idle"); setShowForm(false);
+      setNotice({ message: "Rascunho descartado.", tone: "success" });
+    } catch { draftHydratedRef.current = true; setDraftStatus("error"); setNotice({ message: "Não foi possível descartar o rascunho.", tone: "error" }); }
+  }
   async function openDetail(processId: string) {
     setDetailLoading(true);
     try { const result = await api<{ process: ProcessDetail }>(`/api/processes/${encodeURIComponent(processId)}`); setDetail(result.process); }
@@ -129,12 +197,13 @@ export function ProcessesPage({ currentUser, contacts, initialProcessId = null, 
   function editProcess(process: ProcessDetail) {
     const byRole = (role: string) => process.parties.find((party) => party.role === role)?.name ?? "";
     const clientParty = process.parties.find((party) => party.role === "client");
+    taskSubmissionKey.current = null;
     setEditingId(process.id);
-    setForm({ ...emptyForm, title: process.title, cnjNumber: process.cnjNumber ?? "", protocolNumber: process.protocolNumber ?? "", nature: process.nature, legalArea: process.legalArea ?? "", actionGroup: process.actionGroup ?? "", actionType: process.actionType ?? "", processType: process.processType ?? "", processTypeDetails: process.processTypeDetails ?? {}, subject: process.subject ?? "", phase: process.phase ?? "", stage: process.stage ?? "", situation: process.situation ?? "", court: process.court ?? "", branch: process.branch ?? "", comarca: process.comarca ?? "", courtDivision: process.courtDivision ?? "", courtBody: process.courtBody ?? "", instance: process.instance ?? "", distributionDate: process.distributionDate ?? "", filingDate: process.filingDate ?? "", requestDate: process.requestDate ?? "", status: process.status, responsibleUserId: process.responsibleUserId ?? "", lawyerIds: process.lawyerDetails.map((lawyer) => lawyer.id), clientParty: byRole("client"), clientDocument: clientParty?.document ?? "", clientContactId: clientParty?.contactId ?? null, activeParty: byRole("active"), passiveParty: byRole("passive"), thirdParties: process.parties.filter((party) => party.role === "third_party").map((party) => party.name).join("\n"), notes: process.notes ?? "", internalNotes: process.internalNotes ?? "" });
+    setForm({ ...emptyForm, title: process.title, cnjNumber: process.cnjNumber ?? "", protocolNumber: process.protocolNumber ?? "", nature: process.nature, legalArea: process.legalArea ?? "", actionGroup: process.actionGroup ?? "", actionType: process.actionType ?? "", processType: process.processType ?? "", processTypeDetails: process.processTypeDetails ?? {}, subject: process.subject ?? "", phase: process.phase ?? "", stage: process.stage ?? "", situation: process.situation ?? "", court: process.court ?? "", branch: process.branch ?? "", comarca: process.comarca ?? "", courtDivision: process.courtDivision ?? "", courtBody: process.courtBody ?? "", instance: process.instance ?? "", distributionDate: process.distributionDate ?? "", filingDate: process.filingDate ?? "", requestDate: process.requestDate ?? "", status: process.status, responsibleUserId: process.responsibleUserId ?? "", lawyerIds: process.lawyerDetails.map((lawyer) => lawyer.id), clientParty: byRole("client"), clientDocument: clientParty?.document ?? "", clientContactId: clientParty?.contactId ?? null, clientOrigin: process.clientOrigin ?? "", clientReferrerName: process.clientReferrerName ?? "", originProcessId: process.originProcessId ?? null, originProcessLabel: process.originProcessId ? `${process.originProcessInternalCode ?? "Processo vinculado"} · ${process.originProcessTitle ?? ""}`.trim() : "", activeParty: byRole("active"), passiveParty: byRole("passive"), thirdParties: process.parties.filter((party) => party.role === "third_party").map((party) => party.name).join("\n"), notes: process.notes ?? "", internalNotes: process.internalNotes ?? "" });
     setDetail(null); setShowForm(true);
   }
   async function removeProcess(process: ProcessDetail) {
-    if (!window.confirm(`Excluir o processo “${process.internalCode} · ${process.title}”? Essa ação não pode ser desfeita. Tarefas, eventos e intimações vinculados permanecem no sistema, mas sem o vínculo com este processo.`)) return;
+    if (!window.confirm(`Excluir o processo “${process.internalCode} · ${process.title}”? Essa ação não pode ser desfeita. Tarefas, eventos e intimações vinculados permanecem no sistema, mas sem o vínculo com este processo. Recursos/processos derivados também permanecem no sistema, mas perderão o vínculo com este processo principal.`)) return;
     try {
       await api(`/api/processes/${encodeURIComponent(process.id)}`, { method: "DELETE" });
       setDetail(null); setPage(1); await load();
@@ -142,23 +211,62 @@ export function ProcessesPage({ currentUser, contacts, initialProcessId = null, 
     } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir o processo.", tone: "error" }); }
   }
   function setField<K extends keyof ProcessForm>(key: K, value: ProcessForm[K]) { setForm((current) => ({ ...current, [key]: value })); }
+  function processFormValidationMessage(): string | null {
+    if (form.notes.length > 6000) return `As notas da equipe excedem 6.000 caracteres (${form.notes.length}). Reduza o texto antes de salvar.`;
+    if (form.internalNotes.length > 6000) return `As notas internas excedem 6.000 caracteres (${form.internalNotes.length}). Reduza o texto antes de salvar.`;
+    return null;
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setSaving(true); setNotice(null);
-    const body = { ...form, cnjNumber: form.cnjNumber || null, parties: processParties(form) };
+    const validationMessage = processFormValidationMessage();
+    if (validationMessage) { setNotice({ message: validationMessage, tone: "error" }); setSaving(false); return; }
+    if (!editingId) {
+      if (draftSaveTimerRef.current !== null) window.clearTimeout(draftSaveTimerRef.current);
+      if (draftSavePromiseRef.current) await draftSavePromiseRef.current;
+    }
+    const { originProcessLabel: _originProcessLabel, ...persistedForm } = form;
+    const body = { ...persistedForm, cnjNumber: form.cnjNumber || null, parties: processParties(form) };
     try {
       const result = await api<{ processId: string; linkedContactName: string | null; initialTaskCreated?: boolean }>(editingId ? `/api/processes/${encodeURIComponent(editingId)}` : "/api/processes", { method: editingId ? "PATCH" : "POST", body: JSON.stringify(body) });
       let baseMessage = editingId ? "Processo atualizado." : "Processo cadastrado com sucesso.";
       if (!editingId && result.initialTaskCreated) baseMessage += " Tarefa inicial criada.";
-      setShowForm(false); setPage(1); await load();
-      setNotice({ message: result.linkedContactName ? `${baseMessage} Vinculado ao cliente: ${result.linkedContactName}.` : baseMessage, tone: "success" });
+      if (editingId && form.initialTaskTitle.trim()) {
+        const idempotencyKey = taskSubmissionKey.current ?? crypto.randomUUID();
+        taskSubmissionKey.current = idempotencyKey;
+        try {
+          await api(`/api/processes/${encodeURIComponent(editingId)}/tasks`, { method: "POST", body: JSON.stringify({
+            title: form.initialTaskTitle,
+            assigneeId: form.initialTaskAssigneeId || null,
+            priority: form.initialTaskPriority,
+            dueAt: form.initialTaskDueAt ? new Date(`${form.initialTaskDueAt}T09:00:00-04:00`).toISOString() : null,
+            processId: editingId,
+            idempotencyKey,
+          }) });
+          taskSubmissionKey.current = null;
+          baseMessage += " Nova tarefa vinculada criada.";
+        } catch (reason) {
+          setShowForm(false);
+          setNotice({ message: `Processo atualizado, mas a tarefa não foi criada: ${reason instanceof Error ? reason.message : "tente novamente pela ficha do processo."}`, tone: "error" });
+          if (page === 1) void load().catch(() => undefined);
+          else setPage(1);
+          return;
+        }
+      }
+      const successMessage = result.linkedContactName ? `${baseMessage} Vinculado ao cliente: ${result.linkedContactName}.` : baseMessage;
+      if (!editingId) { draftHydratedRef.current = false; setDraftId(null); setDraftUpdatedAt(null); setDraftStatus("idle"); }
+      setShowForm(false);
+      setNotice({ message: successMessage, tone: "success" });
+      if (page === 1) void load().catch(() => undefined);
+      else setPage(1);
     }
     catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível salvar o processo.", tone: "error" }); }
     finally { setSaving(false); }
   }
   function submitSearch(event: FormEvent) { event.preventDefault(); setPage(1); setAppliedSearch(search.trim()); }
   const visibleRange = useMemo(() => pagination.total === 0 ? "Nenhum processo" : `${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} de ${pagination.total}`, [pagination]);
+  const draftAvailable = Boolean(draftId) || JSON.stringify(form) !== JSON.stringify(emptyForm);
 
-  return <section className="page processes-page"><header className="processes-hero"><div><span className="eyebrow">Operação jurídica</span><h1>Processos</h1><p>Cadastro central, partes, responsáveis, prazos, intimações e agenda no mesmo contexto.</p></div><div className="processes-hero-actions"><button className="outline" onClick={() => setShowReportModal(true)}><Printer size={15} /> Gerar relatório</button><button className="primary" onClick={openNew}><Plus size={16} /> Novo processo</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="process-kpis"><div><span>Processos cadastrados</span><strong>{pagination.total}</strong></div><div><span>Em acompanhamento</span><strong>{processes.filter((item) => item.status === "active").length}</strong></div><div><span>Intimações vinculadas</span><strong>{processes.reduce((sum, item) => sum + item.publicationCount, 0)}</strong></div><div><span>Eventos na agenda</span><strong>{processes.reduce((sum, item) => sum + item.eventCount, 0)}</strong></div></div><div className="process-toolbar"><form onSubmit={submitSearch}><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por código, CNJ, parte, assunto ou comarca" /><button className="outline">Buscar</button></form><select value={status} onChange={(event) => { setPage(1); setStatus(event.target.value); }}><option value="">Todos os status</option><option value="active">Ativos</option><option value="archived">Arquivados</option><option value="closed">Encerrados</option></select></div><div className="process-list">{loading ? <div className="card process-empty"><LoaderCircle className="spin" size={22} /> Carregando processos...</div> : processes.length === 0 ? <div className="card process-empty"><BriefcaseBusiness size={28} /><strong>Nenhum processo cadastrado</strong><p>Comece pelo botão “Novo processo”. O número CNJ é opcional.</p><button className="primary" onClick={openNew}><Plus size={15} /> Cadastrar primeiro processo</button></div> : processes.map((process) => <article className="card process-card" key={process.id} onClick={() => void openDetail(process.id)}><div className="process-card-heading"><span className={`process-status process-status-${process.status}`}>{statusLabels[process.status]}</span><code>{process.internalCode}</code><span className="process-updated">Atualizado em {formatDate(process.updatedAt)}</span></div><h2>{process.title}</h2><p className="process-identifiers">{process.cnjNumber ?? "CNJ não informado"}{process.court ? ` · ${process.court}` : ""}{process.comarca ? ` · ${process.comarca}` : ""}</p><div className="process-card-meta"><span><Users size={14} /> {process.partiesCount} partes</span><span><FileText size={14} /> {process.publicationCount} intimações</span><span><Clock3 size={14} /> {process.taskCount} tarefas</span><span><CalendarDays size={14} /> {process.eventCount} eventos</span></div><footer><span>{process.lawyers.length ? process.lawyers.join(" · ") : "Advogado não vinculado"}</span><button className="process-open-button" onClick={(event) => { event.stopPropagation(); void openDetail(process.id); }}>Abrir ficha <ChevronRight size={15} /></button></footer></article>)}</div>{pagination.pages > 1 && <nav className="process-pagination"><span>{visibleRange}</span><div><button className="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}><ChevronLeft size={15} /> Anterior</button><button className="outline" disabled={page >= pagination.pages} onClick={() => setPage((value) => value + 1)}>Próxima <ChevronRight size={15} /></button></div></nav>}{showForm && <ProcessFormModal form={form} setField={setField} lawyers={lawyers} users={users} contacts={contacts} editing={Boolean(editingId)} saving={saving} onSubmit={submit} onClose={() => setShowForm(false)} />}{showReportModal && <ProcessReportModal users={users} lawyers={lawyers} onClose={() => setShowReportModal(false)} />}{detailLoading && <div className="process-modal-backdrop"><div className="process-loading-modal"><LoaderCircle className="spin" size={24} /> Carregando ficha...</div></div>}{detail && <ProcessDetailModal process={detail} users={users} onClose={() => setDetail(null)} onEdit={() => editProcess(detail)} onDelete={() => void removeProcess(detail)} onTaskCreated={() => void openDetail(detail.id)} />}</section>;
+  return <section className="page processes-page"><header className="processes-hero"><div className="processes-hero-copy"><div className="processes-hero-kicker"><span className="processes-hero-badge"><BriefcaseBusiness size={13} /> Operação jurídica</span><span className="processes-hero-status">Gestão centralizada</span></div><h1>Processos</h1><p>Cadastro central, partes, responsáveis, prazos, intimações e agenda no mesmo contexto.</p></div><div className="processes-hero-actions"><button className="outline" onClick={() => setShowReportModal(true)}><Printer size={15} /> Gerar relatório</button><button className="primary" onClick={openNew}><Plus size={16} /> Novo processo</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="process-kpis"><div><span>Processos cadastrados</span><strong>{pagination.total}</strong></div><div><span>Em acompanhamento</span><strong>{processes.filter((item) => item.status === "active").length}</strong></div><div><span>Intimações vinculadas</span><strong>{processes.reduce((sum, item) => sum + item.publicationCount, 0)}</strong></div><div><span>Eventos na agenda</span><strong>{processes.reduce((sum, item) => sum + item.eventCount, 0)}</strong></div></div><div className="process-toolbar"><form onSubmit={submitSearch}><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por código, CNJ, parte, assunto ou comarca" /><button className="outline">Buscar</button></form><select value={status} onChange={(event) => { setPage(1); setStatus(event.target.value); }}><option value="">Todos os status</option><option value="active">Ativos</option><option value="archived">Arquivados</option><option value="closed">Encerrados</option></select></div><div className="process-list">{loading ? <div className="card process-empty"><LoaderCircle className="spin" size={22} /> Carregando processos...</div> : processes.length === 0 ? <div className="card process-empty"><BriefcaseBusiness size={28} /><strong>Nenhum processo cadastrado</strong><p>Comece pelo botão “Novo processo”. O número CNJ é opcional.</p><button className="primary" onClick={openNew}><Plus size={15} /> Cadastrar primeiro processo</button></div> : processes.map((process) => <article className="card process-card" key={process.id} onClick={() => void openDetail(process.id)}><div className="process-card-heading"><span className={`process-status process-status-${process.status}`}>{statusLabels[process.status]}</span><code>{process.internalCode}</code><span className="process-updated">Atualizado em {formatDate(process.updatedAt)}</span></div><h2>{process.title}</h2><div className="process-card-context">{process.clientNames && <span><Users size={13} /> {process.clientNames}</span>}{process.processType && <span><Gavel size={13} /> {processTypeLabel(process.processType)}</span>}{process.phase && <span><Clock3 size={13} /> {process.phase}</span>}{process.clientOrigin && <span className="process-origin-chip">{clientOriginLabels[process.clientOrigin]}</span>}{process.originProcessId ? <span className="process-card-parent"><Gavel size={13} /> Recurso de {process.originProcessInternalCode ?? process.originProcessTitle ?? "processo principal"}</span> : process.childProcessCount > 0 ? <span className="process-card-parent"><Gavel size={13} /> {process.childProcessCount} {process.childProcessCount === 1 ? "recurso vinculado" : "recursos vinculados"}</span> : null}</div><p className="process-identifiers">{process.cnjNumber ?? "CNJ não informado"}{process.court ? ` · ${process.court}` : ""}{process.comarca ? ` · ${process.comarca}` : ""}</p><div className="process-card-meta"><span><Users size={14} /> {process.partiesCount} partes</span><span><FileText size={14} /> {process.publicationCount} intimações</span><span><Clock3 size={14} /> {process.taskCount} tarefas</span><span><CalendarDays size={14} /> {process.eventCount} eventos</span></div><footer><div className="process-card-owner"><strong>{process.responsibleUserName || "Sem responsável definido"}</strong><span>{process.lawyers.length ? process.lawyers.join(" · ") : "Advogado não vinculado"}</span></div><button className="process-open-button" onClick={(event) => { event.stopPropagation(); void openDetail(process.id); }}>Abrir ficha <ChevronRight size={15} /></button></footer></article>)}</div>{pagination.pages > 1 && <nav className="process-pagination"><span>{visibleRange}</span><div><button className="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}><ChevronLeft size={15} /> Anterior</button><button className="outline" disabled={page >= pagination.pages} onClick={() => setPage((value) => value + 1)}>Próxima <ChevronRight size={15} /></button></div></nav>}{showForm && <ProcessFormModal form={form} setField={setField} lawyers={lawyers} users={users} contacts={contacts} processes={processOptions} currentProcessId={editingId} editing={Boolean(editingId)} saving={saving} draftStatus={draftStatus} draftUpdatedAt={draftUpdatedAt} draftAvailable={draftAvailable} onDiscardDraft={() => void discardDraft()} onSubmit={submit} onClose={closeForm} />}{showReportModal && <ProcessReportModal users={users} lawyers={lawyers} onClose={() => setShowReportModal(false)} />}{detailLoading && <div className="process-modal-backdrop"><div className="process-loading-modal"><LoaderCircle className="spin" size={24} /> Carregando ficha...</div></div>}{detail && <ProcessDetailModal process={detail} users={users} onClose={() => setDetail(null)} onEdit={() => editProcess(detail)} onDelete={() => void removeProcess(detail)} onOpenProcess={(processId) => void openDetail(processId)} onTaskCreated={() => void openDetail(detail.id)} />}</section>;
 }
 
 function SelectOrCustomField({ label, value, options, placeholder, onChange }: { label: string; value: string; options: readonly string[]; placeholder?: string; onChange: (value: string) => void }) {
@@ -240,16 +348,29 @@ function ProcessMultiSelectField({ processes, selectedIds, onChange }: { process
   </div>;
 }
 
-type ProcessReportRow = { id: string; internalCode: string; cnjNumber: string | null; title: string; status: ProcessStatus; processType: string | null; responsibleUserName: string; updatedAt: string; clientNames: string | null };
+type ProcessReportRow = {
+  id: string; internalCode: string; cnjNumber: string | null; title: string; status: ProcessStatus; nature: ProcessNature; processType: string | null;
+  legalArea: string | null; actionType: string | null; phase: string | null; stage: string | null; situation: string | null; court: string | null; branch: string | null;
+  comarca: string | null; instance: string | null; distributionDate: string | null; filingDate: string | null; requestDate: string | null;
+  clientOrigin: ProcessClientOrigin | null; clientReferrerName: string | null; clientNames: string | null; originProcessId: string | null; originProcessInternalCode: string | null;
+  responsibleUserName: string; partiesCount: number; publicationCount: number; taskCount: number; eventCount: number; openTaskCount: number;
+  nextTaskTitle: string | null; nextTaskDueAt: string | null; latestMovementTitle: string | null; latestMovementAt: string | null; latestMovementSource: string | null;
+  movementCount: number; childProcessCount: number; updatedAt: string;
+};
+type ProcessReportMovement = { id: string; processId: string; internalCode: string; processTitle: string; eventType: string; title: string; description: string | null; source: string; happenedAt: string; createdByName: string };
 type ProcessReport = {
   total: number;
   processes: ProcessReportRow[];
   byStatus: Array<{ status: ProcessStatus; total: number }>;
   byProcessType: Array<{ processType: string; total: number }>;
   byResponsible: Array<{ responsibleUserName: string; total: number }>;
+  byPhase: Array<{ phase: string; total: number }>;
+  byStage: Array<{ stage: string; total: number }>;
+  bySituation: Array<{ situation: string; total: number }>;
+  movements: ProcessReportMovement[];
 };
 
-const emptyProcessReportFilters = { cnjNumber: "", party: "", status: "", processType: "", responsibleUserId: "", lawyerId: "", createdFrom: "", createdTo: "" };
+const emptyProcessReportFilters = { cnjNumber: "", party: "", status: "", processType: "", phase: "", stage: "", situation: "", responsibleUserId: "", lawyerId: "", createdFrom: "", createdTo: "", updatedFrom: "", updatedTo: "" };
 type ProcessReportFilters = typeof emptyProcessReportFilters;
 
 function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; lawyers: LawyerOption[]; onClose: () => void }) {
@@ -260,12 +381,12 @@ function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; 
   const [printing, setPrinting] = useState(false);
   const [codeOptions, setCodeOptions] = useState<ProcessSummary[]>([]);
   const [selectedProcessIds, setSelectedProcessIds] = useState<string[]>([]);
-  const { cnjNumber, party, status, processType, responsibleUserId, lawyerId, createdFrom, createdTo } = filters;
+  const { cnjNumber, party, status, processType, phase, stage, situation, responsibleUserId, lawyerId, createdFrom, createdTo, updatedFrom, updatedTo } = filters;
   function setFilter<K extends keyof ProcessReportFilters>(key: K, value: string) { setFilters((current) => ({ ...current, [key]: value })); }
 
   useEffect(() => { void api<{ processes: ProcessSummary[] }>("/api/processes?limit=50").then((result) => setCodeOptions(result.processes)).catch(() => undefined); }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
     setError("");
     try {
@@ -275,17 +396,29 @@ function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; 
       if (party) params.set("party", party);
       if (status) params.set("status", status);
       if (processType) params.set("processType", processType);
+      if (phase) params.set("phase", phase);
+      if (stage) params.set("stage", stage);
+      if (situation) params.set("situation", situation);
       if (responsibleUserId) params.set("responsibleUserId", responsibleUserId);
       if (lawyerId) params.set("lawyerId", lawyerId);
       if (createdFrom) params.set("createdFrom", createdFrom);
       if (createdTo) params.set("createdTo", createdTo);
-      const result = await api<ProcessReport>(`/api/processes/report?${params.toString()}`);
+      if (updatedFrom) params.set("updatedFrom", updatedFrom);
+      if (updatedTo) params.set("updatedTo", updatedTo);
+      const result = await api<ProcessReport>(`/api/processes/report?${params.toString()}`, { signal });
       setReport(result);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível carregar o relatório."); }
-    finally { setLoading(false); }
-  }, [selectedProcessIds, cnjNumber, party, status, processType, responsibleUserId, lawyerId, createdFrom, createdTo]);
+    } catch (reason) {
+      if (!signal.aborted) setError(reason instanceof Error ? reason.message : "Não foi possível carregar o relatório.");
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
+  }, [selectedProcessIds, cnjNumber, party, status, processType, phase, stage, situation, responsibleUserId, lawyerId, createdFrom, createdTo, updatedFrom, updatedTo]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
 
   useEffect(() => {
     if (!printing) return;
@@ -297,7 +430,7 @@ function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; 
     return () => { cancelAnimationFrame(frame); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
   }, [printing]);
 
-  const hasFilters = Boolean(selectedProcessIds.length > 0 || cnjNumber || party || status || processType || responsibleUserId || lawyerId || createdFrom || createdTo);
+  const hasFilters = Boolean(selectedProcessIds.length > 0 || cnjNumber || party || status || processType || phase || stage || situation || responsibleUserId || lawyerId || createdFrom || createdTo || updatedFrom || updatedTo);
   const responsibleName = responsibleUserId ? users.find((user) => user.id === responsibleUserId)?.name ?? null : null;
   const lawyerName = lawyerId ? lawyers.find((lawyer) => lawyer.id === lawyerId)?.fullName ?? null : null;
 
@@ -319,12 +452,22 @@ function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; 
             <label>Cadastrado de<input type="date" value={createdFrom} onChange={(event) => setFilter("createdFrom", event.target.value)} /></label>
             <label>Cadastrado até<input type="date" value={createdTo} onChange={(event) => setFilter("createdTo", event.target.value)} /></label>
           </div>
+          </fieldset>
+          <fieldset><legend>Andamento e movimentações</legend><div className="process-form-grid">
+            <label>Fase<select value={phase} onChange={(event) => setFilter("phase", event.target.value)}><option value="">Todas</option>{phaseOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+            <label>Etapa<select value={stage} onChange={(event) => setFilter("stage", event.target.value)}><option value="">Todas</option>{stageOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+            <label>Situação<select value={situation} onChange={(event) => setFilter("situation", event.target.value)}><option value="">Todas</option>{situationOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+            <label>Atualizado de<input type="date" value={updatedFrom} onChange={(event) => setFilter("updatedFrom", event.target.value)} /></label>
+            <label>Atualizado até<input type="date" value={updatedTo} onChange={(event) => setFilter("updatedTo", event.target.value)} /></label>
+          </div>
           {hasFilters && <button type="button" className="report-clear-filters" onClick={() => { setFilters(emptyProcessReportFilters); setSelectedProcessIds([]); }}><X size={12} /> Limpar filtros</button>}
           </fieldset>
           {error && <p className="process-task-form-error">{error}</p>}
           {!loading && report && <div className="publication-report-preview-box">
-            <p className="publication-report-preview"><FileText size={14} /> {report.total} {report.total === 1 ? "processo encontrado" : "processos encontrados"}.</p>
+            <div className="process-report-preview-heading"><div><span>Prévia em tempo real</span><strong>{report.total} {report.total === 1 ? "processo encontrado" : "processos encontrados"}</strong></div><small>{report.movements.length} movimentações carregadas</small></div>
+            <div className="process-report-preview-kpis"><div><strong>{report.byPhase.filter((item) => item.phase).length}</strong><span>Fases</span></div><div><strong>{report.bySituation.filter((item) => item.situation).length}</strong><span>Situações</span></div><div><strong>{report.movements.length}</strong><span>Movimentações</span></div><div><strong>{report.processes.reduce((sum, item) => sum + item.openTaskCount, 0)}</strong><span>Tarefas abertas</span></div></div>
             {report.byStatus.length > 0 && <div className="process-report-preview-chips">{report.byStatus.map((item) => <span key={item.status} className={`process-status process-status-${item.status}`}>{statusLabels[item.status] ?? item.status} · {item.total}</span>)}</div>}
+            {report.processes.length > 0 && <div className="process-report-preview-list">{report.processes.slice(0, 3).map((process) => <article key={process.id}><div><strong>{process.internalCode} · {process.title}</strong><small>{[process.phase, process.stage, process.situation].filter(Boolean).join(" · ") || "Andamento não informado"}</small></div><span>{process.latestMovementTitle ? `Último: ${process.latestMovementTitle}` : "Sem movimentações"}</span></article>)}{report.processes.length > 3 && <small className="process-report-preview-more">+ {report.processes.length - 3} processos no PDF</small>}</div>}
           </div>}
         </div>
         <footer><button type="button" className="outline" onClick={onClose}>Cancelar</button><button type="button" className="primary" disabled={loading || !report} onClick={() => setPrinting(true)}><Printer size={15} /> Gerar PDF</button></footer>
@@ -344,10 +487,15 @@ function ProcessReportPrintView({ report, filters, selectedCount, responsibleNam
     filters.party && `Partes: ${filters.party}`,
     filters.status && `Status: ${statusLabels[filters.status as ProcessStatus] ?? filters.status}`,
     filters.processType && `Tipo: ${processTypeLabel(filters.processType)}`,
+    filters.phase && `Fase: ${filters.phase}`,
+    filters.stage && `Etapa: ${filters.stage}`,
+    filters.situation && `Situação: ${filters.situation}`,
     responsibleName && `Responsável: ${responsibleName}`,
     lawyerName && `Advogado: ${lawyerName}`,
     filters.createdFrom && `Cadastrado de: ${formatDate(filters.createdFrom)}`,
     filters.createdTo && `Cadastrado até: ${formatDate(filters.createdTo)}`,
+    filters.updatedFrom && `Atualizado de: ${formatDate(filters.updatedFrom)}`,
+    filters.updatedTo && `Atualizado até: ${formatDate(filters.updatedTo)}`,
   ].filter(Boolean) as string[];
   return <div className="process-report-print">
     <header>
@@ -359,22 +507,34 @@ function ProcessReportPrintView({ report, filters, selectedCount, responsibleNam
     <section className="process-report-print-kpis">
       <div><strong>{report.total}</strong><span>Processos encontrados</span></div>
       {report.byStatus.map((item) => <div key={item.status}><strong>{item.total}</strong><span>{statusLabels[item.status] ?? item.status}</span></div>)}
+      <div><strong>{report.movements.length}</strong><span>Movimentações</span></div>
+      <div><strong>{report.processes.reduce((sum, item) => sum + item.openTaskCount, 0)}</strong><span>Tarefas abertas</span></div>
     </section>
     <ProcessReportPrintSummaryTable title="Por tipo de processo" rows={report.byProcessType.map((item) => [item.processType ? processTypeLabel(item.processType) : "Não definido", item.total])} />
+    <ProcessReportPrintSummaryTable title="Por fase" rows={report.byPhase.map((item) => [item.phase || "Não informada", item.total])} />
+    <ProcessReportPrintSummaryTable title="Por etapa" rows={report.byStage.map((item) => [item.stage || "Não informada", item.total])} />
+    <ProcessReportPrintSummaryTable title="Por situação" rows={report.bySituation.map((item) => [item.situation || "Não informada", item.total])} />
     <ProcessReportPrintSummaryTable title="Por responsável operacional" rows={report.byResponsible.map((item) => [item.responsibleUserName, item.total])} />
     <section className="process-report-print-table">
       <h2>Processos ({report.processes.length}{report.processes.length < report.total ? ` de ${report.total}` : ""})</h2>
       {report.processes.length === 0 ? <p>Nenhum processo encontrado com os filtros selecionados.</p> : <table>
-        <thead><tr><th>Código interno</th><th>Número do processo</th><th>Título</th><th>Status</th><th>Partes</th><th>Responsável</th><th>Atualizado em</th></tr></thead>
+        <thead><tr><th>Código / processo</th><th>Cliente</th><th>Andamento</th><th>Status</th><th>Responsável</th><th>Última movimentação</th><th>Atualizado em</th></tr></thead>
         <tbody>{report.processes.map((process) => <tr key={process.id}>
-          <td>{process.internalCode}</td>
-          <td>{process.cnjNumber ?? "Não informado"}</td>
-          <td>{process.title}</td>
+          <td><strong>{process.internalCode}</strong><br />{process.cnjNumber ?? "CNJ não informado"}<br />{process.title}</td>
+          <td>{process.clientNames ?? "Não informado"}<br /><small>{process.partiesCount} partes</small></td>
+          <td>{[process.phase, process.stage, process.situation].filter(Boolean).join(" · ") || "Não informado"}<br /><small>{process.openTaskCount} tarefas abertas · {process.movementCount} movimentações</small></td>
           <td>{statusLabels[process.status] ?? process.status}</td>
-          <td>{process.clientNames ?? "—"}</td>
           <td>{process.responsibleUserName}</td>
+          <td>{process.latestMovementTitle ?? "Sem movimentações"}{process.latestMovementAt ? <><br /><small>{formatDateTime(process.latestMovementAt)}</small></> : null}</td>
           <td>{formatDate(process.updatedAt)}</td>
         </tr>)}</tbody>
+      </table>}
+    </section>
+    <section className="process-report-print-table">
+      <h2>Movimentações ({report.movements.length})</h2>
+      {report.movements.length === 0 ? <p>Nenhuma movimentação registrada para os filtros selecionados.</p> : <table>
+        <thead><tr><th>Data</th><th>Processo</th><th>Movimentação</th><th>Origem</th><th>Responsável</th></tr></thead>
+        <tbody>{report.movements.map((movement) => <tr key={movement.id}><td>{formatDateTime(movement.happenedAt)}</td><td><strong>{movement.internalCode}</strong><br />{movement.processTitle}</td><td><strong>{movement.title}</strong>{movement.description ? <><br /><small>{movement.description}</small></> : null}</td><td>{movement.source}</td><td>{movement.createdByName}</td></tr>)}</tbody>
       </table>}
     </section>
   </div>;
@@ -387,7 +547,42 @@ function ProcessReportPrintSummaryTable({ title, rows }: { title: string; rows: 
   </section>;
 }
 
-function ProcessFormModal({ form, setField, lawyers, users, contacts, editing, saving, onSubmit, onClose }: { form: ProcessForm; setField: <K extends keyof ProcessForm>(key: K, value: ProcessForm[K]) => void; lawyers: LawyerOption[]; users: UserOption[]; contacts: Contact[]; editing: boolean; saving: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onClose: () => void }) {
+function ParentProcessField({ value, onChange, processes, currentProcessId, selectedLabel }: { value: string | null; onChange: (value: string | null) => void; processes: ParentProcessOption[]; currentProcessId: string | null; selectedLabel?: string }) {
+  const [query, setQuery] = useState(selectedLabel ?? "");
+  const [remoteProcesses, setRemoteProcesses] = useState<ParentProcessOption[]>([]);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!open || trimmed.length < 2) { setRemoteProcesses([]); return; }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void api<{ processes: ParentProcessOption[] }>(`/api/processes/options?q=${encodeURIComponent(trimmed)}&limit=30`)
+        .then((result) => { if (active) setRemoteProcesses(result.processes ?? []); })
+        .catch(() => { if (active) setRemoteProcesses([]); });
+    }, 220);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [open, query]);
+  const uniqueProcesses = Array.from(new Map([...processes, ...remoteProcesses].map((process) => [process.id, process])).values());
+  const trimmed = query.trim();
+  const visible = uniqueProcesses.filter((process) => process.id !== currentProcessId)
+    .filter((process) => !trimmed || matchesSearch(`${process.internalCode} ${process.cnjNumber ?? ""} ${process.title}`, trimmed)).slice(0, 8);
+  function select(process: ParentProcessOption) { setQuery(`${process.internalCode} · ${process.title}`); onChange(process.id); setOpen(false); }
+  return <div ref={rootRef} className="client-autocomplete process-parent-picker">
+    <div className="process-parent-input-row"><input value={query} autoComplete="off" placeholder="Buscar código, CNJ ou título do processo principal" onChange={(event) => { setQuery(event.target.value); onChange(null); setOpen(true); }} onFocus={() => setOpen(true)} />{value && <button type="button" className="process-parent-clear" onClick={() => { setQuery(""); onChange(null); setOpen(false); }} aria-label="Remover processo principal"><X size={13} /></button>}</div>
+    {open && visible.length > 0 && <div className="client-autocomplete-menu" role="listbox">{visible.map((process) => <button type="button" key={process.id} role="option" onClick={() => select(process)}><strong>{process.internalCode} · {process.title}</strong><small>{process.cnjNumber ?? "CNJ não informado"}</small></button>)}</div>}
+    <small className="process-parent-hint">{value ? "Este processo será salvo como recurso/processo derivado do processo selecionado." : "Opcional. Selecione o processo principal para agrupar recursos como agravo de instrumento e agravo interno."}</small>
+  </div>;
+}
+
+function ProcessFormModal({ form, setField, lawyers, users, contacts, processes, currentProcessId, editing, saving, draftStatus, draftUpdatedAt, draftAvailable, onDiscardDraft, onSubmit, onClose }: { form: ProcessForm; setField: <K extends keyof ProcessForm>(key: K, value: ProcessForm[K]) => void; lawyers: LawyerOption[]; users: UserOption[]; contacts: Contact[]; processes: ParentProcessOption[]; currentProcessId: string | null; editing: boolean; saving: boolean; draftStatus: ProcessDraftStatus; draftUpdatedAt: string | null; draftAvailable: boolean; onDiscardDraft: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onClose: () => void }) {
+  const draftStatusLabel = draftStatus === "loading" ? "Verificando rascunho..." : draftStatus === "saving" ? "Salvando rascunho..." : draftStatus === "saved" ? `Rascunho salvo${draftUpdatedAt ? ` em ${formatDateTime(draftUpdatedAt)}` : ""}.` : draftStatus === "error" ? "Não foi possível salvar o rascunho automaticamente." : "As alterações serão salvas automaticamente.";
   function selectClientContact(contact: Contact) {
     setField("clientParty", contact.name ?? "");
     setField("clientDocument", contact.cpf ? formatCpf(contact.cpf) : "");
@@ -397,22 +592,26 @@ function ProcessFormModal({ form, setField, lawyers, users, contacts, editing, s
     setField("clientParty", value);
     setField("clientContactId", null);
   }
-  return <div className="process-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="process-form-modal" onSubmit={onSubmit}><header><div><span className="eyebrow">Cadastro de processo</span><h2>{editing ? "Editar processo" : "Novo processo"}</h2><p>Preencha o que já estiver disponível. O CNJ pode ser informado depois.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header><div className="process-form-scroll"><fieldset><legend>Identificação</legend><div className="process-form-grid"><label className="wide">Título ou identificação interna<input value={form.title} onChange={(event) => setField("title", event.target.value)} placeholder="Ex.: Ação de cobrança — Cliente" /></label><label>Número CNJ <input value={form.cnjNumber} onChange={(event) => setField("cnjNumber", formatCnjInput(event.target.value))} placeholder="0000000-00.0000.0.00.0000" /></label><label>Número interno/protocolo<input value={form.protocolNumber} onChange={(event) => setField("protocolNumber", event.target.value)} /></label><label>Natureza<select value={form.nature} onChange={(event) => setField("nature", event.target.value as ProcessNature)}><option value="judicial">Judicial</option><option value="administrative">Administrativo</option></select></label><label>Status<select value={form.status} onChange={(event) => setField("status", event.target.value as ProcessStatus)}><option value="active">Ativo</option><option value="archived">Arquivado</option><option value="closed">Encerrado</option></select></label></div></fieldset><fieldset><legend>Classificação e localização</legend><div className="process-form-grid"><label>Área jurídica<input value={form.legalArea} onChange={(event) => setField("legalArea", event.target.value)} placeholder="Trabalhista, cível..." /></label><label>Grupo de ação<input value={form.actionGroup} onChange={(event) => setField("actionGroup", event.target.value)} /></label><label>Tipo de ação<input value={form.actionType} onChange={(event) => setField("actionType", event.target.value)} /></label><label>Tipo de processo<select value={form.processType} onChange={(event) => setField("processType", event.target.value)}><option value="">Não definido</option>{processTypeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label>Assunto<input value={form.subject} onChange={(event) => setField("subject", event.target.value)} /></label><label>Tribunal/órgão<input value={form.court} onChange={(event) => setField("court", event.target.value)} /></label><label>Ramo/justiça<input value={form.branch} onChange={(event) => setField("branch", event.target.value)} /></label><label>Comarca<input value={form.comarca} onChange={(event) => setField("comarca", event.target.value)} /></label><label>Vara/unidade<input value={form.courtDivision} onChange={(event) => setField("courtDivision", event.target.value)} /></label><label>Órgão julgador<input value={form.courtBody} onChange={(event) => setField("courtBody", event.target.value)} /></label><label>Instância<input value={form.instance} onChange={(event) => setField("instance", event.target.value)} placeholder="1º grau" /></label></div>{(processTypeExtraFields[form.processType as keyof typeof processTypeExtraFields] ?? []).length > 0 && <div className="process-form-grid process-type-extra-fields">{processTypeExtraFields[form.processType as keyof typeof processTypeExtraFields].map((extraField) => <label key={extraField.key}>{extraField.label}<input type={extraField.type === "date" ? "date" : "text"} value={form.processTypeDetails[extraField.key] ?? ""} placeholder={extraField.placeholder} onChange={(event) => setField("processTypeDetails", { ...form.processTypeDetails, [extraField.key]: event.target.value })} /></label>)}</div>}</fieldset><fieldset><legend>Partes e responsáveis</legend><div className="process-form-grid"><label>Cliente<SearchComboField items={contacts} value={form.clientParty} onChange={changeClientName} onSelect={selectClientContact} getId={(contact) => contact.id} getLabel={(contact) => contact.name ?? contact.phone} getSubLabel={(contact) => contact.cpf ? `CPF ${formatCpf(contact.cpf)}` : contact.phone} matchText={(contact) => contact.name ?? ""} placeholder="Nome do cliente" minChars={2} /></label><label>CPF do cliente<input value={form.clientDocument} onChange={(event) => setField("clientDocument", event.target.value)} placeholder="000.000.000-00" /></label><label>Polo ativo<input value={form.activeParty} onChange={(event) => setField("activeParty", event.target.value)} /></label><label>Polo passivo<input value={form.passiveParty} onChange={(event) => setField("passiveParty", event.target.value)} /></label><label>Responsável operacional<select value={form.responsibleUserId} onChange={(event) => setField("responsibleUserId", event.target.value)}><option value="">Não definido</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label><label className="wide">Outras partes <textarea value={form.thirdParties} onChange={(event) => setField("thirdParties", event.target.value)} placeholder="Uma parte por linha" /></label><div className="wide process-lawyer-picker"><span>Advogados monitorados</span><div>{lawyers.map((lawyer) => <label key={lawyer.id}><input type="checkbox" checked={form.lawyerIds.includes(lawyer.id)} onChange={(event) => setField("lawyerIds", event.target.checked ? [...form.lawyerIds, lawyer.id] : form.lawyerIds.filter((id) => id !== lawyer.id))} />{lawyer.fullName} · OAB/{lawyer.oabState} {lawyer.oabNumber}</label>)}</div></div></div></fieldset><fieldset><legend>Fases e datas</legend><div className="process-form-grid"><SelectOrCustomField label="Fase" value={form.phase} options={phaseOptions} placeholder="Descreva a fase" onChange={(value) => setField("phase", value)} /><SelectOrCustomField label="Etapa" value={form.stage} options={stageOptions} placeholder="Descreva a etapa" onChange={(value) => setField("stage", value)} /><SelectOrCustomField label="Situação" value={form.situation} options={situationOptions} placeholder="Descreva a situação" onChange={(value) => setField("situation", value)} /><label>Distribuição<input type="date" value={form.distributionDate} onChange={(event) => setField("distributionDate", event.target.value)} /></label><label>Protocolo<input type="date" value={form.filingDate} onChange={(event) => setField("filingDate", event.target.value)} /></label><label>Requerimento<input type="date" value={form.requestDate} onChange={(event) => setField("requestDate", event.target.value)} /></label></div></fieldset><fieldset><legend>Observações</legend><div className="process-form-grid"><label className="wide">Notas da equipe<textarea value={form.notes} onChange={(event) => setField("notes", event.target.value)} /></label><label className="wide">Notas internas restritas<textarea value={form.internalNotes} onChange={(event) => setField("internalNotes", event.target.value)} /></label></div></fieldset>{!editing && <fieldset><legend>Tarefa inicial (opcional)</legend><p className="process-form-hint">Já vincule uma demanda a este processo, como elaborar a contestação, sem precisar abrir a tela de Tarefas depois.</p><div className="process-form-grid"><label className="wide">Título da tarefa<input value={form.initialTaskTitle} onChange={(event) => setField("initialTaskTitle", event.target.value)} placeholder="Ex.: Elaborar contestação" /></label><label>Responsável<select value={form.initialTaskAssigneeId} onChange={(event) => setField("initialTaskAssigneeId", event.target.value)}><option value="">Não definido</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label><label>Prioridade<select value={form.initialTaskPriority} onChange={(event) => setField("initialTaskPriority", event.target.value)}>{Object.entries(taskPriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Prazo<input type="date" value={form.initialTaskDueAt} onChange={(event) => setField("initialTaskDueAt", event.target.value)} /></label></div></fieldset>}</div><footer><button type="button" className="outline" onClick={onClose}>Cancelar</button><button className="primary" disabled={saving}>{saving ? "Salvando..." : editing ? "Salvar alterações" : "Cadastrar processo"}</button></footer></form></div>;
+  return <div className="process-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="process-form-modal" onSubmit={onSubmit}><header><div><span className="eyebrow">Cadastro de processo</span><h2>{editing ? "Editar processo" : "Novo processo"}</h2><p>Preencha o que já estiver disponível. O CNJ pode ser informado depois.</p><p className={`process-draft-status process-draft-${draftStatus}`} role="status">{!editing && draftStatusLabel}</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header><div className="process-form-scroll"><div className="process-form-intro"><div className="process-form-intro-icon"><BriefcaseBusiness size={18} /></div><div><strong>{editing ? "Atualize a ficha com segurança" : "Cadastre o processo por etapas"}</strong><span>Identificação, partes, classificação e tarefas ficam organizadas em blocos.</span></div>{!editing && <span className="process-form-intro-save"><CheckCircle2 size={13} /> Salvamento automático</span>}</div><fieldset><legend>Identificação</legend><div className="process-form-grid"><label className="wide">Título ou identificação interna<input value={form.title} onChange={(event) => setField("title", event.target.value)} placeholder="Ex.: Ação de cobrança — Cliente" /></label><label>Número CNJ <input value={form.cnjNumber} onChange={(event) => setField("cnjNumber", formatCnjInput(event.target.value))} placeholder="0000000-00.0000.0.00.0000" /></label><label>Número interno/protocolo<input value={form.protocolNumber} onChange={(event) => setField("protocolNumber", event.target.value)} /></label><label>Natureza<select value={form.nature} onChange={(event) => setField("nature", event.target.value as ProcessNature)}><option value="judicial">Judicial</option><option value="administrative">Administrativo</option></select></label><label>Status<select value={form.status} onChange={(event) => setField("status", event.target.value as ProcessStatus)}><option value="active">Ativo</option><option value="archived">Arquivado</option><option value="closed">Encerrado</option></select></label></div></fieldset><fieldset><legend>Classificação e localização</legend><div className="process-form-grid"><label>Área jurídica<input value={form.legalArea} onChange={(event) => setField("legalArea", event.target.value)} placeholder="Trabalhista, cível..." /></label><label>Grupo de ação<input value={form.actionGroup} onChange={(event) => setField("actionGroup", event.target.value)} /></label><label>Tipo de ação<input value={form.actionType} onChange={(event) => setField("actionType", event.target.value)} /></label><label>Tipo de processo<select value={form.processType} onChange={(event) => setField("processType", event.target.value)}><option value="">Não definido</option>{processTypeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label>Assunto<input value={form.subject} onChange={(event) => setField("subject", event.target.value)} /></label><label>Tribunal/órgão<input value={form.court} onChange={(event) => setField("court", event.target.value)} /></label><label>Ramo/justiça<input value={form.branch} onChange={(event) => setField("branch", event.target.value)} /></label><label>Comarca<input value={form.comarca} onChange={(event) => setField("comarca", event.target.value)} /></label><label>Vara/unidade<input value={form.courtDivision} onChange={(event) => setField("courtDivision", event.target.value)} /></label><label>Órgão julgador<input value={form.courtBody} onChange={(event) => setField("courtBody", event.target.value)} /></label><label>Instância<input value={form.instance} onChange={(event) => setField("instance", event.target.value)} placeholder="1º grau" /></label></div>{(processTypeExtraFields[form.processType as keyof typeof processTypeExtraFields] ?? []).length > 0 && <div className="process-form-grid process-type-extra-fields">{processTypeExtraFields[form.processType as keyof typeof processTypeExtraFields].map((extraField) => <label key={extraField.key}>{extraField.label}<input type={extraField.type === "date" ? "date" : "text"} value={form.processTypeDetails[extraField.key] ?? ""} placeholder={extraField.placeholder} onChange={(event) => setField("processTypeDetails", { ...form.processTypeDetails, [extraField.key]: event.target.value })} /></label>)}</div>}</fieldset><fieldset><legend>Partes e responsáveis</legend><div className="process-form-grid"><label>Cliente<SearchComboField items={contacts} value={form.clientParty} onChange={changeClientName} onSelect={selectClientContact} getId={(contact) => contact.id} getLabel={(contact) => contact.name ?? contact.phone} getSubLabel={(contact) => contact.cpf ? `CPF ${formatCpf(contact.cpf)}` : contact.phone} matchText={(contact) => contact.name ?? ""} placeholder="Nome do cliente" minChars={2} /></label><label>CPF do cliente<input value={form.clientDocument} onChange={(event) => setField("clientDocument", event.target.value)} placeholder="000.000.000-00" /></label><label className="wide">Processo principal (opcional)<ParentProcessField value={form.originProcessId} onChange={(value) => setField("originProcessId", value)} processes={processes} currentProcessId={currentProcessId} selectedLabel={form.originProcessLabel} /></label><label>Origem do cliente<select value={form.clientOrigin} onChange={(event) => setField("clientOrigin", event.target.value as ProcessClientOrigin)}><option value="">Não informada</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="person_referral">Indicação de pessoa</option></select></label>{form.clientOrigin === "person_referral" && <label>Nome da pessoa que indicou<input value={form.clientReferrerName} onChange={(event) => setField("clientReferrerName", event.target.value)} placeholder="Digite o nome da pessoa" required /></label>}<label>Polo ativo<input value={form.activeParty} onChange={(event) => setField("activeParty", event.target.value)} /></label><label>Polo passivo<input value={form.passiveParty} onChange={(event) => setField("passiveParty", event.target.value)} /></label><label>Responsável operacional<select value={form.responsibleUserId} onChange={(event) => setField("responsibleUserId", event.target.value)}><option value="">Não definido</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label><label className="wide">Outras partes <textarea value={form.thirdParties} onChange={(event) => setField("thirdParties", event.target.value)} placeholder="Uma parte por linha" /></label><div className="wide process-lawyer-picker"><span>Advogados monitorados</span><div>{lawyers.map((lawyer) => <label key={lawyer.id}><input type="checkbox" checked={form.lawyerIds.includes(lawyer.id)} onChange={(event) => setField("lawyerIds", event.target.checked ? [...form.lawyerIds, lawyer.id] : form.lawyerIds.filter((id) => id !== lawyer.id))} />{lawyer.fullName} · OAB/{lawyer.oabState} {lawyer.oabNumber}</label>)}</div></div></div></fieldset><fieldset><legend>Fases e datas</legend><div className="process-form-grid"><SelectOrCustomField label="Fase" value={form.phase} options={phaseOptions} placeholder="Descreva a fase" onChange={(value) => setField("phase", value)} /><SelectOrCustomField label="Etapa" value={form.stage} options={stageOptions} placeholder="Descreva a etapa" onChange={(value) => setField("stage", value)} /><SelectOrCustomField label="Situação" value={form.situation} options={situationOptions} placeholder="Descreva a situação" onChange={(value) => setField("situation", value)} /><label>Distribuição<input type="date" value={form.distributionDate} onChange={(event) => setField("distributionDate", event.target.value)} /></label><label>Protocolo<input type="date" value={form.filingDate} onChange={(event) => setField("filingDate", event.target.value)} /></label><label>Requerimento<input type="date" value={form.requestDate} onChange={(event) => setField("requestDate", event.target.value)} /></label></div></fieldset><fieldset><legend>Observações</legend><div className="process-form-grid"><label className="wide">Notas da equipe<textarea value={form.notes} onChange={(event) => setField("notes", event.target.value)} /></label><label className="wide">Notas internas restritas<textarea value={form.internalNotes} onChange={(event) => setField("internalNotes", event.target.value)} /></label></div></fieldset><fieldset><legend>{editing ? "Nova tarefa vinculada (opcional)" : "Tarefa inicial (opcional)"}</legend><p className="process-form-hint">Já vincule uma demanda a este processo, como elaborar a contestação, sem precisar abrir a tela de Tarefas depois.</p><div className="process-form-grid"><label className="wide">Título da tarefa<input value={form.initialTaskTitle} onChange={(event) => setField("initialTaskTitle", event.target.value)} placeholder="Ex.: Elaborar contestação" /></label><label>Responsável<select value={form.initialTaskAssigneeId} onChange={(event) => setField("initialTaskAssigneeId", event.target.value)}><option value="">Não definido</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label><label>Prioridade<select value={form.initialTaskPriority} onChange={(event) => setField("initialTaskPriority", event.target.value)}>{Object.entries(taskPriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Prazo<input type="date" value={form.initialTaskDueAt} onChange={(event) => setField("initialTaskDueAt", event.target.value)} /></label></div></fieldset></div><footer><button type="button" className="outline" onClick={onClose}>{editing ? "Cancelar" : "Fechar e manter rascunho"}</button>{!editing && draftAvailable && <button type="button" className="danger-button" onClick={onDiscardDraft}>Descartar rascunho</button>}<button className="primary" disabled={saving}>{saving ? "Salvando..." : editing ? "Salvar alterações" : "Cadastrar processo"}</button></footer></form></div>;
 }
 
-function ProcessDetailModal({ process, users, onClose, onEdit, onDelete, onTaskCreated }: { process: ProcessDetail; users: UserOption[]; onClose: () => void; onEdit: () => void; onDelete: () => void; onTaskCreated: () => void }) {
+function ProcessDetailModal({ process, users, onClose, onEdit, onDelete, onOpenProcess, onTaskCreated }: { process: ProcessDetail; users: UserOption[]; onClose: () => void; onEdit: () => void; onDelete: () => void; onOpenProcess: (processId: string) => void; onTaskCreated: () => void }) {
   const [tab, setTab] = useState<DetailTab>("resumo");
   const [showTaskForm, setShowTaskForm] = useState(false);
   const [taskBusy, setTaskBusy] = useState(false);
   const [taskError, setTaskError] = useState("");
+  const taskSubmissionKey = useRef<string | null>(null);
   const extraFields = processTypeExtraFields[process.processType as keyof typeof processTypeExtraFields] ?? [];
   async function createTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setTaskBusy(true);
     setTaskError("");
     const form = new FormData(event.currentTarget);
+    const idempotencyKey = taskSubmissionKey.current ?? crypto.randomUUID();
+    taskSubmissionKey.current = idempotencyKey;
     try {
-      await api("/api/tasks", { method: "POST", body: JSON.stringify({ ...Object.fromEntries(form.entries()), processId: process.id }) });
+      await api(`/api/processes/${encodeURIComponent(process.id)}/tasks`, { method: "POST", body: JSON.stringify({ ...Object.fromEntries(form.entries()), idempotencyKey }) });
+      taskSubmissionKey.current = null;
       setShowTaskForm(false);
       onTaskCreated();
     } catch (reason) {
@@ -422,7 +621,7 @@ function ProcessDetailModal({ process, users, onClose, onEdit, onDelete, onTaskC
   return <div className="process-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
     <section className="process-detail-modal">
       <header>
-        <div><span className={`process-status process-status-${process.status}`}>{statusLabels[process.status]}</span><h2>{process.title}</h2><p>{process.internalCode}{process.cnjNumber ? ` · ${process.cnjNumber}` : " · CNJ não informado"}</p></div>
+        <div className="process-detail-heading"><div className="process-detail-heading-kicker"><span className={`process-status process-status-${process.status}`}>{statusLabels[process.status]}</span><span className="process-detail-type">{process.originProcessId ? "Recurso processual" : process.childProcessCount > 0 ? "Processo principal" : "Processo"}</span></div><h2>{process.title}</h2><p>{process.internalCode}{process.cnjNumber ? ` · ${process.cnjNumber}` : " · CNJ não informado"}</p><div className="process-detail-header-meta"><span>Atualizado em {formatDate(process.updatedAt)}</span>{process.comarca && <span>{process.comarca}</span>}{process.phase && <span>{process.phase}</span>}</div></div>
         <button className="icon-button" onClick={onClose} aria-label="Fechar"><X size={18} /></button>
       </header>
       <div className="process-detail-stats">
@@ -438,13 +637,14 @@ function ProcessDetailModal({ process, users, onClose, onEdit, onDelete, onTaskC
       <div className="process-detail-tabs">{detailTabs.map(([value, label]) => <button key={value} className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>)}</div>
       <div className="process-detail-scroll">
         {tab === "resumo" && <div className="process-detail-grid">
+          <div className="process-detail-summary-banner wide"><div><span>Cliente</span><strong>{process.clientNames || "Cliente não informado"}</strong><small>{process.clientOrigin ? `${clientOriginLabels[process.clientOrigin]}${process.clientReferrerName ? ` · ${process.clientReferrerName}` : ""}` : "Origem não informada"}</small></div><div><span>Andamento</span><strong>{process.phase || process.situation || "Não informado"}</strong><small>{process.stage || "Sem etapa definida"}</small></div><div><span>Vínculo</span><strong>{process.originProcessId ? "Recurso vinculado" : "Processo principal"}</strong><small>{process.childProcessCount ? `${process.childProcessCount} recurso(s) relacionado(s)` : "Sem recursos relacionados"}</small></div></div>
           <section><span>Tribunal/órgão</span><strong>{process.court || "Não informado"}</strong><small>{process.courtDivision || process.comarca || "Localização não informada"}</small></section>
           <section><span>Área e ação</span><strong>{process.legalArea || "Não informada"}</strong><small>{process.actionType || process.subject || "Classificação pendente"}</small></section>
           <section><span>Tipo de processo</span><strong>{processTypeLabel(process.processType)}</strong><small>{extraFields.length && process.processTypeDetails ? extraFields.map((field) => process.processTypeDetails?.[field.key]).filter(Boolean).join(" · ") || "Sem detalhes adicionais" : "Sem detalhes adicionais"}</small></section>
           <section><span>Responsável</span><strong>{process.responsibleUserName || "Não definido"}</strong><small>{process.lawyers.length ? process.lawyers.join(" · ") : "Advogado não vinculado"}</small></section>
           <section><span>Datas principais</span><strong>Distribuição: {formatDate(process.distributionDate)}</strong><small>Protocolo: {formatDate(process.filingDate)} · Requerimento: {formatDate(process.requestDate)}</small></section>
-          <section><span>Natureza</span><strong>{process.nature === "administrative" ? "Administrativo" : "Judicial"}</strong><small>Instância: {process.instance || "Não informada"}</small></section>
-          {process.notes && <section className="wide"><span>Notas da equipe</span><p>{process.notes}</p></section>}
+          <section><span>Natureza</span><strong>{process.nature === "administrative" ? "Administrativo" : "Judicial"}</strong><small>Instância: {process.instance || "Não informada"}</small></section><section><span>Origem do cliente</span><strong>{process.clientOrigin === "instagram" ? "Instagram" : process.clientOrigin === "facebook" ? "Facebook" : process.clientOrigin === "person_referral" ? "Indicação de pessoa" : "Não informada"}</strong>{process.clientOrigin === "person_referral" && process.clientReferrerName && <small>Indicado por: {process.clientReferrerName}</small>}</section><section><span>Processo principal</span><strong>{process.originProcessId ? process.originProcessInternalCode ?? "Processo vinculado" : "Processo principal"}</strong><small>{process.originProcessId ? `${process.originProcessTitle ?? "Sem título"}${process.originProcessCnjNumber ? ` · ${process.originProcessCnjNumber}` : ""}` : "Este processo não possui processo principal."}</small></section>
+          {process.childProcesses.length > 0 && <section className="wide process-related-processes"><span>Recursos/processos derivados ({process.childProcesses.length})</span><div>{process.childProcesses.map((child) => <button type="button" className="process-linked-row process-related-button" key={child.id} onClick={() => onOpenProcess(child.id)}><BriefcaseBusiness size={15} /><span>{child.internalCode} · {child.title}<small>{child.cnjNumber ?? "CNJ não informado"} · {statusLabels[child.status]}</small></span><ChevronRight size={15} /></button>)}</div></section>}{process.notes && <section className="wide"><span>Notas da equipe</span><p>{process.notes}</p></section>}
         </div>}
         {tab === "parties" && <section className="process-detail-block">
           {process.parties.length ? <div className="process-party-list">{process.parties.map((party) => <div key={party.id}><strong>{party.name}</strong><span>{partyLabels[party.role] ?? party.role}</span>{party.contactId && <small className="process-party-linked">Cadastro vinculado</small>}</div>)}</div> : <p>Nenhuma parte vinculada.</p>}

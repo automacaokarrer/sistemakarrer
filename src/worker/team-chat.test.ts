@@ -7,13 +7,14 @@ import type { AppEnv, SessionUser } from "./types";
 
 function setup() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const name of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0015_team_chat.sql"]) {
+  for (const name of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0004_user_profiles.sql", "0015_team_chat.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", name), "utf8"));
   }
   sqlite.prepare("INSERT INTO users (id,name,email,password_hash,password_salt,email_verified) VALUES (?,?,?,?,?,1)")
     .run("ana", "Ana Karrer", "ana@example.test", "hash", "salt");
   sqlite.prepare("INSERT INTO users (id,name,email,password_hash,password_salt,email_verified) VALUES (?,?,?,?,?,1)")
     .run("joao", "João Lima", "joao@example.test", "hash", "salt");
+  sqlite.prepare("UPDATE users SET avatar_key = ? WHERE id = ?").run("avatar/ana", "ana");
   sqlite.prepare("INSERT INTO sessions (id,user_id,token_hash,expires_at,last_seen_at) VALUES (?,?,?,?,?)")
     .run("session-ana", "ana", "hash-ana", new Date(Date.now() + 60_000).toISOString(), new Date().toISOString());
   const events: unknown[] = [];
@@ -65,8 +66,9 @@ describe("chat interno", () => {
       expect(data.members.find((member) => member.id === "joao")?.online).toBe(false);
 
       const page = await listTeamMessages(env, new URL("https://crm.test/api/team-chat/messages"));
-      const messages = (await page.json() as { messages: Array<{ id: number; body: string }> }).messages;
+      const messages = (await page.json() as { messages: Array<{ id: number; body: string; authorAvatarUrl: string | null }> }).messages;
       expect(messages.map((message) => message.body)).toEqual(["Preciso de ajuda", "Reunião agora"]);
+      expect(messages[0].authorAvatarUrl).toBe("/api/chat/users/ana/avatar");
       await markTeamRead(new Request("https://crm.test/api/team-chat/read", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messageId: messages[1].id }) }), env, joao);
       expect((await (await teamChatSummary(env, joao)).json() as { unreadCount: number }).unreadCount).toBe(0);
       expect(sqlite.prepare("SELECT COUNT(*) AS total FROM team_messages").get()).toEqual({ total: 2 });

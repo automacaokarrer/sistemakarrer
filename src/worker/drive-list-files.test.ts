@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { listDriveFiles } from "./drive";
+import { ensureDriveWatch, listDriveFiles } from "./drive";
 import type { AppEnv } from "./types";
 
 function buildEnv(sqlite: DatabaseSync): AppEnv {
@@ -27,7 +27,9 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0043_google_oauth_tokens.sql"), "utf8"));
+  for (const migration of ["0031_google_drive_watch.sql", "0043_google_oauth_tokens.sql"]) {
+    sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
+  }
 }
 
 async function captureListQuery(env: AppEnv, url: URL): Promise<{ q: string; orderBy: string; response: Response }> {
@@ -46,6 +48,31 @@ async function captureListQuery(env: AppEnv, url: URL): Promise<{ q: string; ord
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("listagem do Drive — busca, filtros e ordenação", () => {
+  it("mantém o watcher do Drive ativo sem parâmetros inválidos no endpoint de changes", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      const env = buildEnv(sqlite);
+      const requestedUrls: URL[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+        const url = new URL(String(input));
+        if (url.hostname === "oauth2.googleapis.com") return new Response(JSON.stringify({ access_token: "token-xyz" }), { status: 200 });
+        requestedUrls.push(url);
+        if (url.pathname.endsWith("/changes/getStartPageToken")) return new Response(JSON.stringify({ startPageToken: "start-123" }), { status: 200 });
+        if (url.pathname.endsWith("/changes/watch")) return new Response(JSON.stringify({ resourceId: "resource-123", expiration: String(Date.now() + 60 * 60 * 1000) }), { status: 200 });
+        throw new Error(`fetch não esperado: ${url}`);
+      }));
+
+      await ensureDriveWatch(env);
+
+      expect(requestedUrls[0].searchParams.get("supportsAllDrives")).toBeNull();
+      expect(requestedUrls[0].searchParams.get("includeItemsFromAllDrives")).toBeNull();
+      expect(requestedUrls[1].searchParams.get("supportsAllDrives")).toBeNull();
+      const row = sqlite.prepare("SELECT channel_id AS channelId, resource_id AS resourceId FROM google_drive_watch_channels").get();
+      expect(row).toMatchObject({ channelId: expect.any(String), resourceId: "resource-123" });
+    } finally { sqlite.close(); }
+  });
+
   it("busca em todo o Drive mesmo sem marcar 'Todo o Drive' quando há termo de busca", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {

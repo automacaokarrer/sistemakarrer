@@ -31,6 +31,33 @@ const WINDOWS_1252_REVERSE: Record<number, number> = {
 const MOJIBAKE_MARKERS = /[ÃÂâð�]/g;
 const MOJIBAKE_SEQUENCE = /(?:Ã|Â|â|ð)(?:[\u0080-\u00ff\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc\u2013\u2014\u2018\u2019\u201c\u201d\u2020\u2021\u2022\u2026\u2030\u2039\u203a\u20ac\u2122]){1,3}/gu;
 
+const REPLACEMENT_MARKER = "\uFFFD";
+const REPLACEMENT_MOJIBAKE = /\u00ef\u00bf(?:\u00bd|\uFFFD)/gu;
+const REPLACEMENT_CORRUPTION_FIXES: Array<[RegExp, string]> = [
+  [new RegExp(`distribui${REPLACEMENT_MARKER}{2}o`, "giu"), "distribui\u00e7\u00e3o"],
+  [new RegExp(`distribui${REPLACEMENT_MARKER}{2}do`, "giu"), "distribu\u00eddo"],
+  [new RegExp(`justi${REPLACEMENT_MARKER}a`, "giu"), "justi\u00e7a"],
+  [new RegExp(`par${REPLACEMENT_MARKER}grafo`, "giu"), "par\u00e1grafo"],
+  [new RegExp(`${REPLACEMENT_MARKER}nico`, "giu"), "\u00fanico"],
+  [new RegExp(`vincula${REPLACEMENT_MARKER}{2}o`, "giu"), "vincula\u00e7\u00e3o"],
+  [new RegExp(`publica${REPLACEMENT_MARKER}{2}o`, "giu"), "publica\u00e7\u00e3o"],
+  [new RegExp(`informa${REPLACEMENT_MARKER}{2}o`, "giu"), "informa\u00e7\u00e3o"],
+  [new RegExp(`comunica${REPLACEMENT_MARKER}{2}o`, "giu"), "comunica\u00e7\u00e3o"],
+  [new RegExp(`intima${REPLACEMENT_MARKER}{2}o`, "giu"), "intima\u00e7\u00e3o"],
+];
+
+function repairReplacementCorruption(value: string): string {
+  let current = value.replace(REPLACEMENT_MOJIBAKE, REPLACEMENT_MARKER);
+  for (const [pattern, replacement] of REPLACEMENT_CORRUPTION_FIXES) {
+    current = current.replace(pattern, (match) => {
+      const firstLetter = match.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/)?.[0];
+      if (firstLetter && firstLetter === firstLetter.toUpperCase()) return replacement[0].toUpperCase() + replacement.slice(1);
+      return replacement;
+    });
+  }
+  return current;
+}
+
 function mojibakeScore(value: string): number {
   return value.match(MOJIBAKE_MARKERS)?.length ?? 0;
 }
@@ -56,14 +83,14 @@ function repairSequences(value: string): string {
 
 /** Corrige texto UTF-8 que foi interpretado como Windows-1252/Latin-1. */
 export function repairMojibake(value: string): string {
-  let current = value;
+  let current = repairReplacementCorruption(value);
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (mojibakeScore(current) === 0) break;
     const candidate = decodeOnce(current) ?? repairSequences(current);
     if (!candidate || mojibakeScore(candidate) >= mojibakeScore(current)) break;
-    current = candidate;
+    current = repairReplacementCorruption(candidate);
   }
-  return current;
+  return repairReplacementCorruption(current);
 }
 
 export function repairMojibakeJson(value: string | null | undefined): string | null | undefined {

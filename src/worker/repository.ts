@@ -5,6 +5,7 @@ import { isZApiLid } from "./recipient-safety";
 import { INBOX_ROOM } from "./realtime";
 import { scheduleHumanConversationMemory, scheduleHumanConversationMemoryFlush } from "./luna-passive";
 import { linkOrphanPartiesToContact, parseProcessTypeDetails, processTypeDetailsJson, processTypeValue } from "./process-type";
+import { parseServiceAreaDetails, serviceAreaDetailsJson, serviceAreaValue } from "./service-area";
 
 type Classification = "hot" | "warm" | "cold";
 export type ServiceStatus = "new" | "in_progress" | "waiting_customer" | "resolved";
@@ -60,6 +61,7 @@ export interface MessageRow {
   canDelete: boolean;
   senderUserId: string | null;
   senderName: string | null;
+  senderAvatarUrl?: string | null;
 }
 
 export type StoredMessageRow = Omit<MessageRow, "recipientMismatch" | "canEdit" | "canDelete"> & { recipientMismatch: number; canEdit: number; canDelete: number };
@@ -104,7 +106,8 @@ export const messageSelect = `SELECT messages.id, conversation_id AS conversatio
     AND status IN ('sent', 'delivered', 'read')
     AND julianday('now') - julianday(messages.created_at) BETWEEN 0 AND 2
     THEN 1 ELSE 0 END AS canDelete,
-  sender_user_id AS senderUserId, sender.name AS senderName
+  sender_user_id AS senderUserId, sender.name AS senderName,
+  CASE WHEN sender.avatar_key IS NOT NULL THEN '/api/chat/users/' || sender_user_id || '/avatar' ELSE NULL END AS senderAvatarUrl
   FROM messages LEFT JOIN users sender ON sender.id = messages.sender_user_id`;
 
 export function classification(value: unknown): Classification {
@@ -298,6 +301,30 @@ export async function listConversationAssignmentEvents(env: AppEnv, conversation
   const result = await env.DB.prepare(`SELECT id, conversation_id AS conversationId, from_user_id AS fromUserId, from_user_name AS fromUserName,
     to_user_id AS toUserId, to_user_name AS toUserName, created_at AS createdAt
     FROM conversation_assignment_events WHERE conversation_id = ?1 ORDER BY created_at ASC`).bind(conversationId).all<AssignmentEventRow>();
+  return json({ events: result.results });
+}
+
+interface ConversationEntryEventRow {
+  id: string;
+  conversationId: string;
+  userId: string;
+  userName: string;
+  createdAt: string;
+}
+
+export async function recordConversationEntry(env: AppEnv, user: SessionUser, conversationId: string): Promise<Response> {
+  const conversation = await env.DB.prepare("SELECT id FROM conversations WHERE id = ?1").bind(conversationId).first<{ id: string }>();
+  if (!conversation) throw new HttpError("Conversa não encontrada.", 404);
+  const event: ConversationEntryEventRow = { id: crypto.randomUUID(), conversationId, userId: user.id, userName: user.name, createdAt: new Date().toISOString() };
+  await env.DB.prepare(`INSERT INTO conversation_entry_events (id, conversation_id, user_id, user_name, created_at)
+    VALUES (?1, ?2, ?3, ?4, ?5)`).bind(event.id, event.conversationId, event.userId, event.userName, event.createdAt).run();
+  await env.CHAT_ROOMS.getByName(conversationId).broadcast({ type: "conversation.entry", event });
+  return json({ ok: true, event });
+}
+
+export async function listConversationEntryEvents(env: AppEnv, conversationId: string): Promise<Response> {
+  const result = await env.DB.prepare(`SELECT id, conversation_id AS conversationId, user_id AS userId, user_name AS userName, created_at AS createdAt
+    FROM conversation_entry_events WHERE conversation_id = ?1 ORDER BY created_at ASC`).bind(conversationId).all<ConversationEntryEventRow>();
   return json({ events: result.results });
 }
 
@@ -587,16 +614,18 @@ export async function updateLeadStage(request: Request, env: AppEnv, user: Sessi
 
 export async function listContacts(env: AppEnv): Promise<Response> {
   const result = await env.DB.prepare(`SELECT id, phone, phone2, name, cpf, rg, rg_issuer AS rgIssuer, birth_date AS birthDate, email, email2,
-    address_line AS addressLine, city, state, postal_code AS postalCode, bank, ccb, profile_complete AS profileComplete,
+    origin, referrer_name AS referrerName, address_line AS addressLine, city, state, postal_code AS postalCode, bank, ccb,
+    service_area AS serviceArea, service_area_details_json AS serviceAreaDetailsJson, profile_complete AS profileComplete,
     process_type AS processType, process_type_details_json AS processTypeDetailsJson,
     created_at AS createdAt, (SELECT classification FROM conversations WHERE contact_id = contacts.id) AS classification,
     (SELECT stage FROM conversations WHERE contact_id = contacts.id) AS leadStage
     FROM contacts ORDER BY created_at DESC LIMIT 300`).all<Record<string, unknown>>();
   return json({
-    contacts: result.results.map(({ processTypeDetailsJson: detailsJson, ...row }) => ({
+    contacts: result.results.map(({ processTypeDetailsJson: detailsJson, serviceAreaDetailsJson: serviceAreaJson, ...row }) => ({
       ...row,
       profileComplete: Boolean(row.profileComplete),
       processTypeDetails: parseProcessTypeDetails(detailsJson),
+      serviceAreaDetails: parseServiceAreaDetails(serviceAreaJson),
     })),
   });
 }
@@ -629,10 +658,15 @@ export function contactInput(input: Record<string, unknown>, editing = false, cu
   const state = cleanText(input.state, 2);
   if (state && !/^[a-zA-Z]{2}$/.test(state)) throw new HttpError("UF inválida.", 422);
   const selectedLeadStage = input.leadStage ? leadStage(input.leadStage) : null;
+  const origin = input.origin === "instagram" || input.origin === "traffic" || input.origin === "referral" ? input.origin : null;
+  const referrerName = origin === "referral" ? cleanText(input.referrerName, 120) : null;
+  if (origin === "referral" && !referrerName) throw new HttpError("Informe quem indicou o cliente.", 422);
+  const serviceArea = serviceAreaValue(input.serviceArea);
   return {
-    name, phone, phone2, cpf: cpf || null, rg: cleanText(input.rg, 40), rgIssuer: cleanText(input.rgIssuer, 40), birthDate, email, email2,
+    name, phone, phone2, origin, referrerName, cpf: cpf || null, rg: cleanText(input.rg, 40), rgIssuer: cleanText(input.rgIssuer, 40), birthDate, email, email2,
     addressLine: cleanText(input.addressLine, 240), city: cleanText(input.city, 100), state: state?.toUpperCase() ?? null,
     postalCode: cleanText(input.postalCode, 12), bank: cleanText(input.bank, 120), ccb: cleanText(input.ccb, 80),
+    serviceArea, serviceAreaDetailsJson: serviceAreaDetailsJson(input.serviceAreaDetails),
     processType: processTypeValue(input.processType), processTypeDetailsJson: processTypeDetailsJson(input.processTypeDetails),
     classification: classification(input.classification ?? "warm"), leadStage: selectedLeadStage, profileComplete: Boolean(name && cpf),
   };
@@ -646,9 +680,9 @@ export async function createContact(request: Request, env: AppEnv, user: Session
   const duplicate = await env.DB.prepare("SELECT id FROM contacts WHERE phone = ?1 OR cpf = ?2 LIMIT 1").bind(data.phone, data.cpf).first();
   if (duplicate) throw new HttpError("WhatsApp ou CPF já cadastrado.", 409);
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO contacts (id, phone, phone2, name, cpf, rg, rg_issuer, birth_date, email, email2, address_line, city, state, postal_code, bank, ccb, process_type, process_type_details_json, profile_complete)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 1)`)
-      .bind(id, data.phone, data.phone2, data.name, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.email2, data.addressLine, data.city, data.state, data.postalCode, data.bank, data.ccb, data.processType, data.processTypeDetailsJson),
+    env.DB.prepare(`INSERT INTO contacts (id, phone, phone2, name, origin, referrer_name, cpf, rg, rg_issuer, birth_date, email, email2, address_line, city, state, postal_code, bank, ccb, service_area, service_area_details_json, process_type, process_type_details_json, profile_complete)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, 1)`)
+      .bind(id, data.phone, data.phone2, data.name, data.origin, data.referrerName, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.email2, data.addressLine, data.city, data.state, data.postalCode, data.bank, data.ccb, data.serviceArea, data.serviceAreaDetailsJson, data.processType, data.processTypeDetailsJson),
     env.DB.prepare("INSERT INTO conversations (id, contact_id, assignee_id, stage, classification, classification_source, score) VALUES (?1, ?2, ?3, COALESCE(?4, 'Primeiro contato'), ?5, 'manual', ?6)")
       .bind(conversationId, id, user.id, data.leadStage, data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25),
   ]);
@@ -667,12 +701,12 @@ export async function updateContact(request: Request, env: AppEnv, user: Session
   if (duplicate) throw new HttpError("WhatsApp ou CPF já cadastrado em outro cliente.", 409);
   const updatedAt = new Date().toISOString();
   await env.DB.batch([
-    env.DB.prepare(`UPDATE contacts SET phone = ?1, phone2 = ?2, name = ?3, cpf = ?4, rg = ?5, rg_issuer = ?6, birth_date = ?7, email = ?8, email2 = ?9,
-      address_line = ?10, city = ?11, state = ?12, postal_code = ?13, bank = ?14, ccb = ?15, process_type = ?16, process_type_details_json = ?17, profile_complete = ?18, updated_at = ?19,
+    env.DB.prepare(`UPDATE contacts SET phone = ?1, phone2 = ?2, name = ?3, origin = ?4, referrer_name = ?5, cpf = ?6, rg = ?7, rg_issuer = ?8, birth_date = ?9, email = ?10, email2 = ?11,
+      address_line = ?12, city = ?13, state = ?14, postal_code = ?15, bank = ?16, ccb = ?17, service_area = ?18, service_area_details_json = ?19, process_type = ?20, process_type_details_json = ?21, profile_complete = ?22, updated_at = ?23,
       avatar_key = CASE WHEN phone <> ?1 THEN NULL ELSE avatar_key END,
-      avatar_checked_at = CASE WHEN phone <> ?1 THEN NULL ELSE avatar_checked_at END WHERE id = ?20`)
-      .bind(data.phone, data.phone2, data.name, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.email2, data.addressLine,
-        data.city, data.state, data.postalCode, data.bank, data.ccb, data.processType, data.processTypeDetailsJson, data.profileComplete ? 1 : 0, updatedAt, contactId),
+      avatar_checked_at = CASE WHEN phone <> ?1 THEN NULL ELSE avatar_checked_at END WHERE id = ?24`)
+      .bind(data.phone, data.phone2, data.name, data.origin, data.referrerName, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.email2, data.addressLine,
+        data.city, data.state, data.postalCode, data.bank, data.ccb, data.serviceArea, data.serviceAreaDetailsJson, data.processType, data.processTypeDetailsJson, data.profileComplete ? 1 : 0, updatedAt, contactId),
     env.DB.prepare(`UPDATE conversations SET stage = COALESCE(?1, stage), classification = ?2, classification_source = 'manual', score = ?3, updated_at = ?4 WHERE contact_id = ?5`)
       .bind(data.leadStage, data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25, updatedAt, contactId),
   ]);

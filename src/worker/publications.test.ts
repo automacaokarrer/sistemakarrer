@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, isCriminalPublication, manausDate, nextBusinessDay, normalizeCnj, publicationsReport, publicationSubject, publicationUrgencyLevel } from "./publications";
+import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, isCriminalPublication, linkPublicationProcess, listPublications, manausDate, nextBusinessDay, normalizeCnj, publicationsReport, publicationSubject, publicationUrgencyLevel } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
 describe("fuso operacional de intimações", () => {
@@ -112,6 +112,18 @@ describe("relatório de intimações", () => {
       db.exec(readFileSync(join(process.cwd(), "migrations", name), "utf8"));
     }
     db.exec(`
+      CREATE TABLE tasks (id TEXT PRIMARY KEY, process_id TEXT, updated_at TEXT);
+      CREATE TABLE process_timeline (
+        id TEXT PRIMARY KEY,
+        process_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT,
+        source TEXT NOT NULL,
+        happened_at TEXT NOT NULL,
+        created_by TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      );
       INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified) VALUES
         ('admin', 'Admin', 'admin@example.test', 'h', 's', 'admin', 1);
       INSERT INTO monitored_lawyers (id, full_name, oab_number, oab_state, normalized_identifier) VALUES
@@ -129,6 +141,7 @@ describe("relatório de intimações", () => {
         return {
           first: async () => statement.get(...values) ?? null,
           all: async () => ({ results: statement.all(...values) }),
+          run: async () => statement.run(...values),
         };
       } }) },
     } as unknown as AppEnv;
@@ -190,6 +203,55 @@ describe("relatório de intimações", () => {
 
       const byLawyer = await publicationsReport(env, admin, new URL("https://crm.test/api/publications/report?lawyerId=lawyer-2"));
       expect((await byLawyer.json() as { total: number }).total).toBe(1);
+    } finally { db.close(); }
+  });
+
+  it("avisa sobre CNJ diferente e permite seguir somente com confirmacao explicita", async () => {
+    const { db, env, admin, insertPublication } = fixture();
+    try {
+      insertPublication("00012345620268040001", { original_text: "Intimacao do processo 0001234-56.2026.8.04.0001" });
+      db.prepare("INSERT INTO legal_processes (id, normalized_cnj, cnj_number, title) VALUES (?, ?, ?, ?)").run("process-wrong", "00098765420268040002", "0009876-54.2026.8.04.0002", "Processo diferente");
+      const request = new Request("https://crm.test/api/publications/00012345620268040001/process", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ processId: "process-wrong" }),
+      });
+      await expect(linkPublicationProcess(request, env, admin, "00012345620268040001")).rejects.toMatchObject({ status: 409 });
+      expect(db.prepare("SELECT process_id FROM judicial_publications WHERE id = ?").get("00012345620268040001")).toMatchObject({ process_id: null });
+      const confirmedRequest = new Request("https://crm.test/api/publications/00012345620268040001/process", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ processId: "process-wrong", confirmDifferentCnj: true }),
+      });
+      const confirmed = await linkPublicationProcess(confirmedRequest, env, admin, "00012345620268040001");
+      expect(confirmed.status).toBe(200);
+      expect(db.prepare("SELECT process_id FROM judicial_publications WHERE id = ?").get("00012345620268040001")).toMatchObject({ process_id: "process-wrong" });
+    } finally { db.close(); }
+  });
+
+  it("permite a equipe com permissao de publicacoes e busca processo, assunto e resumo sem acento", async () => {
+    const { db, env } = fixture();
+    try {
+      db.prepare("INSERT INTO legal_processes (id, normalized_cnj, cnj_number, title) VALUES (?, ?, ?, ?)").run("process-1", "00012345620268040001", "0001234-56.2026.8.04.0001", "Processo especial Ribeiro");
+      db.prepare(`INSERT INTO judicial_publications (id, content_hash, process_id, cnj_number, tribunal, original_text, summary_json, suggested_action, operational_status, published_on)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)`)
+        .run("pub-search", "hash-search", "process-1", "00012345620268040001", "TJAM", "Teor sem o termo principal", JSON.stringify({ subject: "Audiência de instrução" }), "Conferir documentos urgentes", "2026-10-27");
+      db.prepare("INSERT INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?, ?, 'recipient')").run("pub-search", "lawyer-1");
+      const teamUser = { id: "attendant", name: "Atendente", email: "attendant@example.test", role: "attendant", avatarUrl: null, professionalRole: null, permissions: { chat: true, leads: true, clients: true, publications: true, settings: false } } as SessionUser;
+
+      const byProcess = await listPublications(env, teamUser, new URL("https://crm.test/api/publications?q=Ribeiro"));
+      expect((await byProcess.json() as { pagination: { total: number } }).pagination.total).toBe(1);
+
+      const bySubject = await listPublications(env, teamUser, new URL("https://crm.test/api/publications?q=audiencia"));
+      expect((await bySubject.json() as { pagination: { total: number } }).pagination.total).toBe(1);
+
+      db.prepare(`INSERT INTO judicial_publications (id, content_hash, process_id, cnj_number, tribunal, original_text, operational_status, published_on)
+        VALUES (?, ?, ?, ?, ?, ?, 'new', ?)`)
+        .run("pub-mismatch", "hash-mismatch", "process-1", "00098765420268040002", "TJAM", "Publicação de outro processo do mesmo autor", "2026-10-28");
+      const byFormattedCnj = await listPublications(env, teamUser, new URL("https://crm.test/api/publications?q=0001234-56.2026.8.04.0001"));
+      const byFormattedCnjPayload = await byFormattedCnj.json() as { publications: Array<{ id: string }>; pagination: { total: number } };
+      expect(byFormattedCnjPayload.pagination.total).toBe(1);
+      expect(byFormattedCnjPayload.publications[0]?.id).toBe("pub-search");
     } finally { db.close(); }
   });
 });

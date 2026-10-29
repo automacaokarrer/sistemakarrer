@@ -27,3 +27,18 @@ export async function propagateProcessToTasks(env: AppEnv, processId: string): P
      )`,
   ).bind(processId, new Date().toISOString()).run();
 }
+
+// Encaminhamentos jurídicos sem processo ficam vinculados assim que o cliente
+// passa a ter um único processo ativo. Com mais de um processo, preservamos a
+// ambiguidade para não colocar a tarefa no processo errado.
+export async function propagateSoleProcessContactTasks(env: AppEnv, processId: string, contactId: string): Promise<void> {
+  const count = await env.DB.prepare(`SELECT COUNT(DISTINCT lp.id) AS total
+    FROM legal_processes lp JOIN process_parties pp ON pp.process_id = lp.id
+    WHERE pp.contact_id = ?1 AND pp.role = 'client' AND lp.status = 'active'`).bind(contactId).first<{ total: number }>();
+  if (Number(count?.total ?? 0) !== 1) return;
+  await env.DB.prepare(`UPDATE tasks SET process_id = ?1, updated_at = ?2
+    WHERE process_id IS NULL AND id IN (
+      SELECT lr.task_id FROM legal_referrals lr
+      WHERE lr.contact_id = ?3 AND lr.status = 'pending' AND lr.task_id IS NOT NULL
+    )`).bind(processId, new Date().toISOString(), contactId).run();
+}

@@ -6,6 +6,7 @@ interface TeamMessageRow {
   id: number;
   authorId: string | null;
   authorName: string;
+  authorAvatarKey: string | null;
   body: string | null;
   mediaKey: string | null;
   mentionAll: number;
@@ -15,15 +16,17 @@ interface TeamMessageRow {
 
 const messageSelect = `SELECT m.id, m.author_id AS authorId, m.author_name AS authorName, m.body,
   m.media_key AS mediaKey, m.mention_all AS mentionAll, m.created_at AS createdAt,
+  author.avatar_key AS authorAvatarKey,
   COALESCE((SELECT json_group_array(json_object('id', u.id, 'name', u.name))
     FROM team_message_mentions mm JOIN users u ON u.id = mm.user_id WHERE mm.message_id = m.id), '[]') AS mentionsJson
-  FROM team_messages m`;
+  FROM team_messages m LEFT JOIN users author ON author.id = m.author_id`;
 
 function presentMessage(row: TeamMessageRow) {
   return {
     id: row.id,
     authorId: row.authorId,
     authorName: row.authorName,
+    authorAvatarUrl: row.authorId && row.authorAvatarKey ? `/api/chat/users/${encodeURIComponent(row.authorId)}/avatar` : null,
     body: row.body,
     imageUrl: row.mediaKey ? `/api/team-chat/messages/${row.id}/image` : null,
     mentionAll: Boolean(row.mentionAll),
@@ -35,17 +38,17 @@ function presentMessage(row: TeamMessageRow) {
 export async function teamChatSummary(env: AppEnv, user: SessionUser): Promise<Response> {
   const onlineSince = new Date(Date.now() - 6 * 60_000).toISOString();
   const now = new Date().toISOString();
-  const members = await env.DB.prepare(`SELECT u.id, u.name,
+  const members = await env.DB.prepare(`SELECT u.id, u.name, u.avatar_key AS avatarKey,
     EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id AND s.last_seen_at > ?1 AND s.expires_at > ?2) AS online
     FROM users u WHERE u.active = 1 AND u.email_verified = 1 ORDER BY u.name COLLATE NOCASE`)
-    .bind(onlineSince, now).all<{ id: string; name: string; online: number }>();
+    .bind(onlineSince, now).all<{ id: string; name: string; avatarKey: string | null; online: number }>();
   const counts = await env.DB.prepare(`SELECT COUNT(*) AS unreadCount,
     COALESCE(SUM(CASE WHEN m.mention_all = 1 OR EXISTS
       (SELECT 1 FROM team_message_mentions mm WHERE mm.message_id = m.id AND mm.user_id = ?1)
       THEN 1 ELSE 0 END), 0) AS mentionCount
     FROM team_messages m WHERE m.id > COALESCE((SELECT last_read_id FROM team_chat_reads WHERE user_id = ?1), 0)
       AND m.author_id IS NOT ?1`).bind(user.id).first<{ unreadCount: number; mentionCount: number }>();
-  return json({ members: members.results.map((member) => ({ ...member, online: Boolean(member.online) })),
+  return json({ members: members.results.map((member) => ({ ...member, avatarUrl: member.avatarKey ? `/api/chat/users/${encodeURIComponent(member.id)}/avatar` : null, online: Boolean(member.online) })),
     unreadCount: counts?.unreadCount ?? 0, mentionCount: counts?.mentionCount ?? 0 });
 }
 

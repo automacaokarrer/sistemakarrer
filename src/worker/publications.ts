@@ -172,6 +172,22 @@ function dateOnly(value: unknown): string | null {
   return match && /^\d{4}-\d{2}-\d{2}$/.test(match) ? match : null;
 }
 
+type TaskPriority = "low" | "normal" | "high" | "urgent";
+
+function taskPriority(value: unknown): TaskPriority {
+  if (value === undefined || value === null || value === "") return "normal";
+  if (value === "low" || value === "normal" || value === "high" || value === "urgent") return value;
+  throw new HttpError("Prioridade de tarefa inválida.", 422);
+}
+
+function taskDateTime(value: unknown): string | null {
+  const text = cleanText(value, 80);
+  if (!text) return null;
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) throw new HttpError("Prazo da tarefa inválido.", 422);
+  return date.toISOString();
+}
+
 function utcDate(value: string): Date {
   const date = new Date(value + "T00:00:00.000Z");
   if (Number.isNaN(date.getTime())) throw new HttpError("Data inválida.", 422);
@@ -551,45 +567,74 @@ export async function syncPublications(env: AppEnv, actor: SessionUser | null, o
   const settings = await env.DB.prepare("SELECT lookback_days AS lookbackDays, active FROM publication_settings WHERE id = 'default'").first<{ lookbackDays: number; active: number }>();
   const window = options.from && options.to ? { from: options.from, to: options.to } : dateWindow(Math.min(Math.max(options.lookbackDays ?? settings?.lookbackDays ?? 7, 1), 90));
   const logId = crypto.randomUUID();
-  await env.DB.prepare("INSERT INTO publication_sync_logs (id, source, started_at, status, window_start, window_end, created_by) VALUES (?1, 'djen', ?2, 'running', ?3, ?4, ?5)").bind(logId, now(), window.from, window.to, actor?.id ?? null).run();
-  if (settings?.active === 0 && !actor) {
-    await env.DB.prepare("UPDATE publication_sync_logs SET finished_at = ?1, status = 'success', error_message = ?2 WHERE id = ?3").bind(now(), "Monitoramento desativado nas configurações.", logId).run();
-    return { status: "disabled", imported: 0, updated: 0, requests: 0, errors: [], window };
-  }
-  let imported = 0;
-  let updated = 0;
-  let requests = 0;
-  const errors: string[] = [];
-  for (const lawyer of await activeLawyers(env)) {
-    try {
-      let page = 1;
-      while (page <= MAX_PAGES_PER_LAWYER) {
-        const response = await djenPage(env, lawyer, window.from, window.to, page);
-        requests += 1;
-        for (const item of response.items ?? []) {
-          try {
-            if (await persistCommunication(env, item, lawyer, actor) === "imported") imported += 1;
-            else updated += 1;
-          } catch (reason) {
-            errors.push(lawyer.normalizedIdentifier + ": " + (reason instanceof Error ? reason.message : "publicação rejeitada"));
-          }
-        }
-        const count = Number(response.count ?? 0);
-        if (!response.items?.length || response.items.length < PAGE_SIZE || page * PAGE_SIZE >= count) break;
-        page += 1;
-      }
-    } catch (reason) {
-      errors.push(lawyer.normalizedIdentifier + ": " + (reason instanceof Error ? reason.message : "falha de consulta"));
+  const startedAt = now();
+  const staleBefore = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO publication_sync_locks (id, sync_id, started_at) VALUES (1, ?1, ?2)").bind(logId, startedAt),
+    env.DB.prepare("UPDATE publication_sync_locks SET sync_id = ?1, started_at = ?2 WHERE id = 1 AND started_at < ?3").bind(logId, startedAt, staleBefore),
+  ]);
+  const lock = await env.DB.prepare("SELECT sync_id AS syncId FROM publication_sync_locks WHERE id = 1").first<{ syncId: string }>();
+  if (lock?.syncId !== logId) return { status: "busy", imported: 0, updated: 0, requests: 0, errors: ["Já existe uma sincronização de publicações em andamento."], window };
+
+  let logCreated = false;
+  try {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE publication_sync_logs SET finished_at = ?1, status = 'failed', error_message = ?2 WHERE status = 'running' AND started_at < ?3").bind(startedAt, "Execução encerrada automaticamente por timeout antes de uma nova sincronização.", staleBefore),
+      env.DB.prepare("INSERT INTO publication_sync_logs (id, source, started_at, status, window_start, window_end, created_by) VALUES (?1, 'djen', ?2, 'running', ?3, ?4, ?5)").bind(logId, startedAt, window.from, window.to, actor?.id ?? null),
+    ]);
+    logCreated = true;
+    if (settings?.active === 0 && !actor) {
+      await env.DB.prepare("UPDATE publication_sync_logs SET finished_at = ?1, status = 'success', error_message = ?2 WHERE id = ?3").bind(now(), "Monitoramento desativado nas configurações.", logId).run();
+      return { status: "disabled", imported: 0, updated: 0, requests: 0, errors: [], window };
     }
+    let imported = 0;
+    let updated = 0;
+    let requests = 0;
+    const errors: string[] = [];
+    for (const lawyer of await activeLawyers(env)) {
+      try {
+        let page = 1;
+        while (page <= MAX_PAGES_PER_LAWYER) {
+          const response = await djenPage(env, lawyer, window.from, window.to, page);
+          requests += 1;
+          for (const item of response.items ?? []) {
+            try {
+              if (await persistCommunication(env, item, lawyer, actor) === "imported") imported += 1;
+              else updated += 1;
+            } catch (reason) {
+              errors.push(lawyer.normalizedIdentifier + ": " + (reason instanceof Error ? reason.message : "publicação rejeitada"));
+            }
+          }
+          const count = Number(response.count ?? 0);
+          if (!response.items?.length || response.items.length < PAGE_SIZE || page * PAGE_SIZE >= count) break;
+          page += 1;
+        }
+      } catch (reason) {
+        errors.push(lawyer.normalizedIdentifier + ": " + (reason instanceof Error ? reason.message : "falha de consulta"));
+      }
+    }
+    const status = errors.length === 0 ? "success" : imported + updated > 0 ? "partial" : "failed";
+    await env.DB.prepare("UPDATE publication_sync_logs SET finished_at = ?1, status = ?2, request_count = ?3, imported_count = ?4, updated_count = ?5, error_message = ?6 WHERE id = ?7").bind(now(), status, requests, imported, updated, errors.length ? errors.slice(0, 10).join(" | ") : null, logId).run();
+    if (actor) await audit(env, actor, "publication.sync", "publication_sync", logId, { status, requests, imported, updated, errorCount: errors.length });
+    return { status, imported, updated, requests, errors, window };
+  } catch (reason) {
+    if (logCreated) await env.DB.prepare("UPDATE publication_sync_logs SET finished_at = ?1, status = 'failed', error_message = ?2 WHERE id = ?3 AND status = 'running'").bind(now(), reason instanceof Error ? reason.message : "Falha inesperada na sincronização.", logId).run();
+    throw reason;
+  } finally {
+    await env.DB.prepare("DELETE FROM publication_sync_locks WHERE id = 1 AND sync_id = ?1").bind(logId).run();
   }
-  const status = errors.length === 0 ? "success" : imported + updated > 0 ? "partial" : "failed";
-  await env.DB.prepare("UPDATE publication_sync_logs SET finished_at = ?1, status = ?2, request_count = ?3, imported_count = ?4, updated_count = ?5, error_message = ?6 WHERE id = ?7").bind(now(), status, requests, imported, updated, errors.length ? errors.slice(0, 10).join(" | ") : null, logId).run();
-  if (actor) await audit(env, actor, "publication.sync", "publication_sync", logId, { status, requests, imported, updated, errorCount: errors.length });
-  return { status, imported, updated, requests, errors, window };
+}
+
+function foldedSearchSql(field: string): string {
+  let expression = `LOWER(COALESCE(${field}, ''))`;
+  for (const [code, replacement] of [[225, "a"], [224, "a"], [227, "a"], [226, "a"], [228, "a"], [233, "e"], [232, "e"], [234, "e"], [235, "e"], [237, "i"], [236, "i"], [238, "i"], [239, "i"], [243, "o"], [242, "o"], [245, "o"], [244, "o"], [246, "o"], [250, "u"], [249, "u"], [251, "u"], [252, "u"], [231, "c"]] as const) {
+    expression = `REPLACE(${expression}, char(${code}), '${replacement}')`;
+  }
+  return expression;
 }
 
 function scopeWhere(user: SessionUser, values: Array<string | number>): string {
-  if (user.role === "admin") return "1 = 1";
+  if (user.role === "admin" || user.permissions.publications) return "1 = 1";
   const first = values.length + 1;
   const second = values.length + 2;
   values.push(user.id, user.id);
@@ -651,13 +696,13 @@ const publicationColumns = "p.id, p.source, p.source_publication_id AS sourcePub
 async function assertAccess(env: AppEnv, user: SessionUser, publicationId: string): Promise<PublicationRow> {
   const row = await env.DB.prepare("SELECT " + publicationColumns + " FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE p.id = ?1 GROUP BY p.id").bind(publicationId).first<PublicationRow>();
   if (!row) throw new HttpError("Publicação não encontrada.", 404);
-  if (user.role === "admin") return row;
+  if (user.role === "admin" || user.permissions.publications) return row;
   const allowed = row.assignedUserId === user.id || await env.DB.prepare("SELECT 1 FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = ?1 AND ml.user_id = ?2").bind(publicationId, user.id).first();
   if (!allowed) throw new HttpError("Você não tem acesso a esta publicação.", 403);
   return row;
 }
 
-async function recordAction(env: AppEnv, user: SessionUser, publicationId: string, actionType: string, values: { situation?: string | null; observation?: string | null; whatWasDone?: string | null; doneAt?: string | null; protocolStatus?: string | null; protocolNumber?: string | null; protocolDate?: string | null }): Promise<void> {
+async function recordAction(env: AppEnv, user: SessionUser, publicationId: string, actionType: string, values: { situation?: string | null; observation?: string | null; whatWasDone?: string | null; doneAt?: string | null; protocolStatus?: string | null; protocolNumber?: string | null; protocolDate?: string | null; cnjMismatchConfirmed?: boolean }): Promise<void> {
   await env.DB.prepare("INSERT INTO publication_actions (id, publication_id, actor_id, action_type, situation, observation, what_was_done, done_at, protocol_status, protocol_number, protocol_date) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)").bind(crypto.randomUUID(), publicationId, user.id, actionType, values.situation ?? null, values.observation ?? null, values.whatWasDone ?? null, values.doneAt ?? null, values.protocolStatus ?? null, values.protocolNumber ?? null, values.protocolDate ?? null).run();
   await env.DB.prepare("INSERT INTO publication_audit_logs (id, publication_id, actor_id, action, metadata_json) VALUES (?1, ?2, ?3, ?4, ?5)").bind(crypto.randomUUID(), publicationId, user.id, "publication." + actionType, JSON.stringify(values)).run();
 }
@@ -666,13 +711,15 @@ export async function publicationSummary(env: AppEnv, user: SessionUser): Promis
   const values: Array<string | number> = [];
   const scope = scopeWhere(user, values);
   const todayInManaus = manausDate();
-  const stats = await env.DB.prepare("SELECT SUM(CASE WHEN date(p.created_at, '-4 hours') = ?" + (values.length + 1) + " THEN 1 ELSE 0 END) AS receivedToday, SUM(CASE WHEN p.operational_status IN ('new', 'in_analysis') THEN 1 ELSE 0 END) AS awaitingReading, SUM(CASE WHEN p.operational_status IN ('action_started', 'awaiting_documents', 'awaiting_guidance') THEN 1 ELSE 0 END) AS pendingAction, SUM(CASE WHEN d.due_on IS NOT NULL AND d.due_on BETWEEN date('now', '-4 hours') AND date('now', '-4 hours', '+7 day') AND d.kind IN ('ideal', 'critical', 'legal') AND d.status != 'invalidated' THEN 1 ELSE 0 END) AS upcomingDeadlines, SUM(CASE WHEN p.operational_status != 'completed' AND (d.status = 'suggested' OR d.due_on < date('now', '-4 hours')) THEN 1 ELSE 0 END) AS critical, SUM(CASE WHEN p.operational_status = 'completed' THEN 1 ELSE 0 END) AS completed FROM judicial_publications p LEFT JOIN publication_deadlines d ON d.publication_id = p.id AND d.kind = 'legal' WHERE " + scope).bind(...values, todayInManaus).first<Record<string, number>>();
+  const stats = await env.DB.prepare("SELECT SUM(CASE WHEN date(p.created_at, '-4 hours') = ?" + (values.length + 1) + " THEN 1 ELSE 0 END) AS receivedToday, SUM(CASE WHEN p.operational_status = 'new' THEN 1 ELSE 0 END) AS pendingReading, SUM(CASE WHEN p.operational_status = 'new' THEN 1 ELSE 0 END) AS awaitingReading, SUM(CASE WHEN p.operational_status != 'new' THEN 1 ELSE 0 END) AS read, SUM(CASE WHEN p.operational_status IN ('action_started', 'awaiting_documents', 'awaiting_guidance') THEN 1 ELSE 0 END) AS pendingAction, SUM(CASE WHEN d.due_on IS NOT NULL AND d.due_on BETWEEN date('now', '-4 hours') AND date('now', '-4 hours', '+7 day') AND d.kind IN ('ideal', 'critical', 'legal') AND d.status != 'invalidated' THEN 1 ELSE 0 END) AS upcomingDeadlines, SUM(CASE WHEN p.operational_status != 'completed' AND (d.status = 'suggested' OR d.due_on < date('now', '-4 hours')) THEN 1 ELSE 0 END) AS critical, SUM(CASE WHEN p.operational_status = 'completed' THEN 1 ELSE 0 END) AS completed FROM judicial_publications p LEFT JOIN publication_deadlines d ON d.publication_id = p.id AND d.kind = 'legal' WHERE " + scope).bind(...values, todayInManaus).first<Record<string, number>>();
   const lastSync = await env.DB.prepare("SELECT id, source, started_at AS startedAt, finished_at AS finishedAt, status, window_start AS windowStart, window_end AS windowEnd, request_count AS requestCount, imported_count AS importedCount, updated_count AS updatedCount, error_message AS errorMessage FROM publication_sync_logs ORDER BY started_at DESC LIMIT 1").first();
   const source = await env.DB.prepare("SELECT active, interval_minutes AS intervalMinutes, lookback_days AS lookbackDays FROM publication_settings WHERE id = 'default'").first<{ active: number; intervalMinutes: number; lookbackDays: number }>();
   return json({
     stats: {
       receivedToday: Number(stats?.receivedToday ?? 0),
+      pendingReading: Number(stats?.pendingReading ?? 0),
       awaitingReading: Number(stats?.awaitingReading ?? 0),
+      read: Number(stats?.read ?? 0),
       pendingAction: Number(stats?.pendingAction ?? 0),
       upcomingDeadlines: Number(stats?.upcomingDeadlines ?? 0),
       critical: Number(stats?.critical ?? 0),
@@ -777,16 +824,55 @@ export async function listPublications(env: AppEnv, user: SessionUser, url: URL)
   const status = cleanText(url.searchParams.get("status"), 50);
   const lawyerId = cleanText(url.searchParams.get("lawyerId"), 160);
   const tab = cleanText(url.searchParams.get("tab"), 30);
+  const focus = cleanText(url.searchParams.get("focus"), 40);
   if (query) {
-    const text = "%" + query.replace(/[%_]/g, "") + "%";
-    const index = values.length + 1;
-    conditions.push("(p.cnj_number LIKE ?" + index + " OR p.original_text LIKE ?" + (index + 1) + " OR p.tribunal LIKE ?" + (index + 2) + " OR EXISTS (SELECT 1 FROM publication_lawyers pl_q JOIN monitored_lawyers ml_q ON ml_q.id = pl_q.lawyer_id WHERE pl_q.publication_id = p.id AND ml_q.full_name LIKE ?" + (index + 3) + "))");
-    values.push(text, text, text, text);
+    const normalizedCnjQuery = normalizeCnj(query);
+    if (normalizedCnjQuery) {
+      const index = values.length + 1;
+      // CNJ completo deve consultar a comunicação recebida, não apenas o processo
+      // associado. Isso evita misturar publicações quando existe um vínculo antigo
+      // ou manual divergente; o fallback do processo vale somente sem CNJ na publicação.
+      conditions.push("(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(p.cnj_number, ''), '-', ''), '.', ''), '/', ''), ' ', '') = ?" + index + " OR (p.cnj_number IS NULL AND EXISTS (SELECT 1 FROM legal_processes lp_exact WHERE lp_exact.id = p.process_id AND REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(lp_exact.normalized_cnj, ''), '-', ''), '.', ''), '/', ''), ' ', '') = ?" + index + ")))" );
+      values.push(normalizedCnjQuery);
+    } else {
+      const text = "%" + repairMojibake(query).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").replace(/[%_]/g, "") + "%";
+      const searchFields = [
+        "p.cnj_number", "p.source_publication_id", "p.classification", "p.original_text", "p.tribunal", "p.court_body", "p.procedural_class",
+        "p.communication_type", "p.document_type", "p.summary_json", "p.suggested_action", "p.parties_json",
+      ];
+      const index = values.length + 1;
+      const fieldConditions = searchFields.map((field, offset) => foldedSearchSql(field) + " LIKE ?" + (index + offset));
+      const lawyerIndex = index + searchFields.length;
+      const processIndex = lawyerIndex + 1;
+      const processFields = ["lp_q.normalized_cnj", "lp_q.cnj_number", "lp_q.title", "lp_q.parties_json"];
+      const processConditions = processFields.map((field, offset) => foldedSearchSql(field) + " LIKE ?" + (processIndex + offset));
+      const searchConditions = [
+        ...fieldConditions,
+        "EXISTS (SELECT 1 FROM publication_lawyers pl_q JOIN monitored_lawyers ml_q ON ml_q.id = pl_q.lawyer_id WHERE pl_q.publication_id = p.id AND " + foldedSearchSql("ml_q.full_name") + " LIKE ?" + lawyerIndex + ")",
+        "EXISTS (SELECT 1 FROM legal_processes lp_q WHERE lp_q.id = p.process_id AND (" + processConditions.join(" OR ") + "))",
+      ];
+      const searchValues = [...searchFields.map(() => text), text, ...processFields.map(() => text)];
+      const digits = query.replace(/\D/g, "");
+      if (digits.length >= 6) {
+        const cnjIndex = index + searchValues.length;
+        searchConditions.push("REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(p.cnj_number, ''), '-', ''), '.', ''), '/', ''), ' ', '') LIKE ?" + cnjIndex + " OR EXISTS (SELECT 1 FROM legal_processes lp_cnj WHERE lp_cnj.id = p.process_id AND REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(lp_cnj.normalized_cnj, ''), '-', ''), '.', ''), '/', ''), ' ', '') LIKE ?" + (cnjIndex + 1) + ")");
+        searchValues.push("%" + digits + "%", "%" + digits + "%");
+      }
+      conditions.push("(" + searchConditions.join(" OR ") + ")");
+      values.push(...searchValues);
+    }
   }
   if (status) { conditions.push("p.operational_status = ?" + (values.length + 1)); values.push(status); }
   if (lawyerId) { conditions.push("EXISTS (SELECT 1 FROM publication_lawyers pl_l WHERE pl_l.publication_id = p.id AND pl_l.lawyer_id = ?" + (values.length + 1) + ")"); values.push(lawyerId); }
   if (url.searchParams.get("unlinked") === "true") conditions.push("p.process_id IS NULL");
   if (url.searchParams.get("criminal") === "1") conditions.push(criminalConditionSql("p"));
+  if (focus === "received_today") { conditions.push("date(p.created_at, '-4 hours') = ?" + (values.length + 1)); values.push(manausDate()); }
+  if (focus === "pending_reading") conditions.push("p.operational_status = 'new'");
+  if (focus === "read") conditions.push("p.operational_status != 'new'");
+  if (focus === "pending_action") conditions.push("p.operational_status IN ('action_started', 'awaiting_documents', 'awaiting_guidance')");
+  if (focus === "upcoming_deadlines") conditions.push("EXISTS (SELECT 1 FROM publication_deadlines d_f WHERE d_f.publication_id = p.id AND d_f.due_on IS NOT NULL AND d_f.due_on BETWEEN date('now', '-4 hours') AND date('now', '-4 hours', '+7 day') AND d_f.kind IN ('ideal', 'critical', 'legal') AND d_f.status != 'invalidated')");
+  if (focus === "completed") conditions.push("p.operational_status = 'completed'");
+  if (focus === "critical") conditions.push("p.operational_status != 'completed' AND (p.processing_status = 'needs_review' OR EXISTS (SELECT 1 FROM publication_deadlines d_f WHERE d_f.publication_id = p.id AND d_f.kind IN ('critical', 'legal') AND d_f.due_on <= date('now', '+2 day') AND d_f.status != 'invalidated'))");
   if (tab === "new") conditions.push("p.operational_status = 'new'");
   if (tab === "pending") conditions.push("p.operational_status IN ('new', 'in_analysis', 'action_started', 'awaiting_documents', 'awaiting_guidance')");
   if (tab === "in_progress") conditions.push("p.operational_status IN ('in_analysis', 'action_started', 'awaiting_documents', 'awaiting_guidance')");
@@ -908,41 +994,82 @@ export async function updatePublication(request: Request, env: AppEnv, user: Ses
 
 export async function createPublicationTask(request: Request, env: AppEnv, user: SessionUser, publicationId: string): Promise<Response> {
   const publication = await assertAccess(env, user, publicationId);
-  const input = await readJson<{ title?: unknown; description?: unknown; priority?: unknown; assigneeId?: unknown; dueAt?: unknown }>(request);
+  const input = await readJson<{ title?: unknown; description?: unknown; priority?: unknown; assigneeId?: unknown; dueAt?: unknown; idempotencyKey?: unknown; deadlineId?: unknown; deadlineDueOn?: unknown; confirmDeadline?: unknown }>(request);
   const title = cleanText(input.title, 240, true)!;
-  const priority = input.priority === "low" || input.priority === "normal" || input.priority === "high" || input.priority === "urgent" ? input.priority : "normal";
+  const priority = taskPriority(input.priority);
   const assigneeId = cleanText(input.assigneeId, 160);
-  const dueAt = cleanText(input.dueAt, 80);
+  const dueAt = taskDateTime(input.dueAt);
+  if (assigneeId && !await env.DB.prepare("SELECT id FROM users WHERE id = ?1 AND active = 1").bind(assigneeId).first()) {
+    throw new HttpError("Responsável da tarefa não encontrado ou está inativo.", 422);
+  }
+  const idempotencyKey = cleanText(input.idempotencyKey, 160);
+  const deadlineId = cleanText(input.deadlineId, 160);
+  const deadlineDueOn = input.deadlineDueOn === undefined ? null : dateOnly(input.deadlineDueOn);
+  const confirmDeadline = input.confirmDeadline === true && Boolean(deadlineId);
+  if (idempotencyKey) {
+    const existing = await env.DB.prepare("SELECT task_id AS taskId FROM publication_tasks WHERE publication_id = ?1 AND idempotency_key = ?2").bind(publicationId, idempotencyKey).first<{ taskId: string }>();
+    if (existing) return json({ taskId: existing.taskId, alreadyExists: true });
+  }
+  let deadline: { id: string; kind: DeadlineKind; status: DeadlineStatus } | null = null;
+  if (confirmDeadline) {
+    deadline = await env.DB.prepare("SELECT id, kind, status FROM publication_deadlines WHERE id = ?1 AND publication_id = ?2").bind(deadlineId, publicationId).first<{ id: string; kind: DeadlineKind; status: DeadlineStatus }>();
+    if (!deadline) throw new HttpError("Prazo não encontrado para esta intimação.", 404);
+    if (deadline.kind !== "critical" && deadline.kind !== "legal" && deadline.kind !== "ideal") throw new HttpError("Somente prazos operacionais podem ser vinculados à tarefa.", 422);
+    if (!deadlineDueOn) throw new HttpError("Informe a data do prazo antes de criar a tarefa.", 422);
+  }
   const taskId = crypto.randomUUID();
   const stamp = now();
   const statements = [
     env.DB.prepare("INSERT INTO tasks (id, process_id, title, description, status, priority, assignee_id, due_at, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'todo', ?5, ?6, ?7, ?8, ?9, ?9)").bind(taskId, publication.processId, title, cleanText(input.description, 4000), priority, assigneeId, dueAt, user.id, stamp),
-    env.DB.prepare("INSERT INTO publication_tasks (publication_id, task_id) VALUES (?1, ?2)").bind(publicationId, taskId),
+    env.DB.prepare("INSERT INTO publication_tasks (publication_id, task_id, idempotency_key) VALUES (?1, ?2, ?3)").bind(publicationId, taskId, idempotencyKey),
   ];
+  if (deadline && deadlineDueOn) {
+    statements.push(env.DB.prepare("UPDATE publication_deadlines SET due_on = ?1, status = 'confirmed', validated_by = ?2, validated_at = ?3, updated_at = ?3 WHERE id = ?4 AND publication_id = ?5").bind(deadlineDueOn, user.id, stamp, deadline.id, publicationId));
+  }
   if (publication.operationalStatus === "new") {
     statements.push(env.DB.prepare("UPDATE judicial_publications SET operational_status = 'action_started', last_consulted_at = ?1, updated_at = ?1 WHERE id = ?2").bind(stamp, publicationId));
   }
-  await env.DB.batch(statements);
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (idempotencyKey) {
+      const existing = await env.DB.prepare("SELECT task_id AS taskId FROM publication_tasks WHERE publication_id = ?1 AND idempotency_key = ?2").bind(publicationId, idempotencyKey).first<{ taskId: string }>();
+      if (existing) return json({ taskId: existing.taskId, alreadyExists: true });
+    }
+    throw error;
+  }
   await recordAction(env, user, publicationId, "status", { observation: "Tarefa criada e vinculada à publicação. Saiu de 'Novas' para 'Em andamento'." });
-  return json({ taskId }, { status: 201 });
+  return json({ taskId, deadlineId: deadline?.id ?? null }, { status: 201 });
 }
 
 export async function linkPublicationProcess(request: Request, env: AppEnv, user: SessionUser, publicationId: string): Promise<Response> {
-  await assertAccess(env, user, publicationId);
-  const input = await readJson<{ processId?: unknown; cnjNumber?: unknown; title?: unknown; court?: unknown; parties?: unknown }>(request);
+  const publication = await assertAccess(env, user, publicationId);
+  const input = await readJson<{ processId?: unknown; cnjNumber?: unknown; title?: unknown; court?: unknown; parties?: unknown; confirmDifferentCnj?: unknown }>(request);
   let processId = cleanText(input.processId, 160);
   const cnj = normalizeCnj(input.cnjNumber);
+  const publicationCnj = normalizeCnj(publication.cnjNumber);
+  const confirmDifferentCnj = input.confirmDifferentCnj === true;
+  let cnjMismatch = false;
   if (processId) {
-    if (!await env.DB.prepare("SELECT id FROM legal_processes WHERE id = ?1").bind(processId).first()) throw new HttpError("Processo não encontrado.", 404);
+    const process = await env.DB.prepare("SELECT id, normalized_cnj AS normalizedCnj FROM legal_processes WHERE id = ?1").bind(processId).first<{ id: string; normalizedCnj: string | null }>();
+    if (!process) throw new HttpError("Processo não encontrado.", 404);
+    if (publicationCnj && process.normalizedCnj && publicationCnj !== normalizeCnj(process.normalizedCnj)) {
+      cnjMismatch = true;
+      if (!confirmDifferentCnj) throw new HttpError(`Atenção: o CNJ da intimação (${formatCnj(publicationCnj)}) é diferente do processo selecionado (${formatCnj(normalizeCnj(process.normalizedCnj) ?? process.normalizedCnj)}). Se isso for intencional, confirme para continuar.`, 409);
+    }
   } else {
     if (user.role !== "admin") throw new HttpError("O cadastro de um novo processo exige autorização do administrador.", 403);
     if (!cnj) throw new HttpError("Informe um número CNJ válido.", 422);
+    if (publicationCnj && publicationCnj !== cnj) {
+      cnjMismatch = true;
+      if (!confirmDifferentCnj) throw new HttpError(`Atenção: o CNJ informado (${formatCnj(cnj)}) é diferente do CNJ da intimação (${formatCnj(publicationCnj)}). Se isso for intencional, confirme para continuar.`, 409);
+    }
     processId = crypto.randomUUID();
     await env.DB.prepare("INSERT INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, title, court, parties_json, created_by, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)").bind(processId, `KRR-${new Date().getUTCFullYear()}-${processId.slice(0, 8).toUpperCase()}`, cnj, formatCnj(cnj), cleanText(input.title, 300) ?? "Processo sem título", cleanText(input.court, 300), input.parties ? JSON.stringify(input.parties) : null, user.id, now()).run();
   }
   await env.DB.prepare("UPDATE judicial_publications SET process_id = ?1, updated_at = ?2 WHERE id = ?3").bind(processId, now(), publicationId).run();
-  await recordAction(env, user, publicationId, "process_linked", { observation: processId });
-  await logProcessTimeline(env, processId, "publication_linked", "Intimação vinculada manualmente", `Vínculo feito por ${user.name}.`, "judicial", user.id);
+  await recordAction(env, user, publicationId, "process_linked", { observation: processId, cnjMismatchConfirmed: cnjMismatch });
+  await logProcessTimeline(env, processId, "publication_linked", "Intimação vinculada manualmente", cnjMismatch ? `Vínculo feito por ${user.name} após confirmação de divergência entre os CNJs.` : `Vínculo feito por ${user.name}.`, "judicial", user.id);
   await propagateProcessToTasks(env, processId);
   return json({ ok: true, processId });
 }

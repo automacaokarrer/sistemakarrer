@@ -23,16 +23,18 @@ import {
   Gavel,
   HardDrive,
   Image,
-  Landmark,
   LoaderCircle,
   LogOut,
   KeyRound,
   ListTodo,
+  List,
+  LayoutGrid,
   Mail,
   MapPin,
   MessageCircle,
   MessageSquare,
   Mic,
+  Move,
   Paperclip,
   Pause,
   Pencil,
@@ -41,6 +43,7 @@ import {
   Printer,
   Search,
   RefreshCw,
+  Share2,
   Scale,
   Send,
   Settings,
@@ -61,13 +64,16 @@ import { MAX_TOP_LEVEL_FOLDERS, MAX_TOTAL_FILES, uploadFolderEntries, type Dropp
 import { leadStageLabel, leadStageOptions, leadStageValue } from "./types";
 import { bankOptions } from "./banks";
 import { processTypeExtraFields, processTypeOptions } from "./processType";
-import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ProcessAlert, ProcessSummary, ServiceStatus, Task, TaskPriority, TaskStatus, User, ZApiHealth } from "./types";
+import { serviceAreaExtraFields, serviceAreaLabel, serviceAreaOptions, type ServiceAreaValue } from "./serviceArea";
+import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationEntryEvent, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ProcessAlert, ServiceStatus, Task, TaskPriority, TaskProcessOption, TaskStatus, User, ZApiHealth } from "./types";
 import { TeamChat } from "./TeamChat";
 import { PublicationsPage } from "./PublicationsPage";
 import { ProcessesPage } from "./ProcessesPage";
 import { LegalPage } from "./LegalPage";
 import { WelcomePage } from "./WelcomePage";
 import { playNotificationSound, primeNotificationSound } from "./notification-sound";
+import { ModalShell } from "./ui";
+import { ThemeToggle } from "./theme";
 
 type View = "welcome" | "chat" | "leads" | "clients" | "processes" | "drive" | "calendar" | "tasks" | "publications" | "legal" | "lead" | "settings" | "activity";
 type PendingAttachment = { id: string; file: File; kind: "image" | "audio" | "document"; previewUrl: string | null; duration?: number };
@@ -76,6 +82,7 @@ type ConversationFilter = "all" | "mine" | "unassigned" | "unread" | "hot" | "ar
 type ConversationSort = "recent" | "waiting";
 
 const classificationLabel: Record<Classification, string> = { hot: "Quente", warm: "Morno", cold: "Frio" };
+const clientOriginLabel: Record<NonNullable<Contact["origin"]>, string> = { instagram: "Instagram", traffic: "Tráfego", referral: "Indicação" };
 const serviceStatusLabel: Record<ServiceStatus, string> = { new: "Nova", in_progress: "Em atendimento", waiting_customer: "Aguardando cliente", resolved: "Finalizada" };
 const zapiOperationLabels: Record<string, string> = { send_text: "Enviar texto", send_media: "Enviar mídia", receive_media: "Receber mídia", profile_picture: "Foto de perfil", profile_picture_media: "Mídia de perfil", edit_text: "Editar mensagem", status: "Status da instância" };
 const zapiOperationIcons: Record<string, typeof Send> = { send_text: MessageSquare, send_media: Image, receive_media: Download, profile_picture: UserCheck, profile_picture_media: UserCheck, edit_text: Pencil, status: CheckCircle2 };
@@ -149,21 +156,21 @@ function App() {
 
   useEffect(() => void loadAuth(), [loadAuth]);
 
-  if (resetToken) return <ResetPasswordScreen token={resetToken} />;
-  if (activationEmail) return <ActivateAccountScreen email={activationEmail} requiresPassword={activationRequiresPassword} />;
+  if (resetToken) return <><ThemeToggle className="theme-toggle-auth" /><ResetPasswordScreen token={resetToken} /></>;
+  if (activationEmail) return <><ThemeToggle className="theme-toggle-auth" /><ActivateAccountScreen email={activationEmail} requiresPassword={activationRequiresPassword} /></>;
 
   if (!auth) {
     return (
-      <div className="splash">
-        <Brand />
-        {authError ? (
-          <div className="setup-error"><p>{authError}</p><button onClick={() => void loadAuth()}>Tentar novamente</button></div>
-        ) : <LoaderCircle className="spin" />}
-      </div>
+      <><ThemeToggle className="theme-toggle-auth" /><div className="splash">
+          <Brand />
+          {authError ? (
+            <div className="setup-error"><p>{authError}</p><button onClick={() => void loadAuth()}>Tentar novamente</button></div>
+          ) : <LoaderCircle className="spin" />}
+        </div></>
     );
   }
 
-  if (!auth.user) return <AuthScreen setupRequired={auth.setupRequired} onAuthenticated={loadAuth} />;
+  if (!auth.user) return <><ThemeToggle className="theme-toggle-auth" /><AuthScreen setupRequired={auth.setupRequired} onAuthenticated={loadAuth} /></>;
   return <Dashboard user={auth.user} googleDrive={auth.features.googleDrive} onLogout={() => setAuth({ setupRequired: false, user: null, features: auth.features })} />;
 }
 
@@ -680,6 +687,7 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
             <span><strong>{user.name}</strong><small>Online <i /></small></span>
             <button className="logout-button" title="Sair" aria-label="Sair" onClick={() => void onLogout()}><LogOut size={17} /></button>
           </div>
+          <ThemeToggle />
           {user.role === "admin" && <button className={`settings-nav ${view === "activity" ? "active" : ""}`} onClick={() => onNavigate("activity")}><span><Clock3 size={18} /></span><strong>Atividade da equipe</strong></button>}
           {user.role === "admin" && <button className={`settings-nav ${view === "settings" ? "active" : ""}`} onClick={() => onNavigate("settings")}><span><Settings size={18} /></span><strong>Configurações</strong></button>}
         </div>
@@ -801,6 +809,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
 function ConversationPanel({ conversation, attendants, canAssign, canManageLuna, assigning, updatingStatus, updatingLuna, actionError, onAssign, onStatusFlow, onToggleLuna, onBack, onOpenLead, onRefresh, onArchive }: { conversation: Conversation; attendants: Array<{ id: string; name: string }>; canAssign: boolean; canManageLuna: boolean; assigning: boolean; updatingStatus: boolean; updatingLuna: boolean; actionError: string; onAssign: (userId: string) => Promise<void>; onStatusFlow: (status: ServiceStatus, stage: LeadStage | null, forwardToLegalTeam?: boolean, forwardMessage?: string) => Promise<void>; onToggleLuna: () => Promise<void>; onBack: () => void; onOpenLead: () => void; onRefresh: () => Promise<void>; onArchive: (archived: boolean) => Promise<void> }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [assignmentEvents, setAssignmentEvents] = useState<AssignmentEvent[]>([]);
+  const [entryEvents, setEntryEvents] = useState<ConversationEntryEvent[]>([]);
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -833,6 +842,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderStreamRef = useRef<MediaStream | null>(null);
   const recordingStartedAtRef = useRef(0);
+  const entryAttemptedRef = useRef<Set<string>>(new Set());
 
   const loadMessages = useCallback(async () => {
     setLoading(true);
@@ -858,6 +868,13 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
       const data = await api<{ events: AssignmentEvent[] }>(`/api/conversations/${conversation.id}/assignment-events`);
       setAssignmentEvents(Array.isArray(data.events) ? data.events : []);
     } catch { setAssignmentEvents([]); }
+  }, [conversation.id]);
+
+  const loadEntryEvents = useCallback(async () => {
+    try {
+      const data = await api<{ events: ConversationEntryEvent[] }>(`/api/conversations/${conversation.id}/entry-events`);
+      setEntryEvents(Array.isArray(data.events) ? data.events : []);
+    } catch { setEntryEvents([]); }
   }, [conversation.id]);
 
   const loadOlderMessages = useCallback(async () => {
@@ -904,6 +921,17 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
 
   useEffect(() => void loadMessages(), [loadMessages]);
   useEffect(() => void loadAssignmentEvents(), [loadAssignmentEvents]);
+  useEffect(() => void loadEntryEvents(), [loadEntryEvents]);
+  useEffect(() => {
+    if (entryAttemptedRef.current.has(conversation.id)) return;
+    entryAttemptedRef.current.add(conversation.id);
+    void api<{ event?: ConversationEntryEvent }>(`/api/conversations/${conversation.id}/entry-events`, { method: "POST" })
+      .then((data) => {
+        if (!data.event) return;
+        setEntryEvents((current) => current.some((item) => item.id === data.event!.id) ? current : [...current, data.event!]);
+      })
+      .catch(() => undefined);
+  }, [conversation.id]);
   useEffect(() => { setTagModal(false); setTagError(""); void loadTags().catch(() => setTagData({ tags: [], history: [] })); }, [loadTags]);
   useEffect(() => {
     setStatusFlowModal(false);
@@ -957,6 +985,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
       socket = new WebSocket(`${protocol}//${location.host}/api/conversations/${conversation.id}/ws`);
       socket.onopen = () => {
         void syncRecentMessages().catch(() => undefined);
+        void loadEntryEvents().catch(() => undefined);
         clearHeartbeat();
         heartbeatTimer = window.setInterval(() => {
           if (socket?.readyState !== WebSocket.OPEN) return;
@@ -968,7 +997,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
       socket.onmessage = (event) => {
         if (event.data === "pong") { awaitingPong = false; return; }
         try {
-          const data = JSON.parse(event.data) as { type: string; message?: Message; messageId?: string; status?: Message["status"]; event?: AssignmentEvent };
+          const data = JSON.parse(event.data) as { type: string; message?: Message; messageId?: string; status?: Message["status"]; event?: AssignmentEvent | ConversationEntryEvent };
           if (data.type === "message.new" && data.message) {
             const pane = messagesRef.current;
             const shouldFollow = !pane || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 120;
@@ -983,7 +1012,12 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
           }
           if (data.type === "conversation.tags") void loadTags().catch(() => undefined);
           if (data.type === "conversation.assignment" && data.event) {
-            setAssignmentEvents((current) => current.some((item) => item.id === data.event!.id) ? current : [...current, data.event!]);
+            const assignment = data.event as AssignmentEvent;
+            setAssignmentEvents((current) => current.some((item) => item.id === assignment.id) ? current : [...current, assignment]);
+          }
+          if (data.type === "conversation.entry" && data.event) {
+            const entry = data.event as ConversationEntryEvent;
+            setEntryEvents((current) => current.some((item) => item.id === entry.id) ? current : [...current, entry]);
           }
         } catch { /* mensagens de controle são ignoradas */ }
       };
@@ -1005,7 +1039,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
       clearHeartbeat();
       socket?.close(1000, "conversation changed");
     };
-  }, [conversation.id, loadTags, syncRecentMessages]);
+  }, [conversation.id, loadEntryEvents, loadTags, syncRecentMessages]);
 
   async function toggleTag(tag: LeadTag) {
     if (tagBusy) return;
@@ -1177,12 +1211,13 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
   }, [conversation.id]);
   const displayName = conversationDisplayName(conversation);
   const timeline = useMemo(() => {
-    const items: Array<{ key: string; createdAt: string; message?: Message; event?: AssignmentEvent }> = [
+    const items: Array<{ key: string; createdAt: string; message?: Message; assignment?: AssignmentEvent; entry?: ConversationEntryEvent }> = [
       ...messages.map((message) => ({ key: "message:" + message.id, createdAt: message.createdAt, message })),
-      ...assignmentEvents.map((event) => ({ key: "assignment:" + event.id, createdAt: event.createdAt, event })),
+      ...assignmentEvents.map((assignment) => ({ key: "assignment:" + assignment.id, createdAt: assignment.createdAt, assignment })),
+      ...entryEvents.map((entry) => ({ key: "entry:" + entry.id, createdAt: entry.createdAt, entry })),
     ];
     return items.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-  }, [messages, assignmentEvents]);
+  }, [messages, assignmentEvents, entryEvents]);
 
   return (
     <div className={`conversation-panel ${tagModal || statusFlowModal ? "modal-open" : ""}`}>
@@ -1210,7 +1245,9 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
         <div className="date-pill">Hoje</div>
         {timeline.map((item) => item.message
           ? <MessageBubble key={item.key} message={item.message} onImageOpen={setOpenImage} onUpdated={(updated) => { setMessages((current) => current.map((entry) => entry.id === updated.id ? updated : entry)); void onRefresh().catch(() => undefined); }} />
-          : <AssignmentNotice key={item.key} event={item.event!} />)}
+          : item.assignment
+            ? <AssignmentNotice key={item.key} event={item.assignment} />
+            : <ConversationEntryNotice key={item.key} event={item.entry!} />)}
         {sendError && <div className="message-error" role="alert">{sendError}</div>}
         {!loading && messages.length === 0 && <Empty text="Ainda não há mensagens nesta conversa." dark />}
         <div ref={endRef} />
@@ -1265,6 +1302,11 @@ function AssignmentNotice({ event }: { event: AssignmentEvent }) {
     ? `${event.toUserName} assumiu o atendimento de ${event.fromUserName}`
     : `Atendimento iniciado por ${event.toUserName}`;
   return <div className="assignment-notice"><UserCheck size={12} /><span>{text} · {time}</span></div>;
+}
+
+function ConversationEntryNotice({ event }: { event: ConversationEntryEvent }) {
+  const time = new Date(event.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return <div className="assignment-notice"><UserCheck size={12} /><span>Atendimento acessado por {event.userName} · {time}</span></div>;
 }
 
 function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; onImageOpen: (image: { url: string; alt: string; downloadUrl: string }) => void; onUpdated: (message: Message) => void }) {
@@ -1326,7 +1368,7 @@ function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; 
           </form> : message.body && message.type === "text" && <MessageText body={message.body} />}
         </>}
         {message.recipientMismatch && <p className="message-recipient-warning" role="alert">Destinatário informado pela Z-API diverge desta conversa. Verifique no WhatsApp.</p>}
-        <footer>{message.direction === "outbound" && message.senderName && <span className="message-sender">— {message.senderName} </span>}{message.editedAt && !message.deletedAt && <span className="message-edited">Editada · </span>}{formatTime(message.createdAt)} {message.direction === "outbound" && !message.deletedAt && <span className={`message-status ${message.status}`}>· {message.status === "read" ? "Lido" : message.status === "delivered" ? "Entregue" : message.status === "failed" ? "Não enviado" : message.status === "sending" ? "Enviando" : "Enviado"} <CheckCheck size={12} /></span>}</footer>
+        <footer>{message.direction === "outbound" && message.senderName && <span className="message-sender"><Avatar name={message.senderName} imageUrl={message.senderAvatarUrl} size="xs" />— {message.senderName}</span>}{message.editedAt && !message.deletedAt && <span className="message-edited">Editada · </span>}{formatTime(message.createdAt)} {message.direction === "outbound" && !message.deletedAt && <span className={`message-status ${message.status}`}>· {message.status === "read" ? "Lido" : message.status === "delivered" ? "Entregue" : message.status === "failed" ? "Não enviado" : message.status === "sending" ? "Enviando" : "Enviado"} <CheckCheck size={12} /></span>}</footer>
         {!message.deletedAt && !message.recipientMismatch && !editing && (message.canEdit || message.canDelete) && <div className="message-action-bar">
           {message.canEdit && <button type="button" onClick={() => { setDraft(message.body ?? ""); setActionError(""); setEditing(true); }}><Pencil size={12} /> Editar</button>}
           {message.canDelete && <button type="button" onClick={() => { setActionError(""); setConfirmDelete(true); }}><Trash2 size={12} /> Apagar</button>}
@@ -1830,20 +1872,34 @@ function calendarEventShouldShowInGrid(event: CalendarEvent, publicationsWithDea
 // A meta ideal continua no detalhe, mas nunca substitui o prazo fatal.
 const calendarDeadlinePriority: Record<string, number> = { critical: 0, legal: 1, ideal: 2 };
 
+function calendarEventPriority(event: CalendarEvent): number {
+  if (event.deadlineKind && calendarDeadlinePriority[event.deadlineKind] !== undefined) return calendarDeadlinePriority[event.deadlineKind];
+  if (event.publicationId && !event.isTask) return 3;
+  if (event.isTask) return 4;
+  return 50;
+}
+
 function calendarGridEvents(events: CalendarEvent[]): CalendarEvent[] {
   const grouped = new Map<string, CalendarEvent>();
   const publicationsWithDeadline = new Set(events.filter((event) => event.publicationId && calendarOperationalDeadlineKinds.has(event.deadlineKind ?? "")).map((event) => event.publicationId as string));
   for (const event of events.filter((item) => calendarEventShouldShowInGrid(item, publicationsWithDeadline))) {
-    const isPendingSuggestion = event.source === "suggestion" && event.suggestionStatus === "pending";
-    const key = isPendingSuggestion && event.publicationId ? `publication:${event.publicationId}` : `event:${event.id}`;
+    const key = event.publicationId ? `publication:${event.publicationId}` : `event:${event.id}`;
     const current = grouped.get(key);
     if (!current) {
-      grouped.set(key, event);
+      grouped.set(key, event.isTask ? {
+        ...event,
+        relatedTaskCount: 1,
+        relatedTaskSummaries: [{ id: event.taskId ?? event.id, title: event.title, dueAt: event.startsAt, status: event.taskStatus ?? "todo", assigneeName: event.responsibleName ?? null }],
+      } : event);
       continue;
     }
-    const currentPriority = calendarDeadlinePriority[current.deadlineKind ?? ""] ?? 50;
-    const eventPriority = calendarDeadlinePriority[event.deadlineKind ?? ""] ?? 50;
-    if (eventPriority < currentPriority || (eventPriority === currentPriority && event.startsAt < current.startsAt)) grouped.set(key, event);
+    const currentTasks = current.relatedTaskSummaries ?? (current.isTask ? [{ id: current.taskId ?? current.id, title: current.title, dueAt: current.startsAt, status: current.taskStatus ?? "todo", assigneeName: current.responsibleName ?? null }] : []);
+    const eventTasks = event.isTask ? [{ id: event.taskId ?? event.id, title: event.title, dueAt: event.startsAt, status: event.taskStatus ?? "todo", assigneeName: event.responsibleName ?? null }] : [];
+    const relatedTaskSummaries = [...currentTasks, ...eventTasks].filter((task, index, list) => list.findIndex((item) => item.id === task.id) === index);
+    const currentPriority = calendarEventPriority(current);
+    const eventPriority = calendarEventPriority(event);
+    const representative = eventPriority < currentPriority || (eventPriority === currentPriority && event.startsAt < current.startsAt) ? event : current;
+    grouped.set(key, { ...representative, relatedTaskCount: relatedTaskSummaries.length || undefined, relatedTaskSummaries: relatedTaskSummaries.length ? relatedTaskSummaries : undefined });
   }
   return [...grouped.values()];
 }
@@ -1869,13 +1925,14 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
   const [draftEndAt, setDraftEndAt] = useState(() => calendarFieldValue(new Date(Date.now() + 7200000)));
   const [userFilter, setUserFilter] = useState("");
   const [tasksForMonth, setTasksForMonth] = useState<Task[]>([]);
-  const [taskProcesses, setTaskProcesses] = useState<ProcessSummary[]>([]);
+  const [taskProcesses, setTaskProcesses] = useState<TaskProcessOption[]>([]);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [taskBusy, setTaskBusy] = useState(false);
   const taskEvents = useMemo<CalendarEvent[]>(() => tasksForMonth.filter((task) => task.dueAt).map((task) => ({
     id: `task:${task.id}`, googleEventId: "", calendarId: "", processId: task.processId, contactId: task.contactId,
     conversationId: task.conversationId, title: task.title, description: task.description, location: null,
     startsAt: task.dueAt as string, endsAt: task.dueAt as string, allDay: false, htmlLink: null,
+    eventType: task.publicationId ? "Intimação" : "Compromisso", publicationId: task.publicationId, cnjNumber: task.publicationCnj,
     source: "google", responsibleId: task.assigneeId, responsibleName: task.assigneeName,
     isTask: true, taskId: task.id, taskStatus: task.status, taskPriority: task.priority,
     createdAt: task.createdAt, updatedAt: task.updatedAt,
@@ -1908,8 +1965,9 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
     return grouped;
   }, [filteredEvents]);
   const visibleGridEvents = useMemo(() => calendarGridEvents(filteredEvents), [filteredEvents]);
-  const visibleTaskCount = useMemo(() => visibleGridEvents.filter((item) => item.isTask).length, [visibleGridEvents]);
+  const visibleTaskCount = useMemo(() => visibleGridEvents.reduce((total, item) => total + (item.relatedTaskCount ?? (item.isTask ? 1 : 0)), 0), [visibleGridEvents]);
   const visibleIntimacaoCount = visibleGridEvents.length - visibleTaskCount;
+  const visibleSuggestionCount = useMemo(() => visibleGridEvents.filter((item) => item.source === "suggestion").length, [visibleGridEvents]);
   const monthLabel = month.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
   const todayKey = calendarDateKey(new Date());
   const weekdays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sab"];
@@ -1930,7 +1988,7 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
       .catch(() => api<{ attendants: Array<{ id: string; name: string }> }>("/api/leads/attendants"))
       .then((result) => setAttendants(result.attendants))
       .catch(() => setAttendants([]));
-    void api<{ processes: ProcessSummary[] }>("/api/processes?limit=50")
+    void api<{ processes: TaskProcessOption[] }>("/api/tasks/process-options?limit=50")
       .then((result) => setTaskProcesses(Array.isArray(result.processes) ? result.processes : []))
       .catch(() => setTaskProcesses([]));
   }, []);
@@ -2016,8 +2074,9 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
     {notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}
     <div className="planning-toolbar calendar-month-toolbar"><button className="icon-button" onClick={() => setMonth((value) => new Date(value.getFullYear(), value.getMonth() - 1, 1))} aria-label="Mes anterior">&#8249;</button><strong>{monthLabel}</strong><button className="icon-button" onClick={() => setMonth((value) => new Date(value.getFullYear(), value.getMonth() + 1, 1))} aria-label="Proximo mes">&#8250;</button><button className="outline" onClick={() => void load()}><RefreshCw size={13} /> Atualizar</button><label className="calendar-user-filter"><UserCheck size={13} /><select value={userFilter} onChange={(event) => setUserFilter(event.target.value)} aria-label="Filtrar por usuário"><option value="">Todos os usuários</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><span className="calendar-event-count">{visibleIntimacaoCount} {visibleIntimacaoCount === 1 ? "intimação" : "intimações"}{visibleTaskCount > 0 ? ` · ${visibleTaskCount} ${visibleTaskCount === 1 ? "tarefa" : "tarefas"}` : ""}</span></div>
     <div className="calendar-agenda-note"><CalendarDays size={15} /><div><strong>Agenda organizada por intimação</strong><small>Cada cartão é marcado pelo prazo fatal. A meta ideal fica como referência no detalhe, junto da disponibilização, publicação e início da contagem.</small></div></div>
+    <div className="calendar-summary-strip" aria-label="Resumo da agenda"><div className="calendar-summary-card calendar-summary-card-period"><span>Período exibido</span><strong>{monthLabel}</strong><small>Visão mensal</small></div><div className="calendar-summary-card calendar-summary-card-publications"><span>Intimações</span><strong>{visibleIntimacaoCount}</strong><small>Cartões agrupados</small></div><div className="calendar-summary-card calendar-summary-card-tasks"><span>Tarefas com prazo</span><strong>{visibleTaskCount}</strong><small>Vinculadas à agenda</small></div><div className="calendar-summary-card calendar-summary-card-pending"><span>Aguardando confirmação</span><strong>{visibleSuggestionCount}</strong><small>Prazos sugeridos pelo DJEN</small></div></div>
     {showForm && <form className="card planning-form" onSubmit={create}><div className="planning-form-heading"><CalendarDays size={20} /><div><strong>Novo compromisso</strong><small>Salvo diretamente no Google Calendar institucional.</small></div></div><div className="planning-form-grid"><label>Titulo<input name="title" required placeholder="Ex.: Reuniao com cliente" /></label><label>Local ou link<input name="location" placeholder="Escritorio, Meet ou endereco" /></label><label>Inicio<input name="startsAt" type="datetime-local" value={draftStartAt} onChange={(event) => setDraftStartAt(event.target.value)} required /></label><label>Fim<input name="endsAt" type="datetime-local" value={draftEndAt} onChange={(event) => setDraftEndAt(event.target.value)} required /></label><label>Cliente<select value={selectedContactId} onChange={(event) => setSelectedContactId(event.target.value)}><option value="">Sem vinculo</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select></label><label>Conversa/Lead<select value={selectedConversationId} onChange={(event) => setSelectedConversationId(event.target.value)}><option value="">Sem vinculo</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.name}</option>)}</select></label><label>Responsavel<select value={selectedAssigneeId} onChange={(event) => setSelectedAssigneeId(event.target.value)}>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label className="planning-form-wide">Descricao<textarea name="description" placeholder="Pauta, documentos ou observacoes" /></label></div><div className="form-actions"><button type="button" className="outline" onClick={() => setShowForm(false)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Salvando..." : "Salvar compromisso"}</button></div></form>}
-    <div className="card calendar-shell"><div className="calendar-grid-scroll"><div className="calendar-weekdays">{weekdays.map((weekday) => <span key={weekday}>{weekday}</span>)}</div><div className="calendar-grid">{loading ? <div className="calendar-loading"><LoaderCircle className="spin" size={20} /> Carregando agenda...</div> : gridDays.map((day) => { const key = calendarDateKey(day); const dayEvents = eventsByDay.get(key) ?? []; const isCurrentMonth = day.getMonth() === month.getMonth(); const isToday = key === todayKey; return <article className={`calendar-day${isCurrentMonth ? "" : " calendar-day-muted"}${isToday ? " calendar-day-today" : ""}`} key={key}><button type="button" className={`calendar-day-number${isToday ? " is-today" : ""}`} onClick={() => openNewForDay(day)} aria-label={`Criar compromisso em ${day.toLocaleDateString("pt-BR")}`}>{day.getDate()}</button><div className="calendar-day-events">{dayEvents.slice(0, 4).map((item) => { if (item.isTask) return <div className={`calendar-event-row calendar-event-task priority-${item.taskPriority ?? "normal"}`} key={item.id}><button type="button" className="calendar-event-open" title={item.title} onClick={() => { const task = tasksForMonth.find((entry) => entry.id === item.taskId); if (task) setEditingTask(task); }}><span><ListTodo size={10} /> Tarefa{item.responsibleName ? ` · ${item.responsibleName}` : ""}</span><strong>{item.title}</strong></button></div>; const suggestion = item.source === "suggestion"; const rowClass = item.isCriminal ? "calendar-event-row calendar-event-criminal" : `calendar-event-row${suggestion ? ` calendar-event-suggestion calendar-event-${item.deadlineKind ?? "source"}` : ""}`; const criminalMeta = item.isCriminal ? [item.courtBody ?? item.tribunal, item.cnjNumber].filter(Boolean).join(" · ") : ""; return <div className={rowClass} key={item.id}><button type="button" className="calendar-event-open" onClick={() => setSelectedEvent(item)} title={item.title}><span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(item.deadlineKind)}` : item.allDay ? "Dia inteiro" : new Date(item.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}{item.isCriminal && <b className="calendar-event-criminal-tag"><AlertTriangle size={9} /> Criminal</b>}</span><strong>{item.title}</strong>{criminalMeta && <small className="calendar-event-criminal-meta">{criminalMeta}</small>}</button>{suggestion ? <button type="button" className="calendar-event-confirm" onClick={() => void confirmSuggestion(item)} aria-label={`Confirmar ${item.title}`} title="Confirmar na agenda" disabled={busy}><Check size={12} /></button> : <button type="button" className="calendar-event-remove" onClick={() => void remove(item)} aria-label={`Excluir ${item.title}`}>×</button>}</div>; })}{dayEvents.length > 4 && <button type="button" className="calendar-more" onClick={() => setExpandedDay({ day, events: dayEvents })}>+{dayEvents.length - 4} mais</button>}</div></article>; })}</div></div></div>
+    <div className="card calendar-shell"><div className="calendar-grid-scroll"><div className="calendar-weekdays">{weekdays.map((weekday) => <span key={weekday}>{weekday}</span>)}</div><div className="calendar-grid">{loading ? <div className="calendar-loading"><LoaderCircle className="spin" size={20} /> Carregando agenda...</div> : gridDays.map((day) => { const key = calendarDateKey(day); const dayEvents = eventsByDay.get(key) ?? []; const isCurrentMonth = day.getMonth() === month.getMonth(); const isToday = key === todayKey; return <article className={`calendar-day${isCurrentMonth ? "" : " calendar-day-muted"}${isToday ? " calendar-day-today" : ""}`} key={key}><button type="button" className={`calendar-day-number${isToday ? " is-today" : ""}`} onClick={() => openNewForDay(day)} aria-label={`Criar compromisso em ${day.toLocaleDateString("pt-BR")}`}>{day.getDate()}</button><div className="calendar-day-events">{dayEvents.slice(0, 4).map((item) => { if (item.isTask) return <div className={`calendar-event-row calendar-event-task priority-${item.taskPriority ?? "normal"}`} key={item.id}><button type="button" className="calendar-event-open" title={item.title} onClick={() => { const task = tasksForMonth.find((entry) => entry.id === item.taskId); if (task) setEditingTask(task); }}><span><ListTodo size={10} /> Tarefa{item.responsibleName ? ` · ${item.responsibleName}` : ""}</span><strong>{item.title}</strong></button></div>; const suggestion = item.source === "suggestion"; const rowClass = item.isCriminal ? "calendar-event-row calendar-event-criminal" : `calendar-event-row${suggestion ? ` calendar-event-suggestion calendar-event-${item.deadlineKind ?? "source"}` : ""}`; const criminalMeta = item.isCriminal ? [item.courtBody ?? item.tribunal, item.cnjNumber].filter(Boolean).join(" · ") : ""; return <div className={rowClass} key={item.id}><button type="button" className="calendar-event-open" onClick={() => setSelectedEvent(item)} title={item.title}><span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(item.deadlineKind)}` : item.allDay ? "Dia inteiro" : new Date(item.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}{!item.isTask && item.relatedTaskSummaries?.[0] && <small className="calendar-event-related-task"><ListTodo size={10} /><span>{item.relatedTaskSummaries[0].title}</span><b>{item.relatedTaskCount === 1 ? "1 tarefa" : `${item.relatedTaskCount} tarefas`}</b></small>}{item.isCriminal && <b className="calendar-event-criminal-tag"><AlertTriangle size={9} /> Criminal</b>}</span><strong>{item.title}</strong>{criminalMeta && <small className="calendar-event-criminal-meta">{criminalMeta}</small>}</button>{suggestion ? <button type="button" className="calendar-event-confirm" onClick={() => void confirmSuggestion(item)} aria-label={`Confirmar ${item.title}`} title="Confirmar na agenda" disabled={busy}><Check size={12} /></button> : <button type="button" className="calendar-event-remove" onClick={() => void remove(item)} aria-label={`Excluir ${item.title}`}>×</button>}</div>; })}{dayEvents.length > 4 && <button type="button" className="calendar-more" onClick={() => setExpandedDay({ day, events: dayEvents })}>+{dayEvents.length - 4} mais</button>}</div></article>; })}</div></div></div>
     {selectedEvent && <CalendarEventModal event={selectedEvent} attendants={attendants} onClose={() => setSelectedEvent(null)} onDelete={() => void remove(selectedEvent)} onConfirm={() => void confirmSuggestion(selectedEvent)} onReject={() => void rejectSuggestion(selectedEvent)} onUpdate={(changes) => updateSuggestion(selectedEvent, changes)} onUpdateAssignee={(assigneeId) => updateAssignee(selectedEvent, assigneeId)} />}
     {expandedDay && <CalendarDayEventsModal day={expandedDay.day} events={expandedDay.events} onClose={() => setExpandedDay(null)} onSelect={(event) => { setExpandedDay(null); setSelectedEvent(event); }} onSelectTask={(taskId) => { const task = tasksForMonth.find((entry) => entry.id === taskId); if (task) { setExpandedDay(null); setEditingTask(task); } }} />}
     {editingTask && <TaskEditModal task={editingTask} attendants={attendants} processes={taskProcesses} busy={taskBusy} onClose={() => setEditingTask(null)} onSave={(changes) => void saveTask(editingTask, changes)} onDelete={() => void removeTask(editingTask)} />}
@@ -2055,6 +2114,7 @@ function CalendarDayEventsModal({ day, events, onClose, onSelect, onSelectTask }
           return <button type="button" className={`calendar-day-event-detail${event.isCriminal ? " calendar-event-criminal" : ""}`} key={event.id} onClick={() => onSelect(event)}>
             <span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(event.deadlineKind)}` : event.allDay ? "Dia inteiro" : new Date(event.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}{event.isCriminal && <b className="calendar-event-criminal-tag"><AlertTriangle size={9} /> Criminal</b>}</span>
             <strong>{event.title}</strong>
+            {!event.isTask && event.relatedTaskSummaries?.[0] && <small className="calendar-event-related-task"><ListTodo size={10} /> {event.relatedTaskSummaries[0].title}{event.relatedTaskCount && event.relatedTaskCount > 1 ? ` · +${event.relatedTaskCount - 1} tarefas` : ""}</small>}
             <small>{criminalMeta || (event.publicationId ? "Intimação vinculada" : "Compromisso")}</small>
           </button>;
         })}
@@ -2113,11 +2173,12 @@ function LinkAutocompleteField<T>({ name, items, getId, getLabel, getSubLabel, m
   </div>;
 }
 
-function ProcessAutocompleteField({ name, processes, defaultValue, defaultLabel, disabled }: { name: string; processes: ProcessSummary[]; defaultValue?: string | null; defaultLabel?: string | null; disabled?: boolean }) {
+function ProcessAutocompleteField({ name, processes, defaultValue, defaultLabel, disabled }: { name: string; processes: TaskProcessOption[]; defaultValue?: string | null; defaultLabel?: string | null; disabled?: boolean }) {
   const initial = processes.find((process) => process.id === defaultValue);
   const [selectedId, setSelectedId] = useState(defaultValue ?? "");
   const [query, setQuery] = useState(initial ? initial.internalCode : defaultValue && defaultLabel ? defaultLabel : "");
   const [cnj, setCnj] = useState(initial?.cnjNumber ?? "");
+  const [remoteProcesses, setRemoteProcesses] = useState<TaskProcessOption[]>([]);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -2127,8 +2188,19 @@ function ProcessAutocompleteField({ name, processes, defaultValue, defaultLabel,
     return () => document.removeEventListener("pointerdown", closeOutside);
   }, [open]);
   const trimmed = query.trim();
-  const suggestions = (trimmed ? processes.filter((process) => matchesSearch(`${process.internalCode} ${process.cnjNumber ?? ""} ${process.title}`, trimmed)) : processes).slice(0, 8);
-  function select(process: ProcessSummary) {
+  useEffect(() => {
+    if (disabled || !open || trimmed.length < 2) { setRemoteProcesses([]); return; }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void api<{ processes: TaskProcessOption[] }>(`/api/tasks/process-options?q=${encodeURIComponent(trimmed)}&limit=50`)
+        .then((result) => { if (active) setRemoteProcesses(Array.isArray(result.processes) ? result.processes : []); })
+        .catch(() => { if (active) setRemoteProcesses([]); });
+    }, 220);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [disabled, open, trimmed]);
+  const availableProcesses = [...processes, ...remoteProcesses].filter((process, index, list) => list.findIndex((item) => item.id === process.id) === index);
+  const suggestions = (trimmed ? availableProcesses.filter((process) => matchesSearch(`${process.internalCode} ${process.cnjNumber ?? ""} ${process.title}`, trimmed)) : processes).slice(0, 8);
+  function select(process: TaskProcessOption) {
     setSelectedId(process.id);
     setQuery(process.internalCode);
     setCnj(process.cnjNumber ?? "");
@@ -2159,7 +2231,7 @@ function ProcessAutocompleteField({ name, processes, defaultValue, defaultLabel,
 function TaskEditModal({ task, attendants, processes, busy, onClose, onSave, onDelete }: {
   task: Task;
   attendants: Array<{ id: string; name: string }>;
-  processes: ProcessSummary[];
+  processes: TaskProcessOption[];
   busy: boolean;
   onClose: () => void;
   onSave: (changes: Record<string, string | null>) => void;
@@ -2486,6 +2558,7 @@ function CalendarEventModal({ event, attendants, onClose, onDelete, onConfirm, o
   const [taskOpen, setTaskOpen] = useState(false);
   const [taskBusy, setTaskBusy] = useState(false);
   const [taskNotice, setTaskNotice] = useState<string | null>(null);
+  const taskSubmissionKey = useRef<string | null>(null);
   const [editTitle, setEditTitle] = useState(event.title);
   const [editDescription, setEditDescription] = useState(event.description ?? "");
   const [editDate, setEditDate] = useState(calendarDateInput(event.startsAt));
@@ -2536,16 +2609,24 @@ function CalendarEventModal({ event, attendants, onClose, onDelete, onConfirm, o
     const form = new FormData(formEvent.currentTarget);
     const dueOn = String(form.get("dueOn") ?? "").trim();
     const dueAt = dueOn ? new Date(`${dueOn}T09:00:00-04:00`).toISOString() : null;
+    const idempotencyKey = taskSubmissionKey.current ?? crypto.randomUUID();
+    taskSubmissionKey.current = idempotencyKey;
+    const confirmDeadline = Boolean(event.publicationId && event.deadlineId && dueOn && ["critical", "legal", "ideal"].includes(event.deadlineKind ?? ""));
     const payload = {
       title: form.get("title"),
       description: form.get("description"),
       priority: form.get("priority"),
       assigneeId: form.get("assigneeId") || null,
       dueAt,
+      idempotencyKey,
+      deadlineId: confirmDeadline ? event.deadlineId : null,
+      deadlineDueOn: confirmDeadline ? dueOn : null,
+      confirmDeadline,
     };
     try {
       const endpoint = event.publicationId ? `/api/publications/${encodeURIComponent(event.publicationId)}/tasks` : "/api/tasks";
       await api(endpoint, { method: "POST", body: JSON.stringify(event.publicationId ? payload : { ...payload, processId: event.processId ?? null }) });
+      taskSubmissionKey.current = null;
       setTaskNotice("Tarefa criada e vinculada à página de tarefas.");
       setTaskOpen(false);
       window.dispatchEvent(new Event("karrer:tasks-updated"));
@@ -2606,6 +2687,7 @@ function CalendarEventModal({ event, attendants, onClose, onDelete, onConfirm, o
         </section>}
         {isPublication && <section className="calendar-event-context-card"><div className="calendar-event-context-heading"><div><span>Contexto da intimação</span><strong>Informações essenciais para conferência</strong></div><span className="calendar-event-context-source">DJEN / CNJ</span></div><div className="calendar-event-context-grid"><div><span>Processo</span><strong>{event.cnjNumber ?? event.processTitle ?? "Não identificado"}</strong></div><div><span>Tribunal / órgão</span><strong>{tribunalLabel}</strong></div><div><span>Comunicação</span><strong>{event.communicationType ?? "Não informada"}</strong></div><div><span>Responsável</span><strong>{responsibleLabel}</strong></div></div></section>}
         {isPublication && <section className="calendar-event-parties-card"><div className="calendar-event-parties-heading"><div><span>Partes envolvidas</span><strong>Participantes vinculados ao processo ou à publicação</strong></div><span className="calendar-event-parties-count">{processParties.length} {processParties.length === 1 ? "parte" : "partes"}</span></div>{processParties.length ? <div className="calendar-event-party-list">{processParties.map((party, index) => <div className="calendar-event-party-row" key={party.id ?? `${party.role ?? "parte"}-${party.name}-${index}`}><div className="calendar-event-party-avatar" aria-hidden="true">{party.name.charAt(0).toUpperCase()}</div><div><strong>{party.name}</strong><span>{party.role ? calendarPartyLabels[party.role] ?? party.role : "Parte do processo"}</span></div>{(party.document || party.email || party.phone) && <small>{[party.document, party.email, party.phone].filter(Boolean).join(" · ")}</small>}</div>)}</div> : <p className="calendar-event-parties-empty">A publicação não trouxe partes identificáveis e ainda não há partes cadastradas no processo vinculado. Confira o processo e cadastre os participantes para exibi-los aqui.</p>}</section>}
+        {event.relatedTaskCount ? <section className="calendar-event-detail-block calendar-event-task-summary"><span>Tarefas vinculadas a esta intimação</span><p>{event.relatedTaskCount} {event.relatedTaskCount === 1 ? "tarefa foi" : "tarefas foram"} agrupada{event.relatedTaskCount === 1 ? "" : "s"} neste mesmo cartão, sem apagar nem substituir os registros.</p>{event.relatedTaskSummaries?.map((task) => <small key={task.id}>{task.title}{task.dueAt ? ` · ${new Date(task.dueAt).toLocaleDateString("pt-BR")}` : ""}{task.assigneeName ? ` · ${task.assigneeName}` : ""}</small>)}</section> : null}
         {isSuggestion && <section className="calendar-event-detail-block calendar-event-suggestion-note"><span>Conferência jurídica</span><p>A data marcada neste cartão é o prazo fatal operacional. A meta ideal é apenas uma referência anterior. Confirme o prazo para criar o evento definitivo na agenda institucional.</p></section>}
         {isPublication && <section className="calendar-event-detail-block calendar-event-publication-block"><span>Sobre a intimação</span><strong className="calendar-event-subject">{subject}</strong>{summary.whatHappened && <><small>O que aconteceu</small><p>{summary.whatHappened}</p></>}{summary.determination && <><small>O que foi determinado</small><p>{summary.determination}</p></>}{(summary.suggestedAction ?? event.suggestedAction) && <><small>Providência sugerida</small><p>{summary.suggestedAction ?? event.suggestedAction}</p></>}</section>}
         {isPublication && summary.risk && <section className="calendar-event-detail-block calendar-event-risk-block"><span>Risco / ponto de atenção</span><p>{summary.risk}</p></section>}
@@ -2671,7 +2753,7 @@ void TasksPageLegacy;
 function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact[]; conversations: Conversation[]; currentUser: User }) {
   const [columns, setColumns] = useState<Record<TaskStatus, TaskColumn>>(emptyTaskColumns);
   const [attendants, setAttendants] = useState<Array<{ id: string; name: string }>>([]);
-  const [processes, setProcesses] = useState<ProcessSummary[]>([]);
+  const [processes, setProcesses] = useState<TaskProcessOption[]>([]);
   const [columnPages, setColumnPages] = useState<Record<TaskStatus, number>>({ todo: 1, in_progress: 1, done: 1, cancelled: 1 });
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [loading, setLoading] = useState(true);
@@ -2680,6 +2762,7 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
   const [taskEditBusy, setTaskEditBusy] = useState(false);
   const [formResetKey, setFormResetKey] = useState(0);
   const [notice, setNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const taskSubmissionKey = useRef<string | null>(null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -2691,7 +2774,7 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
           return [status, result] as const;
         })),
         api<{ attendants: Array<{ id: string; name: string }> }>(currentUser.permissions.chat ? "/api/chat/attendants" : "/api/leads/attendants"),
-        api<{ processes: ProcessSummary[] }>("/api/processes?limit=50").catch(() => ({ processes: [] })),
+        api<{ processes: TaskProcessOption[] }>("/api/tasks/process-options?limit=50").catch(() => ({ processes: [] })),
       ]);
       const nextColumns = emptyTaskColumns();
       for (const [status, result] of taskResults) nextColumns[status] = result;
@@ -2722,7 +2805,9 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
     event.preventDefault(); setBusy(true); setNotice(null);
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    try { await api("/api/tasks", { method: "POST", body: JSON.stringify(Object.fromEntries(form.entries())) }); window.dispatchEvent(new Event("karrer:tasks-updated")); formElement.reset(); setFormResetKey((value) => value + 1); if (columnPages.todo === 1) await load(); else setColumnPages((current) => ({ ...current, todo: 1 })); setNotice({ message: "Demanda encaminhada para a equipe.", tone: "success" }); }
+    const idempotencyKey = taskSubmissionKey.current ?? crypto.randomUUID();
+    taskSubmissionKey.current = idempotencyKey;
+    try { await api("/api/tasks", { method: "POST", body: JSON.stringify({ ...Object.fromEntries(form.entries()), idempotencyKey }) }); taskSubmissionKey.current = null; window.dispatchEvent(new Event("karrer:tasks-updated")); formElement.reset(); setFormResetKey((value) => value + 1); if (columnPages.todo === 1) await load(); else setColumnPages((current) => ({ ...current, todo: 1 })); setNotice({ message: "Demanda encaminhada para a equipe.", tone: "success" }); }
     catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível criar a tarefa.", tone: "error" }); }
     finally { setBusy(false); }
   }
@@ -2752,7 +2837,7 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
     setAssigneeFilter(value);
     setColumnPages({ todo: 1, in_progress: 1, done: 1, cancelled: 1 });
   }
-  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Operação da equipe</span><h1>Tarefas e demandas</h1><p>Encaminhe pendências diretamente para um responsável, lead ou conversa.</p></div><div className="planning-actions"><label className="calendar-user-filter"><UserCheck size={13} /><select value={assigneeFilter} onChange={(event) => changeAssigneeFilter(event.target.value)} aria-label="Filtrar por usuário"><option value="">Todos os usuários</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><button className="outline" onClick={() => void load()}>Atualizar</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<form className="card task-form" onSubmit={create}><div className="planning-form-heading"><ListTodo size={20} /><div><strong>Nova demanda</strong><small>Use o vínculo para manter a tarefa no contexto do atendimento.</small></div></div><FormSection icon={<ListTodo size={18} />} title="Detalhes da tarefa"><div className="planning-form-grid"><label className="planning-form-wide">Título<input name="title" required placeholder="Ex.: Conferir contrato e retornar ao cliente" /></label><label>Responsável<select name="assigneeId" defaultValue={currentUser.id}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal">{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label></div></FormSection><FormSection icon={<Users size={18} />} title="Vínculos" subtitle="Opcional — mantém a tarefa no contexto do cliente, conversa ou processo."><div className="planning-form-grid"><label>Cliente<LinkAutocompleteField key={formResetKey} name="contactId" items={contacts} getId={(contact) => contact.id} getLabel={(contact) => contact.name ?? contact.phone} getSubLabel={(contact) => contact.name ? contact.phone : null} matchText={(contact) => `${contact.name ?? ""} ${contact.phone}`} placeholder="Nome ou telefone do cliente" /></label><label>Conversa/Lead<LinkAutocompleteField key={formResetKey} name="conversationId" items={conversations} getId={(conversation) => conversation.id} getLabel={(conversation) => conversation.name} getSubLabel={(conversation) => conversation.phone} matchText={(conversation) => `${conversation.name} ${conversation.phone}`} placeholder="Nome ou telefone da conversa" /></label><ProcessAutocompleteField key={formResetKey} name="processId" processes={processes} /></div></FormSection><FormSection icon={<FileText size={18} />} title="Observações"><div className="planning-form-grid"><label className="planning-form-wide">Link (pasta, documento etc.) — opcional<input name="linkUrl" type="url" placeholder="https://drive.google.com/..." /></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Detalhes da demanda" /></label></div></FormSection><div className="form-actions"><button className="primary" disabled={busy}>{busy ? "Encaminhando..." : "Criar tarefa"}</button></div></form><div className="task-board">{loading ? <div className="card empty"><LoaderCircle className="spin" size={18} /> Carregando tarefas...</div> : taskStatuses.map((status) => { const column = columns[status]; const columnTasks = column.tasks; const StatusIcon = taskStatusIcons[status]; return <section className="task-column" key={status}><header><h2><StatusIcon size={14} /> {taskStatusLabels[status]}</h2><span>{column.pagination.total}</span></header>{columnTasks.length === 0 ? <Empty text="Nenhuma tarefa nesta etapa." /> : columnTasks.map((task) => { const overdue = isTaskOverdue(task); return <article className={`card task-card priority-${task.priority}${overdue ? " overdue" : ""}${task.isCriminal ? " criminal" : ""}${task.status === "done" ? " status-done" : ""}`} key={task.id} onClick={() => setEditingTask(task)}><div className="task-card-top"><span className="task-priority-pill">{taskPriorityLabels[task.priority]}</span><button title="Excluir tarefa" onClick={(event) => { event.stopPropagation(); void remove(task); }}><Trash2 size={14} /></button></div><strong>{task.title}</strong><div className="task-progress" aria-label={`Progresso: ${taskProgress(task.status)}%`}><span style={{ width: `${taskProgress(task.status)}%` }} /></div>{task.description && <p>{task.description}</p>}<div className="task-card-badges">{task.publicationId && <span className={`task-publication-badge${task.isCriminal ? " criminal" : ""}`}>{task.isCriminal ? <AlertTriangle size={11} /> : <Gavel size={11} />} {task.isCriminal ? "Criminal" : "Intimação"}{task.publicationCnj ? ` · ${task.publicationCnj}` : ""}</span>}{task.processId && <span className="task-process-badge"><BriefcaseBusiness size={11} /> {task.processInternalCode ?? task.processTitle ?? "Processo vinculado"}</span>}{task.linkUrl && <a className="task-link-badge" href={task.linkUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} title={task.linkUrl}><Folder size={11} /> Abrir link</a>}</div><small>{task.contactName ? `${task.contactName} · ${task.contactPhone ?? "Telefone indisponível"}` : task.contactPhone ?? (task.conversationId ? "Conversa vinculada" : "Sem vínculo")}</small><footer><span className="task-card-assignee"><UserCheck size={11} /> {task.assigneeName ?? "Sem responsável"}</span>{task.createdByName && task.createdByName !== task.assigneeName && <span className="task-card-creator">Criada por {task.createdByName}</span>}{task.dueAt && <time className={overdue ? "overdue" : ""}><Clock3 size={11} /> {overdue ? "Atrasada · " : ""}{localDateTime(task.dueAt)}</time>}</footer><div className="task-card-actions">{status !== "todo" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "todo"); }}>A fazer</button>}{status !== "in_progress" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "in_progress"); }}>Em andamento</button>}{status !== "done" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "done"); }}><CheckCircle2 size={13} /> Concluir</button>}</div></article>; })}{column.pagination.pages > 1 && <nav className="task-pagination" aria-label={`Paginação de ${taskStatusLabels[status]}`}><span>Página {column.pagination.page} de {column.pagination.pages}</span><div><button type="button" className="outline" disabled={column.pagination.page <= 1} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] - 1 }))}>Anterior</button><button type="button" className="outline" disabled={column.pagination.page >= column.pagination.pages} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] + 1 }))}>Próxima</button></div></nav>}</section>; })}</div>{editingTask && <TaskEditModal task={editingTask} attendants={attendants} processes={processes} busy={taskEditBusy} onClose={() => setEditingTask(null)} onSave={(changes) => void saveTaskEdit(changes)} onDelete={() => void removeEditingTask()} />}</section>;
+  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Operação da equipe</span><h1>Tarefas e demandas</h1><p>Encaminhe pendências diretamente para um responsável, lead ou conversa.</p></div><div className="planning-actions"><label className="calendar-user-filter"><UserCheck size={13} /><select value={assigneeFilter} onChange={(event) => changeAssigneeFilter(event.target.value)} aria-label="Filtrar por usuário"><option value="">Todos os usuários</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><button className="outline" onClick={() => void load()}>Atualizar</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<form className="card task-form" onSubmit={create}><div className="planning-form-heading"><ListTodo size={20} /><div><strong>Nova demanda</strong><small>Use o vínculo para manter a tarefa no contexto do atendimento.</small></div></div><FormSection icon={<ListTodo size={18} />} title="Detalhes da tarefa"><div className="planning-form-grid"><label className="planning-form-wide">Título<input name="title" required placeholder="Ex.: Conferir contrato e retornar ao cliente" /></label><label>Responsável<select name="assigneeId" defaultValue={currentUser.id}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal">{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label></div></FormSection><FormSection icon={<Users size={18} />} title="Vínculos" subtitle="Opcional — mantém a tarefa no contexto do cliente, conversa ou processo."><div className="planning-form-grid"><label>Cliente<LinkAutocompleteField key={formResetKey} name="contactId" items={contacts} getId={(contact) => contact.id} getLabel={(contact) => contact.name ?? contact.phone} getSubLabel={(contact) => contact.name ? contact.phone : null} matchText={(contact) => `${contact.name ?? ""} ${contact.phone}`} placeholder="Nome ou telefone do cliente" /></label><label>Conversa/Lead<LinkAutocompleteField key={formResetKey} name="conversationId" items={conversations} getId={(conversation) => conversation.id} getLabel={(conversation) => conversation.name} getSubLabel={(conversation) => conversation.phone} matchText={(conversation) => `${conversation.name} ${conversation.phone}`} placeholder="Nome ou telefone da conversa" /></label><ProcessAutocompleteField key={formResetKey} name="processId" processes={processes} /></div></FormSection><FormSection icon={<FileText size={18} />} title="Observações"><div className="planning-form-grid"><label className="planning-form-wide">Link (pasta, documento etc.) — opcional<input name="linkUrl" type="url" placeholder="https://drive.google.com/..." /></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Detalhes da demanda" /></label></div></FormSection><div className="form-actions"><button className="primary" disabled={busy}>{busy ? "Encaminhando..." : "Criar tarefa"}</button></div></form><div className="task-board">{loading ? <div className="card empty"><LoaderCircle className="spin" size={18} /> Carregando tarefas...</div> : taskStatuses.map((status) => { const column = columns[status]; const columnTasks = column.tasks; const StatusIcon = taskStatusIcons[status]; return <section className={`task-column task-column-${status}`} key={status}><header><h2><StatusIcon size={14} /> {taskStatusLabels[status]}</h2><span>{column.pagination.total}</span></header>{columnTasks.length === 0 ? <Empty text="Nenhuma tarefa nesta etapa." /> : columnTasks.map((task) => { const overdue = isTaskOverdue(task); return <article className={`card task-card task-status-${status} priority-${task.priority}${overdue ? " overdue" : ""}${task.isCriminal ? " criminal" : ""}${task.status === "done" ? " status-done" : ""}`} key={task.id} onClick={() => setEditingTask(task)}><div className="task-card-top"><span className="task-priority-pill">{taskPriorityLabels[task.priority]}</span><button title="Excluir tarefa" onClick={(event) => { event.stopPropagation(); void remove(task); }}><Trash2 size={14} /></button></div><strong>{task.title}</strong><div className="task-progress" aria-label={`Progresso: ${taskProgress(task.status)}%`}><span style={{ width: `${taskProgress(task.status)}%` }} /></div>{task.description && <p>{task.description}</p>}<div className="task-card-badges">{task.publicationId && <span className={`task-publication-badge${task.isCriminal ? " criminal" : ""}`}>{task.isCriminal ? <AlertTriangle size={11} /> : <Gavel size={11} />} {task.isCriminal ? "Criminal" : "Intimação"}{task.publicationCnj ? ` · ${task.publicationCnj}` : ""}</span>}{task.processId && <span className="task-process-badge"><BriefcaseBusiness size={11} /> {task.processInternalCode ?? task.processTitle ?? "Processo vinculado"}</span>}{task.linkUrl && <a className="task-link-badge" href={task.linkUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} title={task.linkUrl}><Folder size={11} /> Abrir link</a>}</div><small>{task.contactName ? `${task.contactName} · ${task.contactPhone ?? "Telefone indisponível"}` : task.contactPhone ?? (task.conversationId ? "Conversa vinculada" : "Sem vínculo")}</small><footer><span className="task-card-assignee"><UserCheck size={11} /> {task.assigneeName ?? "Sem responsável"}</span>{task.createdByName && task.createdByName !== task.assigneeName && <span className="task-card-creator">Criada por {task.createdByName}</span>}{task.dueAt && <time className={overdue ? "overdue" : ""}><Clock3 size={11} /> {overdue ? "Atrasada · " : ""}{localDateTime(task.dueAt)}</time>}</footer><div className="task-card-actions">{status !== "todo" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "todo"); }}>A fazer</button>}{status !== "in_progress" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "in_progress"); }}>Em andamento</button>}{status !== "done" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "done"); }}><CheckCircle2 size={13} /> Concluir</button>}</div></article>; })}{column.pagination.pages > 1 && <nav className="task-pagination" aria-label={`Paginação de ${taskStatusLabels[status]}`}><span>Página {column.pagination.page} de {column.pagination.pages}</span><div><button type="button" className="outline" disabled={column.pagination.page <= 1} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] - 1 }))}>Anterior</button><button type="button" className="outline" disabled={column.pagination.page >= column.pagination.pages} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] + 1 }))}>Próxima</button></div></nav>}</section>; })}</div>{editingTask && <TaskEditModal task={editingTask} attendants={attendants} processes={processes} busy={taskEditBusy} onClose={() => setEditingTask(null)} onSave={(changes) => void saveTaskEdit(changes)} onDelete={() => void removeEditingTask()} />}</section>;
 }
 
 function formatDocumentSize(size: number | null): string {
@@ -2763,13 +2848,44 @@ function formatDocumentSize(size: number | null): string {
 }
 
 const DRIVE_SYNC_STORAGE_KEY = "karrer-drive-sync-event";
+const DRIVE_MOVE_MIME = "application/x-karrer-drive-item";
+
+type DriveMovePayload = { fileId: string; name: string; previousParentId: string };
+
+function readDriveMovePayload(dataTransfer: DataTransfer): DriveMovePayload | null {
+  const raw = dataTransfer.getData(DRIVE_MOVE_MIME);
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<DriveMovePayload>;
+    if (typeof value.fileId !== "string" || typeof value.name !== "string") return null;
+    return { fileId: value.fileId, name: value.name, previousParentId: typeof value.previousParentId === "string" ? value.previousParentId : "root" };
+  } catch { return null; }
+}
 
 function publishDriveChange() {
   try { window.localStorage.setItem(DRIVE_SYNC_STORAGE_KEY, String(Date.now())); } catch { /* armazenamento local pode estar bloqueado */ }
 }
 
 function countTopLevelFolders(dataTransfer: DataTransfer): number {
-  return [...dataTransfer.items].filter((item) => item.webkitGetAsEntry?.()?.isDirectory).length;
+  const entries = [...dataTransfer.items]
+    .map((item) => item.webkitGetAsEntry?.())
+    .filter((entry): entry is FileSystemEntry => Boolean(entry));
+  if (entries.length > 0) {
+    const folders = entries.filter((entry) => entry.isDirectory).length;
+    // O mesmo dropzone tambem aceita documentos avulsos para a pasta atual.
+    return folders || (entries.some((entry) => entry.isFile) ? 1 : 0);
+  }
+
+  // Firefox and alguns fluxos de arraste do Windows não expõem
+  // webkitGetAsEntry. Quando há caminho relativo, preservamos as pastas de
+  // topo; sem ele, tratamos a seleção como uma pasta implícita para ainda
+  // permitir o envio dos arquivos para a localização atual do Drive.
+  const topLevelPaths = new Set(
+    [...dataTransfer.files]
+      .map((file) => file.webkitRelativePath.replace(/\\/g, "/").split("/").filter(Boolean)[0])
+      .filter(Boolean),
+  );
+  return topLevelPaths.size > 0 ? topLevelPaths.size : dataTransfer.files.length > 0 ? 1 : 0;
 }
 
 function readDirectoryEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> {
@@ -2791,15 +2907,24 @@ async function walkDriveEntry(entry: FileSystemEntry, path: string): Promise<Dro
     }
     const nextPath = path ? `${path}/${entry.name}` : entry.name;
     const nested = await Promise.all(children.map((child) => walkDriveEntry(child, nextPath)));
-    return nested.flat();
+    return [{ relativePath: nextPath }, ...nested.flat()];
   }
   return [];
 }
 
 async function readDroppedEntries(dataTransfer: DataTransfer): Promise<DroppedEntry[]> {
   const topLevelEntries = [...dataTransfer.items].map((item) => item.webkitGetAsEntry?.()).filter((entry): entry is FileSystemEntry => Boolean(entry));
-  const lists = await Promise.all(topLevelEntries.map((entry) => walkDriveEntry(entry, "")));
-  return lists.flat();
+  if (topLevelEntries.length > 0) {
+    const lists = await Promise.all(topLevelEntries.map((entry) => walkDriveEntry(entry, "")));
+    return lists.flat();
+  }
+
+  // Fallback para navegadores/drag-and-drop providers que só entregam os
+  // arquivos. O webkitRelativePath mantém a estrutura quando disponível.
+  return [...dataTransfer.files].map((file) => ({
+    relativePath: file.webkitRelativePath.replace(/\\/g, "/") || file.name,
+    file,
+  }));
 }
 
 function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; googleDrive: boolean; onBack: () => void }) {
@@ -2825,6 +2950,7 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
   const [folderUploadBusy, setFolderUploadBusy] = useState(false);
   const [folderUploadProgress, setFolderUploadProgress] = useState("");
   const [folderDragActive, setFolderDragActive] = useState(false);
+  const loadRequestRef = useRef(0);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const driveAuth = params.get("driveAuth");
@@ -2838,14 +2964,20 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
     window.history.replaceState(null, "", `${location.pathname}${query ? `?${query}` : ""}`);
   }, []);
   const load = useCallback(async (token: string | null) => {
+    const requestId = ++loadRequestRef.current;
     setLoading(true);
     try {
       const params = new URLSearchParams({ parentId, sort, ...(typeFilter !== "all" ? { type: typeFilter } : {}), ...(appliedSearch ? { search: appliedSearch } : {}), ...(allFiles ? { all: "1" } : {}) });
       if (token) params.set("pageToken", token);
       const result = await api<{ files: DriveBrowserFile[]; nextPageToken: string | null }>(`/api/drive/files?${params}`);
+      // Uma atualização em tempo real pode chegar enquanto outra ainda está
+      // em andamento. Só a resposta mais recente pode substituir a lista.
+      if (requestId !== loadRequestRef.current) return;
       setFiles(result.files);
       setNextPageToken(result.nextPageToken);
-    } finally { setLoading(false); }
+    } finally {
+      if (requestId === loadRequestRef.current) setLoading(false);
+    }
   }, [allFiles, appliedSearch, parentId, sort, typeFilter]);
   const reloadCurrentPage = useCallback(() => load(pageTokenHistory[pageIndex] ?? null), [load, pageTokenHistory, pageIndex]);
   useEffect(() => {
@@ -2927,9 +3059,44 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
       socket?.close(1000, "drive panel closed");
     };
   }, [googleDrive, reloadCurrentPage]);
-  function openFolder(file: DriveBrowserFile) { if (!file.isFolder) return; setParentId(file.id); setFolderTrail((current) => [...current, { id: file.id, name: file.name }]); setAppliedSearch(""); setSearch(""); }
-  function goBack() { setParentId("root"); setFolderTrail([{ id: "root", name: "Meu Drive" }]); setAppliedSearch(""); setSearch(""); }
-  function goToFolder(index: number) { const folder = folderTrail[index]; if (!folder) return; setParentId(folder.id); setFolderTrail((current) => current.slice(0, index + 1)); setAppliedSearch(""); setSearch(""); }
+  useEffect(() => {
+    if (!googleDrive) return;
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || busy || folderUploadBusy) return;
+      void reloadCurrentPage().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível sincronizar o Drive.", tone: "error" }));
+    };
+    const timer = window.setInterval(refresh, 30_000);
+    return () => window.clearInterval(timer);
+  }, [busy, folderUploadBusy, googleDrive, reloadCurrentPage]);
+  function resetDrivePagination() {
+    setPageIndex(0);
+    setPageTokenHistory([null]);
+    setNextPageToken(null);
+  }
+  function openFolder(file: DriveBrowserFile) {
+    if (!file.isFolder) return;
+    resetDrivePagination();
+    setParentId(file.id);
+    setFolderTrail((current) => [...current, { id: file.id, name: file.name }]);
+    setAppliedSearch("");
+    setSearch("");
+  }
+  function goBack() {
+    resetDrivePagination();
+    setParentId("root");
+    setFolderTrail([{ id: "root", name: "Meu Drive" }]);
+    setAppliedSearch("");
+    setSearch("");
+  }
+  function goToFolder(index: number) {
+    const folder = folderTrail[index];
+    if (!folder) return;
+    resetDrivePagination();
+    setParentId(folder.id);
+    setFolderTrail((current) => current.slice(0, index + 1));
+    setAppliedSearch("");
+    setSearch("");
+  }
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formElement = event.currentTarget;
@@ -2960,14 +3127,34 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
   async function handleFolderDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setFolderDragActive(false);
-    if (!event.dataTransfer) return;
+    if (!event.dataTransfer || folderUploadBusy) return;
+    const targetFolderId = event.currentTarget instanceof HTMLElement ? event.currentTarget.dataset.driveFolderId : undefined;
+    const movePayload = readDriveMovePayload(event.dataTransfer);
+    if (targetFolderId && movePayload) {
+      if (targetFolderId === movePayload.fileId) {
+        setNotice({ message: "Uma pasta não pode ser movida para dentro dela mesma.", tone: "error" });
+        return;
+      }
+      setFolderUploadBusy(true); setNotice(null); setFolderUploadProgress(`Movendo “${movePayload.name}”...`);
+      try {
+        await api(`/api/drive/files/${encodeURIComponent(movePayload.fileId)}`, { method: "PATCH", body: JSON.stringify({ parentId: targetFolderId, previousParentId: movePayload.previousParentId }) });
+        setFiles((current) => current.filter((item) => item.id !== movePayload.fileId));
+        await reloadCurrentPage();
+        publishDriveChange();
+        setNotice({ message: `“${movePayload.name}” movida para a pasta de destino.`, tone: "success" });
+      } catch (reason) {
+        setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível mover a pasta.", tone: "error" });
+      } finally { setFolderUploadBusy(false); setFolderUploadProgress(""); }
+      return;
+    }
     const topLevelFolders = countTopLevelFolders(event.dataTransfer);
     if (topLevelFolders === 0) { setNotice({ message: "Arraste uma ou mais pastas aqui para enviar com as subpastas.", tone: "error" }); return; }
     if (topLevelFolders > MAX_TOP_LEVEL_FOLDERS) { setNotice({ message: `Envie no máximo ${MAX_TOP_LEVEL_FOLDERS} pastas de uma vez.`, tone: "error" }); return; }
     setFolderUploadBusy(true); setNotice(null); setFolderUploadProgress("Lendo as pastas...");
     try {
       const entries = await readDroppedEntries(event.dataTransfer);
-      if (entries.length > MAX_TOTAL_FILES) throw new Error(`Essa seleção tem mais de ${MAX_TOTAL_FILES} arquivos. Envie em partes menores.`);
+      const fileCount = entries.filter((entry) => Boolean(entry.file)).length;
+      if (fileCount > MAX_TOTAL_FILES) throw new Error(`Essa seleção tem mais de ${MAX_TOTAL_FILES} arquivos. Envie em partes menores.`);
       if (entries.length === 0) throw new Error("Nenhum arquivo encontrado dentro das pastas arrastadas.");
       const result = await uploadFolderEntries(entries, parentId, contactId, api, setFolderUploadProgress);
       await reloadCurrentPage(); publishDriveChange();
@@ -2987,24 +3174,47 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
   }
   async function rename(file: DriveBrowserFile) {
     const name = window.prompt("Novo nome", file.name)?.trim(); if (!name || name === file.name) return;
-    try { await api(`/api/drive/files/${encodeURIComponent(file.id)}`, { method: "PATCH", body: JSON.stringify({ name }) }); await reloadCurrentPage(); publishDriveChange(); setNotice({ message: "Arquivo renomeado.", tone: "success" }); }
+    try {
+      await api(`/api/drive/files/${encodeURIComponent(file.id)}`, { method: "PATCH", body: JSON.stringify({ name }) });
+      // Reflete a edição imediatamente, sem trocar a pasta ou recarregar a página.
+      setFiles((current) => current.map((item) => item.id === file.id ? { ...item, name } : item));
+      await reloadCurrentPage();
+      publishDriveChange();
+      setNotice({ message: "Arquivo renomeado.", tone: "success" });
+    }
     catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível renomear o arquivo.", tone: "error" }); }
   }
   async function remove(file: DriveBrowserFile) {
     if (!window.confirm(`Excluir “${file.name}” do Google Drive?`)) return;
-    try { await api(`/api/drive/files/${encodeURIComponent(file.id)}`, { method: "DELETE" }); await reloadCurrentPage(); publishDriveChange(); setNotice({ message: "Arquivo excluído do Google Drive.", tone: "success" }); }
+    try {
+      await api(`/api/drive/files/${encodeURIComponent(file.id)}`, { method: "DELETE" });
+      // Retira o item da tela assim que o Drive confirma a exclusão. A
+      // sincronização seguinte reconcilia a página atual sem sair da pasta.
+      setFiles((current) => current.filter((item) => item.id !== file.id));
+      await reloadCurrentPage();
+      publishDriveChange();
+      setNotice({ message: "Arquivo excluído do Google Drive.", tone: "success" });
+    }
     catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir o arquivo.", tone: "error" }); }
   }
   async function previewDriveFile(file: DriveBrowserFile) {
     const mime = file.mimeType.toLowerCase();
-    const mode = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio" : mime.startsWith("video/") ? "video" : mime === "application/pdf" ? "pdf" : "unsupported";
+    const looksLikePdf = mime === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const mode = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio" : mime.startsWith("video/") ? "video" : looksLikePdf ? "pdf" : "unsupported";
     if (mode === "unsupported") {
-      if (preview?.url) URL.revokeObjectURL(preview.url);
-      setPreview({ file, url: null, mode });
+      try {
+        const thumbnailUrl = file.thumbnailUrl ?? `/api/drive/files/${encodeURIComponent(file.id)}/thumbnail`;
+        const blob = await downloadApi(thumbnailUrl);
+        if (preview?.url) URL.revokeObjectURL(preview.url);
+        setPreview({ file, url: URL.createObjectURL(blob), mode: "thumbnail" });
+      } catch {
+        if (preview?.url) URL.revokeObjectURL(preview.url);
+        setPreview({ file, url: null, mode });
+      }
       return;
     }
     try {
-      const blob = await downloadApi(`/api/drive/files/${encodeURIComponent(file.id)}/download`);
+      const blob = await downloadApi(`/api/drive/files/${encodeURIComponent(file.id)}/download?filename=${encodeURIComponent(file.name)}&inline=1`);
       if (preview?.url) URL.revokeObjectURL(preview.url);
       setPreview({ file, url: URL.createObjectURL(blob), mode });
     } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível visualizar o arquivo.", tone: "error" }); }
@@ -3016,7 +3226,7 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
   return <section className="page documents-page drive-browser-page"><header className="documents-hero drive-browser-hero"><div><span className="eyebrow">Google Drive institucional</span><h1>Drive completo</h1><p>{allFiles ? "Pesquisa em todos os arquivos acessíveis pela conta Karrer." : parentId === "root" ? "Arquivos na raiz do Drive." : "Arquivos da pasta selecionada."}</p></div><div className="documents-hero-actions"><button className="outline" onClick={onBack}>Cadastro</button><form className="documents-upload" onSubmit={upload}><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Enviar arquivos"}<input name="files" type="file" multiple disabled={busy} /></label><button className="primary" disabled={busy}>Salvar</button></form></div></header><div className="drive-location"><div className="drive-breadcrumb">{folderTrail.map((folder, index) => <span className="drive-breadcrumb-segment" key={folder.id}>{index > 0 && <span>/</span>}<button type="button" className={index === folderTrail.length - 1 ? "current" : ""} onClick={() => goToFolder(index)}>{index === 0 && <HardDrive size={14} />}{folder.name}</button></span>)}</div>{parentId !== "root" && <button className="outline drive-back" onClick={goBack}><ArrowLeft size={14} /> Voltar à raiz</button>}</div><div className="documents-toolbar drive-browser-toolbar"><form className="search-box" onSubmit={(event) => { event.preventDefault(); setAppliedSearch(search.trim()); setNextPageToken(null); }}><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar no Drive" aria-label="Buscar no Drive" /></form><label className="drive-search-all"><input type="checkbox" checked={allFiles} onChange={(event) => { setAllFiles(event.target.checked); setNextPageToken(null); }} /> Todo o Drive</label></div>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="card documents-table drive-files-table"><div className="documents-table-head drive-files-head"><span>Arquivo</span><span>Tipo</span><span>Atualizado</span><span>Ações</span></div>{loading && !files.length ? <div className="empty"><LoaderCircle className="spin" size={18} /> Carregando Drive...</div> : files.map((file) => <div className={`documents-row drive-file-row ${file.isFolder ? "is-folder" : ""}`} key={file.id}><div className="document-name drive-item-name">{file.isFolder ? <Folder className="drive-folder-icon" size={19} /> : <FileText size={18} />}<span>{file.isFolder ? <button type="button" className="drive-folder-link" onClick={() => openFolder(file)}>{file.name}</button> : <strong>{file.name}</strong>}<small>{file.mimeType} · {formatDocumentSize(file.fileSize)}</small></span></div><span>{file.isFolder ? "Pasta" : "Arquivo"}</span><time>{formatTime(file.modifiedAt)}</time><div className="document-actions">{!file.isFolder && <button className="icon-button" title="Baixar" aria-label={`Baixar ${file.name}`} onClick={() => void download(file)}><Download size={15} /></button>}<button className="icon-button" title="Renomear" aria-label={`Renomear ${file.name}`} onClick={() => void rename(file)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${file.name}`} onClick={() => void remove(file)}><Trash2 size={15} /></button></div></div>)}{!loading && !files.length && <Empty text={appliedSearch ? "Nenhum arquivo corresponde à busca." : "Nenhum arquivo nesta localização."} />}</div>{nextPageToken && <button className="outline load-more" onClick={() => void load(nextPageToken)}>Carregar mais arquivos</button>}</section>;
 }
 
-type DrivePreview = { file: DriveBrowserFile; url: string | null; mode: "image" | "audio" | "video" | "pdf" | "unsupported" };
+type DrivePreview = { file: DriveBrowserFile; url: string | null; mode: "image" | "audio" | "video" | "pdf" | "thumbnail" | "unsupported" };
 
 function CreateFolderModal({ busy, error, onClose, onCreate }: { busy: boolean; error: string; onClose: () => void; onCreate: (name: string) => void }) {
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -3034,6 +3244,98 @@ function CreateFolderModal({ busy, error, onClose, onCreate }: { busy: boolean; 
   </Modal>;
 }
 
+function MoveDriveFolderModal({ source, onClose, onMoved }: { source: DriveBrowserFile; onClose: () => void; onMoved: () => void }) {
+  const [search, setSearch] = useState("");
+  const [folders, setFolders] = useState<DriveBrowserFile[]>([]);
+  const [nextPageToken, setNextPageToken] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const requestRef = useRef(0);
+
+  const loadFolders = useCallback(async (token: string | null, append: boolean) => {
+    const requestId = ++requestRef.current;
+    setLoading(true);
+    setError("");
+    try {
+      const params = new URLSearchParams({ type: "folder", all: "1", sort: "name_asc" });
+      if (search.trim()) params.set("search", search.trim());
+      if (token) params.set("pageToken", token);
+      const result = await api<{ files: DriveBrowserFile[]; nextPageToken: string | null }>(`/api/drive/files?${params}`);
+      if (requestId !== requestRef.current) return;
+      setFolders((current) => append ? [...current, ...result.files.filter((file) => file.id !== source.id)] : result.files.filter((file) => file.id !== source.id));
+      setNextPageToken(result.nextPageToken);
+    } catch (reason) {
+      if (requestId === requestRef.current) setError(reason instanceof Error ? reason.message : "Não foi possível carregar as pastas.");
+    } finally {
+      if (requestId === requestRef.current) setLoading(false);
+    }
+  }, [search, source.id]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadFolders(null, false), search.trim() ? 240 : 0);
+    return () => window.clearTimeout(timer);
+  }, [loadFolders, search]);
+
+  async function moveInto(target: DriveBrowserFile) {
+    if (target.id === source.id) return;
+    setMovingId(target.id);
+    setError("");
+    try {
+      await api(`/api/drive/files/${encodeURIComponent(source.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ parentId: target.id, previousParentId: source.parents[0] ?? "root" }),
+      });
+      onMoved();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível mover a pasta.");
+    } finally { setMovingId(null); }
+  }
+
+  return <Modal title="Mover pasta" subtitle={`Escolha o destino para “${source.name}”.`} onClose={onClose}>
+    <div className="drive-move-folder-form">
+      <label className="drive-move-folder-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Pesquisar pasta no Drive" aria-label="Pesquisar pasta de destino" autoFocus /></label>
+      {error && <p className="process-task-form-error">{error}</p>}
+      <div className="drive-move-folder-list" aria-live="polite">
+        {loading && !folders.length ? <div className="drive-move-folder-state"><LoaderCircle className="spin" size={18} /> Buscando pastas...</div> : folders.length ? folders.map((folder) => <button type="button" className="drive-move-folder-option" key={folder.id} onClick={() => void moveInto(folder)} disabled={movingId !== null}><span className="drive-move-folder-icon"><Folder size={17} /></span><span><strong>{folder.name}</strong><small>{folder.parents[0] === "root" ? "Meu Drive" : "Pasta do Drive"}</small></span>{movingId === folder.id ? <LoaderCircle className="spin" size={16} /> : <Move size={15} />}</button>) : <div className="drive-move-folder-state">Nenhuma pasta encontrada.</div>}
+      </div>
+      {nextPageToken && <button type="button" className="outline drive-move-folder-more" onClick={() => void loadFolders(nextPageToken, true)} disabled={loading}>Carregar mais pastas</button>}
+      <div className="form-actions"><button type="button" className="outline" onClick={onClose} disabled={movingId !== null}>Cancelar</button></div>
+    </div>
+  </Modal>;
+}
+
+function DriveThumbnail({ file }: { file: DriveBrowserFile }) {
+  const [failed, setFailed] = useState(false);
+  const mime = file.mimeType.toLowerCase();
+  const isPdf = mime === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  const extension = file.name.includes(".") ? file.name.split(".").pop()?.slice(0, 4).toUpperCase() : "ARQ";
+  const source = file.thumbnailUrl ?? `/api/drive/files/${encodeURIComponent(file.id)}/thumbnail`;
+  useEffect(() => setFailed(false), [file.id, file.thumbnailUrl]);
+  if (failed || file.isFolder) return <span className={`drive-file-thumbnail fallback${isPdf ? " pdf" : ""}`} aria-hidden="true"><FileText size={24} /><small>{isPdf ? "PDF" : extension}</small></span>;
+  return <span className="drive-file-thumbnail"><img src={source} alt={`Prévia de ${file.name}`} loading="lazy" onError={() => setFailed(true)} /><small>{isPdf ? "PDF" : extension}</small></span>;
+}
+
+function DriveDropzone({ active, busy, progress, parentId, onDragOver, onDragLeave, onDrop }: {
+  active: boolean;
+  busy: boolean;
+  progress: string;
+  parentId: string;
+  onDragOver: () => void;
+  onDragLeave: () => void;
+  onDrop: (event: DragEvent<HTMLDivElement>) => void;
+}) {
+  const target = parentId === "root" ? "Meu Drive" : "a pasta aberta";
+  return <div className={`drive-folder-dropzone${active ? " active" : ""}${busy ? " busy" : ""}`} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; onDragOver(); }} onDragLeave={onDragLeave} onDrop={onDrop} aria-live="polite">
+    <span className="drive-dropzone-icon"><FolderUp size={22} /></span>
+    <div className="drive-dropzone-copy">
+      <strong>{busy ? "Sincronizando com o Google Drive" : active ? "Solte para iniciar o envio" : "Solte pastas ou documentos aqui"}</strong>
+      <span>{busy ? progress || "Enviando e confirmando os arquivos..." : `Pastas completas, subpastas e documentos avulsos serão enviados para ${target}.`}</span>
+    </div>
+    {!busy && <small>Até {MAX_TOP_LEVEL_FOLDERS} pastas por vez · limite de {MAX_TOTAL_FILES} arquivos · arraste um cartão sobre outra pasta para mover</small>}
+  </div>;
+}
+
 function DriveBrowserGrid({
   files, contacts, contactId, onContactChange, parentId, folderTrail, search, allFiles, sort, typeFilter, pageIndex, hasNextPage, loading, busy, notice, preview, creatingFolder, folderBusy, folderError, folderUploadBusy, folderUploadProgress, folderDragActive,
   onBack, onUpload, onOpenCreateFolder, onCancelCreateFolder, onSubmitCreateFolder, onFolderDragOver, onFolderDragLeave, onFolderDrop, onSearch, onSearchSubmit, onToggleAll, onSortChange, onTypeFilterChange, onRefresh, onGoBack, onGoToFolder, onOpenFolder,
@@ -3044,7 +3346,68 @@ function DriveBrowserGrid({
 }) {
   const folders = files.filter((file) => file.isFolder);
   const documents = files.filter((file) => !file.isFolder);
-  return <section className="page documents-page drive-workspace"><header className="drive-management-head"><div><span className="eyebrow">Gestão de documentos</span><h1>Google Drive</h1><p>Acesso compartilhado com o escritório</p></div><div className="drive-management-actions"><span className="drive-connected"><i /> Google Drive conectado</span>{notice?.tone === "error" && <a className="outline drive-reconnect" href="/api/drive/connect"><RefreshCw size={14} /> Reconectar Google Drive</a>}<form className="documents-upload" onSubmit={onUpload}><select className="drive-client-select" value={contactId} onChange={(event) => onContactChange(event.target.value)} aria-label="Vincular documentos ao cliente"><option value="">Sem vínculo com cliente</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Novo documento"}<input name="files" type="file" multiple disabled={busy} /></label><button className="primary" disabled={busy}>Salvar</button></form></div></header><div className="drive-summary"><strong>{folders.length}</strong><span>Pastas nesta localização</span><b /> <strong>{documents.length}</strong><span>Arquivos</span></div><div className="drive-workspace-tabs"><button className="active"><HardDrive size={15} /> Google Drive</button><button type="button" onClick={onBack}><FileText size={15} /> Documentos do CRM</button></div><div className="drive-browser-toolbar drive-management-toolbar"><div className="drive-location"><div className="drive-breadcrumb">{folderTrail.map((folder, index) => <span className="drive-breadcrumb-segment" key={folder.id}>{index > 0 && <span>/</span>}<button type="button" className={index === folderTrail.length - 1 ? "current" : ""} onClick={() => onGoToFolder(index)}>{index === 0 && <HardDrive size={14} />}{folder.name}</button></span>)}</div>{parentId !== "root" && <button className="outline drive-back" onClick={onGoBack}><ArrowLeft size={14} /> Voltar</button>}</div><div className="drive-toolbar-actions"><form className="search-box" onSubmit={onSearchSubmit}><Search size={15} /><input value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Buscar no Drive... (também busca dentro dos arquivos)" aria-label="Buscar no Drive" /></form><div className="drive-type-filter">{(["all", "folder", "file"] as const).map((value) => <button type="button" key={value} className={typeFilter === value ? "active" : ""} onClick={() => onTypeFilterChange(value)}>{value === "all" ? "Todos" : value === "folder" ? "Pastas" : "Arquivos"}</button>)}</div><select className="drive-sort-select" value={sort} onChange={(event) => onSortChange(event.target.value)} aria-label="Ordenar Drive"><option value="name_asc">Nome (A-Z)</option><option value="name_desc">Nome (Z-A)</option><option value="modified_desc">Mais recente</option><option value="modified_asc">Mais antigo</option></select><button type="button" className="outline drive-new-folder" onClick={onOpenCreateFolder}><Folder size={15} /> Nova pasta</button><button type="button" className="icon-button" title="Atualizar" aria-label="Atualizar Drive" onClick={onRefresh}><RefreshCw size={16} /></button><label className="drive-search-all"><input type="checkbox" checked={allFiles} onChange={(event) => onToggleAll(event.target.checked)} /> Todo o Drive</label></div></div><div className={`drive-folder-dropzone${folderDragActive ? " active" : ""}${folderUploadBusy ? " busy" : ""}`} onDragOver={(event) => { event.preventDefault(); onFolderDragOver(); }} onDragLeave={onFolderDragLeave} onDrop={onFolderDrop}><FolderUp size={18} />{folderUploadBusy ? <span>{folderUploadProgress || "Enviando pastas..."}</span> : <span>Arraste até {MAX_TOP_LEVEL_FOLDERS} pastas aqui para enviar com as subpastas — vão para dentro de {parentId === "root" ? "Meu Drive" : "a pasta aberta"}</span>}</div>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}{loading && !files.length ? <div className="card drive-loading"><LoaderCircle className="spin" size={18} /> Carregando arquivos...</div> : <>{folders.length > 0 && <section className="drive-folder-section"><header><h2>Pastas recentes</h2><span>{folders.length} pastas</span></header><div className="drive-folder-grid">{folders.map((file) => <article className="drive-folder-card" key={file.id}><button type="button" className="drive-folder-open" onClick={() => onOpenFolder(file)}><span className="drive-folder-card-icon"><Folder size={22} /></span><strong>{file.name}</strong><small>Pasta</small></button><div className="drive-folder-actions"><button type="button" title="Renomear pasta" aria-label={`Renomear ${file.name}`} onClick={() => onRename(file)}><Pencil size={14} /></button><button type="button" title="Excluir pasta" aria-label={`Excluir ${file.name}`} onClick={() => onRemove(file)}><Trash2 size={14} /></button></div></article>)}</div></section>}{documents.length > 0 && <section className="drive-document-section"><header><h2>Arquivos</h2><span>{documents.length} arquivos</span></header><div className="card documents-table drive-files-table"><div className="documents-table-head drive-files-head"><span>Arquivo</span><span>Tipo</span><span>Atualizado</span><span>Ações</span></div>{documents.map((file) => <div className="documents-row drive-file-row" key={file.id}><div className="document-name drive-item-name"><FileText size={18} /><span><strong>{file.name}</strong><small>{file.mimeType} · {formatDocumentSize(file.fileSize)}</small></span></div><span>Arquivo</span><time>{formatTime(file.modifiedAt)}</time><div className="document-actions"><button className="icon-button" title="Visualizar" aria-label={`Visualizar ${file.name}`} onClick={() => onPreview(file)}><Eye size={15} /></button><button className="icon-button" title="Baixar" aria-label={`Baixar ${file.name}`} onClick={() => onDownload(file)}><Download size={15} /></button><button className="icon-button" title="Renomear" aria-label={`Renomear ${file.name}`} onClick={() => onRename(file)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${file.name}`} onClick={() => onRemove(file)}><Trash2 size={15} /></button></div></div>)}</div></section>}{!folders.length && !documents.length && <div className="card documents-table"><Empty text={search ? "Nenhum arquivo corresponde à busca." : "Nenhuma pasta ou arquivo nesta localização."} /></div>}</>}<nav className="drive-pagination" aria-label="Paginação do Drive"><button type="button" className="outline" disabled={pageIndex === 0 || loading} onClick={onPreviousPage}><ChevronLeft size={15} /> Anterior</button><span>Página {pageIndex + 1}</span><button type="button" className="outline" disabled={!hasNextPage || loading} onClick={onNextPage}>Próxima <ChevronRight size={15} /></button></nav>{preview && <Modal title={`Pré-visualização · ${preview.file.name}`} subtitle="Arquivo protegido do Google Drive." onClose={onClosePreview}><div className="drive-preview-modal">{preview.mode === "image" ? <img src={preview.url!} alt={preview.file.name} /> : preview.mode === "audio" ? <audio controls autoPlay src={preview.url!} /> : preview.mode === "video" ? <video controls autoPlay src={preview.url!} /> : preview.mode === "pdf" ? <iframe title={`Pré-visualização de ${preview.file.name}`} src={preview.url!} /> : <div className="drive-preview-unsupported"><FileText size={32} /><p>Este tipo de arquivo não pode ser pré-visualizado aqui — abra para editar no Google Drive.</p></div>}</div>{preview.file.webUrl && <a className="outline drive-preview-edit" href={preview.file.webUrl} target="_blank" rel="noopener noreferrer"><Pencil size={14} /> Abrir para editar no Google Drive</a>}</Modal>}{creatingFolder && <CreateFolderModal busy={folderBusy} error={folderError} onClose={onCancelCreateFolder} onCreate={onSubmitCreateFolder} />}</section>;
+  const [moveFolder, setMoveFolder] = useState<DriveBrowserFile | null>(null);
+  const [browserView, setBrowserView] = useState<"list" | "grid">("grid");
+  useEffect(() => {
+    const cards = [...document.querySelectorAll<HTMLElement>(".drive-workspace .drive-folder-card")];
+    const cleanups = cards.map((card, index) => {
+      const file = folders[index];
+      if (!file) return () => undefined;
+      card.draggable = true;
+      card.dataset.driveFolderId = file.id;
+      const onDragStart = (event: Event) => {
+        const dragEvent = event as unknown as DragEvent;
+        if (!dragEvent.dataTransfer) return;
+        dragEvent.dataTransfer.effectAllowed = "move";
+        const payload: DriveMovePayload = { fileId: file.id, name: file.name, previousParentId: file.parents[0] ?? parentId };
+        dragEvent.dataTransfer.setData(DRIVE_MOVE_MIME, JSON.stringify(payload));
+        dragEvent.dataTransfer.setData("text/plain", file.name);
+        card.classList.add("drive-item-moving");
+      };
+      const onDragOver = (event: Event) => {
+        const dragEvent = event as unknown as DragEvent;
+        if (!dragEvent.dataTransfer?.types.includes(DRIVE_MOVE_MIME)) return;
+        dragEvent.preventDefault();
+        dragEvent.stopPropagation();
+        dragEvent.dataTransfer.dropEffect = "move";
+        card.classList.add("drive-drop-target");
+      };
+      const onDragLeave = (event: Event) => {
+        const dragEvent = event as unknown as DragEvent;
+        const related = dragEvent.relatedTarget;
+        if (related instanceof Node && card.contains(related)) return;
+        card.classList.remove("drive-drop-target");
+      };
+      const onDrop = (event: Event) => {
+        const dragEvent = event as unknown as DragEvent<HTMLDivElement>;
+        if (!readDriveMovePayload(dragEvent.dataTransfer)) return;
+        dragEvent.preventDefault();
+        dragEvent.stopPropagation();
+        card.classList.remove("drive-drop-target");
+        onFolderDrop(dragEvent);
+      };
+      const onDragEnd = () => {
+        card.classList.remove("drive-item-moving", "drive-drop-target");
+        cards.forEach((item) => item.classList.remove("drive-drop-target"));
+      };
+      card.addEventListener("dragstart", onDragStart);
+      card.addEventListener("dragover", onDragOver);
+      card.addEventListener("dragleave", onDragLeave);
+      card.addEventListener("drop", onDrop);
+      card.addEventListener("dragend", onDragEnd);
+      return () => {
+        card.removeEventListener("dragstart", onDragStart);
+        card.removeEventListener("dragover", onDragOver);
+        card.removeEventListener("dragleave", onDragLeave);
+        card.removeEventListener("drop", onDrop);
+        card.removeEventListener("dragend", onDragEnd);
+        card.draggable = false;
+        delete card.dataset.driveFolderId;
+      };
+    });
+    return () => cleanups.forEach((cleanup) => cleanup());
+  }, [folders, onFolderDrop, parentId]);
+  return <section className={`page documents-page drive-workspace${browserView === "grid" ? " drive-grid-view" : ""}`}><header className="drive-management-head"><div><span className="eyebrow">Gestão de documentos</span><h1>Google Drive</h1><p>Acesso compartilhado com o escritório</p></div><div className="drive-management-actions"><span className="drive-connected"><i /> Google Drive conectado</span>{notice?.tone === "error" && <a className="outline drive-reconnect" href="/api/drive/connect"><RefreshCw size={14} /> Reconectar Google Drive</a>}<form className="documents-upload" onSubmit={onUpload}><select className="drive-client-select" value={contactId} onChange={(event) => onContactChange(event.target.value)} aria-label="Vincular documentos ao cliente"><option value="">Sem vínculo com cliente</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Novo documento"}<input name="files" type="file" multiple disabled={busy} /></label><button className="primary" disabled={busy}>Salvar</button></form></div></header><div className="drive-summary"><strong>{folders.length}</strong><span>Pastas nesta localização</span><b /> <strong>{documents.length}</strong><span>Arquivos</span></div><div className="drive-workspace-tabs"><button className="active"><HardDrive size={15} /> Google Drive</button><button type="button" onClick={onBack}><FileText size={15} /> Documentos do CRM</button></div><div className="drive-browser-toolbar drive-management-toolbar"><div className="drive-location"><div className="drive-breadcrumb">{folderTrail.map((folder, index) => <span className="drive-breadcrumb-segment" key={folder.id}>{index > 0 && <span>/</span>}<button type="button" className={index === folderTrail.length - 1 ? "current" : ""} onClick={() => onGoToFolder(index)}>{index === 0 && <HardDrive size={14} />}{folder.name}</button></span>)}</div>{parentId !== "root" && <button className="outline drive-back" onClick={onGoBack}><ArrowLeft size={14} /> Voltar</button>}</div><div className="drive-toolbar-actions"><form className="search-box" onSubmit={onSearchSubmit}><Search size={15} /><input value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Buscar no Drive... (também busca dentro dos arquivos)" aria-label="Buscar no Drive" /></form><div className="drive-type-filter">{(["all", "folder", "file"] as const).map((value) => <button type="button" key={value} className={typeFilter === value ? "active" : ""} onClick={() => onTypeFilterChange(value)}>{value === "all" ? "Todos" : value === "folder" ? "Pastas" : "Arquivos"}</button>)}</div><select className="drive-sort-select" value={sort} onChange={(event) => onSortChange(event.target.value)} aria-label="Ordenar Drive"><option value="name_asc">Nome (A-Z)</option><option value="name_desc">Nome (Z-A)</option><option value="modified_desc">Mais recente</option><option value="modified_asc">Mais antigo</option></select><button type="button" className="outline drive-new-folder" onClick={onOpenCreateFolder}><Folder size={15} /> Nova pasta</button><button type="button" className="icon-button" title="Atualizar" aria-label="Atualizar Drive" onClick={onRefresh}><RefreshCw size={16} /></button><div className="drive-view-toggle" role="group" aria-label="Modo de visualização"><button type="button" className={browserView === "list" ? "active" : ""} onClick={() => setBrowserView("list")} title="Visualização em lista" aria-label="Visualização em lista"><List size={15} /></button><button type="button" className={browserView === "grid" ? "active" : ""} onClick={() => setBrowserView("grid")} title="Visualização em grade" aria-label="Visualização em grade"><LayoutGrid size={15} /></button></div><label className="drive-search-all"><input type="checkbox" checked={allFiles} onChange={(event) => onToggleAll(event.target.checked)} /> Todo o Drive</label></div></div><DriveDropzone active={folderDragActive} busy={folderUploadBusy} progress={folderUploadProgress} parentId={parentId} onDragOver={onFolderDragOver} onDragLeave={onFolderDragLeave} onDrop={onFolderDrop} />{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}{loading && !files.length ? <div className="card drive-loading"><LoaderCircle className="spin" size={18} /> Carregando arquivos...</div> : <>{folders.length > 0 && <section className="drive-folder-section"><header><h2>Pastas recentes</h2><span>{folders.length} pastas</span></header><div className="drive-folder-grid">{folders.map((file) => <article className="drive-folder-card" key={file.id}><button type="button" className="drive-folder-open" onClick={() => onOpenFolder(file)}><span className="drive-folder-card-icon"><Folder size={22} /></span><strong>{file.name}</strong><small>Pasta</small></button><div className="drive-folder-actions"><button type="button" title="Mover pasta" aria-label={`Mover ${file.name}`} onClick={() => setMoveFolder(file)}><Move size={14} /></button><button type="button" title="Renomear pasta" aria-label={`Renomear ${file.name}`} onClick={() => onRename(file)}><Pencil size={14} /></button><button type="button" title="Excluir pasta" aria-label={`Excluir ${file.name}`} onClick={() => onRemove(file)}><Trash2 size={14} /></button></div></article>)}</div></section>}{documents.length > 0 && <section className="drive-document-section"><header><h2>Arquivos</h2><span>{documents.length} arquivos</span></header><div className="card documents-table drive-files-table"><div className="documents-table-head drive-files-head"><span>Arquivo</span><span>Tipo</span><span>Atualizado</span><span>Ações</span></div>{documents.map((file) => <div className="documents-row drive-file-row" key={file.id}><div className="document-name drive-item-name"><DriveThumbnail file={file} /><span><strong>{file.name}</strong><small>{file.mimeType} · {formatDocumentSize(file.fileSize)}</small></span></div><span>Arquivo</span><time>{formatTime(file.modifiedAt)}</time><div className="document-actions"><button className="icon-button" title="Visualizar" aria-label={`Visualizar ${file.name}`} onClick={() => onPreview(file)}><Eye size={15} /></button><button className="icon-button" title="Baixar" aria-label={`Baixar ${file.name}`} onClick={() => onDownload(file)}><Download size={15} /></button><button className="icon-button" title="Renomear" aria-label={`Renomear ${file.name}`} onClick={() => onRename(file)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${file.name}`} onClick={() => onRemove(file)}><Trash2 size={15} /></button></div></div>)}</div></section>}{!folders.length && !documents.length && <div className="card documents-table"><Empty text={search ? "Nenhum arquivo corresponde à busca." : "Nenhuma pasta ou arquivo nesta localização."} /></div>}</>}<nav className="drive-pagination" aria-label="Paginação do Drive"><button type="button" className="outline" disabled={pageIndex === 0 || loading} onClick={onPreviousPage}><ChevronLeft size={15} /> Anterior</button><span>Página {pageIndex + 1}</span><button type="button" className="outline" disabled={!hasNextPage || loading} onClick={onNextPage}>Próxima <ChevronRight size={15} /></button></nav>{preview && <Modal title={`Pré-visualização · ${preview.file.name}`} subtitle="Arquivo protegido do Google Drive." onClose={onClosePreview}><div className="drive-preview-modal">{preview.mode === "image" ? <img src={preview.url!} alt={preview.file.name} /> : preview.mode === "audio" ? <audio controls autoPlay src={preview.url!} /> : preview.mode === "video" ? <video controls autoPlay src={preview.url!} /> : preview.mode === "pdf" ? <iframe title={`Pré-visualização de ${preview.file.name}`} src={preview.url!} /> : preview.mode === "thumbnail" ? <div className="drive-preview-thumbnail"><img src={preview.url!} alt={`Prévia de ${preview.file.name}`} /><small>Prévia gerada pelo Google Drive</small></div> : <div className="drive-preview-unsupported"><FileText size={32} /><p>Este tipo de arquivo não pode ser pré-visualizado aqui — abra para editar no Google Drive.</p></div>}</div>{preview.file.webUrl && <a className="outline drive-preview-edit" href={preview.file.webUrl} target="_blank" rel="noopener noreferrer"><Pencil size={14} /> Abrir para editar no Google Drive</a>}</Modal>}{creatingFolder && <CreateFolderModal busy={folderBusy} error={folderError} onClose={onCancelCreateFolder} onCreate={onSubmitCreateFolder} />}{moveFolder && <MoveDriveFolderModal source={moveFolder} onClose={() => setMoveFolder(null)} onMoved={() => { setMoveFolder(null); onRefresh(); publishDriveChange(); }} />}</section>;
 }
 
 function DocumentsPanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; googleDrive: boolean; onBack: () => void }) {
@@ -3116,9 +3479,13 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
   const [cepStatus, setCepStatus] = useState("");
   const [clientNotice, setClientNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
   const [documentCount, setDocumentCount] = useState(0);
+  const [formResetKey, setFormResetKey] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
+  const lastCepLookup = useRef("");
+  const lastStreetLookup = useRef("");
+  const streetLookupTimer = useRef<number | null>(null);
   const selected = contacts.find((contact) => contact.id === selectedId) ?? null;
-  const visible = contacts.filter((contact) => matchesSearch(`${contact.name} ${contact.phone}`, search));
+  const visible = contacts.filter((contact) => matchesSearch(`${contact.name} ${contact.phone} ${serviceAreaLabel(contact.serviceArea)} ${contact.origin ? clientOriginLabel[contact.origin] : ""} ${contact.referrerName ?? ""}`, search));
   const completeContacts = contacts.filter((contact) => contact.profileComplete).length;
   const pendingContacts = contacts.length - completeContacts;
   const bankContacts = contacts.filter((contact) => Boolean(contact.bank)).length;
@@ -3127,23 +3494,60 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
     setSelectedId(contact.id); setClientNotice(null); setCepStatus(""); setDocumentCount(0);
     requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
-  function newClient() { setSelectedId(null); setClientNotice(null); setCepStatus(""); setDocumentCount(0); }
-  async function fillAddress(event: FocusEvent<HTMLInputElement>) {
-    const cep = event.currentTarget.value.replace(/\D/g, "");
-    if (cep.length !== 8) { if (cep) setCepStatus("Informe os 8 números do CEP."); return; }
-    const form = event.currentTarget.form;
-    if (!form) return;
-    setCepStatus("Buscando endereço...");
+  function newClient() { setSelectedId(null); setFormResetKey((value) => value + 1); setClientNotice(null); setCepStatus(""); setDocumentCount(0); }
+  async function lookupCep(form: HTMLFormElement, input?: HTMLInputElement) {
+    const cep = (input?.value ?? "").replace(/\D/g, "");
+    if (cep.length !== 8) { lastCepLookup.current = ""; if (cep) setCepStatus("Informe os 8 números do CEP."); return; }
+    if (lastCepLookup.current === cep) return;
+    lastCepLookup.current = cep;
+    setCepStatus("Buscando endereço pelo CEP...");
     try {
       const response = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
       const address = await response.json() as { erro?: boolean; logradouro?: string; bairro?: string; localidade?: string; uf?: string };
       if (!response.ok || address.erro) throw new Error("CEP não encontrado.");
       const set = (name: string, value = "") => { const field = form.elements.namedItem(name); if (field instanceof HTMLInputElement) field.value = value; };
-      set("addressLine", [address.logradouro, address.bairro].filter(Boolean).join(" · "));
+      const currentAddress = (form.elements.namedItem("addressLine") as HTMLInputElement | null)?.value ?? "";
+      const number = currentAddress.match(/,\s*([0-9]+[a-zA-Z]?)\s*$/)?.[1];
+      const line = [address.logradouro, address.bairro].filter(Boolean).join(" · ");
+      set("addressLine", number ? `${line}, ${number}` : line);
       set("city", address.localidade); set("state", address.uf);
-      event.currentTarget.value = cep.replace(/(\d{5})(\d{3})/, "$1-$2");
-      setCepStatus("Endereço preenchido. Complete com o número.");
-    } catch (reason) { setCepStatus(reason instanceof Error ? reason.message : "Não foi possível consultar o CEP."); }
+      if (input) input.value = cep.replace(/(\d{5})(\d{3})/, "$1-$2");
+      lastStreetLookup.current = `${address.uf ?? ""}|${address.localidade ?? ""}|${address.logradouro ?? ""}`;
+      setCepStatus("Endereço preenchido. Confira o número e complemente se necessário.");
+    } catch (reason) { lastCepLookup.current = ""; setCepStatus(reason instanceof Error ? reason.message : "Não foi possível consultar o CEP."); }
+  }
+  function fillAddress(event: FocusEvent<HTMLInputElement>) {
+    if (event.currentTarget.form) void lookupCep(event.currentTarget.form, event.currentTarget);
+  }
+  function scheduleStreetLookup(event: FormEvent<HTMLInputElement>) {
+    if (streetLookupTimer.current !== null) window.clearTimeout(streetLookupTimer.current);
+    const form = event.currentTarget.form;
+    if (!form) return;
+    streetLookupTimer.current = window.setTimeout(() => void lookupStreet(form), 650);
+  }
+  async function lookupStreet(form: HTMLFormElement) {
+    const read = (name: string) => { const field = form.elements.namedItem(name); return field instanceof HTMLInputElement ? field.value.trim() : ""; };
+    const rawStreet = read("addressLine");
+    const state = read("state").toUpperCase();
+    const city = read("city");
+    const street = rawStreet.split(" · ")[0].replace(/,\s*[0-9]+[a-zA-Z]?\s*$/, "").trim();
+    if (street.length < 4 || state.length !== 2 || city.length < 3) return;
+    const key = `${state}|${city}|${street}`;
+    if (lastStreetLookup.current === key) return;
+    lastStreetLookup.current = key;
+    setCepStatus("Buscando endereço pela rua...");
+    try {
+      const response = await fetch(`https://viacep.com.br/ws/${encodeURIComponent(state)}/${encodeURIComponent(city)}/${encodeURIComponent(street)}/json/`);
+      const addresses = await response.json() as Array<{ erro?: boolean; logradouro?: string; bairro?: string; localidade?: string; uf?: string; cep?: string }>;
+      const address = Array.isArray(addresses) ? addresses[0] : null;
+      if (!response.ok || !address || address.erro) throw new Error("Rua não encontrada. Confira cidade e UF.");
+      const number = rawStreet.match(/,\s*([0-9]+[a-zA-Z]?)\s*$/)?.[1];
+      const line = [address.logradouro, address.bairro].filter(Boolean).join(" · ");
+      const set = (name: string, value = "") => { const field = form.elements.namedItem(name); if (field instanceof HTMLInputElement) field.value = value; };
+      set("addressLine", number ? `${line}, ${number}` : line);
+      set("city", address.localidade ?? city); set("state", address.uf ?? state); set("postalCode", (address.cep ?? "").replace(/(\d{5})(\d{3})/, "$1-$2"));
+      setCepStatus(addresses.length > 1 ? "Mais de um endereço encontrado; confira o resultado preenchido." : "Endereço encontrado pela rua.");
+    } catch (reason) { lastStreetLookup.current = ""; setCepStatus(reason instanceof Error ? reason.message : "Não foi possível consultar a rua."); }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setClientNotice(null);
@@ -3159,12 +3563,20 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
       delete data[key];
     }
     if (Object.keys(processTypeDetails).length) data.processTypeDetails = processTypeDetails;
+    const serviceAreaDetails: Record<string, string> = {};
+    for (const key of Object.keys(data)) {
+      if (!key.startsWith("sad_")) continue;
+      const value = String(data[key] ?? "").trim();
+      if (value) serviceAreaDetails[key.slice(4)] = value;
+      delete data[key];
+    }
+    if (Object.keys(serviceAreaDetails).length) data.serviceAreaDetails = serviceAreaDetails;
     try {
       const contact = await api<{ id: string; linkedProcesses?: number }>(selected ? `/api/contacts/${selected.id}` : "/api/contacts", { method: selected ? "PATCH" : "POST", body: JSON.stringify(data) });
       const warnings: string[] = [];
       try { await onRefresh(); }
       catch { warnings.push("A lista não pôde ser atualizada; recarregue a página para conferir os dados."); }
-      if (!selected) { form.reset(); setDocumentCount(0); setCepStatus(""); }
+      if (!selected) { form.reset(); setFormResetKey((value) => value + 1); setDocumentCount(0); setCepStatus(""); }
       if (documents.length) {
         try {
           const upload = new FormData(); documents.forEach((file) => upload.append("documents", file));
@@ -3186,32 +3598,41 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
   if (section === "documents") return <DocumentsPanel contacts={contacts} googleDrive={googleDrive} onBack={() => setSection("clients")} />;
   if (section === "drive" && canManageDrive) return <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => setSection("clients")} />;
   return (
-    <section className="page clients-page"><header className="clients-hero"><div><h1>Cadastro de clientes</h1><p>WhatsApp vinculado às conversas <span>{contacts.length} contatos</span></p></div><div className="clients-hero-actions"><button className="outline" onClick={() => setSection("documents")}><FileText size={15} /> Documentos</button>{canManageDrive && <button className="outline" onClick={() => setSection("drive")}><FileText size={15} /> Drive completo</button>}<SearchBox value={search} onChange={setSearch} placeholder="Buscar cliente" /></div></header><div className="clients-kpis"><Kpi label="Total de clientes" value={contacts.length} detail="Base consolidada" /><Kpi label="Cadastros completos" value={completeContacts} detail="Dados conferidos" /><Kpi label="Pendentes" value={pendingContacts} detail="Aguardam informações" /><Kpi label="Com banco informado" value={bankContacts} detail="Prontos para triagem" /></div><div className="clients-grid"><form key={selected?.id ?? "new"} ref={formRef} className="card client-form" onSubmit={submit}>
+    <section className="page clients-page"><header className="clients-hero"><div><h1>Cadastro de clientes</h1><p>WhatsApp vinculado às conversas <span>{contacts.length} contatos</span></p></div><div className="clients-hero-actions"><button className="outline" onClick={() => setSection("documents")}><FileText size={15} /> Documentos</button>{canManageDrive && <button className="outline" onClick={() => setSection("drive")}><FileText size={15} /> Drive completo</button>}<SearchBox value={search} onChange={setSearch} placeholder="Buscar cliente" /></div></header><div className="clients-kpis"><Kpi label="Total de clientes" value={contacts.length} detail="Base consolidada" /><Kpi label="Cadastros completos" value={completeContacts} detail="Dados conferidos" /><Kpi label="Pendentes" value={pendingContacts} detail="Aguardam informações" /><Kpi label="Com banco informado" value={bankContacts} detail="Prontos para triagem" /></div><div className="clients-grid"><form key={`${selected?.id ?? "new"}-${formResetKey}`} ref={formRef} className="card client-form" onSubmit={submit}>
       <div className="form-title"><CircleUserRound size={32} /><div><h2>{selected ? "Editar cliente" : "Novo cliente"}</h2><p>{selected ? `Alterando cadastro de ${selected.name ?? selected.phone}` : "Campos com * são obrigatórios"}</p></div></div>
       <FormSection icon={<Users size={17} />} title="Dados pessoais" subtitle="Identificação e contatos do cliente.">
         <div className="form-grid"><Field label={selected ? "Nome completo" : "Nome completo *"} name="name" defaultValue={selected?.name ?? ""} autoComplete="name" required={!selected} /><Field label="WhatsApp *" name="phone" defaultValue={selected?.phone ?? ""} inputMode="tel" autoComplete="tel" placeholder="5592999999999" required /><Field label="Celular (alternativo)" name="phone2" defaultValue={selected?.phone2 ?? ""} inputMode="tel" autoComplete="tel" placeholder="5592999999999" /><Field label={selected ? "CPF" : "CPF *"} name="cpf" defaultValue={selected?.cpf ?? ""} inputMode="numeric" placeholder="000.000.000-00" required={!selected} /><Field label="RG" name="rg" defaultValue={selected?.rg ?? ""} /><Field label="Órgão emissor" name="rgIssuer" defaultValue={selected?.rgIssuer ?? ""} /><Field label="Data de nascimento" name="birthDate" defaultValue={selected?.birthDate ?? ""} type="date" /><Field label="E-mail" name="email" defaultValue={selected?.email ?? ""} type="email" autoComplete="email" /><Field label="E-mail (alternativo)" name="email2" defaultValue={selected?.email2 ?? ""} type="email" autoComplete="email" /></div>
       </FormSection>
-      <FormSection icon={<MapPin size={17} />} title="Endereço" subtitle="Usado para documentos e correspondência.">
-        <div className="form-grid address"><Field label="CEP" name="postalCode" defaultValue={selected?.postalCode ?? ""} inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" maxLength={9} onBlur={fillAddress} /><Field label="Logradouro, bairro e número" name="addressLine" defaultValue={selected?.addressLine ?? ""} autoComplete="street-address" /><Field label="Cidade" name="city" defaultValue={selected?.city ?? ""} autoComplete="address-level2" /><Field label="UF" name="state" defaultValue={selected?.state ?? ""} autoComplete="address-level1" maxLength={2} /></div>
-        {cepStatus && <small className="cep-status" aria-live="polite">{cepStatus}</small>}
+      <FormSection icon={<Share2 size={17} />} title="Origem do cliente" subtitle="Registre como este contato chegou até a Karrer.">
+        <ClientOriginField defaultOrigin={selected?.origin ?? ""} defaultReferrerName={selected?.referrerName ?? ""} />
       </FormSection>
-      <FormSection icon={<Landmark size={17} />} title="Atendimento financeiro" subtitle="Classificação comercial e dados do empréstimo.">
-        <div className="form-grid thirds"><BankField defaultValue={selected?.bank ?? ""} /><label>Classificação<select name="classification" defaultValue={selected?.classification ?? "warm"}><option value="hot">Quente</option><option value="warm">Morno</option><option value="cold">Frio</option></select></label><Field label="CCB" name="ccb" defaultValue={selected?.ccb ?? ""} /><label>Etapa do lead<select name="leadStage" defaultValue={leadStageValue(selected?.leadStage) ?? ""}><option value="">Não classificado</option>{leadStageOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label></div>
+      <FormSection icon={<MapPin size={17} />} title="Endereço" subtitle="Usado para documentos e correspondência.">
+        <div className="form-grid address"><Field label="CEP" name="postalCode" defaultValue={selected?.postalCode ?? ""} inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" maxLength={9} onInput={(event) => { if (event.currentTarget.value.replace(/\D/g, "").length === 8 && event.currentTarget.form) void lookupCep(event.currentTarget.form, event.currentTarget); }} onBlur={fillAddress} /><Field label="Logradouro, bairro e número" name="addressLine" defaultValue={selected?.addressLine ?? ""} autoComplete="street-address" onChange={scheduleStreetLookup} /><Field label="Cidade" name="city" defaultValue={selected?.city ?? ""} autoComplete="address-level2" onChange={scheduleStreetLookup} /><Field label="UF" name="state" defaultValue={selected?.state ?? ""} autoComplete="address-level1" maxLength={2} onChange={scheduleStreetLookup} /></div>
+        {cepStatus && <small className="cep-status" aria-live="polite">{cepStatus}</small>}
+        <small className="address-lookup-hint">Para buscar pela rua, informe também a cidade e a UF.</small>
+      </FormSection>
+      <FormSection icon={<Scale size={17} />} title="Área do atendimento" subtitle="Escolha a área jurídica para abrir os campos adequados ao caso.">
+        <ServiceAreaSection defaultArea={selected?.serviceArea ?? "financial"} defaultDetails={selected?.serviceAreaDetails ?? {}} defaultBank={selected?.bank ?? ""} defaultCcb={selected?.ccb ?? ""} defaultClassification={selected?.classification ?? "warm"} defaultLeadStage={leadStageValue(selected?.leadStage) ?? ""} />
       </FormSection>
       <FormSection icon={<Gavel size={17} />} title="Processo jurídico" subtitle="Opcional — ajuda a direcionar o atendimento e os campos específicos do processo.">
         <ProcessTypeSection defaultType={selected?.processType ?? ""} defaultDetails={selected?.processTypeDetails ?? {}} />
       </FormSection>
       {googleDrive ? <label className="dropzone"><Paperclip /> <span>{documentCount ? `${documentCount} documento(s) selecionado(s)` : "Selecionar documentos para salvar no Google Drive"}</span><input name="documents" type="file" multiple onChange={(event) => setDocumentCount(event.target.files?.length ?? 0)} /></label> : <div className="dropzone drive-pending"><Paperclip /> <span>Google Drive aguardando configuração do administrador</span></div>}
       {clientNotice && <div className={`client-notice ${clientNotice.tone}`} role="status">{clientNotice.message}</div>}
-      <div className="form-actions">{selected ? <button type="button" className="outline" disabled={busy} onClick={newClient}>Novo cliente</button> : <button type="reset" className="outline" onClick={() => { setCepStatus(""); setClientNotice(null); setDocumentCount(0); }}>Limpar formulário</button>}<button className="primary" disabled={busy}>{busy ? "Salvando..." : selected ? "Salvar alterações" : "Salvar cliente"}</button></div>
-    </form><aside className="card recent-card"><header><div><span>Base de clientes</span><h2>Clientes</h2></div><strong>{visible.length}</strong></header><p className="recent-hint">Selecione um cliente para editar seus dados.</p><div className="recent-list">{visible.map((contact) => <button type="button" className={`recent-person ${selectedId === contact.id ? "selected" : ""}`} aria-label={`Editar ${contact.name ?? contact.phone}`} aria-pressed={selectedId === contact.id} key={contact.id} onClick={() => edit(contact)}><Avatar name={contact.name} size="xs" /><span><strong>{contact.name ?? contact.phone}</strong><small>{leadStageLabel(contact.leadStage)} · {contact.bank ?? "Sem banco informado"}</small></span><i title={contact.profileComplete ? "Cadastro completo" : "Cadastro pendente"} className={contact.profileComplete ? "complete" : ""} /></button>)}{visible.length === 0 && <Empty text={search ? "Nenhum cliente corresponde à busca." : "Nenhum cliente cadastrado."} />}</div><div className="pending-box"><strong>{pendingContacts} contatos pendentes de cadastro</strong><span>Chegaram pelo WhatsApp sem ficha completa.</span></div></aside></div></section>
+      <div className="form-actions">{selected ? <button type="button" className="outline" disabled={busy} onClick={newClient}>Novo cliente</button> : <button type="reset" className="outline" onClick={() => { setFormResetKey((value) => value + 1); setCepStatus(""); setClientNotice(null); setDocumentCount(0); }}>Limpar formulário</button>}<button className="primary" disabled={busy}>{busy ? "Salvando..." : selected ? "Salvar alterações" : "Salvar cliente"}</button></div>
+    </form><aside className="card recent-card"><header><div><span>Base de clientes</span><h2>Clientes</h2></div><strong>{visible.length}</strong></header><p className="recent-hint">Selecione um cliente para editar seus dados.</p><div className="recent-list">{visible.map((contact) => <button type="button" className={`recent-person ${selectedId === contact.id ? "selected" : ""}`} aria-label={`Editar ${contact.name ?? contact.phone}`} aria-pressed={selectedId === contact.id} key={contact.id} onClick={() => edit(contact)}><Avatar name={contact.name} size="xs" /><span><strong>{contact.name ?? contact.phone}</strong><small>{contact.origin ? clientOriginLabel[contact.origin] : "Origem não informada"} · {leadStageLabel(contact.leadStage)}</small><small>{contact.origin === "referral" && contact.referrerName ? `Indicado por ${contact.referrerName}` : contact.bank ?? "Sem banco informado"}</small></span><i title={contact.profileComplete ? "Cadastro completo" : "Cadastro pendente"} className={contact.profileComplete ? "complete" : ""} /></button>)}{visible.length === 0 && <Empty text={search ? "Nenhum cliente corresponde à busca." : "Nenhum cliente cadastrado."} />}</div><div className="pending-box"><strong>{pendingContacts} contatos pendentes de cadastro</strong><span>Chegaram pelo WhatsApp sem ficha completa.</span></div></aside></div></section>
   );
 }
 
 type SettingsModal = { kind: "password" | "delete" | "email" | "profile"; user?: ManagedUser } | null;
-const accessLabels: Array<{ key: keyof Permissions; label: string }> = [
-  { key: "chat", label: "Chat" }, { key: "leads", label: "Leads" }, { key: "clients", label: "Clientes" }, { key: "publications", label: "Intimações" },
+const permissionCatalog: Array<{ key: keyof Permissions; label: string; description: string; protected?: boolean }> = [
+  { key: "chat", label: "Chat de atendimento", description: "Atendimento ao cliente e chat interno." },
+  { key: "leads", label: "Leads", description: "Leads, agenda, tarefas e encaminhamentos." },
+  { key: "clients", label: "Clientes", description: "Cadastro de clientes, processos e documentos." },
+  { key: "publications", label: "Intimações", description: "Central de intimações e providências jurídicas." },
+  { key: "settings", label: "Configurações", description: "Gestão de equipe e dados administrativos.", protected: true },
 ];
+const accessLabels = permissionCatalog.filter(({ key }) => key !== "settings");
 
 const activityPageColumns: Array<{ key: ActivityPageKey; label: string }> = [
   { key: "chat", label: "Chat" }, { key: "leads", label: "Leads" }, { key: "lead", label: "Ficha" },
@@ -3320,6 +3741,8 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [profileImage, setProfileImage] = useState<{ url: string; alt: string } | null>(null);
+  const [permissionDraft, setPermissionDraft] = useState<Permissions | null>(null);
 
   const loadUsers = useCallback(async () => {
     const data = await api<{ users: ManagedUser[] }>("/api/settings/users");
@@ -3356,8 +3779,24 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
     document.addEventListener("visibilitychange", refresh);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [loadUsers, loadZapiHealth]);
+  useEffect(() => {
+    if (!profileImage) return;
+    const previousOverflow = document.body.style.overflow;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setProfileImage(null); };
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [profileImage]);
 
-  function open(next: SettingsModal) { setError(""); setNotice(""); setModal(next); }
+  function open(next: SettingsModal) {
+    setError("");
+    setNotice("");
+    setPermissionDraft(next?.kind === "profile" && next.user ? { ...next.user.permissions } : null);
+    setModal(next);
+  }
   async function updateAccess(user: ManagedUser, patch: { active?: boolean; permission?: keyof Permissions; role?: "manager" | "attendant" }) {
     if (!canManageUsers || user.role === "admin" || user.id === currentUser.id) return;
     const next = { ...user, active: patch.active ?? user.active, role: patch.role ?? user.role, permissions: { ...user.permissions } };
@@ -3367,6 +3806,24 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
       await api(`/api/settings/users/${user.id}/access`, { method: "PATCH", body: JSON.stringify({ active: next.active, role: next.role, permissions: next.permissions }) });
       setNotice("Acessos atualizados no banco.");
     } catch (reason) { await loadUsers(); setError(reason instanceof Error ? reason.message : "Não foi possível atualizar os acessos."); }
+  }
+
+  async function saveProfilePermissions() {
+    if (!modal?.user || !permissionDraft || !canManageUsers || modal.user.role === "admin" || modal.user.id === currentUser.id) return;
+    setBusy(true); setError("");
+    try {
+      await api(`/api/settings/users/${modal.user.id}/access`, {
+        method: "PATCH",
+        body: JSON.stringify({ active: modal.user.active, role: modal.user.role, permissions: permissionDraft }),
+      });
+      const updatedUser = { ...modal.user, permissions: { ...permissionDraft } };
+      setUsers((current) => current.map((item) => item.id === updatedUser.id ? updatedUser : item));
+      setModal({ kind: "profile", user: updatedUser });
+      setNotice(`Permissões de ${updatedUser.name} atualizadas no banco.`);
+    } catch (reason) {
+      await loadUsers();
+      setError(reason instanceof Error ? reason.message : "Não foi possível salvar as permissões.");
+    } finally { setBusy(false); }
   }
 
   async function changeOwnPassword(event: FormEvent<HTMLFormElement>) {
@@ -3395,7 +3852,10 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
   }
 
   return <section className="page settings-page">
-    <div className="page-heading settings-heading"><div><span className="eyebrow">Administração</span><h1>Configurações</h1><p>{canManageUsers ? "Gerencie segurança, funções, usuários, presença e acessos por área." : "Consulte a equipe e os acessos cadastrados. Alterações ficam protegidas pelo administrador mestre."}</p></div></div>
+    <div className="settings-hero">
+      <div className="page-heading settings-heading"><div><span className="eyebrow">Administração</span><h1>Configurações</h1><p>{canManageUsers ? "Gerencie segurança, funções, usuários, presença e acessos por área." : "Consulte a equipe e os acessos cadastrados. Alterações ficam protegidas pelo administrador mestre."}</p></div></div>
+      <div className="settings-hero-note"><span><ShieldCheck size={16} /> {canManageUsers ? "Ambiente protegido" : "Modo consulta"}</span><small>{canManageUsers ? "As alterações são validadas pela API e registradas no sistema." : "As alterações ficam disponíveis somente para o administrador mestre."}</small></div>
+    </div>
     {notice && <div className="notice success">{notice}</div>}{error && !modal && <div className="notice error">{error}</div>}
     <div className="settings-overview">
       <div className="card security-card"><Avatar name={currentUser.name} imageUrl={currentUser.avatarUrl} /><div><span className="eyebrow">Minha conta</span><h2>{currentUser.name}</h2><p>{currentUser.email} · {accessRoleLabel(currentUser.role)}</p></div><button className="outline" onClick={() => open({ kind: "password" })}><KeyRound size={16} /> Alterar minha senha</button></div>
@@ -3417,13 +3877,14 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
     {modal?.kind === "password" && <Modal title="Alterar minha senha" subtitle="As outras sessões abertas serão encerradas." onClose={() => setModal(null)}><form className="modal-form" onSubmit={changeOwnPassword}><Field label="Senha atual" name="currentPassword" type="password" required /><Field label="Nova senha" name="newPassword" type="password" minLength={10} required /><Field label="Confirmar nova senha" name="confirmation" type="password" minLength={10} required />{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button type="button" className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Salvando..." : "Alterar senha"}</button></div></form></Modal>}
     {modal?.kind === "delete" && modal.user && <Modal title="Excluir usuário?" subtitle={`O acesso de ${modal.user.name} será removido permanentemente.`} tone="danger" onClose={() => setModal(null)}>{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="danger-button" disabled={busy} onClick={() => void removeUser()}>{busy ? "Excluindo..." : "Excluir usuário"}</button></div></Modal>}
     {modal?.kind === "email" && modal.user && <Modal title="Enviar redefinição?" subtitle={`Enviaremos um link seguro para ${modal.user.email}. O link expira em 30 minutos.`} onClose={() => setModal(null)}>{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="primary" disabled={busy} onClick={() => void emailReset()}>{busy ? "Enviando..." : "Enviar e-mail"}</button></div></Modal>}
-    {modal?.kind === "profile" && modal.user && <Modal title="Informações do usuário" subtitle="Perfil, presença e acessos cadastrados no sistema." onClose={() => setModal(null)}><div className="user-profile-modal"><div className="user-profile-hero"><Avatar name={modal.user.name} imageUrl={modal.user.avatarUrl} online={modal.user.online} /><div><h3>{modal.user.name}</h3><p>{modal.user.professionalRole ?? accessRoleLabel(modal.user.role)}</p><span className={`profile-state ${modal.user.online ? "online" : ""}`}><i />{modal.user.online ? "Online agora" : modal.user.lastSeenAt ? `Visto por último ${new Date(modal.user.lastSeenAt).toLocaleString("pt-BR")}` : "Offline"}</span></div></div><dl className="user-profile-details"><div><dt>E-mail</dt><dd>{modal.user.email}</dd></div><div><dt>Instagram</dt><dd>{modal.user.instagram || "Não informado"}</dd></div><div><dt>Tipo de acesso</dt><dd>{accessRoleLabel(modal.user.role)}</dd></div><div><dt>Conta</dt><dd>{modal.user.active ? "Ativa" : "Desativada"} · {modal.user.emailVerified ? "E-mail confirmado" : "E-mail pendente"}</dd></div><div><dt>Cadastrado em</dt><dd>{new Date(modal.user.createdAt).toLocaleString("pt-BR")}</dd></div></dl><div className="user-profile-permissions"><span>Acessos liberados</span><div>{accessLabels.map(({ key, label }) => <em className={modal.user!.permissions[key] ? "allowed" : ""} key={key}>{label}</em>)}</div><small>{modal.user.role === "admin" ? "O administrador mestre possui acesso completo e protegido." : modal.user.role === "manager" ? "O subadministrador não possui acesso a Configurações, mas pode atuar no Chat conforme a permissão liberada." : "As permissões só podem ser alteradas por você, administrador mestre."}</small></div></div></Modal>}
+    {modal?.kind === "profile" && modal.user && <Modal className="user-permissions-modal" title="Informações do usuário" subtitle="Perfil, presença e permissões do sistema." onClose={() => { setModal(null); setPermissionDraft(null); setProfileImage(null); }}><div className="user-profile-modal"><div className="user-profile-hero"><div className="user-profile-photo"><Avatar name={modal.user.name} imageUrl={modal.user.avatarUrl} online={modal.user.online} onClick={modal.user.avatarUrl ? () => setProfileImage({ url: modal.user!.avatarUrl!, alt: `Foto de ${modal.user!.name}` }) : undefined} />{modal.user.avatarUrl && <small>Clique para ampliar</small>}</div><div><h3>{modal.user.name}</h3><p>{modal.user.professionalRole ?? accessRoleLabel(modal.user.role)}</p><span className={`profile-state ${modal.user.online ? "online" : ""}`}><i />{modal.user.online ? "Online agora" : modal.user.lastSeenAt ? `Visto por último ${new Date(modal.user.lastSeenAt).toLocaleString("pt-BR")}` : "Offline"}</span></div></div><dl className="user-profile-details"><div><dt>E-mail</dt><dd>{modal.user.email}</dd></div><div><dt>Instagram</dt><dd>{modal.user.instagram || "Não informado"}</dd></div><div><dt>Tipo de acesso</dt><dd>{accessRoleLabel(modal.user.role)}</dd></div><div><dt>Conta</dt><dd>{modal.user.active ? "Ativa" : "Desativada"} · {modal.user.emailVerified ? "E-mail confirmado" : "E-mail pendente"}</dd></div><div><dt>Cadastrado em</dt><dd>{new Date(modal.user.createdAt).toLocaleString("pt-BR")}</dd></div></dl><div className="user-permissions-editor"><header><div><strong>Permissões do sistema</strong><small>Ative ou desative cada acesso para este usuário.</small></div><span className={`permission-mode ${canManageUsers && modal.user.role !== "admin" && modal.user.id !== currentUser.id ? "editable" : "locked"}`}>{canManageUsers && modal.user.role !== "admin" && modal.user.id !== currentUser.id ? "Edição protegida" : "Somente leitura"}</span></header><div className="user-permissions-list">{permissionCatalog.map(({ key, label, description, protected: isProtected }) => { const draft = permissionDraft ?? modal.user!.permissions; const locked = !canManageUsers || modal.user!.role === "admin" || modal.user!.id === currentUser.id || Boolean(isProtected); return <div className={`user-permission-item${draft[key] ? " enabled" : ""}${locked ? " locked" : ""}`} key={key}><div><strong>{label}</strong><small>{description}</small>{isProtected && <em>Exclusivo do administrador mestre</em>}</div><Toggle checked={draft[key]} disabled={locked || busy} label={`Acesso a ${label}`} ariaLabel={`Permissão ${label} de ${modal.user!.name}`} onChange={(checked) => setPermissionDraft((current) => ({ ...(current ?? draft), [key]: checked }))} /></div>; })}</div><p className="user-permissions-note">Processos, Agenda, Tarefas, Jurídico e Google Drive seguem as permissões das áreas relacionadas. Toda alteração é validada pela API e registrada no histórico.</p><small className="user-permissions-owner-note">{modal.user.role === "admin" ? "O administrador mestre possui acesso completo e protegido." : "As permissões só podem ser alteradas por você, administrador mestre."}</small>{error && <p className="form-error">{error}</p>}{canManageUsers && modal.user.role !== "admin" && modal.user.id !== currentUser.id && <div className="modal-actions"><button type="button" className="outline" onClick={() => setModal(null)}>Cancelar</button><button type="button" className="primary" disabled={busy} onClick={() => void saveProfilePermissions()}>{busy ? "Salvando..." : "Salvar permissões"}</button></div>}</div></div></Modal>}
+    {profileImage && <div className="image-lightbox" role="dialog" aria-modal="true" aria-label="Foto do usuário em tamanho completo" onMouseDown={(event) => event.target === event.currentTarget && setProfileImage(null)}><button type="button" className="image-lightbox-close" aria-label="Fechar foto" onClick={() => setProfileImage(null)}><X size={22} /></button><img src={profileImage.url} alt={profileImage.alt} /></div>}
   </section>;
 }
 
-function Toggle({ checked, defaultChecked, disabled, label, name, onChange }: { checked?: boolean; defaultChecked?: boolean; disabled?: boolean; label: string; name?: string; onChange?: (checked: boolean) => void }) {
+function Toggle({ checked, defaultChecked, disabled, label, ariaLabel, name, onChange }: { checked?: boolean; defaultChecked?: boolean; disabled?: boolean; label: string; ariaLabel?: string; name?: string; onChange?: (checked: boolean) => void }) {
   const state = checked === undefined ? { defaultChecked } : { checked };
-  return <label className="toggle" title={label}><input type="checkbox" name={name} {...state} disabled={disabled} onChange={(event) => onChange?.(event.target.checked)} /><span /></label>;
+  return <label className="toggle" title={label}><input type="checkbox" name={name} aria-label={ariaLabel ?? label} {...state} disabled={disabled} onChange={(event) => onChange?.(event.target.checked)} /><span /></label>;
 }
 
 function formatAudioDuration(seconds: number): string {
@@ -3460,7 +3921,7 @@ function AudioPreview({ src, recordedDuration }: { src: string; recordedDuration
 
 function Modal({ title, subtitle, tone, className, onClose, children }: { title: string; subtitle: string; tone?: "danger"; className?: string; onClose: () => void; children: React.ReactNode }) {
   useEffect(() => { const close = (event: KeyboardEvent) => event.key === "Escape" && onClose(); addEventListener("keydown", close); return () => removeEventListener("keydown", close); }, [onClose]);
-  return createPortal(<div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className={`modal-card modal-card-with-header ${tone ?? ""} ${className ?? ""}`} role="dialog" aria-modal="true" aria-label={title}><header className="modal-card-header"><div className="modal-mark">{tone === "danger" ? <Trash2 /> : <ShieldCheck />}</div><div className="modal-card-header-copy"><h2>{title}</h2><p>{subtitle}</p></div><button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header><div className="modal-card-body">{children}</div></section></div>, document.body);
+  return <ModalShell title={title} subtitle={subtitle} tone={tone} className={className} icon={tone === "danger" ? <Trash2 /> : <ShieldCheck />} onClose={onClose}>{children}</ModalShell>;
 }
 
 function formatWaitingTime(waitingSince: string, now: number): string {
@@ -3506,6 +3967,24 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 function Kpi({ label, value, detail, dark, tone }: { label: string; value: string | number; detail: string; dark?: boolean; tone?: Classification }) { return <div className={`kpi ${dark ? "dark" : ""} ${tone ?? ""}`}><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>; }
 function Field(props: React.InputHTMLAttributes<HTMLInputElement> & { label: string }) { const { label, ...input } = props; return <label>{label}<input {...input} /></label>; }
 
+function ServiceAreaSection({ defaultArea, defaultDetails, defaultBank, defaultCcb, defaultClassification, defaultLeadStage }: { defaultArea: string; defaultDetails: Record<string, string>; defaultBank: string; defaultCcb: string; defaultClassification: Classification | null; defaultLeadStage: string }) {
+  const initialArea = serviceAreaOptions.some((option) => option.value === defaultArea) ? defaultArea as ServiceAreaValue : "financial";
+  const [area, setArea] = useState<ServiceAreaValue>(initialArea);
+  const [bank, setBank] = useState(defaultBank);
+  const [ccb, setCcb] = useState(defaultCcb);
+  const extraFields = serviceAreaExtraFields[area];
+  return <div className="service-area-block">
+    <div className="service-area-head">
+      <label className="service-area-picker">Área principal<select name="serviceArea" value={area} onChange={(event) => setArea(event.target.value as ServiceAreaValue)}>{serviceAreaOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
+      <div className="service-area-summary"><strong>{serviceAreaLabel(area)}</strong><span>{area === "financial" ? "Dados comerciais e de crédito" : "Dados iniciais para direcionar o atendimento"}</span></div>
+    </div>
+    {area === "financial" ? <div className="form-grid service-area-fields financial-fields"><BankField key={area} defaultValue={bank} onValueChange={setBank} /><Field label="CCB" name="ccb" value={ccb} onChange={(event) => setCcb(event.target.value)} /></div> : <div className="form-grid service-area-fields">{extraFields.map((field) => <label key={field.key}>{field.label}<input name={`sad_${field.key}`} type={field.type === "date" ? "date" : "text"} defaultValue={defaultDetails[field.key] ?? ""} placeholder={field.placeholder} /></label>)}</div>}
+    {area !== "financial" && <><input type="hidden" name="bank" value={bank} /><input type="hidden" name="ccb" value={ccb} /></>}
+    <div className="form-grid service-area-common"><label>Classificação<select name="classification" defaultValue={defaultClassification ?? "warm"}><option value="hot">Quente</option><option value="warm">Morno</option><option value="cold">Frio</option></select></label><label>Etapa do lead<select name="leadStage" defaultValue={defaultLeadStage}><option value="">Não classificado</option>{leadStageOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label></div>
+    <p className="service-area-note">Os campos desta área são salvos junto ao cadastro e continuam disponíveis quando o cliente for editado.</p>
+  </div>;
+}
+
 function FormSection({ icon, title, subtitle, children }: { icon: React.ReactNode; title: string; subtitle?: string; children: React.ReactNode }) {
   return <section className="form-section">
     <header className="form-section-header">{icon}<div><strong>{title}</strong>{subtitle && <small>{subtitle}</small>}</div></header>
@@ -3513,10 +3992,11 @@ function FormSection({ icon, title, subtitle, children }: { icon: React.ReactNod
   </section>;
 }
 
-function BankField({ defaultValue }: { defaultValue: string }) {
+function BankField({ defaultValue, onValueChange }: { defaultValue: string; onValueChange?: (value: string) => void }) {
   const known = (bankOptions as readonly string[]).includes(defaultValue);
   const [choice, setChoice] = useState(defaultValue === "" ? "" : known ? defaultValue : "custom");
   const [custom, setCustom] = useState(known ? "" : defaultValue);
+  useEffect(() => { onValueChange?.(choice === "custom" ? custom : choice); }, [choice, custom, onValueChange]);
   return <div className="field bank-field">
     <label>Banco / Financeira
       <select value={choice} onChange={(event) => setChoice(event.target.value)}>
@@ -3528,6 +4008,25 @@ function BankField({ defaultValue }: { defaultValue: string }) {
     {choice === "custom"
       ? <input className="bank-custom-input" name="bank" placeholder="Nome do banco ou financeira" value={custom} onChange={(event) => setCustom(event.target.value)} />
       : <input type="hidden" name="bank" value={choice} />}
+  </div>;
+}
+
+function ClientOriginField({ defaultOrigin, defaultReferrerName }: { defaultOrigin: Contact["origin"] | ""; defaultReferrerName: string }) {
+  const [origin, setOrigin] = useState(defaultOrigin);
+  const isReferral = origin === "referral";
+  return <div className="client-origin-field">
+    <label>Como conheceu a Karrer?
+      <select name="origin" value={origin ?? ""} onChange={(event) => setOrigin(event.target.value as Contact["origin"] | "")}>
+        <option value="">Não informado</option>
+        <option value="instagram">Instagram</option>
+        <option value="traffic">Tráfego</option>
+        <option value="referral">Indicação</option>
+      </select>
+    </label>
+    {isReferral && <label className="referrer-field">Nome de quem indicou *
+      <input name="referrerName" defaultValue={defaultReferrerName} placeholder="Digite o nome da pessoa" required />
+    </label>}
+    <small className="client-origin-hint">Essa informação ajuda a identificar quais canais trazem novos clientes.</small>
   </div>;
 }
 

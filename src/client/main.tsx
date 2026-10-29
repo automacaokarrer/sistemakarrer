@@ -10,10 +10,14 @@ import "./processes.css";
 import "./legal.css";
 import "./modal-theme.css";
 import "./welcome.css";
+import "./theme.css";
+import { ThemeProvider } from "./theme";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ThemeProvider>
+      <App />
+    </ThemeProvider>
   </StrictMode>,
 );
 

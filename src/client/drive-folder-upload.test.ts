@@ -28,6 +28,12 @@ describe("buildFolderUploadPlan", () => {
     const plan = buildFolderUploadPlan(entries);
     expect(plan.directories.sort()).toEqual(["Pasta1", "Pasta2"]);
   });
+
+  it("mantém uma pasta vazia no plano de criação", () => {
+    const plan = buildFolderUploadPlan([{ relativePath: "PastaVazia" }]);
+    expect(plan.directories).toEqual(["PastaVazia"]);
+    expect(plan.filesByDirectory.size).toBe(0);
+  });
 });
 
 describe("chunkFilesBySize", () => {

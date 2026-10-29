@@ -14,7 +14,7 @@ function fixture() {
     media_key TEXT, thumbnail_key TEXT, file_name TEXT, mime TEXT, size INTEGER, duration INTEGER,
     status TEXT, zapi_message_id TEXT, recipient_phone TEXT, sender_user_id TEXT, created_at TEXT,
     edited_at TEXT, deleted_at TEXT, recipient_mismatch_at TEXT, mutation_token TEXT);
-    CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, created_at TEXT);
+    CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, avatar_key TEXT, created_at TEXT);
     CREATE TABLE audit_logs (id TEXT, actor_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, metadata_json TEXT);`);
   const broadcast = vi.fn(async () => undefined);
   const mediaDelete = vi.fn(async () => undefined);

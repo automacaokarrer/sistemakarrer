@@ -15,7 +15,9 @@ import {
   updateConversationArchive,
   listMessages,
   listConversationAssignmentEvents,
+  listConversationEntryEvents,
   markConversationRead,
+  recordConversationEntry,
   updateConversationAssignee,
   updateConversationLuna,
   updateConversationStatus,
@@ -28,7 +30,7 @@ import {
 import type { AppEnv } from "./types";
 import { handleZApiWebhook } from "./webhook";
 import { createUser, deleteUser, getUserAvatar, listChatAttendants, listLeadAttendants, listUsers, registerUser, sendPasswordReset, updateUserAccess } from "./settings";
-import { completeDriveOAuth, createDriveFolder, deleteContactDocument, deleteDriveFile, downloadContactDocument, downloadDriveFile, ensureDriveWatch, handleDriveWebhook, listContactDocuments, listDriveFiles, renameContactDocument, renameDriveFile, startDriveOAuth, uploadContactDocuments, uploadDriveFiles } from "./drive";
+import { completeDriveOAuth, createDriveFolder, deleteContactDocument, deleteDriveFile, downloadContactDocument, downloadDriveFile, ensureDriveWatch, handleDriveWebhook, listContactDocuments, listDriveFiles, renameContactDocument, renameDriveFile, startDriveOAuth, thumbnailDriveFile, uploadContactDocuments, uploadDriveFiles } from "./drive";
 import { DRIVE_ROOM, INBOX_ROOM, TEAM_ROOM } from "./realtime";
 import { handleLunaRequest } from "./luna";
 import { listConversationTags, updateConversationTag } from "./tags";
@@ -41,8 +43,10 @@ import { calendarReport, confirmCalendarSuggestion, createCalendarEvent, deleteC
 import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
 import { backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
-import { createProcess, deleteProcess, getProcess, listProcessOptions, listProcesses, processAlerts, processesReport, updateProcess } from "./processes";
+import { createProcess, deleteProcess, getProcess, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, updateProcess } from "./processes";
+import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process-drafts";
 import { legalReferralHistory, listLegalReferrals, updateLegalReferral } from "./legal-referrals";
+import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
   return json(payload, { status, headers: { "Set-Cookie": cookie } });
@@ -100,6 +104,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/team-chat/ws") return env.CHAT_ROOMS.getByName(TEAM_ROOM).fetch(request);
   const teamImage = routeMatch(pathname, /^\/api\/team-chat\/messages\/([^/]+)\/image$/);
   if (method === "GET" && teamImage) return getTeamImage(env, teamImage[1]);
+  const chatUserAvatar = routeMatch(pathname, /^\/api\/chat\/users\/([^/]+)\/avatar$/);
+  if (method === "GET" && chatUserAvatar) {
+    requireAnyPermission(user, ["chat", "leads"]);
+    return getUserAvatar(env, decodeURIComponent(chatUserAvatar[1]));
+  }
   if (method === "GET" && pathname === "/api/link-preview") {
     requireAnyPermission(user, ["chat", "leads"]);
     return getLinkPreview(url);
@@ -182,6 +191,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAnyPermission(user, ["chat", "leads"]);
     return createTask(request, env, user);
   }
+  const processTask = routeMatch(pathname, /^\/api\/processes\/([^/]+)\/tasks$/);
+  if (method === "POST" && processTask) {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return createTask(request, env, user, decodeURIComponent(processTask[1]));
+  }
   const task = routeMatch(pathname, /^\/api\/tasks\/([^/]+)$/);
   if (method === "PATCH" && task) {
     requireAnyPermission(user, ["chat", "leads"]);
@@ -193,7 +207,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   }
   if (method === "GET" && pathname === "/api/processes/options") {
     requireAnyPermission(user, ["clients", "leads", "settings"]);
-    return listProcessOptions(env);
+    return listProcessOptions(env, url);
+  }
+  if (method === "GET" && pathname === "/api/tasks/process-options") {
+    requireAnyPermission(user, ["chat", "leads"]);
+    return listTaskProcessOptions(env, url);
   }
   if (method === "GET" && pathname === "/api/processes/alerts") {
     requireAnyPermission(user, ["clients", "leads", "publications", "settings"]);
@@ -202,6 +220,18 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/processes/report") {
     requireAnyPermission(user, ["clients", "leads", "settings"]);
     return processesReport(env, url);
+  }
+  if (method === "GET" && pathname === "/api/processes/draft") {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return getProcessDraft(env, user);
+  }
+  if (method === "PUT" && pathname === "/api/processes/draft") {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return saveProcessDraft(request, env, user);
+  }
+  if (method === "DELETE" && pathname === "/api/processes/draft") {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return deleteProcessDraft(env, user);
   }
   if (method === "GET" && pathname === "/api/processes") {
     requireAnyPermission(user, ["clients", "leads", "settings"]);
@@ -347,7 +377,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   }
   const driveFileDownload = routeMatch(pathname, /^\/api\/drive\/files\/([^/]+)\/download$/);
   if (method === "GET" && driveFileDownload) {
-    return downloadDriveFile(env, driveFileDownload[1], url.searchParams.get("filename"));
+    return downloadDriveFile(env, driveFileDownload[1], url.searchParams.get("filename"), url.searchParams.get("inline") === "1");
+  }
+  const driveFileThumbnail = routeMatch(pathname, /^\/api\/drive\/files\/([^/]+)\/thumbnail$/);
+  if (method === "GET" && driveFileThumbnail) {
+    return thumbnailDriveFile(env, driveFileThumbnail[1]);
   }
   const documentDownload = routeMatch(pathname, /^\/api\/documents\/([^/]+)\/download$/);
   if (method === "GET" && documentDownload) {
@@ -443,6 +477,16 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (conversationAssignmentEvents && method === "GET") {
     requirePermission(user, "chat");
     return listConversationAssignmentEvents(env, conversationAssignmentEvents[1]);
+  }
+
+  const conversationEntryEvents = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/entry-events$/);
+  if (conversationEntryEvents && method === "GET") {
+    requirePermission(user, "chat");
+    return listConversationEntryEvents(env, conversationEntryEvents[1]);
+  }
+  if (conversationEntryEvents && method === "POST") {
+    requirePermission(user, "chat");
+    return recordConversationEntry(env, user, conversationEntryEvents[1]);
   }
 
   const conversationLuna = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/luna$/);
@@ -560,8 +604,17 @@ export default {
       return error("Erro interno do servidor.", 500);
     }
   },
-  async scheduled(_controller, env, ctx): Promise<void> {
-    ctx.waitUntil(scheduledPublicationSync(env));
+  async scheduled(controller, env, ctx): Promise<void> {
+    const sync = scheduledPublicationSync(env).catch((reason) => {
+      console.error(JSON.stringify({ event: "publications.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+    });
+    if (isDailyReportHour(controller.scheduledTime)) {
+      ctx.waitUntil(sync.then(() => sendDailyWhatsAppReports(env)).catch((reason) => {
+        console.error(JSON.stringify({ event: "daily_whatsapp_report.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+      }));
+    } else {
+      ctx.waitUntil(sync);
+    }
     ctx.waitUntil(ensureDriveWatch(env).catch((reason) => console.error(JSON.stringify({ event: "drive.watch.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
   },
 } satisfies ExportedHandler<AppEnv>;

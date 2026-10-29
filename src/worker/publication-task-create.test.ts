@@ -33,7 +33,7 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql"]) {
+  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0046_publication_task_idempotency.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
   }
 }
@@ -98,6 +98,46 @@ describe("criação de tarefa pela Central de Intimações", () => {
       await createPublicationTask(request, env, { id: "user-1", role: "admin" } as SessionUser, "pub-1");
       const row = sqlite.prepare("SELECT operational_status AS operationalStatus FROM judicial_publications WHERE id = 'pub-1'").get() as { operationalStatus: string };
       expect(row.operationalStatus).toBe("in_analysis");
+    } finally { sqlite.close(); }
+  });
+
+  it("é idempotente e confirma o prazo no mesmo lote da tarefa", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('user-1', 'Kariny', 'kariny@karrer.test', 'hash', 'salt')").run();
+      sqlite.prepare("INSERT INTO judicial_publications (id, content_hash, original_text, processing_status) VALUES ('pub-1', 'hash-1', 'Texto da publicação.', 'needs_review')").run();
+      sqlite.prepare("INSERT INTO publication_deadlines (id, publication_id, kind, due_on, status) VALUES ('deadline-1', 'pub-1', 'critical', '2026-11-20', 'suggested')").run();
+      const env = buildEnv(sqlite);
+      const makeRequest = () => new Request("https://example.test/api/publications/pub-1/tasks", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Contrarrazões", priority: "high", assigneeId: null, dueAt: "2026-11-20T13:00:00.000Z", idempotencyKey: "direct-task-1", deadlineId: "deadline-1", deadlineDueOn: "2026-11-20", confirmDeadline: true }),
+      });
+
+      const first = await createPublicationTask(makeRequest(), env, { id: "user-1", role: "admin" } as SessionUser, "pub-1");
+      const second = await createPublicationTask(makeRequest(), env, { id: "user-1", role: "admin" } as SessionUser, "pub-1");
+      expect(first.status).toBe(201);
+      expect(second.status).toBe(200);
+      expect(sqlite.prepare("SELECT COUNT(*) AS total FROM tasks").get()).toMatchObject({ total: 1 });
+      expect(sqlite.prepare("SELECT status, due_on AS dueOn FROM publication_deadlines WHERE id = 'deadline-1'").get()).toMatchObject({ status: "confirmed", dueOn: "2026-11-20" });
+    } finally { sqlite.close(); }
+  });
+
+  it("recusa prazo inválido e responsável inativo antes de gravar a tarefa", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, active) VALUES ('user-1', 'Kariny', 'kariny@karrer.test', 'hash', 'salt', 1), ('inactive-1', 'Inativo', 'inativo@karrer.test', 'hash', 'salt', 0)").run();
+      sqlite.prepare("INSERT INTO judicial_publications (id, content_hash, original_text, processing_status) VALUES ('pub-1', 'hash-1', 'Texto da publicação.', 'needs_review')").run();
+      const env = buildEnv(sqlite);
+      const makeRequest = (body: Record<string, unknown>) => new Request("https://example.test/api/publications/pub-1/tasks", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Acompanhar providência", ...body }),
+      });
+
+      await expect(createPublicationTask(makeRequest({ dueAt: "prazo-invalido" }), env, { id: "user-1", role: "admin" } as SessionUser, "pub-1")).rejects.toThrow("Prazo da tarefa inválido.");
+      await expect(createPublicationTask(makeRequest({ assigneeId: "inactive-1" }), env, { id: "user-1", role: "admin" } as SessionUser, "pub-1")).rejects.toThrow("Responsável da tarefa não encontrado ou está inativo.");
+      expect(sqlite.prepare("SELECT COUNT(*) AS total FROM tasks").get()).toMatchObject({ total: 0 });
     } finally { sqlite.close(); }
   });
 });

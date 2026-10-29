@@ -40,6 +40,20 @@ describe("edição de cliente", () => {
     expect(contactInput({ ...pending, name: "Contato", leadStage: "contract_signed" }, true)).toMatchObject({ leadStage: "contract_signed" });
     expect(() => leadStage("etapa-inexistente")).toThrow(HttpError);
   });
+
+  it("exige o nome de quem indicou quando a origem é indicação", () => {
+    expect(() => contactInput({ ...pending, name: "Contato", origin: "referral" }, true)).toThrow("Informe quem indicou o cliente.");
+    expect(contactInput({ ...pending, name: "Contato", origin: "referral", referrerName: "Ana Paula" }, true))
+      .toMatchObject({ origin: "referral", referrerName: "Ana Paula" });
+    expect(contactInput({ ...pending, name: "Contato", origin: "instagram", referrerName: "Ignorado" }, true))
+      .toMatchObject({ origin: "instagram", referrerName: null });
+  });
+
+  it("aceita e normaliza a área de atendimento e seus detalhes", () => {
+    expect(contactInput({ ...pending, name: "Contato", serviceArea: "labor", serviceAreaDetails: { employer: "Empresa", jobTitle: "Analista", ignored: 42 } }, true))
+      .toMatchObject({ serviceArea: "labor", serviceAreaDetailsJson: JSON.stringify({ employer: "Empresa", jobTitle: "Analista" }) });
+    expect(contactInput({ ...pending, name: "Contato", serviceArea: "unknown" }, true)).toMatchObject({ serviceArea: null, serviceAreaDetailsJson: null });
+  });
 });
 
 describe("download de mídia privada", () => {
@@ -111,6 +125,7 @@ describe("eventos de atendimento no chat", () => {
       CREATE TABLE conversations (id TEXT PRIMARY KEY, assignee_id TEXT, unread_count INTEGER DEFAULT 0, waiting_since TEXT, service_status TEXT, luna_autonomous_enabled INTEGER DEFAULT 0, luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT);
       CREATE TABLE audit_logs (id TEXT, actor_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, metadata_json TEXT);
       CREATE TABLE conversation_assignment_events (id TEXT PRIMARY KEY, conversation_id TEXT, from_user_id TEXT, from_user_name TEXT, to_user_id TEXT, to_user_name TEXT, created_at TEXT);
+      CREATE TABLE conversation_entry_events (id TEXT PRIMARY KEY, conversation_id TEXT, user_id TEXT, user_name TEXT, created_at TEXT);
       INSERT INTO users VALUES ('ana', 'Ana', 'attendant', 1, 1);
       INSERT INTO users VALUES ('joao', 'João', 'attendant', 1, 1);
       INSERT INTO conversations VALUES ('conversation-1', NULL, 2, '2026-10-20T10:00:00.000Z', 'new', 0, NULL, NULL, NULL);
@@ -172,11 +187,11 @@ describe("histórico de mensagens do chat", () => {
     const db = new DatabaseSync(":memory:");
     try {
       db.exec(`
-        CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, created_at TEXT);
+        CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, avatar_key TEXT, created_at TEXT);
         CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, sender_user_id TEXT, direction TEXT, type TEXT, body TEXT,
           media_key TEXT, file_name TEXT, duration INTEGER, status TEXT, zapi_message_id TEXT, recipient_phone TEXT,
           edited_at TEXT, deleted_at TEXT, recipient_mismatch_at TEXT, created_at TEXT);
-        INSERT INTO users VALUES ('ana', 'Ana', '2026-10-01T00:00:00.000Z');
+        INSERT INTO users VALUES ('ana', 'Ana', 'avatar/ana', '2026-10-01T00:00:00.000Z');
         INSERT INTO messages VALUES ('message-1', 'conversation-1', 'ana', 'outbound', 'text', 'Olá', NULL, NULL, NULL, 'sent', NULL, NULL, NULL, NULL, NULL, '2026-10-22T10:00:00.000Z');
         INSERT INTO messages VALUES ('message-2', 'conversation-1', NULL, 'inbound', 'text', 'Oi, tudo bem?', NULL, NULL, NULL, 'received', NULL, NULL, NULL, NULL, NULL, '2026-10-22T10:01:00.000Z');
       `);
@@ -190,7 +205,7 @@ describe("histórico de mensagens do chat", () => {
       expect(response.status).toBe(200);
       const data = await response.json() as { messages: Array<{ id: string; senderName: string | null; body: string }> };
       expect(data.messages).toHaveLength(2);
-      expect(data.messages[0]).toMatchObject({ id: "message-1", senderName: "Ana", body: "Olá" });
+      expect(data.messages[0]).toMatchObject({ id: "message-1", senderName: "Ana", senderAvatarUrl: "/api/chat/users/ana/avatar", body: "Olá" });
       expect(data.messages[1]).toMatchObject({ id: "message-2", senderName: null, body: "Oi, tudo bem?" });
     } finally { db.close(); }
   });

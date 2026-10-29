@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDriveFolder } from "./drive";
+import { createDriveFolder, downloadDriveFile, renameDriveFile, thumbnailDriveFile, uploadDriveFiles } from "./drive";
 import type { AppEnv, SessionUser } from "./types";
 
 function buildEnv(sqlite: DatabaseSync, overrides: Partial<AppEnv> = {}): AppEnv {
@@ -101,6 +101,135 @@ describe("criação de pastas no Google Drive", () => {
       const response = await createDriveFolder(request, env, user);
       expect(response.status).toBe(201);
       expect(folderRequestBody).toMatchObject({ parents: ["parent-folder-id-0123456789"] });
+    } finally { sqlite.close(); }
+  });
+
+  it("envia documentos para a pasta atual quando parentId é informado", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Admin", "admin@example.test", "hash", "salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1" } as SessionUser;
+      let uploadBody = "";
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "token-xyz" }), { status: 200 });
+        if (url.includes("upload/drive/v3/files") && init?.method === "POST") {
+          uploadBody = new TextDecoder().decode(init.body as Uint8Array);
+          return new Response(JSON.stringify({ id: "file-123", name: "contrato.pdf", mimeType: "application/pdf", size: "3" }), { status: 200 });
+        }
+        throw new Error(`fetch não esperado: ${url}`);
+      }));
+
+      const form = new FormData();
+      form.append("files", new File(["pdf"], "contrato.pdf", { type: "application/pdf" }));
+      const request = new Request("https://crmkarrer.com.br/api/drive/files?parentId=parent-folder-id-0123456789", { method: "POST", body: form });
+      const response = await uploadDriveFiles(request, env, user, new URL(request.url));
+
+      expect(response.status).toBe(201);
+      expect(uploadBody).toContain('"parents":["parent-folder-id-0123456789"]');
+    } finally { sqlite.close(); }
+  });
+
+  it("preserva o MIME de PDF quando o navegador envia File.type vazio", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Admin", "admin@example.test", "hash", "salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1" } as SessionUser;
+      let uploadBody = "";
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "token-xyz" }), { status: 200 });
+        if (url.includes("upload/drive/v3/files") && init?.method === "POST") {
+          uploadBody = new TextDecoder().decode(init.body as Uint8Array);
+          return new Response(JSON.stringify({ id: "file-pdf-123", name: "contrato.pdf", mimeType: "application/octet-stream", size: "3" }), { status: 200 });
+        }
+        throw new Error(`fetch não esperado: ${url}`);
+      }));
+
+      const form = new FormData();
+      form.append("files", new File(["pdf"], "contrato.pdf"));
+      const response = await uploadDriveFiles(new Request("https://crmkarrer.com.br/api/drive/files", { method: "POST", body: form }), env, user, new URL("https://crmkarrer.com.br/api/drive/files"));
+      const body = await response.json() as { files: Array<{ mimeType: string }> };
+      expect(uploadBody).toContain("Content-Type: application/pdf");
+      expect(body.files[0]?.mimeType).toBe("application/pdf");
+    } finally { sqlite.close(); }
+  });
+
+  it("devolve PDF inline com o MIME correto quando o Drive retorna octet-stream", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      const env = buildEnv(sqlite);
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "token-xyz" }), { status: 200 });
+        return new Response("%PDF-1.7", { status: 200, headers: { "Content-Type": "application/octet-stream" } });
+      }));
+
+      const response = await downloadDriveFile(env, "file-pdf-123", "contrato.pdf", true);
+      expect(response.headers.get("Content-Type")).toBe("application/pdf");
+      expect(response.headers.get("Content-Disposition")).toContain("inline");
+    } finally { sqlite.close(); }
+  });
+
+  it("proxy a miniatura privada do Google Drive sem expor o link original", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      const env = buildEnv(sqlite);
+      const requested: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        requested.push(url);
+        if (url.includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "token-xyz" }), { status: 200 });
+        if (url.includes("/drive/v3/files/file-thumb-123")) return new Response(JSON.stringify({ id: "file-thumb-123", name: "peticao.pdf", mimeType: "application/pdf", thumbnailLink: "https://thumb.private.example/abc" }), { status: 200 });
+        if (url.includes("thumb.private.example")) return new Response("thumbnail", { status: 200, headers: { "Content-Type": "image/jpeg" } });
+        throw new Error(`fetch não esperado: ${url}`);
+      }));
+
+      const response = await thumbnailDriveFile(env, "file-thumb-123");
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("image/jpeg");
+      expect(requested).toContain("https://thumb.private.example/abc");
+    } finally { sqlite.close(); }
+  });
+
+  it("move uma pasta existente para outra pasta usando addParents e removeParents", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Admin", "admin@example.test", "hash", "salt");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1" } as SessionUser;
+      let requestedUrl: URL | null = null;
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "token-xyz" }), { status: 200 });
+        if (url.includes("/drive/v3/files/folder-source-012345") && init?.method === "PATCH") {
+          requestedUrl = new URL(url);
+          return new Response(JSON.stringify({ id: "folder-source-012345", name: "Pasta antiga", mimeType: "application/vnd.google-apps.folder", parents: ["folder-target-012345"] }), { status: 200 });
+        }
+        throw new Error(`fetch não esperado: ${url}`);
+      }));
+
+      const request = new Request("https://crmkarrer.com.br/api/drive/files/folder-source-012345", {
+        method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ parentId: "folder-target-012345", previousParentId: "root" }),
+      });
+      const response = await renameDriveFile(request, env, user, "folder-source-012345");
+      expect(response.status).toBe(200);
+      expect(requestedUrl).not.toBeNull();
+      const moveUrl = requestedUrl as unknown as URL;
+      expect(moveUrl.searchParams.get("addParents")).toBe("folder-target-012345");
+      expect(moveUrl.searchParams.get("removeParents")).toBe("root");
+      expect(sqlite.prepare("SELECT action FROM audit_logs WHERE entity_id = ?").get("folder-source-012345")).toMatchObject({ action: "drive.file.move" });
     } finally { sqlite.close(); }
   });
 

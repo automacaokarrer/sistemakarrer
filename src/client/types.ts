@@ -129,6 +129,7 @@ export interface Message {
   recipientMismatch?: boolean;
   senderUserId?: string | null;
   senderName?: string | null;
+  senderAvatarUrl?: string | null;
 }
 
 export interface AssignmentEvent {
@@ -138,6 +139,14 @@ export interface AssignmentEvent {
   fromUserName: string | null;
   toUserId: string;
   toUserName: string;
+  createdAt: string;
+}
+
+export interface ConversationEntryEvent {
+  id: string;
+  conversationId: string;
+  userId: string;
+  userName: string;
   createdAt: string;
 }
 
@@ -184,6 +193,8 @@ export interface Contact {
   phone: string;
   phone2: string | null;
   name: string | null;
+  origin: "instagram" | "traffic" | "referral" | null;
+  referrerName: string | null;
   cpf: string | null;
   rg: string | null;
   rgIssuer: string | null;
@@ -196,6 +207,8 @@ export interface Contact {
   postalCode: string | null;
   bank: string | null;
   ccb: string | null;
+  serviceArea: string | null;
+  serviceAreaDetails: Record<string, string> | null;
   processType: string | null;
   processTypeDetails: Record<string, string> | null;
   profileComplete: boolean;
@@ -229,6 +242,7 @@ export interface DriveBrowserFile {
   modifiedAt: string | null;
   parents: string[];
   iconUrl: string | null;
+  thumbnailUrl?: string | null;
   isFolder: boolean;
 }
 
@@ -282,6 +296,8 @@ export interface CalendarEvent {
   taskId?: string;
   taskStatus?: TaskStatus;
   taskPriority?: TaskPriority;
+  relatedTaskCount?: number;
+  relatedTaskSummaries?: Array<{ id: string; title: string; dueAt: string | null; status: TaskStatus; assigneeName: string | null }>;
   createdAt: string;
   updatedAt: string;
 }
@@ -368,6 +384,14 @@ export interface ProcessSummary {
   requestDate: string | null;
   notes: string | null;
   internalNotes: string | null;
+  clientNames: string | null;
+  clientOrigin: "instagram" | "facebook" | "person_referral" | null;
+  clientReferrerName: string | null;
+  originProcessId: string | null;
+  originProcessInternalCode: string | null;
+  originProcessTitle: string | null;
+  originProcessCnjNumber: string | null;
+  childProcessCount: number;
   status: ProcessStatus;
   responsibleUserId: string | null;
   responsibleUserName: string | null;
@@ -378,6 +402,13 @@ export interface ProcessSummary {
   eventCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TaskProcessOption {
+  id: string;
+  internalCode: string;
+  cnjNumber: string | null;
+  title: string;
 }
 
 export interface ProcessParty {

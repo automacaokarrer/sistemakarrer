@@ -1,14 +1,16 @@
 import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
 import { matchContactIdByDocument, parseProcessTypeDetails, processTypeDetailsJson, processTypeValue } from "./process-type";
-import { logProcessTimeline, propagateProcessToTasks } from "./process-timeline";
+import { logProcessTimeline, propagateProcessToTasks, propagateSoleProcessContactTasks } from "./process-timeline";
 import { isCriminalPublication, publicationUrgencyLevel } from "./publications";
 import { repairMojibake } from "./text-normalization";
+import { clearProcessDraft } from "./process-drafts";
 import type { AppEnv, SessionUser } from "./types";
 
 type ProcessStatus = "active" | "archived" | "closed";
 const processStatusLabels: Record<ProcessStatus, string> = { active: "Ativo", archived: "Arquivado", closed: "Encerrado" };
 type ProcessNature = "judicial" | "administrative";
+type ProcessClientOrigin = "instagram" | "facebook" | "person_referral";
 type PartyRole = "client" | "active" | "passive" | "third_party" | "representative" | "other";
 
 type ProcessRow = {
@@ -39,14 +41,22 @@ type ProcessRow = {
   requestDate: string | null;
   notes: string | null;
   internalNotes: string | null;
+  clientNames: string | null;
   status: ProcessStatus;
   responsibleUserId: string | null;
+  clientOrigin: ProcessClientOrigin | null;
+  clientReferrerName: string | null;
+  originProcessId: string | null;
+  originProcessInternalCode: string | null;
+  originProcessTitle: string | null;
+  originProcessCnjNumber: string | null;
   responsibleUserName: string | null;
   lawyerNames: string | null;
   partiesCount: number;
   publicationCount: number;
   taskCount: number;
   eventCount: number;
+  childProcessCount: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -59,11 +69,22 @@ const processColumns = `p.id, p.internal_code AS internalCode, p.normalized_cnj 
   p.court_division AS courtDivision, p.court_body AS courtBody, p.instance,
   p.distribution_date AS distributionDate, p.filing_date AS filingDate, p.request_date AS requestDate,
   p.notes, p.internal_notes AS internalNotes, p.status, p.responsible_user_id AS responsibleUserId,
+  (SELECT GROUP_CONCAT(client_party.name, ', ') FROM (
+    SELECT pp_client.name FROM process_parties pp_client
+    WHERE pp_client.process_id = p.id AND pp_client.role = 'client'
+    ORDER BY pp_client.name COLLATE NOCASE LIMIT 2
+  ) AS client_party) AS clientNames,
+  p.client_origin AS clientOrigin, p.client_referrer_name AS clientReferrerName,
+  p.origin_process_id AS originProcessId,
+  origin_process.internal_code AS originProcessInternalCode,
+  origin_process.title AS originProcessTitle,
+  origin_process.cnj_number AS originProcessCnjNumber,
   responsible.name AS responsibleUserName, GROUP_CONCAT(DISTINCT ml.full_name) AS lawyerNames,
   (SELECT COUNT(*) FROM process_parties pp WHERE pp.process_id = p.id) AS partiesCount,
   (SELECT COUNT(*) FROM judicial_publications jp WHERE jp.process_id = p.id) AS publicationCount,
   (SELECT COUNT(*) FROM tasks t WHERE t.process_id = p.id) AS taskCount,
   (SELECT COUNT(*) FROM calendar_events ce WHERE ce.process_id = p.id) AS eventCount,
+  (SELECT COUNT(*) FROM legal_processes child WHERE child.origin_process_id = p.id) AS childProcessCount,
   p.created_at AS createdAt, p.updated_at AS updatedAt`;
 
 function normalizeCnj(value: unknown): string | null {
@@ -102,6 +123,13 @@ function processNature(value: unknown, fallback: ProcessNature = "judicial"): Pr
   return value;
 }
 
+function processClientOrigin(value: unknown, fallback: ProcessClientOrigin | null = null): ProcessClientOrigin | null {
+  if (value === undefined) return fallback;
+  if (value === null || value === "") return null;
+  if (value === "instagram" || value === "facebook" || value === "person_referral") return value;
+  throw new HttpError("Origem do cliente inválida.", 422);
+}
+
 type TaskPriority = "low" | "normal" | "high" | "urgent";
 
 function taskPriority(value: unknown): TaskPriority {
@@ -130,6 +158,7 @@ function parseArray(value: unknown): unknown[] {
 
 async function processQuery(env: AppEnv, processId: string): Promise<ProcessRow | null> {
   return env.DB.prepare(`SELECT ${processColumns} FROM legal_processes p
+    LEFT JOIN legal_processes origin_process ON origin_process.id = p.origin_process_id
     LEFT JOIN users responsible ON responsible.id = p.responsible_user_id
     LEFT JOIN process_lawyers pl ON pl.process_id = p.id
     LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id
@@ -220,12 +249,25 @@ export async function processAlerts(env: AppEnv, user: SessionUser): Promise<Res
   return json({ alerts });
 }
 
-export async function listProcessOptions(env: AppEnv): Promise<Response> {
-  const [lawyers, users] = await Promise.all([
+export async function listProcessOptions(env: AppEnv, url: URL = new URL("https://example.test")): Promise<Response> {
+  const query = cleanText(url.searchParams.get("q"), 240);
+  const values: string[] = [];
+  const conditions = ["1 = 1"];
+  if (query) {
+    const text = `%${query.replace(/[%_]/g, "")}%`;
+    conditions.push(`(p.internal_code LIKE ?1 OR p.cnj_number LIKE ?2 OR p.title LIKE ?3 OR EXISTS (SELECT 1 FROM process_parties ps WHERE ps.process_id = p.id AND ps.name LIKE ?4))`);
+    values.push(text, text, text, text);
+  }
+  const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? 50) || 50, 50));
+  const [lawyers, users, processes] = await Promise.all([
     env.DB.prepare("SELECT id, full_name AS fullName, oab_number AS oabNumber, oab_state AS oabState FROM monitored_lawyers WHERE active = 1 ORDER BY full_name COLLATE NOCASE").all(),
     env.DB.prepare("SELECT id, name, professional_role AS professionalRole FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE").all(),
+    env.DB.prepare(`SELECT p.id, p.internal_code AS internalCode, p.cnj_number AS cnjNumber, p.title
+      FROM legal_processes p WHERE ${conditions.join(" AND ")}
+      ORDER BY CASE p.status WHEN 'active' THEN 1 WHEN 'archived' THEN 2 ELSE 3 END, p.updated_at DESC
+      LIMIT ?${values.length + 1}`).bind(...values, limit).all(),
   ]);
-  return json({ lawyers: lawyers.results, users: users.results });
+  return json({ lawyers: lawyers.results, users: users.results, processes: processes.results });
 }
 
 export async function listProcesses(env: AppEnv, url: URL): Promise<Response> {
@@ -245,11 +287,13 @@ export async function listProcesses(env: AppEnv, url: URL): Promise<Response> {
   const where = conditions.join(" AND ");
   const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM legal_processes p WHERE ${where}`).bind(...values).first<{ total: number }>();
   const offset = (page - 1) * limit;
+  const orderBy = status ? "CASE p.status WHEN 'active' THEN 1 WHEN 'archived' THEN 2 ELSE 3 END, p.updated_at DESC" : "p.updated_at DESC";
   const rows = await env.DB.prepare(`SELECT ${processColumns} FROM legal_processes p
+    LEFT JOIN legal_processes origin_process ON origin_process.id = p.origin_process_id
     LEFT JOIN users responsible ON responsible.id = p.responsible_user_id
     LEFT JOIN process_lawyers pl ON pl.process_id = p.id
     LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id
-    WHERE ${where} GROUP BY p.id ORDER BY CASE p.status WHEN 'active' THEN 1 WHEN 'archived' THEN 2 ELSE 3 END, p.updated_at DESC LIMIT ?${values.length + 1} OFFSET ?${values.length + 2}`)
+    WHERE ${where} GROUP BY p.id ORDER BY ${orderBy} LIMIT ?${values.length + 1} OFFSET ?${values.length + 2}`)
     .bind(...values, limit, offset).all<ProcessRow>();
   const total = Number(count?.total ?? 0);
   return json({
@@ -263,16 +307,39 @@ export async function listProcesses(env: AppEnv, url: URL): Promise<Response> {
   });
 }
 
+export async function listTaskProcessOptions(env: AppEnv, url: URL): Promise<Response> {
+  const values: string[] = [];
+  const conditions = ["1 = 1"];
+  const query = cleanText(url.searchParams.get("q"), 240);
+  if (query) {
+    const text = `%${query.replace(/[%_]/g, "")}%`;
+    const index = values.length + 1;
+    conditions.push(`(p.internal_code LIKE ?${index} OR p.cnj_number LIKE ?${index + 1} OR p.title LIKE ?${index + 2} OR EXISTS (SELECT 1 FROM process_parties ps WHERE ps.process_id = p.id AND ps.name LIKE ?${index + 3}))`);
+    values.push(text, text, text, text);
+  }
+  const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? 50) || 50, 50));
+  const result = await env.DB.prepare(`SELECT p.id, p.internal_code AS internalCode, p.cnj_number AS cnjNumber, p.title
+    FROM legal_processes p WHERE ${conditions.join(" AND ")}
+    ORDER BY CASE p.status WHEN 'active' THEN 1 WHEN 'archived' THEN 2 ELSE 3 END, p.updated_at DESC
+    LIMIT ?${values.length + 1}`).bind(...values, limit).all<{ id: string; internalCode: string; cnjNumber: string | null; title: string }>();
+  return json({ processes: result.results });
+}
+
 export async function processesReport(env: AppEnv, url: URL): Promise<Response> {
   const code = cleanText(url.searchParams.get("code"), 120);
   const cnjNumber = cleanText(url.searchParams.get("cnjNumber"), 120);
   const party = cleanText(url.searchParams.get("party"), 160);
   const status = cleanText(url.searchParams.get("status"), 30);
   const processType = cleanText(url.searchParams.get("processType"), 40);
+  const phase = cleanText(url.searchParams.get("phase"), 120);
+  const stage = cleanText(url.searchParams.get("stage"), 160);
+  const situation = cleanText(url.searchParams.get("situation"), 160);
   const responsibleUserId = cleanText(url.searchParams.get("responsibleUserId"), 160);
   const lawyerId = cleanText(url.searchParams.get("lawyerId"), 160);
   const createdFrom = dateOnly(url.searchParams.get("createdFrom"));
   const createdTo = dateOnly(url.searchParams.get("createdTo"));
+  const updatedFrom = dateOnly(url.searchParams.get("updatedFrom"));
+  const updatedTo = dateOnly(url.searchParams.get("updatedTo"));
   const processIds = (cleanText(url.searchParams.get("processIds"), 4000) ?? "").split(",").map((value) => value.trim()).filter(Boolean).slice(0, 200);
 
   const values: Array<string | number> = [];
@@ -288,27 +355,66 @@ export async function processesReport(env: AppEnv, url: URL): Promise<Response> 
   if (party) { conditions.push(`EXISTS (SELECT 1 FROM process_parties pp WHERE pp.process_id = p.id AND pp.name LIKE ?${values.length + 1})`); values.push(`%${party.replace(/[%_]/g, "")}%`); }
   if (status) { conditions.push(`p.status = ?${values.length + 1}`); values.push(status); }
   if (processType) { conditions.push(`p.process_type = ?${values.length + 1}`); values.push(processType); }
+  if (phase) { conditions.push(`p.phase = ?${values.length + 1}`); values.push(phase); }
+  if (stage) { conditions.push(`p.stage = ?${values.length + 1}`); values.push(stage); }
+  if (situation) { conditions.push(`p.situation = ?${values.length + 1}`); values.push(situation); }
   if (responsibleUserId) { conditions.push(`p.responsible_user_id = ?${values.length + 1}`); values.push(responsibleUserId); }
   if (lawyerId) { conditions.push(`EXISTS (SELECT 1 FROM process_lawyers pl_r WHERE pl_r.process_id = p.id AND pl_r.lawyer_id = ?${values.length + 1})`); values.push(lawyerId); }
   if (createdFrom) { conditions.push(`date(p.created_at) >= ?${values.length + 1}`); values.push(createdFrom); }
   if (createdTo) { conditions.push(`date(p.created_at) <= ?${values.length + 1}`); values.push(createdTo); }
+  if (updatedFrom) { conditions.push(`date(p.updated_at) >= ?${values.length + 1}`); values.push(updatedFrom); }
+  if (updatedTo) { conditions.push(`date(p.updated_at) <= ?${values.length + 1}`); values.push(updatedTo); }
   const where = conditions.join(" AND ");
 
-  const [totalRow, rows, byStatus, byProcessType, byResponsible] = await Promise.all([
+  const [totalRow, rows, byStatus, byProcessType, byResponsible, byPhase, byStage, bySituation, movements] = await Promise.all([
     env.DB.prepare(`SELECT COUNT(*) AS total FROM legal_processes p WHERE ${where}`).bind(...values).first<{ total: number }>(),
     env.DB.prepare(`SELECT p.id, p.internal_code AS internalCode, p.cnj_number AS cnjNumber, p.title, p.status, p.process_type AS processType,
+        p.nature, p.legal_area AS legalArea, p.action_type AS actionType, p.phase, p.stage, p.situation,
+        p.court, p.branch, p.comarca, p.instance, p.distribution_date AS distributionDate,
+        p.filing_date AS filingDate, p.request_date AS requestDate, p.client_origin AS clientOrigin,
+        p.client_referrer_name AS clientReferrerName, p.origin_process_id AS originProcessId,
+        origin_process.internal_code AS originProcessInternalCode,
         COALESCE(responsible.name, 'Sem responsável') AS responsibleUserName, p.updated_at AS updatedAt,
-        (SELECT GROUP_CONCAT(pp.name, ', ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'client') AS clientNames
+        (SELECT GROUP_CONCAT(pp.name, ', ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'client') AS clientNames,
+        (SELECT COUNT(*) FROM process_parties pp_count WHERE pp_count.process_id = p.id) AS partiesCount,
+        (SELECT COUNT(*) FROM judicial_publications jp_count WHERE jp_count.process_id = p.id) AS publicationCount,
+        (SELECT COUNT(*) FROM tasks t_count WHERE t_count.process_id = p.id) AS taskCount,
+        (SELECT COUNT(*) FROM calendar_events ce_count WHERE ce_count.process_id = p.id) AS eventCount,
+        (SELECT COUNT(*) FROM tasks t_open WHERE t_open.process_id = p.id AND t_open.status NOT IN ('done', 'cancelled')) AS openTaskCount,
+        (SELECT t_next.title FROM tasks t_next WHERE t_next.process_id = p.id AND t_next.status NOT IN ('done', 'cancelled') ORDER BY t_next.due_at IS NULL, t_next.due_at ASC, t_next.updated_at DESC LIMIT 1) AS nextTaskTitle,
+        (SELECT t_next.due_at FROM tasks t_next WHERE t_next.process_id = p.id AND t_next.status NOT IN ('done', 'cancelled') ORDER BY t_next.due_at IS NULL, t_next.due_at ASC, t_next.updated_at DESC LIMIT 1) AS nextTaskDueAt,
+        (SELECT pt_latest.title FROM process_timeline pt_latest WHERE pt_latest.process_id = p.id ORDER BY pt_latest.happened_at DESC LIMIT 1) AS latestMovementTitle,
+        (SELECT pt_latest.happened_at FROM process_timeline pt_latest WHERE pt_latest.process_id = p.id ORDER BY pt_latest.happened_at DESC LIMIT 1) AS latestMovementAt,
+        (SELECT pt_latest.source FROM process_timeline pt_latest WHERE pt_latest.process_id = p.id ORDER BY pt_latest.happened_at DESC LIMIT 1) AS latestMovementSource,
+        (SELECT COUNT(*) FROM process_timeline pt_count WHERE pt_count.process_id = p.id) AS movementCount,
+        (SELECT COUNT(*) FROM legal_processes child WHERE child.origin_process_id = p.id) AS childProcessCount
       FROM legal_processes p LEFT JOIN users responsible ON responsible.id = p.responsible_user_id
+      LEFT JOIN legal_processes origin_process ON origin_process.id = p.origin_process_id
       WHERE ${where} ORDER BY p.updated_at DESC LIMIT 500`).bind(...values).all<{
         id: string; internalCode: string; cnjNumber: string | null; title: string; status: ProcessStatus; processType: string | null;
-        responsibleUserName: string; updatedAt: string; clientNames: string | null;
+        nature: ProcessNature; legalArea: string | null; actionType: string | null; phase: string | null; stage: string | null; situation: string | null;
+        court: string | null; branch: string | null; comarca: string | null; instance: string | null; distributionDate: string | null; filingDate: string | null; requestDate: string | null;
+        clientOrigin: ProcessClientOrigin | null; clientReferrerName: string | null; originProcessId: string | null; originProcessInternalCode: string | null;
+        responsibleUserName: string; updatedAt: string; clientNames: string | null; partiesCount: number; publicationCount: number; taskCount: number; eventCount: number;
+        openTaskCount: number; nextTaskTitle: string | null; nextTaskDueAt: string | null; latestMovementTitle: string | null; latestMovementAt: string | null; latestMovementSource: string | null; movementCount: number; childProcessCount: number;
       }>(),
     env.DB.prepare(`SELECT p.status, COUNT(*) AS total FROM legal_processes p WHERE ${where} GROUP BY p.status ORDER BY total DESC`).bind(...values).all<{ status: ProcessStatus; total: number }>(),
     env.DB.prepare(`SELECT COALESCE(p.process_type, '') AS processType, COUNT(*) AS total FROM legal_processes p WHERE ${where} GROUP BY COALESCE(p.process_type, '') ORDER BY total DESC`).bind(...values).all<{ processType: string; total: number }>(),
     env.DB.prepare(`SELECT COALESCE(responsible.name, 'Sem responsável') AS responsibleUserName, COUNT(*) AS total
       FROM legal_processes p LEFT JOIN users responsible ON responsible.id = p.responsible_user_id
       WHERE ${where} GROUP BY COALESCE(responsible.name, 'Sem responsável') ORDER BY total DESC`).bind(...values).all<{ responsibleUserName: string; total: number }>(),
+    env.DB.prepare(`SELECT COALESCE(p.phase, '') AS phase, COUNT(*) AS total FROM legal_processes p WHERE ${where} GROUP BY COALESCE(p.phase, '') ORDER BY total DESC`).bind(...values).all<{ phase: string; total: number }>(),
+    env.DB.prepare(`SELECT COALESCE(p.stage, '') AS stage, COUNT(*) AS total FROM legal_processes p WHERE ${where} GROUP BY COALESCE(p.stage, '') ORDER BY total DESC`).bind(...values).all<{ stage: string; total: number }>(),
+    env.DB.prepare(`SELECT COALESCE(p.situation, '') AS situation, COUNT(*) AS total FROM legal_processes p WHERE ${where} GROUP BY COALESCE(p.situation, '') ORDER BY total DESC`).bind(...values).all<{ situation: string; total: number }>(),
+    env.DB.prepare(`SELECT pt.id, pt.process_id AS processId, p.internal_code AS internalCode, p.title AS processTitle,
+        pt.event_type AS eventType, pt.title, pt.description, pt.source, pt.happened_at AS happenedAt,
+        COALESCE(u.name, 'Sistema') AS createdByName
+      FROM process_timeline pt JOIN legal_processes p ON p.id = pt.process_id
+      LEFT JOIN users u ON u.id = pt.created_by
+      WHERE ${where} ORDER BY pt.happened_at DESC LIMIT 1000`).bind(...values).all<{
+        id: string; processId: string; internalCode: string; processTitle: string; eventType: string; title: string; description: string | null;
+        source: string; happenedAt: string; createdByName: string;
+      }>(),
   ]);
 
   return json({
@@ -317,13 +423,17 @@ export async function processesReport(env: AppEnv, url: URL): Promise<Response> 
     byStatus: byStatus.results,
     byProcessType: byProcessType.results,
     byResponsible: byResponsible.results,
+    byPhase: byPhase.results,
+    byStage: byStage.results,
+    bySituation: bySituation.results,
+    movements: movements.results,
   });
 }
 
 export async function getProcess(env: AppEnv, processId: string): Promise<Response> {
   const process = await processQuery(env, processId);
   if (!process) throw new HttpError("Processo não encontrado.", 404);
-  const [parties, lawyers, tasks, publications, events, timeline] = await Promise.all([
+  const [parties, lawyers, tasks, publications, events, timeline, childProcesses] = await Promise.all([
     env.DB.prepare("SELECT id, contact_id AS contactId, name, role, document, email, phone, notes, created_at AS createdAt FROM process_parties WHERE process_id = ?1 ORDER BY CASE role WHEN 'client' THEN 1 WHEN 'active' THEN 2 WHEN 'passive' THEN 3 ELSE 4 END, name COLLATE NOCASE").bind(processId).all(),
     env.DB.prepare("SELECT ml.id, ml.full_name AS fullName, ml.oab_number AS oabNumber, ml.oab_state AS oabState, pl.relation_type AS relationType FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.process_id = ?1 ORDER BY pl.relation_type, ml.full_name").bind(processId).all(),
     env.DB.prepare("SELECT t.id, t.title, t.description, t.status, t.priority, t.due_at AS dueAt, u.name AS assigneeName, CASE WHEN EXISTS (SELECT 1 FROM legal_referrals lr WHERE lr.task_id = t.id) THEN 'Encaminhamento jurídico' ELSE creator.name END AS createdByName, CASE WHEN EXISTS (SELECT 1 FROM legal_referrals lr WHERE lr.task_id = t.id) THEN 'contract_signed' ELSE NULL END AS creationSource FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id LEFT JOIN users creator ON creator.id = t.created_by WHERE t.process_id = ?1 ORDER BY t.status, t.due_at IS NULL, t.due_at ASC, t.updated_at DESC LIMIT 100").bind(processId).all(),
@@ -339,6 +449,7 @@ export async function getProcess(env: AppEnv, processId: string): Promise<Respon
     }>(),
     env.DB.prepare("SELECT id, google_event_id AS googleEventId, title, description, starts_at AS startsAt, ends_at AS endsAt, all_day AS allDay, html_link AS htmlLink FROM calendar_events WHERE process_id = ?1 ORDER BY starts_at ASC LIMIT 100").bind(processId).all(),
     env.DB.prepare("SELECT pt.id, pt.event_type AS eventType, pt.title, pt.description, pt.source, pt.happened_at AS happenedAt, u.name AS createdByName FROM process_timeline pt LEFT JOIN users u ON u.id = pt.created_by WHERE pt.process_id = ?1 ORDER BY pt.happened_at DESC LIMIT 100").bind(processId).all(),
+    env.DB.prepare("SELECT id, internal_code AS internalCode, cnj_number AS cnjNumber, title, status, origin_process_id AS originProcessId FROM legal_processes WHERE origin_process_id = ?1 ORDER BY updated_at DESC LIMIT 100").bind(processId).all(),
   ]);
   const { processTypeDetailsJson: processDetailsJson, ...processRest } = process;
   return json({
@@ -358,8 +469,25 @@ export async function getProcess(env: AppEnv, processId: string): Promise<Respon
       })),
       events: events.results,
       timeline: timeline.results,
+      childProcesses: childProcesses.results,
     },
   });
+}
+
+async function validateOriginProcess(env: AppEnv, processId: string, originProcessId: string | null): Promise<void> {
+  if (!originProcessId) return;
+  const visited = new Set<string>([processId]);
+  let currentId = originProcessId;
+  for (let depth = 0; depth < 100; depth += 1) {
+    if (visited.has(currentId)) throw new HttpError("O processo principal criaria um ciclo na hierarquia.", 422);
+    visited.add(currentId);
+    const current = await env.DB.prepare("SELECT id, origin_process_id AS originProcessId FROM legal_processes WHERE id = ?1")
+      .bind(currentId).first<{ id: string; originProcessId: string | null }>();
+    if (!current) throw new HttpError("Processo principal não encontrado.", 404);
+    if (!current.originProcessId) return;
+    currentId = current.originProcessId;
+  }
+  throw new HttpError("A hierarquia de processos excede o limite permitido.", 422);
 }
 
 async function writeProcess(request: Request, env: AppEnv, user: SessionUser, processId: string | null): Promise<Response> {
@@ -376,13 +504,22 @@ async function writeProcess(request: Request, env: AppEnv, user: SessionUser, pr
   const now = new Date().toISOString();
   const title = input.title === undefined && existing ? existing.title : (field(input.title, 300) ?? "Processo sem título");
   const newStatus = processStatus(input.status, existing?.status ?? "active");
+  const clientOrigin = processClientOrigin(input.clientOrigin, existing?.clientOrigin ?? null);
+  const clientReferrerName = clientOrigin === "person_referral"
+    ? (input.clientReferrerName === undefined && existing ? field(existing.clientReferrerName, 120) : field(input.clientReferrerName, 120))
+    : null;
+  if (clientOrigin === "person_referral" && !clientReferrerName) throw new HttpError("Informe o nome da pessoa que indicou o cliente.", 422);
+  const originProcessId = input.originProcessId === undefined && existing
+    ? existing.originProcessId
+    : field(input.originProcessId, 160);
+  await validateOriginProcess(env, id, originProcessId);
   const fields = [
-    internalCode, normalizedCnj, formatCnj(normalizedCnj), field(input.protocolNumber, 120) ?? existing?.protocolNumber ?? null,
+    internalCode, normalizedCnj, formatCnj(normalizedCnj), input.protocolNumber === undefined && existing ? existing.protocolNumber : field(input.protocolNumber, 120),
     title, processNature(input.nature, existing?.nature ?? "judicial"), field(input.legalArea, 120), field(input.actionGroup, 160), field(input.actionType, 240),
     processTypeValue(input.processType), processTypeDetailsJson(input.processTypeDetails),
     field(input.subject, 500), field(input.phase, 120), field(input.stage, 160), field(input.situation, 160), field(input.court, 240), field(input.branch, 160),
     field(input.comarca, 160), field(input.courtDivision, 240), field(input.courtBody, 240), field(input.instance, 80), dateOnly(input.distributionDate), dateOnly(input.filingDate), dateOnly(input.requestDate),
-    field(input.notes, 6000), field(input.internalNotes, 6000), newStatus, field(input.responsibleUserId, 160),
+    field(input.notes, 6000), field(input.internalNotes, 6000), newStatus, field(input.responsibleUserId, 160), clientOrigin, clientReferrerName, originProcessId,
   ];
   const initialTaskTitle = !existing ? cleanText(input.initialTaskTitle, 240) : null;
   const initialTaskAssigneeId = initialTaskTitle ? field(input.initialTaskAssigneeId, 160) : null;
@@ -397,7 +534,7 @@ async function writeProcess(request: Request, env: AppEnv, user: SessionUser, pr
       nature = ?6, legal_area = ?7, action_group = ?8, action_type = ?9, process_type = ?10, process_type_details_json = ?11,
       subject = ?12, phase = ?13, stage = ?14, situation = ?15,
       court = ?16, branch = ?17, comarca = ?18, court_division = ?19, court_body = ?20, instance = ?21, distribution_date = ?22,
-      filing_date = ?23, request_date = ?24, notes = ?25, internal_notes = ?26, status = ?27, responsible_user_id = ?28, updated_at = ?29 WHERE id = ?30`).bind(...fields, now, id).run();
+      filing_date = ?23, request_date = ?24, notes = ?25, internal_notes = ?26, status = ?27, responsible_user_id = ?28, client_origin = ?29, client_referrer_name = ?30, origin_process_id = ?31, updated_at = ?32 WHERE id = ?33`).bind(...fields, now, id).run();
     if (existing.status !== newStatus) {
       await logProcessTimeline(env, id, "status_changed", `Status alterado para ${processStatusLabels[newStatus]}`, `Antes: ${processStatusLabels[existing.status]}.`, "internal", user.id);
     } else {
@@ -405,8 +542,8 @@ async function writeProcess(request: Request, env: AppEnv, user: SessionUser, pr
     }
   } else {
     const statements = [
-      env.DB.prepare(`INSERT INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, protocol_number, title, nature, legal_area, action_group, action_type, process_type, process_type_details_json, subject, phase, stage, situation, court, branch, comarca, court_division, court_body, instance, distribution_date, filing_date, request_date, notes, internal_notes, status, responsible_user_id, created_by, created_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)`)
+      env.DB.prepare(`INSERT INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, protocol_number, title, nature, legal_area, action_group, action_type, process_type, process_type_details_json, subject, phase, stage, situation, court, branch, comarca, court_division, court_body, instance, distribution_date, filing_date, request_date, notes, internal_notes, status, responsible_user_id, client_origin, client_referrer_name, origin_process_id, created_by, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)`)
         .bind(id, ...fields, user.id, now, now),
       env.DB.prepare("INSERT INTO process_timeline (id, process_id, event_type, title, description, source, happened_at, created_by) VALUES (?1, ?2, 'created', 'Processo cadastrado', 'Cadastro inicial do processo no sistema.', 'system', ?3, ?4)").bind(crypto.randomUUID(), id, now, user.id),
     ];
@@ -423,7 +560,11 @@ async function writeProcess(request: Request, env: AppEnv, user: SessionUser, pr
   if (initialTaskId) await audit(env, user, "task.create", "task", initialTaskId, { source: "process.initial", priority: initialTaskPriority });
   const linkedClient = await env.DB.prepare(`SELECT c.id, c.name FROM process_parties pp JOIN contacts c ON c.id = pp.contact_id
     WHERE pp.process_id = ?1 AND pp.role = 'client' AND pp.contact_id IS NOT NULL LIMIT 1`).bind(id).first<{ id: string; name: string | null }>();
+  if (linkedClient) await propagateSoleProcessContactTasks(env, id, linkedClient.id);
   await audit(env, user, processId ? "process.update" : "process.create", "legal_process", id, { hasCnj: Boolean(normalizedCnj), linkedContact: Boolean(linkedClient) });
+  if (!processId) {
+    try { await clearProcessDraft(env, user.id); } catch { /* o processo já foi salvo; a limpeza pode ser repetida pela interface */ }
+  }
   return json({ ok: true, processId: id, internalCode, initialTaskCreated: Boolean(initialTaskId), linkedContactId: linkedClient?.id ?? null, linkedContactName: linkedClient?.name ?? null });
 }
 

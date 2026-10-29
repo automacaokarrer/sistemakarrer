@@ -20,12 +20,15 @@ import {
 } from "lucide-react";
 import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { matchesSearch } from "./search";
+import { repairMojibake } from "../worker/text-normalization";
 import type { JudicialPublication, MonitoredLawyer, ProcessSummary, PublicationAction, PublicationDeadline, PublicationTask, User } from "./types";
+import { ModalShell } from "./ui";
 
 type Notice = { message: string; tone: "success" | "error" };
 type Tab = "all" | "new" | "pending" | "in_progress" | "critical" | "completed" | "report";
+type MetricFilter = "received_today" | "pending_reading" | "read" | "pending_action" | "upcoming_deadlines" | "critical" | "completed";
 type DetailPublication = JudicialPublication & {
   originalText: string;
   deadlines: PublicationDeadline[];
@@ -33,6 +36,22 @@ type DetailPublication = JudicialPublication & {
   tasks: PublicationTask[];
   lawyerDetails: Array<{ id: string; fullName: string; oabNumber: string; oabState: string; relationType: string; userId: string | null }>;
 };
+type PublicationPagination = { page: number; limit: number; total: number; pages: number };
+type PublicationListPayload = { publications: JudicialPublication[]; pagination: PublicationPagination };
+type PublicationSummary = { stats: Record<string, number>; source: { name: string; active: boolean; intervalMinutes: number; scheduleLabel?: string; lookbackDays: number; lastSync: { status?: string; finishedAt?: string | null; errorMessage?: string | null } | null } };
+
+const publicationPageCache = new Map<string, PublicationListPayload>();
+const publicationSummaryCache = new Map<string, PublicationSummary>();
+
+function cachePublicationPage(key: string, payload: PublicationListPayload): void {
+  publicationPageCache.delete(key);
+  publicationPageCache.set(key, payload);
+  while (publicationPageCache.size > 24) {
+    const oldest = publicationPageCache.keys().next();
+    if (oldest.done) break;
+    publicationPageCache.delete(oldest.value);
+  }
+}
 
 const tabLabels: Array<[Tab, string]> = [["all", "Todas"], ["new", "Novas"], ["pending", "Pendentes"], ["in_progress", "Em andamento"], ["critical", "Críticas"], ["completed", "Concluídas"], ["report", "Relatório"]];
 const operationalLabels: Record<string, string> = {
@@ -88,7 +107,9 @@ function receivedAtLabel(value: string | null | undefined): string {
 }
 
 function publicationSubject(publication: Pick<JudicialPublication, "classification" | "communicationType" | "summary">): string {
-  const candidates = [publication.classification, publication.summary?.subject, publication.communicationType].filter((value): value is string => Boolean(value?.trim()));
+  const candidates = [publication.classification, publication.summary?.subject, publication.communicationType]
+    .map((value) => value ? repairMojibake(value) : value)
+    .filter((value): value is string => Boolean(value?.trim()));
   const candidate = candidates.find((value) => {
     const normalized = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
     return !["outra publicacao", "publicacao", "intimacao", "comunicacao"].includes(normalized);
@@ -152,13 +173,17 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
   const [query, setQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [page, setPage] = useState(1);
-  const [pagination, setPagination] = useState<{ page: number; limit: number; total: number; pages: number }>({ page: 1, limit: 20, total: 0, pages: 1 });
-  const [publications, setPublications] = useState<JudicialPublication[]>([]);
-  const [summary, setSummary] = useState<{ stats: Record<string, number>; source: { name: string; active: boolean; intervalMinutes: number; scheduleLabel?: string; lookbackDays: number; lastSync: { status?: string; finishedAt?: string | null; errorMessage?: string | null } | null } } | null>(null);
+  const initialCacheKey = [currentUser.id, "all", 1, "", "", ""].join("|");
+  const cachedPage = publicationPageCache.get(initialCacheKey);
+  const cachedSummary = publicationSummaryCache.get(currentUser.id);
+  const [pagination, setPagination] = useState<PublicationPagination>(() => cachedPage?.pagination ?? { page: 1, limit: 20, total: 0, pages: 1 });
+  const [publications, setPublications] = useState<JudicialPublication[]>(() => cachedPage?.publications ?? []);
+  const [summary, setSummary] = useState<PublicationSummary | null>(() => cachedSummary ?? null);
   const [lawyers, setLawyers] = useState<MonitoredLawyer[]>([]);
   const [teamUsers, setTeamUsers] = useState<Array<{ id: string; name: string }>>([]);
   const [processes, setProcesses] = useState<ProcessSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !cachedPage);
+  const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -167,21 +192,33 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
   const [action, setAction] = useState<"read" | "complete" | "manual" | "task" | "process" | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [criminalOnly, setCriminalOnly] = useState(false);
+  const [metricFilter, setMetricFilter] = useState<MetricFilter | null>(null);
+  const taskSubmissionKeys = useRef(new Map<string, string>());
+  const hasLoadedRef = useRef(Boolean(cachedPage));
+  const cacheKey = [currentUser.id, tab, page, appliedQuery, criminalOnly ? "criminal" : "", metricFilter ?? ""].join("|");
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const initialLoad = !hasLoadedRef.current;
+    if (initialLoad) setLoading(true);
+    setRefreshing(true);
     try {
       if (tab !== "report") {
         const params = new URLSearchParams({ page: String(page) });
         if (tab !== "all") params.set("tab", tab);
+        if (metricFilter) params.set("focus", metricFilter);
         if (appliedQuery) params.set("q", appliedQuery);
         if (criminalOnly) params.set("criminal", "1");
-        const result = await api<{ publications: JudicialPublication[]; pagination?: { page: number; limit: number; total: number; pages: number } }>("/api/publications?" + params.toString());
+        const result = await api<PublicationListPayload>("/api/publications?" + params.toString());
         setPublications(result.publications);
-        setPagination(result.pagination ?? { page, limit: 20, total: result.publications.length, pages: 1 });
+        const nextPagination = result.pagination ?? { page, limit: 20, total: result.publications.length, pages: 1 };
+        setPagination(nextPagination);
+        cachePublicationPage(cacheKey, { publications: result.publications, pagination: nextPagination });
+        hasLoadedRef.current = true;
+        setLoading(false);
       }
-      const source = await api<typeof summary>("/api/publications/summary");
+      const source = await api<PublicationSummary>("/api/publications/summary");
       setSummary(source);
+      publicationSummaryCache.set(currentUser.id, source);
       if (currentUser.role === "admin") {
         const lawyerResult = await api<{ lawyers: MonitoredLawyer[] }>("/api/publications/lawyers");
         setLawyers(lawyerResult.lawyers);
@@ -195,10 +232,26 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar as intimações.", tone: "error" });
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  }, [appliedQuery, criminalOnly, currentUser.permissions.leads, currentUser.role, page, tab]);
+  }, [appliedQuery, cacheKey, criminalOnly, currentUser.id, currentUser.permissions.leads, currentUser.role, metricFilter, page, tab]);
 
+  useEffect(() => {
+    const cached = publicationPageCache.get(cacheKey);
+    if (!cached) return;
+    setPublications(cached.publications);
+    setPagination(cached.pagination);
+  }, [cacheKey]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const nextQuery = query.trim();
+    if (nextQuery === appliedQuery) return;
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setAppliedQuery(nextQuery);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [appliedQuery, query]);
   useEffect(() => { void api<{ processes: ProcessSummary[] }>("/api/processes?limit=200").then((result) => setProcesses(result.processes)).catch(() => undefined); }, []);
 
   async function openPublication(publication: JudicialPublication) {
@@ -216,7 +269,11 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     setNotice(null);
     try {
       const result = await api<{ status: string; imported: number; updated: number; errors: string[] }>("/api/publications/sync?days=7", { method: "POST" });
-      setNotice({ message: result.errors.length ? "Sincronização concluída com falhas registradas." : "Sincronização concluída: " + result.imported + " novas e " + result.updated + " atualizadas.", tone: result.errors.length ? "error" : "success" });
+      if (result.status === "busy") {
+        setNotice({ message: result.errors[0] ?? "Já existe uma sincronização em andamento. Aguarde a conclusão.", tone: "error" });
+      } else {
+        setNotice({ message: result.errors.length ? "Sincronização concluída com falhas registradas." : "Sincronização concluída: " + result.imported + " novas e " + result.updated + " atualizadas.", tone: result.errors.length ? "error" : "success" });
+      }
       await load();
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível sincronizar o DJEN.", tone: "error" });
@@ -319,28 +376,24 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     const form = new FormData(event.currentTarget);
     const dueOn = String(form.get("dueOn") ?? "").trim();
     const dueAt = dueOn ? new Date(dueOn + "T09:00:00-04:00").toISOString() : null;
+    const submissionKey = taskSubmissionKeys.current.get(selected.id) ?? crypto.randomUUID();
+    taskSubmissionKeys.current.set(selected.id, submissionKey);
+    const operationalDeadline = dueOn
+      ? selected.deadlines?.find((deadline) => deadline.dueOn === dueOn && deadline.kind === "critical")
+        ?? selected.deadlines?.find((deadline) => deadline.dueOn === dueOn && deadline.kind === "legal")
+        ?? selected.deadlines?.find((deadline) => deadline.dueOn === dueOn && deadline.kind === "ideal")
+        ?? selected.deadlines?.find((deadline) => deadline.kind === "legal")
+      : undefined;
     try {
-      await api("/api/publications/" + encodeURIComponent(selected.id) + "/tasks", { method: "POST", body: JSON.stringify({ title: form.get("title"), description: form.get("description"), priority: form.get("priority"), assigneeId: form.get("assigneeId") || null, dueAt }) });
+      await api("/api/publications/" + encodeURIComponent(selected.id) + "/tasks", { method: "POST", body: JSON.stringify({ title: form.get("title"), description: form.get("description"), priority: form.get("priority"), assigneeId: form.get("assigneeId") || null, dueAt, idempotencyKey: submissionKey, deadlineId: operationalDeadline?.id ?? null, deadlineDueOn: dueOn || null, confirmDeadline: Boolean(operationalDeadline && dueOn) }) });
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível salvar a tarefa.", tone: "error" });
       setBusy(false);
       return;
     }
-
-    let directedToAgenda = false;
-    let followUpWarning = "";
-    try {
-      const legalDeadline = selected.deadlines?.find((deadline) => deadline.kind === "legal");
-      if (legalDeadline && dueOn) {
-        await api("/api/publications/" + encodeURIComponent(selected.id) + "/deadlines/" + encodeURIComponent(legalDeadline.id) + "/validate", { method: "POST", body: JSON.stringify({ status: "confirmed", dueOn, notes: null }) });
-        if (!selected.calendar) await api("/api/publications/" + encodeURIComponent(selected.id) + "/calendar", { method: "POST", body: JSON.stringify({ deadlineId: legalDeadline.id }) });
-        directedToAgenda = true;
-      }
-    } catch (reason) {
-      followUpWarning = reason instanceof Error ? reason.message : "não foi possível concluir o prazo ou a agenda";
-    }
+    taskSubmissionKeys.current.delete(selected.id);
     setAction(null);
-    setNotice({ message: followUpWarning ? `Tarefa criada e vinculada à intimação, mas ${followUpWarning}.` : directedToAgenda ? "Prazo confirmado, tarefa criada e enviada para a agenda institucional." : "Tarefa criada e vinculada à intimação.", tone: followUpWarning ? "error" : "success" });
+    setNotice({ message: operationalDeadline ? "Tarefa e prazo confirmados juntos e agrupados na Agenda da intimação." : "Tarefa criada e vinculada à intimação.", tone: "success" });
     await load().catch(() => undefined);
     await openPublication(selected).catch(() => undefined);
     setBusy(false);
@@ -351,8 +404,20 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     if (!selected) return;
     setBusy(true);
     const form = new FormData(event.currentTarget);
+    const payload = { processId: form.get("processId") || null, cnjNumber: form.get("cnjNumber"), title: form.get("title"), court: form.get("court") };
     try {
-      await api("/api/publications/" + encodeURIComponent(selected.id) + "/process", { method: "POST", body: JSON.stringify({ processId: form.get("processId") || null, cnjNumber: form.get("cnjNumber"), title: form.get("title"), court: form.get("court") }) });
+      try {
+        await api("/api/publications/" + encodeURIComponent(selected.id) + "/process", { method: "POST", body: JSON.stringify(payload) });
+      } catch (reason) {
+        if (!(reason instanceof ApiError) || reason.status !== 409) throw reason;
+        const confirmed = window.confirm(reason.message + "\n\nDeseja continuar mesmo assim?");
+        if (!confirmed) {
+          setNotice({ message: "Vínculo cancelado. Nenhuma alteração foi feita.", tone: "error" });
+          setBusy(false);
+          return;
+        }
+        await api("/api/publications/" + encodeURIComponent(selected.id) + "/process", { method: "POST", body: JSON.stringify({ ...payload, confirmDifferentCnj: true }) });
+      }
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível vincular o processo.", tone: "error" });
       setBusy(false);
@@ -373,36 +438,57 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível atualizar o vínculo.", tone: "error" }); }
   }
 
+  function focusMetric(focus: MetricFilter) {
+    setPage(1);
+    setTab("all");
+    setMetricFilter(focus);
+  }
+
+  function selectTab(value: Tab) {
+    setPage(1);
+    setMetricFilter(null);
+    setTab(value);
+  }
+
   const statCards = useMemo(() => [
-    ["receivedToday", "Recebidas hoje", FileText],
-    ["awaitingReading", "Aguardando leitura", ShieldAlert],
-    ["pendingAction", "Pendentes de providência", ClipboardCheck],
-    ["upcomingDeadlines", "Prazos próximos", CalendarDays],
-    ["critical", "Críticas", AlertTriangle],
-    ["completed", "Finalizadas", CheckCircle2],
+    ["receivedToday", "Recebidas hoje", FileText, "received_today"],
+    ["pendingReading", "Pendente de leitura", ShieldAlert, "pending_reading"],
+    ["read", "Lidas", CheckCircle2, "read"],
+    ["pendingAction", "Pendentes de providência", ClipboardCheck, "pending_action"],
+    ["upcomingDeadlines", "Prazos próximos", CalendarDays, "upcoming_deadlines"],
+    ["critical", "Críticas", AlertTriangle, "critical"],
+    ["completed", "Finalizadas", CheckCircle2, "completed"],
   ] as const, []);
+  const activeMetricLabel = statCards.find(([, , , focus]) => focus === metricFilter)?.[1];
+  const serviceState = syncBusy
+    ? "Sincronização em andamento"
+    : summary?.source.active === false
+      ? "Monitoramento desativado"
+      : summary?.source.lastSync?.status === "failed"
+        ? "Falha na última consulta"
+        : "Monitoramento ativo";
 
   return (
     <section className="page publications-page">
       <header className="publications-hero">
-        <div><span className="eyebrow">Operação jurídica</span><h1>Central de Intimações</h1><p>Monitoramento de publicações, gestão de prazos e acompanhamento de providências.</p></div>
+        <div className="publications-hero-copy"><span className="eyebrow">Operação jurídica</span><h1>Central de Intimações</h1><p>As intimações permanecem visíveis enquanto a Central atualiza os dados e acompanha os prazos.</p><div className="publications-hero-state"><i className={`publications-live-dot${syncBusy ? " is-syncing" : serviceState.includes("Falha") ? " is-error" : ""}`} /><strong>{serviceState}</strong><small>{refreshing ? "Atualizando a lista agora..." : summary?.source.lastSync?.finishedAt ? "Última atualização: " + timeLabel(summary.source.lastSync.finishedAt) : "Aguardando a primeira sincronização"}</small></div></div>
         <div className="publications-actions">
           {currentUser.role === "admin" && <button className="outline" disabled={syncBusy} onClick={() => setAction("manual")}><Plus size={15} /> Nova intimação manual</button>}
           {currentUser.role === "admin" && <button className="outline" disabled={syncBusy} onClick={() => void backfillDeadlines()}><CalendarDays size={15} /> Reprocessar prazos não identificados</button>}
           <button className="outline" disabled={syncBusy} onClick={() => setReportModalOpen(true)}><Printer size={15} /> Gerar relatório</button>
-          <button className="primary" disabled={syncBusy} onClick={() => void sync()}><RefreshCw size={15} className={syncBusy ? "spin" : ""} /> {syncBusy ? "Sincronizando..." : "Sincronizar publicações"}</button>
+          {currentUser.role === "admin" && <button className="primary" disabled={syncBusy} onClick={() => void sync()} title="Consultar o DJEN agora, sem esperar o próximo horário automático"><RefreshCw size={15} className={syncBusy ? "spin" : ""} /> {syncBusy ? "Sincronizando..." : "Sincronizar agora"}</button>}
         </div>
       </header>
       {notice && <div className={"client-notice " + notice.tone} role="status">{notice.message}</div>}
       <div className="publication-source-strip">
         <div><Gavel size={17} /><span><strong>Fonte monitorada</strong><small>{summary?.source.name ?? "DJEN / CNJ"} · consulta pública</small></span></div>
         <div><span><strong>Última sincronização</strong><small>{summary?.source.lastSync?.finishedAt ? timeLabel(summary.source.lastSync.finishedAt) : "Ainda não executada"}</small></span></div>
-        <div><span><strong>Estado do serviço</strong><small className={summary?.source.lastSync?.status === "failed" ? "source-error" : "source-ok"}>{summary?.source.lastSync?.status === "failed" ? "Falha registrada" : summary?.source.active ? "Monitoramento ativo" : "Desativado"}</small></span></div>
+        <div><span><strong>Estado do serviço</strong><small className={syncBusy || summary?.source.lastSync?.status !== "failed" ? "source-ok" : "source-error"}>{serviceState}</small></span></div>
         <div><span><strong>Cobertura</strong><small>{summary?.source.lookbackDays ?? 7} dias · {summary?.source.scheduleLabel ?? "07h, 12h e 17h (Manaus)"}</small></span></div>
       </div>
-      <div className="publication-kpis">{statCards.map(([key, label, Icon]) => <article className="publication-kpi" key={key}><Icon size={17} /><strong>{summary?.stats[key] ?? 0}</strong><span>{label}</span></article>)}</div>
+      <div className="publication-kpis">{statCards.map(([key, label, Icon, focus]) => <button type="button" className={`publication-kpi publication-kpi-${key}${metricFilter === focus ? " active" : ""}`} key={key} onClick={() => focusMetric(focus)} aria-label={`Filtrar intimações: ${label}`}><Icon size={17} /><strong>{summary?.stats[key] ?? 0}</strong><span>{label}</span></button>)}</div>
       {currentUser.role === "admin" && <div className="publication-lawyers card"><header><div><span className="eyebrow">Monitoramento por profissional</span><h2>Advogados monitorados</h2></div><Users size={20} /></header><div className="publication-lawyer-list">{lawyers.map((lawyer) => <span key={lawyer.id}><i className={Number(lawyer.active) ? "active" : ""} /><strong>{lawyer.fullName}</strong><small>OAB/{lawyer.oabState} {lawyer.oabNumber}</small><select value={lawyer.userId ?? ""} onChange={(event) => void updateLawyer(lawyer, event.target.value)} aria-label={"Vincular " + lawyer.fullName}><option value="">Usuário não vinculado</option>{teamUsers.map((user) => <option value={user.id} key={user.id}>{user.name}</option>)}</select></span>)}</div></div>}
-      <div className="publication-toolbar"><div className="publication-tabs">{tabLabels.map(([value, label]) => <button key={value} className={tab === value ? "active" : ""} onClick={() => { setPage(1); setTab(value); }}>{label}</button>)}</div><div className="publication-toolbar-right"><button type="button" className={`publication-criminal-filter${criminalOnly ? " active" : ""}`} onClick={() => { setPage(1); setCriminalOnly((value) => !value); }}><AlertTriangle size={14} /> Somente criminais</button><form className="search-box publication-search" onSubmit={(event) => { event.preventDefault(); setPage(1); setAppliedQuery(query.trim()); }}><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar processo, advogado ou conteúdo..." aria-label="Buscar intimações" /></form></div></div>
+      <div className="publication-toolbar"><div className="publication-tabs">{tabLabels.map(([value, label]) => <button key={value} className={tab === value && !metricFilter ? "active" : ""} onClick={() => selectTab(value)}>{label}</button>)}</div><div className="publication-toolbar-right">{activeMetricLabel && <button type="button" className="publication-filter-chip" onClick={() => setMetricFilter(null)}>Filtro: {activeMetricLabel} ×</button>}<button type="button" className={`publication-criminal-filter${criminalOnly ? " active" : ""}`} onClick={() => { setPage(1); setCriminalOnly((value) => !value); }}><AlertTriangle size={14} /> Somente criminais</button><form className="search-box publication-search" onSubmit={(event) => { event.preventDefault(); setPage(1); setAppliedQuery(query.trim()); }}><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CNJ, fonte, nome, assunto ou texto da intimação..." aria-label="Buscar intimações" />{(query || appliedQuery) && <button type="button" className="publication-search-clear" aria-label="Limpar busca" onClick={() => { setQuery(""); setAppliedQuery(""); setPage(1); }}><X size={14} /></button>}</form></div></div>
       {tab === "report" ? <PublicationsReportPanel lawyers={lawyers} teamUsers={teamUsers} canSeeLawyerFilter={currentUser.role === "admin"} /> : <>
         <div className="publication-list">{loading ? <div className="card empty">Carregando publicações...</div> : publications.length === 0 ? <div className="card empty"><Gavel size={22} /><strong>Nenhuma publicação encontrada</strong><span>O resultado vazio não é tratado como falha. Verifique a fonte e o período da sincronização.</span></div> : publications.map((publication) => <PublicationCard key={publication.id} publication={publication} onOpen={() => void openPublication(publication)} onRead={() => { void openPublication(publication); setAction("read"); }} onComplete={() => { void openPublication(publication); setAction("complete"); }} onTask={() => { void openPublication(publication); setAction("task"); }} onProcess={() => { void openPublication(publication); setAction("process"); }} />)}</div>
         {!loading && pagination.total > 0 && <nav className="publication-pagination" aria-label="Paginação das intimações"><span>Mostrando {(pagination.page - 1) * pagination.limit + 1}–{Math.min(pagination.page * pagination.limit, pagination.total)} de {pagination.total} intimações</span><div><button type="button" className="outline" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Anterior</button><strong>Página {pagination.page} de {Math.max(1, pagination.pages)}</strong><button type="button" className="outline" disabled={page >= pagination.pages} onClick={() => setPage((value) => Math.min(pagination.pages, value + 1))}>Próxima</button></div></nav>}
@@ -420,11 +506,18 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
 
 function PublicationCard({ publication, onOpen, onRead, onComplete, onTask, onProcess }: { publication: JudicialPublication; onOpen: () => void; onRead: () => void; onComplete: () => void; onTask: () => void; onProcess: () => void }) {
   const subject = publicationSubject(publication);
+  const isRead = publication.operationalStatus !== "new";
+  const insightBlocks = [
+    ["Determinação do DJEN", publication.summary?.determination],
+    ["Providência sugerida", publication.summary?.suggestedAction ?? publication.suggestedAction],
+    ["Ponto de atenção", publication.summary?.risk],
+  ].filter((item): item is [string, string] => Boolean(item[1]?.trim()));
   return <article className={"publication-card card " + (publication.needsReview ? "needs-review " : "") + (publication.isCriminal ? "criminal" : "")}><button className="publication-card-main" onClick={onOpen}>
-    <div className="publication-card-heading"><div className="publication-card-heading-left"><span className={statusClass(publication)}>{statusLabel(publication)}</span>{publication.isCriminal && <span className="publication-criminal-badge"><AlertTriangle size={11} /> Criminal</span>}<span className="publication-source-label">{publication.source === "manual" ? "Registro manual" : "DJEN / CNJ"}</span></div><time className="publication-received"><Clock3 size={13} /> Recebida no CRM <b>{receivedAtLabel(publication.createdAt)}</b></time></div>
+    <div className="publication-card-heading"><div className="publication-card-heading-left"><span className={statusClass(publication)}>{statusLabel(publication)}</span><span className={`publication-read-badge ${isRead ? "read" : "unread"}`}>{isRead ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />} {isRead ? "Lida" : "Não lida"}</span>{publication.isCriminal && <span className="publication-criminal-badge"><AlertTriangle size={11} /> Criminal</span>}<span className="publication-source-label">{publication.source === "manual" ? "Registro manual" : "DJEN / CNJ"}</span></div><time className="publication-received"><Clock3 size={13} /> Recebida no CRM <b>{receivedAtLabel(publication.createdAt)}</b></time></div>
     <div className="publication-card-title-row"><div><span className="publication-card-title-label">Sobre o quê?</span><h2>{subject}</h2></div><div className="publication-card-process"><small>Processo</small><strong>{publication.cnjNumber ?? "Não identificado"}</strong></div></div>
-    <div className="publication-card-grid"><div><small>Advogado responsável</small><strong>{publication.lawyers.join(", ") || publication.assignedUserName || "A definir"}</strong></div><div><small>Tribunal / órgão</small><strong>{[publication.tribunal, publication.courtBody].filter(Boolean).join(" · ") || "Não informado"}</strong></div><div><small>Tipo de comunicação</small><strong>{publication.communicationType ?? publication.documentType ?? "Não informado"}</strong></div></div>
-    <p>{publication.summary?.whatHappened ?? publication.suggestedAction ?? "Teor disponível para conferência."}</p>
+    <div className="publication-card-grid"><div><small>Advogado responsável</small><strong>{publication.lawyers.join(", ") || publication.assignedUserName || "A definir"}</strong></div><div><small>Tribunal / órgão</small><strong>{[publication.tribunal, publication.courtBody].filter(Boolean).join(" · ") || "Não informado"}</strong></div><div><small>Classe processual</small><strong>{publication.proceduralClass ?? "Não informada"}</strong></div><div><small>Tipo de comunicação</small><strong>{publication.communicationType ?? publication.documentType ?? "Não informado"}</strong></div></div>
+    <p>{repairMojibake(publication.summary?.whatHappened ?? publication.suggestedAction ?? "Teor disponível para conferência.")}</p>
+    {insightBlocks.length > 0 && <div className="publication-card-insights">{insightBlocks.map(([label, value]) => <span key={label}><small>{label}</small><strong>{repairMojibake(value)}</strong></span>)}</div>}
     <div className="publication-date-row"><span><small>Disponibilização</small><b>{dateLabel(publication.availableOn)}</b></span><span><small>Publicação</small><b>{dateLabel(publication.publishedOn)}</b></span></div>
     <div className="publication-deadline-row"><span>Ideal <b>{dateLabel(publication.deadlines.ideal)}</b></span><span>Crítico <b>{dateLabel(publication.deadlines.critical)}</b></span><span>Legal <b>{publication.deadlines.legal ? dateLabel(publication.deadlines.legal) : "Aguardando validação"}</b></span></div>
   </button><footer className="publication-card-actions"><button onClick={onOpen}><FileText size={14} /> Detalhes</button>{publication.officialUrl && <a href={publication.officialUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}><ExternalLink size={14} /> Fonte oficial</a>}<button onClick={onRead}><ClipboardCheck size={14} /> Registrar ciência</button><button onClick={onComplete}><CheckCircle2 size={14} /> Providência</button><button onClick={onTask}><ListTodo size={14} /> Direcionar prazo</button><button onClick={onProcess}><Link2 size={14} /> Processo</button></footer></article>;
@@ -434,7 +527,7 @@ function PublicationModal({ publication, tab, onTab, onClose, onRead, onComplete
   const tabs: Array<["summary" | "original" | "tasks" | "history" | "deadlines", string]> = [["summary", "Resumo"], ["original", "Publicação original"], ["tasks", "Tarefas"], ["history", "Histórico"], ["deadlines", "Agenda e prazos"]];
   const legalDeadline = publication.deadlines?.find((deadline) => deadline.kind === "legal");
   const subject = publicationSubject(publication);
-  return <div className="modal-backdrop publication-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal-card publication-modal" role="dialog" aria-modal="true" aria-label="Detalhes da intimação"><button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button><div className="publication-modal-heading"><span className={statusClass(publication)}>{statusLabel(publication)}</span>{publication.isCriminal && <span className="publication-criminal-badge"><AlertTriangle size={11} /> Criminal</span>}<span className="eyebrow">{publication.source === "manual" ? "Registro manual" : "DJEN / CNJ"}</span><h2>{subject}</h2><p>{publication.cnjNumber ?? "Processo não identificado"} · {publication.tribunal ?? "Tribunal não informado"} · {dateLabel(publication.publishedOn ?? publication.availableOn)}</p></div><div className="publication-detail-tabs">{tabs.map(([value, label]) => <button key={value} className={tab === value ? "active" : ""} onClick={() => onTab(value)}>{label}</button>)}</div><div className="publication-detail-body">{tab === "summary" && <><PublicationMetadata publication={publication} /><SummaryBlock title="Assunto" text={subject} /><SummaryBlock title="O que aconteceu" text={publication.summary?.whatHappened ?? "Não há resumo disponível."} /><SummaryBlock title="O que o juízo determinou" text={publication.summary?.determination ?? "Não identificado com segurança."} /><SummaryBlock title="Providência sugerida" text={publication.summary?.suggestedAction ?? publication.suggestedAction ?? "A definir após revisão."} /><details className="publication-summary-original"><summary>Ver o teor integral nesta tela</summary><pre>{publication.originalText}</pre></details><div className="publication-warning"><AlertTriangle size={16} /><span>{publication.summary?.risk ?? "O resumo não substitui a publicação original nem a validação jurídica."}</span></div><div className="publication-detail-actions"><button className="outline" onClick={onRead}><ClipboardCheck size={14} /> Registrar ciência</button><button className="outline" onClick={onTask}><ListTodo size={14} /> Direcionar prazo</button><button className="outline" onClick={onProcess}><Link2 size={14} /> Vincular processo</button><button className="primary" onClick={onComplete}><CheckCircle2 size={14} /> Registrar providência</button></div></>}{tab === "original" && <div className="publication-original"><div className="publication-original-head"><strong>Texto integral recebido</strong>{publication.officialUrl && <a href={publication.officialUrl} target="_blank" rel="noreferrer">Abrir fonte oficial <ExternalLink size={13} /></a>}</div><pre>{publication.originalText}</pre></div>}{tab === "tasks" && <div className="publication-sublist">{publication.tasks?.length ? publication.tasks.map((task) => <article key={task.id}><ListTodo size={16} /><span><strong>{task.title}</strong><small>{task.assigneeName ?? "Sem responsável"} · {task.dueAt ? timeLabel(task.dueAt) : "Sem prazo"} · {task.status}</small>{task.description && <p>{task.description}</p>}</span></article>) : <div className="empty">Nenhuma tarefa vinculada a esta intimação.</div>}</div>}{tab === "history" && <div className="publication-sublist">{publication.actions?.length ? publication.actions.map((item) => <article key={item.id}><History size={16} /><span><strong>{item.actionType}</strong><small>{item.actorName} · {timeLabel(item.createdAt)}</small>{item.observation && <p>{item.observation}</p>}{item.whatWasDone && <p>{item.whatWasDone}</p>}</span></article>) : <div className="empty">Nenhum evento registrado.</div>}</div>}{tab === "deadlines" && <div className="publication-deadline-panel"><div className="publication-sublist">{publication.deadlines?.map((deadline) => <article key={deadline.id}><CalendarDays size={16} /><span><strong>{deadlineLabels[deadline.kind]} · {deadline.status === "confirmed" ? "confirmado" : "aguardando validação"}</strong><small>{deadline.dueOn ? dateLabel(deadline.dueOn) : "Sem data"} · {deadline.countingMethod === "business" ? "dias úteis" : deadline.countingMethod === "calendar" ? "dias corridos" : "regra não informada"}</small>{deadline.sourceText && <small>Trecho identificado: {deadline.sourceText}</small>}{deadline.notes && <p>{deadline.notes}</p>}{deadline.kind === "legal" && <form className="deadline-confirm-form" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); onConfirmDeadline(deadline.id, String(form.get("dueOn") ?? ""), String(form.get("notes") ?? ""), form.get("action") === "calendar"); }}><label>Data legal confirmada<input name="dueOn" type="date" defaultValue={deadline.dueOn ?? ""} required /></label><label>Observação da validação<input name="notes" defaultValue={deadline.notes ?? ""} placeholder="Ex.: prazo conferido na publicação original" /></label><div className="deadline-confirm-actions">{deadline.status !== "confirmed" ? <><button className="outline" name="action" value="confirm" disabled={busy}>Confirmar prazo</button><button className="primary" name="action" value="calendar" disabled={busy}>Confirmar e criar evento</button></> : <button className="outline" name="action" value="confirm" disabled={busy}>Salvar confirmação</button>}{deadline.status === "confirmed" && !publication.calendar && <button type="button" className="primary" onClick={() => onCalendar(deadline.id)} disabled={busy}><CalendarDays size={14} /> Enviar para a agenda</button>}</div></form>}{deadline.kind === "publication" && deadline.dueOn && !publication.calendar && <button type="button" className="primary deadline-publish-button" onClick={() => onCalendar(deadline.id)} disabled={busy}><CalendarDays size={14} /> Lançar publicação na agenda</button>}</span></article>)}</div>{publication.calendar ? <div className="publication-warning"><CalendarDays size={16} /><span>Evento já vinculado à agenda institucional.</span></div> : !legalDeadline ? <div className="publication-warning"><AlertTriangle size={16} /><span>O texto não trouxe um prazo legal expresso. A data não será inventada; a data oficial de publicação pode ser lançada na agenda pelo botão acima.</span></div> : legalDeadline.status !== "confirmed" ? <div className="publication-warning"><AlertTriangle size={16} /><span>O prazo sugerido só entra na agenda depois da conferência jurídica; a publicação oficial pode ser lançada separadamente.</span></div> : null}</div>}</div></section></div>;
+  return <div className="modal-backdrop publication-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal-card publication-modal" role="dialog" aria-modal="true" aria-label="Detalhes da intimação"><button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button><div className="publication-modal-heading"><span className={statusClass(publication)}>{statusLabel(publication)}</span>{publication.isCriminal && <span className="publication-criminal-badge"><AlertTriangle size={11} /> Criminal</span>}<span className="eyebrow">{publication.source === "manual" ? "Registro manual" : "DJEN / CNJ"}</span><h2>{subject}</h2><p>{publication.cnjNumber ?? "Processo não identificado"} · {publication.tribunal ?? "Tribunal não informado"} · {dateLabel(publication.publishedOn ?? publication.availableOn)}</p></div><div className="publication-detail-tabs">{tabs.map(([value, label]) => <button key={value} className={tab === value ? "active" : ""} onClick={() => onTab(value)}>{label}</button>)}</div><div className="publication-detail-body">{tab === "summary" && <><PublicationMetadata publication={publication} /><SummaryBlock title="Assunto" text={subject} /><SummaryBlock title="O que aconteceu" text={repairMojibake(publication.summary?.whatHappened ?? "Não há resumo disponível.")} /><SummaryBlock title="O que o juízo determinou" text={repairMojibake(publication.summary?.determination ?? "Não identificado com segurança.")} /><SummaryBlock title="Providência sugerida" text={repairMojibake(publication.summary?.suggestedAction ?? publication.suggestedAction ?? "A definir após revisão.")} /><details className="publication-summary-original"><summary>Ver o teor integral nesta tela</summary><pre>{repairMojibake(publication.originalText)}</pre></details><div className="publication-warning"><AlertTriangle size={16} /><span>{repairMojibake(publication.summary?.risk ?? "O resumo não substitui a publicação original nem a validação jurídica.")}</span></div><div className="publication-detail-actions"><button className="outline" onClick={onRead}><ClipboardCheck size={14} /> Registrar ciência</button><button className="outline" onClick={onTask}><ListTodo size={14} /> Direcionar prazo</button><button className="outline" onClick={onProcess}><Link2 size={14} /> Vincular processo</button><button className="primary" onClick={onComplete}><CheckCircle2 size={14} /> Registrar providência</button></div></>}{tab === "original" && <div className="publication-original"><div className="publication-original-head"><strong>Texto integral recebido</strong>{publication.officialUrl && <a href={publication.officialUrl} target="_blank" rel="noreferrer">Abrir fonte oficial <ExternalLink size={13} /></a>}</div><pre>{repairMojibake(publication.originalText)}</pre></div>}{tab === "tasks" && <div className="publication-sublist">{publication.tasks?.length ? publication.tasks.map((task) => <article key={task.id}><ListTodo size={16} /><span><strong>{task.title}</strong><small>{task.assigneeName ?? "Sem responsável"} · {task.dueAt ? timeLabel(task.dueAt) : "Sem prazo"} · {task.status}</small>{task.description && <p>{task.description}</p>}</span></article>) : <div className="empty">Nenhuma tarefa vinculada a esta intimação.</div>}</div>}{tab === "history" && <div className="publication-sublist">{publication.actions?.length ? publication.actions.map((item) => <article key={item.id}><History size={16} /><span><strong>{item.actionType}</strong><small>{item.actorName} · {timeLabel(item.createdAt)}</small>{item.observation && <p>{item.observation}</p>}{item.whatWasDone && <p>{item.whatWasDone}</p>}</span></article>) : <div className="empty">Nenhum evento registrado.</div>}</div>}{tab === "deadlines" && <div className="publication-deadline-panel"><div className="publication-sublist">{publication.deadlines?.map((deadline) => <article key={deadline.id}><CalendarDays size={16} /><span><strong>{deadlineLabels[deadline.kind]} · {deadline.status === "confirmed" ? "confirmado" : "aguardando validação"}</strong><small>{deadline.dueOn ? dateLabel(deadline.dueOn) : "Sem data"} · {deadline.countingMethod === "business" ? "dias úteis" : deadline.countingMethod === "calendar" ? "dias corridos" : "regra não informada"}</small>{deadline.sourceText && <small>Trecho identificado: {deadline.sourceText}</small>}{deadline.notes && <p>{deadline.notes}</p>}{deadline.kind === "legal" && <form className="deadline-confirm-form" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); onConfirmDeadline(deadline.id, String(form.get("dueOn") ?? ""), String(form.get("notes") ?? ""), form.get("action") === "calendar"); }}><label>Data legal confirmada<input name="dueOn" type="date" defaultValue={deadline.dueOn ?? ""} required /></label><label>Observação da validação<input name="notes" defaultValue={deadline.notes ?? ""} placeholder="Ex.: prazo conferido na publicação original" /></label><div className="deadline-confirm-actions">{deadline.status !== "confirmed" ? <><button className="outline" name="action" value="confirm" disabled={busy}>Confirmar prazo</button><button className="primary" name="action" value="calendar" disabled={busy}>Confirmar e criar evento</button></> : <button className="outline" name="action" value="confirm" disabled={busy}>Salvar confirmação</button>}{deadline.status === "confirmed" && !publication.calendar && <button type="button" className="primary" onClick={() => onCalendar(deadline.id)} disabled={busy}><CalendarDays size={14} /> Enviar para a agenda</button>}</div></form>}{deadline.kind === "publication" && deadline.dueOn && !publication.calendar && <button type="button" className="primary deadline-publish-button" onClick={() => onCalendar(deadline.id)} disabled={busy}><CalendarDays size={14} /> Lançar publicação na agenda</button>}</span></article>)}</div>{publication.calendar ? <div className="publication-warning"><CalendarDays size={16} /><span>Evento já vinculado à agenda institucional.</span></div> : !legalDeadline ? <div className="publication-warning"><AlertTriangle size={16} /><span>O texto não trouxe um prazo legal expresso. A data não será inventada; a data oficial de publicação pode ser lançada na agenda pelo botão acima.</span></div> : legalDeadline.status !== "confirmed" ? <div className="publication-warning"><AlertTriangle size={16} /><span>O prazo sugerido só entra na agenda depois da conferência jurídica; a publicação oficial pode ser lançada separadamente.</span></div> : null}</div>}</div></section></div>;
 }
 
 function PublicationMetadata({ publication }: { publication: JudicialPublication }) {
@@ -477,7 +570,7 @@ function ProcessLinkSearchField({ processes }: { processes: ProcessSummary[] }) 
 }
 
 function ActionModal({ title, subtitle, context, children, onClose, className }: { title: string; subtitle: string; context?: ReactNode; children: ReactNode; onClose: () => void; className?: string }) {
-  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className={"modal-card modal-card-with-header action-modal " + (className ?? "")} role="dialog" aria-modal="true" aria-label={title}><header className="modal-card-header action-modal-heading"><div className="modal-mark"><ClipboardCheck size={20} /></div><div><span className="eyebrow">Central de intimações</span><h2>{title}</h2><p>{subtitle}</p></div><button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header><div className="action-modal-body">{context}{children}</div></section></div>;
+  return <ModalShell eyebrow="Central de intimações" title={title} subtitle={subtitle} className={`action-modal ${className ?? ""}`} headerClassName="action-modal-heading" bodyClassName="action-modal-body" icon={<ClipboardCheck size={20} />} onClose={onClose}>{context}{children}</ModalShell>;
 }
 
 function DirectTaskModal({ publication, teamUsers, busy, onClose, onSubmit }: {
