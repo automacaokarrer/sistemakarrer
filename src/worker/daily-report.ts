@@ -2,6 +2,7 @@ import { HttpError } from "./http";
 import { formatCnj, manausDate, publicationSubject } from "./publications";
 import { sendTextDetailed } from "./zapi";
 import type { AppEnv } from "./types";
+import { getApiHubSecret } from "./api-hub-secrets";
 
 const MANAUS_TIME_ZONE = "America/Manaus";
 const MAX_ITEMS_PER_SECTION = 12;
@@ -305,9 +306,10 @@ export async function sendDailyWhatsAppReports(env: AppEnv, generatedAt: Date = 
   const reportDate = manausDate(generatedAt);
   const snapshot = await loadDailyReportSnapshot(env, reportDate);
   const messages = buildDailyReportMessages(snapshot);
+  const [karinyPhone, thiagoPhone] = await Promise.all([getApiHubSecret(env, "KARINY_WHATSAPP_PHONE"), getApiHubSecret(env, "THIAGO_WHATSAPP_PHONE")]);
   const recipients: ReportRecipient[] = [
-    { key: "karine", label: "Dra. Karine", phone: env.KARINY_WHATSAPP_PHONE },
-    { key: "thiago", label: "Thiago", phone: env.THIAGO_WHATSAPP_PHONE },
+    { key: "karine", label: "Dra. Karine", phone: karinyPhone },
+    { key: "thiago", label: "Thiago", phone: thiagoPhone },
   ];
   const summary: DailyReportDeliverySummary = { reportDate, recipientsConfigured: 0, messagesSent: 0, messagesSkipped: 0, messagesFailed: 0 };
 

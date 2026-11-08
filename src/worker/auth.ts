@@ -1,4 +1,6 @@
 import { HttpError, cleanText, readJson } from "./http";
+import { getApiHubSecret } from "./api-hub-secrets";
+import { getMaintenanceState, isMaintenanceActive } from "./maintenance";
 import type { AppEnv, Permissions, SessionUser } from "./types";
 
 const encoder = new TextEncoder();
@@ -25,7 +27,14 @@ export async function safeEqual(left: string, right: string): Promise<boolean> {
     crypto.subtle.digest("SHA-256", encoder.encode(left)),
     crypto.subtle.digest("SHA-256", encoder.encode(right)),
   ]);
-  return crypto.subtle.timingSafeEqual(leftHash, rightHash);
+  const leftBytes = new Uint8Array(leftHash);
+  const rightBytes = new Uint8Array(rightHash);
+  let difference = leftBytes.length ^ rightBytes.length;
+  const length = Math.max(leftBytes.length, rightBytes.length);
+  for (let index = 0; index < length; index += 1) {
+    difference |= (leftBytes[index] ?? 0) ^ (rightBytes[index] ?? 0);
+  }
+  return difference === 0;
 }
 
 async function passwordHash(password: string, salt: Uint8Array, iterations = ITERATIONS): Promise<string> {
@@ -94,6 +103,9 @@ export async function currentUser(request: Request, env: AppEnv): Promise<Sessio
 export async function requireUser(request: Request, env: AppEnv): Promise<SessionUser> {
   const user = await currentUser(request, env);
   if (!user) throw new HttpError("Sessão expirada. Entre novamente.", 401);
+  if (await isMaintenanceActive(env) && user.role !== "admin") {
+    throw new HttpError("O sistema está em manutenção. Apenas o administrador mestre pode acessar.", 503);
+  }
   return user;
 }
 
@@ -125,7 +137,7 @@ async function createSession(userId: string, env: AppEnv): Promise<{ cookie: str
     env.DB.prepare("INSERT INTO user_login_sessions (id, user_id, started_at, last_seen_at) VALUES (?1, ?2, ?3, ?4)")
       .bind(sessionId, userId, startedAt, startedAt),
   ]);
-  return { cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200` };
+  return { cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200` };
 }
 
 export async function authStatus(request: Request, env: AppEnv) {
@@ -152,7 +164,7 @@ export async function authStatus(request: Request, env: AppEnv) {
     canPublications: number | null;
     canSettings: number | null;
   }>();
-  const user = row?.id ? sessionUser({
+  const current = row?.id ? sessionUser({
     id: row.id,
     name: row.name!,
     email: row.email!,
@@ -165,23 +177,34 @@ export async function authStatus(request: Request, env: AppEnv) {
     canPublications: row.canPublications ?? 0,
     canSettings: row.canSettings ?? 0,
   }) : null;
+  const [maintenance, googleClientId, googleClientSecret, googleRefreshToken, googleServiceEmail, googlePrivateKey, googleFolderId] = await Promise.all([
+    getMaintenanceState(env),
+    getApiHubSecret(env, "GOOGLE_OAUTH_CLIENT_ID"),
+    getApiHubSecret(env, "GOOGLE_OAUTH_CLIENT_SECRET"),
+    getApiHubSecret(env, "GOOGLE_OAUTH_REFRESH_TOKEN"),
+    getApiHubSecret(env, "GOOGLE_SERVICE_ACCOUNT_EMAIL"),
+    getApiHubSecret(env, "GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY"),
+    getApiHubSecret(env, "GOOGLE_DRIVE_FOLDER_ID"),
+  ]);
   return {
     setupRequired: Number(row?.userCount ?? 0) === 0,
-    user,
+    maintenance: { active: maintenance.active },
+    user: current && (!maintenance.active || current.role === "admin") ? current : null,
     features: { googleDrive: Boolean(
-      env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET && env.GOOGLE_OAUTH_REFRESH_TOKEN
-        || env.GOOGLE_SERVICE_ACCOUNT_EMAIL && env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY && env.GOOGLE_DRIVE_FOLDER_ID,
+      googleClientId && googleClientSecret && googleRefreshToken
+        || googleServiceEmail && googlePrivateKey && googleFolderId,
     ) },
   };
 }
 
 export async function bootstrap(request: Request, env: AppEnv): Promise<{ user: SessionUser; cookie: string }> {
   const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first<{ total: number }>();
+  const bootstrapToken = await getApiHubSecret(env, "BOOTSTRAP_ADMIN_TOKEN");
   if (Number(count?.total ?? 0) > 0) throw new HttpError("A configuração inicial já foi concluída.", 409);
-  if (!env.BOOTSTRAP_ADMIN_TOKEN) throw new HttpError("BOOTSTRAP_ADMIN_TOKEN não configurado no Worker.", 503);
+  if (!bootstrapToken) throw new HttpError("BOOTSTRAP_ADMIN_TOKEN não configurado no Worker.", 503);
   const input = await readJson<{ name?: unknown; email?: unknown; password?: unknown; bootstrapToken?: unknown }>(request);
   const supplied = cleanText(input.bootstrapToken, 256, true)!;
-  if (!(await safeEqual(supplied, env.BOOTSTRAP_ADMIN_TOKEN))) throw new HttpError("Código de inicialização inválido.", 403);
+  if (!(await safeEqual(supplied, bootstrapToken))) throw new HttpError("Código de inicialização inválido.", 403);
   const name = cleanText(input.name, 120, true)!;
   const email = cleanText(input.email, 180, true)!.toLowerCase();
   const password = await passwordRecord(input.password);
@@ -206,6 +229,9 @@ export async function login(request: Request, env: AppEnv): Promise<{ user: Sess
   const computed = await passwordHash(password, base64ToBytes(row.password_salt), row.password_iterations);
   if (!(await safeEqual(computed, row.password_hash))) throw new HttpError("E-mail ou senha inválidos.", 401);
   const user = sessionUser(row);
+  if (await isMaintenanceActive(env) && user.role !== "admin") {
+    throw new HttpError("O sistema está em manutenção. Apenas o administrador mestre pode acessar.", 503);
+  }
   const session = await createSession(user.id, env);
   return { user, cookie: session.cookie };
 }
@@ -224,7 +250,7 @@ export async function logout(request: Request, env: AppEnv): Promise<string> {
       ]);
     }
   }
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 }
 
 export async function changePassword(request: Request, env: AppEnv, user: SessionUser): Promise<void> {

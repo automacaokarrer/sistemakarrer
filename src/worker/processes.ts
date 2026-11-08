@@ -100,6 +100,48 @@ function formatCnj(value: string | null): string | null {
   return `${value.slice(0, 7)}-${value.slice(7, 9)}.${value.slice(9, 13)}.${value.slice(13, 14)}.${value.slice(14, 16)}.${value.slice(16)}`;
 }
 
+function digitsOnlySql(column: string): string {
+  return `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(${column}, ''), '.', ''), '-', ''), '(', ''), ')', ''), ' ', ''), '+', '')`;
+}
+
+function processSearchCondition(query: string, values: string[]): string {
+  const text = `%${query.replace(/[%_]/g, "")}%`;
+  const textColumns = [
+    "p.internal_code", "p.cnj_number", "p.normalized_cnj", "p.protocol_number", "p.title",
+    "p.legal_area", "p.action_group", "p.action_type", "p.subject", "p.court", "p.branch",
+    "p.comarca", "p.court_division", "p.court_body", "p.instance", "p.phase", "p.stage", "p.situation",
+  ];
+  const partyTextColumns = ["ps.name", "c.name", "ps.document", "ps.phone", "c.cpf", "c.phone", "c.phone2"];
+  const textStart = values.length + 1;
+  const textIndexes = textColumns.map((_, offset) => `?${textStart + offset}`);
+  const partyTextStart = textStart + textColumns.length;
+  const partyTextIndexes = partyTextColumns.map((_, offset) => `?${partyTextStart + offset}`);
+  values.push(...Array(textColumns.length + partyTextColumns.length).fill(text));
+
+  const conditions = [
+    ...textColumns.map((column, index) => `${column} LIKE ${textIndexes[index]}`),
+    `EXISTS (SELECT 1 FROM process_parties ps LEFT JOIN contacts c ON c.id = ps.contact_id WHERE ps.process_id = p.id AND (${partyTextColumns.map((column, index) => `${column} LIKE ${partyTextIndexes[index]}`).join(" OR ")}))`,
+  ];
+
+  const digits = query.replace(/\D/g, "");
+  if (digits.length >= 3) {
+    const digitsPattern = `%${digits}%`;
+    const digitsStart = values.length + 1;
+    const processDigitColumns = [digitsOnlySql("p.cnj_number"), "p.normalized_cnj"];
+    const processDigitIndexes = processDigitColumns.map((_, offset) => `?${digitsStart + offset}`);
+    const partyDigitColumns = ["ps.document", "ps.phone", "c.cpf", "c.phone", "c.phone2"].map(digitsOnlySql);
+    const partyDigitStart = digitsStart + processDigitColumns.length;
+    const partyDigitIndexes = partyDigitColumns.map((_, offset) => `?${partyDigitStart + offset}`);
+    values.push(...Array(processDigitColumns.length + partyDigitColumns.length).fill(digitsPattern));
+    conditions.push(
+      ...processDigitColumns.map((column, index) => `${column} LIKE ${processDigitIndexes[index]}`),
+      `EXISTS (SELECT 1 FROM process_parties ps LEFT JOIN contacts c ON c.id = ps.contact_id WHERE ps.process_id = p.id AND (${partyDigitColumns.map((column, index) => `${column} LIKE ${partyDigitIndexes[index]}`).join(" OR ")}))`,
+    );
+  }
+
+  return `(${conditions.join(" OR ")})`;
+}
+
 function field(value: unknown, limit: number): string | null {
   return cleanText(value, limit);
 }
@@ -276,10 +318,7 @@ export async function listProcesses(env: AppEnv, url: URL): Promise<Response> {
   const query = cleanText(url.searchParams.get("q"), 240);
   const status = cleanText(url.searchParams.get("status"), 30);
   if (query) {
-    const text = `%${query.replace(/[%_]/g, "")}%`;
-    const index = values.length + 1;
-    conditions.push(`(p.internal_code LIKE ?${index} OR p.cnj_number LIKE ?${index + 1} OR p.title LIKE ?${index + 2} OR p.court LIKE ?${index + 3} OR p.comarca LIKE ?${index + 4} OR EXISTS (SELECT 1 FROM process_parties ps WHERE ps.process_id = p.id AND ps.name LIKE ?${index + 5}))`);
-    values.push(text, text, text, text, text, text);
+    conditions.push(processSearchCondition(query, values));
   }
   if (status) { conditions.push(`p.status = ?${values.length + 1}`); values.push(status); }
   const page = Math.max(1, Math.min(Number(url.searchParams.get("page") ?? 1) || 1, 500));

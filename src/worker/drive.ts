@@ -2,6 +2,7 @@ import { safeEqual } from "./auth";
 import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
 import { DRIVE_ROOM } from "./realtime";
+import { getApiHubSecret } from "./api-hub-secrets";
 import type { AppEnv, SessionUser } from "./types";
 
 const MAX_DOCUMENTS_SIZE = 16 * 1024 * 1024;
@@ -66,7 +67,7 @@ function base64Url(value: Uint8Array | string): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-function requireDriveConfiguration(env: AppEnv): {
+async function requireDriveConfiguration(env: AppEnv): Promise<{
   mode: "oauth" | "service-account";
   clientId?: string;
   clientSecret?: string;
@@ -74,29 +75,25 @@ function requireDriveConfiguration(env: AppEnv): {
   email?: string;
   privateKey?: string;
   folderId?: string;
-} {
-  if (env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET) {
-    return {
-      mode: "oauth",
-      clientId: env.GOOGLE_OAUTH_CLIENT_ID,
-      clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET,
-      refreshToken: env.GOOGLE_OAUTH_REFRESH_TOKEN,
-      folderId: env.GOOGLE_DRIVE_FOLDER_ID,
-    };
+}> {
+  const [oauthClientId, oauthClientSecret, oauthRefreshToken, serviceEmail, privateKey, folderId] = await Promise.all([
+    getApiHubSecret(env, "GOOGLE_OAUTH_CLIENT_ID"),
+    getApiHubSecret(env, "GOOGLE_OAUTH_CLIENT_SECRET"),
+    getApiHubSecret(env, "GOOGLE_OAUTH_REFRESH_TOKEN"),
+    getApiHubSecret(env, "GOOGLE_SERVICE_ACCOUNT_EMAIL"),
+    getApiHubSecret(env, "GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY"),
+    getApiHubSecret(env, "GOOGLE_DRIVE_FOLDER_ID"),
+  ]);
+  if (oauthClientId && oauthClientSecret) {
+    return { mode: "oauth", clientId: oauthClientId, clientSecret: oauthClientSecret, refreshToken: oauthRefreshToken, folderId };
   }
-  if (env.GOOGLE_SERVICE_ACCOUNT_EMAIL && env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY) {
-    return {
-      mode: "service-account",
-      email: env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
-      privateKey: env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY,
-      folderId: env.GOOGLE_DRIVE_FOLDER_ID,
-    };
+  if (serviceEmail && privateKey) {
+    return { mode: "service-account", email: serviceEmail, privateKey, folderId };
   }
-  throw new HttpError("O Google Drive ainda não foi configurado pelo administrador.", 503);
+  throw new HttpError("O Google Drive ainda nÃ£o foi configurado pelo administrador.", 503);
 }
-
 async function accessToken(env: AppEnv): Promise<string> {
-  const configuration = requireDriveConfiguration(env);
+  const configuration = await requireDriveConfiguration(env);
   if (configuration.mode === "oauth") {
     const stored = await env.DB.prepare("SELECT refresh_token AS refreshToken FROM google_oauth_tokens WHERE id = 'default'").first<{ refreshToken: string }>();
     const refreshToken = stored?.refreshToken ?? configuration.refreshToken;
@@ -170,13 +167,14 @@ function driveOAuthRedirectUri(env: AppEnv): string {
 }
 
 export async function startDriveOAuth(env: AppEnv, user: SessionUser): Promise<Response> {
-  if (!env.GOOGLE_OAUTH_CLIENT_ID) throw new HttpError("O Google Drive ainda não foi configurado pelo administrador.", 503);
+  const oauthClientId = await getApiHubSecret(env, "GOOGLE_OAUTH_CLIENT_ID");
+  if (!oauthClientId) throw new HttpError("O Google Drive ainda não foi configurado pelo administrador.", 503);
   const state = base64Url(crypto.getRandomValues(new Uint8Array(24)));
   const now = new Date();
   await env.DB.prepare("DELETE FROM google_oauth_states WHERE created_at < ?1").bind(new Date(now.getTime() - 10 * 60 * 1000).toISOString()).run();
   await env.DB.prepare("INSERT INTO google_oauth_states (state, created_by, created_at) VALUES (?1, ?2, ?3)").bind(state, user.id, now.toISOString()).run();
   const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  authUrl.searchParams.set("client_id", env.GOOGLE_OAUTH_CLIENT_ID);
+  authUrl.searchParams.set("client_id", oauthClientId);
   authUrl.searchParams.set("redirect_uri", driveOAuthRedirectUri(env));
   authUrl.searchParams.set("response_type", "code");
   authUrl.searchParams.set("scope", GOOGLE_OAUTH_SCOPES);
@@ -186,7 +184,7 @@ export async function startDriveOAuth(env: AppEnv, user: SessionUser): Promise<R
   return Response.redirect(authUrl.toString(), 302);
 }
 
-export async function completeDriveOAuth(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
+export async function completeDriveOAuth(request: Request, env: AppEnv): Promise<Response> {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
@@ -200,17 +198,20 @@ export async function completeDriveOAuth(request: Request, env: AppEnv, user: Se
   };
   if (errorParam) return back("error", "Autorização cancelada no Google.");
   if (!code || !state) return back("error", "Resposta inválida do Google.");
-  const stateRow = await env.DB.prepare("SELECT state FROM google_oauth_states WHERE state = ?1 AND created_by = ?2").bind(state, user.id).first();
+  const stateRow = await env.DB.prepare(`SELECT s.state, s.created_by AS createdBy
+    FROM google_oauth_states s JOIN users u ON u.id = s.created_by
+    WHERE s.state = ?1 AND u.active = 1 AND u.role = 'admin'`).bind(state).first<{ state: string; createdBy: string }>();
   await env.DB.prepare("DELETE FROM google_oauth_states WHERE state = ?1").bind(state).run();
   if (!stateRow) return back("error", "Link de autorização expirado. Tente novamente.");
-  if (!env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) throw new HttpError("O Google Drive ainda não foi configurado pelo administrador.", 503);
+  const [oauthClientId, oauthClientSecret] = await Promise.all([getApiHubSecret(env, "GOOGLE_OAUTH_CLIENT_ID"), getApiHubSecret(env, "GOOGLE_OAUTH_CLIENT_SECRET")]);
+  if (!oauthClientId || !oauthClientSecret) throw new HttpError("O Google Drive ainda não foi configurado pelo administrador.", 503);
   const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       code,
-      client_id: env.GOOGLE_OAUTH_CLIENT_ID,
-      client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+      client_id: oauthClientId,
+      client_secret: oauthClientSecret,
       redirect_uri: driveOAuthRedirectUri(env),
       grant_type: "authorization_code",
     }),
@@ -220,8 +221,8 @@ export async function completeDriveOAuth(request: Request, env: AppEnv, user: Se
   const now = new Date().toISOString();
   await env.DB.prepare(`INSERT INTO google_oauth_tokens (id, refresh_token, updated_at, updated_by) VALUES ('default', ?1, ?2, ?3)
     ON CONFLICT(id) DO UPDATE SET refresh_token = excluded.refresh_token, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
-    .bind(result.refresh_token, now, user.id).run();
-  await audit(env, user, "drive.oauth.reconnect", "drive", "default", {});
+    .bind(result.refresh_token, now, stateRow.createdBy).run();
+  await audit(env, { id: stateRow.createdBy } as SessionUser, "drive.oauth.reconnect", "drive", "default", {});
   return back("connected");
 }
 
@@ -461,7 +462,7 @@ export async function uploadContactDocuments(request: Request, env: AppEnv, user
   const files = form.getAll("documents").filter((item): item is File => item instanceof File && item.size > 0);
   if (!files.length) throw new HttpError("Selecione ao menos um documento.", 422);
   validateContactDocumentFiles(files);
-  const { folderId } = requireDriveConfiguration(env);
+  const { folderId } = await requireDriveConfiguration(env);
   const uploaded: ContactDocument[] = [];
   for (const file of files) {
     const driveFile = await uploadFile(env, folderId, contactId, file);
@@ -518,7 +519,7 @@ const DRIVE_SORT_ORDER_BY: Record<string, string> = {
 const DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder";
 
 export async function listDriveFiles(env: AppEnv, url: URL): Promise<Response> {
-  requireDriveConfiguration(env);
+  await requireDriveConfiguration(env);
   const search = cleanText(url.searchParams.get("search"), 120) ?? "";
   const parentId = cleanText(url.searchParams.get("parentId"), 200) ?? "root";
   const pageToken = cleanText(url.searchParams.get("pageToken"), 2048) ?? "";

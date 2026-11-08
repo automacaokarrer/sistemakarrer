@@ -17,7 +17,7 @@ describe("edição de cliente", () => {
   const pending = { phone: "(92) 99999-9999", name: "", cpf: "", classification: "warm" };
 
   it("permite atualizar um contato incompleto sem inventar CPF", () => {
-    expect(contactInput(pending, true)).toMatchObject({ phone: "92999999999", name: null, cpf: null, profileComplete: false });
+    expect(contactInput(pending, true)).toMatchObject({ phone: "5592999999999", name: null, cpf: null, profileComplete: false });
   });
 
   it("marca a ficha completa quando nome e CPF válido são preenchidos", () => {

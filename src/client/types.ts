@@ -59,7 +59,14 @@ export interface LeadAttendant {
 export interface AuthStatus {
   setupRequired: boolean;
   user: User | null;
+  maintenance?: { active: boolean };
   features: { googleDrive: boolean };
+}
+
+export interface MaintenanceState {
+  active: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
 }
 
 export interface ZApiHealth {
@@ -81,6 +88,55 @@ export interface ZApiHealth {
     failures: number;
     timeouts: number;
   }>;
+}
+
+export interface ApiHubInstance {
+  id: string;
+  name: string;
+  instanceId: string;
+  enabled: boolean;
+  isDefault: boolean;
+  connected: boolean;
+  smartphoneConnected: boolean;
+  phone: string | null;
+  lastStatusCode: number | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  webhookUrl: string | null;
+  managed: boolean;
+}
+
+export interface ApiHubEvent {
+  id: string;
+  source: string;
+  eventType: string;
+  instanceRef: string | null;
+  status: "success" | "error" | "info";
+  detail: string | null;
+  createdAt: string;
+}
+
+export interface ApiHubSecretStatus {
+  name: string;
+  integration: string;
+  label: string;
+  description: string;
+  configured: boolean;
+  critical: boolean;
+  editable: boolean;
+  source: "env" | "database" | "missing";
+  maskedValue: string | null;
+  databaseVerified: boolean;
+  verifiedAt: string | null;
+}
+
+export interface ApiHubSummary {
+  instances: ApiHubInstance[];
+  metrics: { total: number; success: number; errors: number };
+  events: ApiHubEvent[];
+  secrets: ApiHubSecretStatus[];
 }
 
 export interface Conversation {

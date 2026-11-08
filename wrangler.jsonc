@@ -51,6 +51,7 @@
     "APP_NAME": "Karrer Atendimento",
     "ENVIRONMENT": "production",
     "APP_BASE_URL": "https://crmkarrer.com.br",
+    "ACCESSORY_PUBLIC_ORIGIN": "https://assessoria.crmkarrer.com.br",
     "OPENAI_TRANSCRIPTION_MODEL": "gpt-4o-mini-transcribe",
     "LUNA_AUTONOMOUS_ENABLED": "true"
   }

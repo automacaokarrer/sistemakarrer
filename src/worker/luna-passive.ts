@@ -3,6 +3,7 @@ import { saveAnalysis } from "./luna-memory";
 import { recordLunaRun } from "./luna-observability";
 import type { LunaInputType, ValidatedLunaRequest } from "./luna-types";
 import type { AppEnv } from "./types";
+import { getApiHubSecret } from "./api-hub-secrets";
 
 export interface PassiveMessage {
   id: string;
@@ -85,7 +86,8 @@ export function buildPassiveLunaInput(message: PassiveMessage, clientId: string,
 }
 
 async function captureHumanConversationMemory(env: AppEnv, message: PassiveMessage, options: CaptureOptions = {}): Promise<void> {
-  if (!env.OPENAI_API_KEY || !env.OPENAI_LUNA_AGENT_ID) return;
+  const [openAiApiKey, lunaAgentId] = await Promise.all([getApiHubSecret(env, "OPENAI_API_KEY"), getApiHubSecret(env, "OPENAI_LUNA_AGENT_ID")]);
+  if (!openAiApiKey || !lunaAgentId) return;
   const startedAt = Date.now();
   const requestId = `passive-${message.id}`;
   let input: ValidatedLunaRequest | null = null;
@@ -135,7 +137,7 @@ async function captureHumanConversationMemory(env: AppEnv, message: PassiveMessa
 }
 
 export function scheduleHumanConversationMemory(env: AppEnv, ctx: ExecutionContext | undefined, message: PassiveMessage): void {
-  if (!ctx || !env.OPENAI_API_KEY || !env.OPENAI_LUNA_AGENT_ID) return;
+  if (!ctx) return;
   ctx.waitUntil(captureHumanConversationMemory(env, message));
 }
 
@@ -148,6 +150,6 @@ async function flushHumanConversationMemory(env: AppEnv, conversationId: string)
 }
 
 export function scheduleHumanConversationMemoryFlush(env: AppEnv, ctx: ExecutionContext | undefined, conversationId: string): void {
-  if (!ctx || !env.OPENAI_API_KEY || !env.OPENAI_LUNA_AGENT_ID) return;
+  if (!ctx) return;
   ctx.waitUntil(flushHumanConversationMemory(env, conversationId));
 }

@@ -11,6 +11,8 @@ import "./legal.css";
 import "./modal-theme.css";
 import "./welcome.css";
 import "./theme.css";
+import "./api-hub.css";
+import "./api-hub-dark.css";
 import { ThemeProvider } from "./theme";
 
 createRoot(document.getElementById("root")!).render(

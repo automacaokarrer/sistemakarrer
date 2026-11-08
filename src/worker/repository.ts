@@ -1,4 +1,4 @@
-import { HttpError, cleanText, json, normalizePhone, readJson } from "./http";
+import { HttpError, cleanText, json, normalizePhone, phoneIdentity, readJson } from "./http";
 import type { AppEnv, SessionUser } from "./types";
 import { fetchContactProfilePicture, sendMedia, sendTextDetailed } from "./zapi";
 import { isZApiLid } from "./recipient-safety";
@@ -677,7 +677,9 @@ export async function createContact(request: Request, env: AppEnv, user: Session
   const data = contactInput(input);
   const id = crypto.randomUUID();
   const conversationId = crypto.randomUUID();
-  const duplicate = await env.DB.prepare("SELECT id FROM contacts WHERE phone = ?1 OR cpf = ?2 LIMIT 1").bind(data.phone, data.cpf).first();
+  const duplicate = await env.DB.prepare(`SELECT id FROM contacts WHERE phone = ?1 OR cpf = ?2
+    OR CASE WHEN substr(phone, 1, 2) = '55' AND length(phone) IN (12, 13) THEN substr(phone, 3) ELSE phone END = ?3 LIMIT 1`)
+    .bind(data.phone, data.cpf, phoneIdentity(data.phone)).first();
   if (duplicate) throw new HttpError("WhatsApp ou CPF já cadastrado.", 409);
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO contacts (id, phone, phone2, name, origin, referrer_name, cpf, rg, rg_issuer, birth_date, email, email2, address_line, city, state, postal_code, bank, ccb, service_area, service_area_details_json, process_type, process_type_details_json, profile_complete)
@@ -696,8 +698,9 @@ export async function updateContact(request: Request, env: AppEnv, user: Session
   const existing = await env.DB.prepare("SELECT id, phone FROM contacts WHERE id = ?1").bind(contactId).first<{ id: string; phone: string }>();
   if (!existing) throw new HttpError("Cliente não encontrado.", 404);
   const data = contactInput(input, true, existing.phone);
-  const duplicate = await env.DB.prepare("SELECT id FROM contacts WHERE id <> ?1 AND (phone = ?2 OR cpf = ?3) LIMIT 1")
-    .bind(contactId, data.phone, data.cpf).first();
+  const duplicate = await env.DB.prepare(`SELECT id FROM contacts WHERE id <> ?1 AND (phone = ?2 OR cpf = ?3
+    OR CASE WHEN substr(phone, 1, 2) = '55' AND length(phone) IN (12, 13) THEN substr(phone, 3) ELSE phone END = ?4) LIMIT 1`)
+    .bind(contactId, data.phone, data.cpf, phoneIdentity(data.phone)).first();
   if (duplicate) throw new HttpError("WhatsApp ou CPF já cadastrado em outro cliente.", 409);
   const updatedAt = new Date().toISOString();
   await env.DB.batch([

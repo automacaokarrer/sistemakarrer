@@ -1,0 +1,180 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import { createAccessoryClientLink, createAccessoryCompany, createAccessorySubmission, getAccessoryAccess, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
+import type { AppEnv, SessionUser } from "./types";
+
+function buildEnv(sqlite: DatabaseSync): AppEnv {
+  const objects = new Map<string, Uint8Array>();
+  const prepare = (query: string) => ({
+    all: async () => ({ results: sqlite.prepare(query).all() }),
+    bind: (...values: unknown[]) => ({
+      query, values,
+      first: async () => sqlite.prepare(query).get(...values as []),
+      all: async () => ({ results: sqlite.prepare(query).all(...values as []) }),
+      run: async () => ({ meta: { changes: Number(sqlite.prepare(query).run(...values as []).changes) } }),
+    }),
+  });
+  return {
+    DB: {
+      prepare,
+      batch: async (statements: Array<{ query: string; values: unknown[] }>) => {
+        sqlite.exec("BEGIN");
+        try {
+          for (const statement of statements) sqlite.prepare(statement.query).run(...statement.values as []);
+          sqlite.exec("COMMIT");
+        } catch (error) { sqlite.exec("ROLLBACK"); throw error; }
+      },
+    },
+    MEDIA: {
+      put: async (key: string, value: ArrayBuffer | ArrayBufferView) => {
+        const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+        objects.set(key, new Uint8Array(bytes));
+      },
+      delete: async (key: string) => { objects.delete(key); },
+    },
+  } as unknown as AppEnv;
+}
+
+function loadSchema(sqlite: DatabaseSync): void {
+  sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0001_initial.sql"), "utf8"));
+  sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0023_calendar_tasks.sql"), "utf8"));
+  sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0025_judicial_publications.sql"), "utf8"));
+  sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0026_process_management.sql"), "utf8"));
+  sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0061_accessory_intake_foundation.sql"), "utf8"));
+  sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0062_accessory_companies.sql"), "utf8"));
+}
+
+const admin: SessionUser = {
+  id: "admin-1", name: "Administrador", email: "admin@example.test", role: "admin", avatarUrl: null,
+  professionalRole: "Administrador", permissions: { chat: true, leads: true, clients: true, publications: true, settings: true },
+};
+
+describe("fundação da Assessoria", () => {
+  it("cadastra uma empresa, libera o recebimento para ela e vincula o card empresarial", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, 'admin')")
+        .run(admin.id, admin.name, admin.email, "hash", "salt");
+      const env = buildEnv(sqlite);
+      const companyResponse = await createAccessoryCompany(new Request("https://crm.test/api/accessory/companies", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ legalName: "Empresa Assessoria Ltda.", tradeName: "Assessoria Exemplo", cnpj: "27.865.757/0001-02", phone: "92999990000", email: "contato@assessoria.test", responsibleName: "Pessoa Responsável" }),
+      }), env, admin);
+      expect(companyResponse.status).toBe(201);
+      const company = await companyResponse.json() as { company: { id: string; cnpj: string } };
+      expect(company.company.cnpj).toBe("27865757000102");
+      expect((await listAccessoryCompanies(env).then((response) => response.json()))).toMatchObject({ companies: [{ id: company.company.id, tradeName: "Assessoria Exemplo", active: true }] });
+
+      const releaseResponse = await releaseAccessoryAccess(new Request("https://crm.test/api/accessory/access", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ companyId: company.company.id }),
+      }), env, admin);
+      expect(releaseResponse.status).toBe(201);
+      expect(await releaseResponse.json()).toMatchObject({ active: true, access: { companyId: company.company.id, companyCnpj: "27865757000102", contactName: "Assessoria Exemplo" } });
+      const access = await getAccessoryAccess(env).then((response) => response.json()) as { access: { companyId: string } };
+      expect(access.access.companyId).toBe(company.company.id);
+
+      const intake = await getAccessoryIntake(new Request("https://assessoria.test/api/accessory/intake"), env, "");
+      expect(intake.status).toBe(200);
+      const submissionResponse = await createAccessorySubmission(new Request("https://assessoria.test/api/accessory/intake/submissions", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idempotencyKey: "company-submission-1" }),
+      }), env, "");
+      expect(submissionResponse.status).toBe(201);
+      const submission = await submissionResponse.json() as { submission: { id: string; companyId: string; contactId: string | null; cardId: string } };
+      expect(submission.submission).toMatchObject({ companyId: company.company.id, contactId: null });
+      expect((sqlite.prepare("SELECT company_id, contact_id FROM accessory_process_cards WHERE id = ?").get(submission.submission.cardId) as { company_id: string; contact_id: string | null })).toMatchObject({ company_id: company.company.id, contact_id: null });
+    } finally { sqlite.close(); }
+  });
+
+  it("cria link com hash, valida a página pública e registra o envio sem login", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, 'admin')")
+        .run(admin.id, admin.name, admin.email, "hash", "salt");
+      sqlite.prepare("INSERT INTO contacts (id, phone, name) VALUES (?, ?, ?)").run("contact-1", "5592999999999", "Cliente Assessoria");
+      const env = buildEnv(sqlite);
+      const linkResponse = await createAccessoryClientLink(new Request("https://crm.test/api/accessory/client-links", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contactId: "contact-1" }),
+      }), env, admin);
+      expect(linkResponse.status).toBe(201);
+      const link = await linkResponse.json() as { linkId: string; token: string; expiresAt: string };
+      expect(link.token).toHaveLength(72);
+      expect(sqlite.prepare("SELECT token_hash, status FROM accessory_client_links WHERE id = ?").get(link.linkId)).toMatchObject({ status: "active" });
+      expect((sqlite.prepare("SELECT token_hash FROM accessory_client_links WHERE id = ?").get(link.linkId) as { token_hash: string }).token_hash).not.toBe(link.token);
+
+      const intakeResponse = await getAccessoryIntake(new Request(`https://assessoria.test/api/accessory/intake/${link.token}`), env, link.token);
+      expect(intakeResponse.status).toBe(200);
+      expect(await intakeResponse.json()).toMatchObject({ ok: true, linkId: link.linkId, submissionAllowed: true });
+
+      const request = () => new Request(`https://assessoria.test/api/accessory/intake/${link.token}/submissions`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idempotencyKey: "submission-1", clientMessage: "Documentos do processo" }),
+      });
+      const first = await createAccessorySubmission(request(), env, link.token);
+      expect(first.status).toBe(201);
+      const firstBody = await first.json() as { submission: { id: string }; deduplicated: boolean };
+      expect(firstBody.deduplicated).toBe(false);
+      const duplicate = await createAccessorySubmission(request(), env, link.token);
+      expect(duplicate.status).toBe(200);
+      const duplicateBody = await duplicate.json() as { submission: { id: string }; deduplicated: boolean };
+      expect(duplicateBody).toMatchObject({ deduplicated: true, submission: { id: firstBody.submission.id } });
+      expect((sqlite.prepare("SELECT COUNT(*) AS total FROM accessory_submissions").get() as { total: number }).total).toBe(1);
+      expect((sqlite.prepare("SELECT status, contact_id FROM accessory_process_cards WHERE submission_id = ?").get(firstBody.submission.id) as { status: string; contact_id: string })).toMatchObject({ status: "received", contact_id: "contact-1" });
+      expect((sqlite.prepare("SELECT last_used_at FROM accessory_client_links WHERE id = ?").get(link.linkId) as { last_used_at: string | null }).last_used_at).not.toBeNull();
+
+      const form = new FormData();
+      form.set("submissionId", firstBody.submission.id);
+      form.set("file", new Blob(["documento de teste"], { type: "application/pdf" }), "peticao.pdf");
+      const fileResponse = await uploadAccessoryFile(new Request(`https://assessoria.test/api/accessory/intake/${link.token}/files`, { method: "POST", body: form }), env, link.token);
+      expect(fileResponse.status).toBe(201);
+      expect(await fileResponse.json()).toMatchObject({ deduplicated: false, file: { originalName: "peticao.pdf", mimeType: "application/pdf", status: "stored" } });
+      expect((sqlite.prepare("SELECT COUNT(*) AS total FROM accessory_submission_files WHERE submission_id = ?").get(firstBody.submission.id) as { total: number }).total).toBe(1);
+      expect((sqlite.prepare("SELECT COUNT(*) AS total FROM accessory_card_files WHERE card_id = (SELECT id FROM accessory_process_cards WHERE submission_id = ?)").get(firstBody.submission.id) as { total: number }).total).toBe(1);
+      const cardId = (sqlite.prepare("SELECT id FROM accessory_process_cards WHERE submission_id = ?").get(firstBody.submission.id) as { id: string }).id;
+      const cardResponse = await getAccessoryProcessCard(env, cardId);
+      expect(await cardResponse.json()).toMatchObject({ card: { id: cardId, contactName: "Cliente Assessoria", files: [{ originalName: "peticao.pdf" }], extractedFields: [] } });
+
+      const releaseResponse = await releaseAccessoryAccess(new Request("https://crm.test/api/accessory/access", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contactId: "contact-1" }),
+      }), env, admin);
+      expect(releaseResponse.status).toBe(201);
+      expect(await releaseResponse.json()).toMatchObject({ active: true, access: { contactId: "contact-1", contactName: "Cliente Assessoria" } });
+      expect((sqlite.prepare("SELECT COUNT(*) AS total FROM accessory_client_links WHERE status = 'active'").get() as { total: number }).total).toBe(1);
+      expect(await (await getAccessoryAccess(env)).json()).toMatchObject({ active: true, access: { contactId: "contact-1" } });
+      expect(await getAccessoryIntake(new Request("https://assessoria.test/api/accessory/intake"), env, "")).toMatchObject({ status: 200 });
+
+      const revokeResponse = await revokeAccessoryAccess(env, admin);
+      expect(revokeResponse.status).toBe(200);
+      await expect(getAccessoryIntake(new Request("https://assessoria.test/api/accessory/intake"), env, "")).rejects.toMatchObject({ status: 404 });
+    } finally { sqlite.close(); }
+  });
+
+  it("rejeita link revogado ou expirado e não expõe cards já movidos", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, 'admin')")
+        .run(admin.id, admin.name, admin.email, "hash", "salt");
+      sqlite.prepare("INSERT INTO contacts (id, phone, name) VALUES (?, ?, ?)").run("contact-1", "5592888888888", "Cliente");
+      const env = buildEnv(sqlite);
+      const linkResponse = await createAccessoryClientLink(new Request("https://crm.test/api/accessory/client-links", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contactId: "contact-1" }),
+      }), env, admin);
+      const link = await linkResponse.json() as { linkId: string; token: string };
+      sqlite.prepare("UPDATE accessory_client_links SET status = 'revoked' WHERE id = ?").run(link.linkId);
+      await expect(getAccessoryIntake(new Request("https://assessoria.test"), env, link.token)).rejects.toMatchObject({ status: 404 });
+
+      sqlite.prepare("INSERT INTO accessory_submissions (id, link_id, contact_id, status, idempotency_key) VALUES (?, ?, ?, 'pending_review', ?)")
+        .run("submission-1", link.linkId, "contact-1", "submission-1");
+      sqlite.prepare("INSERT INTO accessory_process_cards (id, submission_id, contact_id, status, title) VALUES (?, ?, ?, ?, ?)")
+        .run("card-pending", "submission-1", "contact-1", "pending_review", "Processo pendente");
+      sqlite.prepare("INSERT INTO accessory_process_cards (id, submission_id, contact_id, status, title) VALUES (?, ?, ?, ?, ?)")
+        .run("card-moved", "submission-1", "contact-1", "registered_and_moved", "Processo cadastrado");
+      const cardsResponse = await listAccessoryProcessCards(env, new URL("https://crm.test/api/accessory/process-cards"));
+      expect(cardsResponse.status).toBe(200);
+      expect(await cardsResponse.json()).toMatchObject({ cards: [{ id: "card-pending", title: "Processo pendente" }] });
+    } finally { sqlite.close(); }
+  });
+});

@@ -1,6 +1,7 @@
 import { digest, passwordRecord } from "./auth";
 import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
+import { getApiHubSecret } from "./api-hub-secrets";
 import type { AppEnv, Permissions, SessionUser } from "./types";
 
 interface ManagedUserRow {
@@ -128,6 +129,12 @@ const professionalAccess = {
   atendente_chat: { label: "Atendente de chat", chat: true, leads: false, clients: false, publications: false },
 } as const;
 
+async function resendConfiguration(env: AppEnv): Promise<{ apiKey: string; from: string }> {
+  const [apiKey, from] = await Promise.all([getApiHubSecret(env, "RESEND_API_KEY"), getApiHubSecret(env, "EMAIL_FROM")]);
+  if (!apiKey || !from) throw new HttpError("Configure RESEND_API_KEY e EMAIL_FROM antes de enviar e-mails.", 503);
+  return { apiKey, from };
+}
+
 function professionalRole(value: unknown) {
   const key = String(value ?? "") as keyof typeof professionalAccess;
   const access = professionalAccess[key];
@@ -136,7 +143,7 @@ function professionalRole(value: unknown) {
 }
 
 export async function registerUser(request: Request, env: AppEnv): Promise<Response> {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) throw new HttpError("O envio de confirmação está indisponível.", 503);
+  await resendConfiguration(env);
   const declaredSize = Number(request.headers.get("content-length") ?? 0);
   if (declaredSize > 4 * 1024 * 1024) throw new HttpError("O cadastro excede o limite de 4 MB.", 413);
   const form = await request.formData();
@@ -174,7 +181,7 @@ export async function registerUser(request: Request, env: AppEnv): Promise<Respo
 }
 
 export async function createUser(request: Request, env: AppEnv, actor: SessionUser): Promise<Response> {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) throw new HttpError("Configure RESEND_API_KEY e EMAIL_FROM antes de convidar usuários.", 503);
+  await resendConfiguration(env);
   const input = await readJson<{ name?: unknown; email?: unknown; permissions?: unknown }>(request);
   const name = cleanText(input.name, 120, true)!;
   const email = cleanText(input.email, 180, true)!.toLowerCase();
@@ -253,15 +260,16 @@ function accessCode(): string {
 }
 
 async function deliverEmail(env: AppEnv, idempotencyKey: string, to: string, subject: string, html: string): Promise<void> {
+  const resend = await resendConfiguration(env);
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      Authorization: `Bearer ${resend.apiKey}`,
       "Content-Type": "application/json",
       "User-Agent": "Karrer-Atendimento/1.0",
       "Idempotency-Key": idempotencyKey,
     },
-    body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, html }),
+    body: JSON.stringify({ from: resend.from, to: [to], subject, html }),
   });
   if (!response.ok) throw new HttpError("O provedor de e-mail recusou o envio.", 502);
   await response.body?.cancel();
@@ -283,7 +291,7 @@ async function sendAccessCode(request: Request, env: AppEnv, userId: string, nam
 }
 
 export async function sendPasswordReset(request: Request, env: AppEnv, actor: SessionUser, userId: string): Promise<Response> {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) throw new HttpError("Configure RESEND_API_KEY e EMAIL_FROM para enviar e-mails.", 503);
+  await resendConfiguration(env);
   const target = await env.DB.prepare("SELECT name, email FROM users WHERE id = ?1 AND active = 1")
     .bind(userId).first<{ name: string; email: string }>();
   if (!target) throw new HttpError("Usuário ativo não encontrado.", 404);

@@ -47,6 +47,9 @@ import { createProcess, deleteProcess, getProcess, listProcessOptions, listProce
 import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process-drafts";
 import { legalReferralHistory, listLegalReferrals, updateLegalReferral } from "./legal-referrals";
 import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
+import { createApiHubInstance, deleteApiHubSecret, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubEnvSecrets, listApiHubInstances, saveApiHubSecret } from "./api-hub";
+import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
+import { accessoryCorsOptions, accessoryPublicError, createAccessoryCompany, createAccessorySubmission, getAccessoryAccess, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
   return json(payload, { status, headers: { "Set-Cookie": cookie } });
@@ -80,14 +83,44 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     await activateUser(request, env);
     return json({ ok: true });
   }
-  if (method === "POST" && pathname === "/api/auth/register") return registerUser(request, env);
+  if (method === "POST" && pathname === "/api/auth/register") {
+    if (await isMaintenanceActive(env)) throw new HttpError("O cadastro de novos acessos está suspenso durante a manutenção.", 503);
+    return registerUser(request, env);
+  }
 
   const webhook = routeMatch(pathname, /^\/api\/webhooks\/zapi\/([^/]+)$/);
   if (method === "POST" && webhook) return handleZApiWebhook(request, env, decodeURIComponent(webhook[1]), ctx);
+  const apiHubWebhook = routeMatch(pathname, /^\/api\/webhooks\/zapi-hub\/([^/]+)\/([^/]+)$/);
+  if (method === "POST" && apiHubWebhook) return handleApiHubWebhook(request, env, decodeURIComponent(apiHubWebhook[1]), decodeURIComponent(apiHubWebhook[2]), ctx);
   if (method === "POST" && pathname === "/api/webhooks/google-calendar") return handleCalendarWebhook(request, env);
   if (method === "POST" && pathname === "/api/webhooks/google-drive") return handleDriveWebhook(request, env);
+  if (method === "GET" && pathname === "/api/drive/oauth-callback") {
+    return completeDriveOAuth(request, env);
+  }
+
+  const accessoryIntake = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?$/);
+  const accessorySubmission = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?\/submissions$/);
+  const accessoryFileUpload = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?\/files$/);
+  if (method === "OPTIONS" && (accessoryIntake || accessorySubmission || accessoryFileUpload)) return accessoryCorsOptions(request, env);
+  if (method === "GET" && accessoryIntake) return getAccessoryIntake(request, env, accessoryIntake[1] ? decodeURIComponent(accessoryIntake[1]) : "");
+  if (method === "POST" && accessorySubmission) return createAccessorySubmission(request, env, accessorySubmission[1] ? decodeURIComponent(accessorySubmission[1]) : "");
+  if (method === "POST" && accessoryFileUpload) return uploadAccessoryFile(request, env, accessoryFileUpload[1] ? decodeURIComponent(accessoryFileUpload[1]) : "");
 
   const user = await requireUser(request, env);
+  if (pathname.startsWith("/api/api-hub/")) requireAdmin(user);
+  if (method === "GET" && pathname === "/api/api-hub/summary") return getApiHubSummary(env);
+  if (method === "GET" && pathname === "/api/api-hub/events") return getApiHubEvents(env, url);
+  if (method === "GET" && pathname === "/api/api-hub/zapi/instances") return listApiHubInstances(env);
+  if (method === "POST" && pathname === "/api/api-hub/zapi/instances") return createApiHubInstance(request, env, user);
+  if (method === "POST" && pathname === "/api/api-hub/secrets") return saveApiHubSecret(request, env, user);
+  if (method === "POST" && pathname === "/api/api-hub/secrets/import-env") return importApiHubEnvSecrets(env, user);
+  const apiHubSecret = routeMatch(pathname, /^\/api\/api-hub\/secrets\/([^/]+)$/);
+  if (method === "DELETE" && apiHubSecret) return deleteApiHubSecret(env, decodeURIComponent(apiHubSecret[1]));
+  const apiHubInstance = routeMatch(pathname, /^\/api\/api-hub\/zapi\/instances\/([^/]+)\/(qr|status)$/);
+  if (method === "GET" && apiHubInstance) {
+    const instanceRef = decodeURIComponent(apiHubInstance[1]);
+    return apiHubInstance[2] === "qr" ? getApiHubQrCode(env, instanceRef) : getApiHubInstanceStatus(env, instanceRef);
+  }
   if (method === "POST" && pathname === "/api/auth/presence") {
     await touchPresence(request, env, user);
     return json({ ok: true });
@@ -120,6 +153,45 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/settings/users") {
     requireSettings(user);
     return listUsers(env);
+  }
+  if (method === "GET" && pathname === "/api/settings/maintenance") {
+    requireSettings(user);
+    return getMaintenanceSettings(env);
+  }
+  if (method === "PATCH" && pathname === "/api/settings/maintenance") {
+    requireSettings(user);
+    return updateMaintenanceSettings(request, env, user);
+  }
+  if (method === "GET" && pathname === "/api/accessory/access") {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return getAccessoryAccess(env);
+  }
+  if (method === "POST" && pathname === "/api/accessory/access") {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return releaseAccessoryAccess(request, env, user);
+  }
+  if (method === "POST" && pathname === "/api/accessory/access/revoke") {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return revokeAccessoryAccess(env, user);
+  }
+  if (method === "GET" && pathname === "/api/accessory/companies") {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return listAccessoryCompanies(env);
+  }
+  if (method === "POST" && pathname === "/api/accessory/companies") {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return createAccessoryCompany(request, env, user);
+  }
+  if (method === "GET" && pathname === "/api/accessory/process-cards") {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    return listAccessoryProcessCards(env, url);
+  }
+  const accessoryCard = routeMatch(pathname, /^\/api\/accessory\/process-cards\/([^/]+)$/);
+  if (accessoryCard) {
+    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    const cardId = decodeURIComponent(accessoryCard[1]);
+    if (method === "GET") return getAccessoryProcessCard(env, cardId);
+    if (method === "POST") return registerAccessoryProcessCard(request, env, user, cardId);
   }
   if (method === "GET" && pathname === "/api/settings/activity") {
     requireAdmin(user);
@@ -358,10 +430,6 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAdmin(user);
     return startDriveOAuth(env, user);
   }
-  if (method === "GET" && pathname === "/api/drive/oauth-callback") {
-    requireAdmin(user);
-    return completeDriveOAuth(request, env, user);
-  }
   if (method === "POST" && pathname === "/api/drive/files") {
     return uploadDriveFiles(request, env, user, url);
   }
@@ -599,7 +667,11 @@ export default {
     try {
       return await routeApi(request, env, ctx);
     } catch (reason) {
-      if (reason instanceof HttpError) return error(reason.message, reason.status);
+      if (reason instanceof HttpError) {
+        const pathname = new URL(request.url).pathname;
+        if (pathname.startsWith("/api/accessory/intake")) return accessoryPublicError(request, env, reason);
+        return error(reason.message, reason.status);
+      }
       console.error(JSON.stringify({ event: "request.failed", path: new URL(request.url).pathname, reason }));
       return error("Erro interno do servidor.", 500);
     }

@@ -38,9 +38,15 @@ export function normalizePhone(value: unknown): string {
   if (typeof value !== "string" || !/^[+()\s\d-]+$/.test(value)) {
     throw new HttpError("WhatsApp inválido. Use DDI, DDD e número.", 422);
   }
-  const phone = value.replace(/\D/g, "");
+  const rawPhone = value.replace(/\D/g, "");
+  const phone = rawPhone.length === 10 || rawPhone.length === 11 ? `55${rawPhone}` : rawPhone;
   if (phone.length < 10 || phone.length > 15) throw new HttpError("WhatsApp inválido. Use DDI, DDD e número.", 422);
   return phone;
+}
+
+/** Identidade nacional usada para detectar o mesmo telefone com ou sem o DDI brasileiro. */
+export function phoneIdentity(value: string): string {
+  return value.startsWith("55") && (value.length === 12 || value.length === 13) ? value.slice(2) : value;
 }
 
 export function cleanText(value: unknown, maxLength: number, required = false): string | null {

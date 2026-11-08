@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#292725" />
+    <title>Envio de documentos | Karrer</title>
+    <link rel="stylesheet" href="/styles.css?v=20261107-final" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="site-header">
+        <span class="header-section-label"><i></i> Portal de documentação <strong>Karrer</strong></span>
+        <span class="secure-badge"><i></i> Envio seguro</span>
+      </header>
+
+      <main class="main-grid">
+        <section class="hero" aria-labelledby="page-title">
+          <div class="hero-brand"><img src="https://crmkarrer.com.br/karrer-logo.png" alt="Karrer &amp; Advogados" /></div>
+          <span class="eyebrow">Assessoria jurídica</span>
+          <h1 id="page-title">Seus documentos, no lugar certo.</h1>
+          <p class="hero-intro">Envie os arquivos do seu processo para a equipe Karrer. Não é necessário criar conta.</p>
+          <div class="hero-rule"></div>
+          <div class="steps" aria-label="Como funciona">
+            <div class="step"><span class="step-number">01</span><div><strong>Selecione os arquivos</strong><small>PDFs, imagens e capturas de tela do seu processo.</small></div></div>
+            <div class="step"><span class="step-number">02</span><div><strong>Envie pelo acesso liberado</strong><small>O material é encaminhado com segurança para a equipe.</small></div></div>
+            <div class="step"><span class="step-number">03</span><div><strong>A equipe faz a conferência</strong><small>Os documentos serão organizados e analisados no atendimento.</small></div></div>
+          </div>
+        </section>
+
+        <section id="panel" class="upload-card" aria-labelledby="upload-title">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M12 18v-6M9 15l3-3 3 3"/></svg></span>
+            <div><span class="eyebrow">Área de envio</span><h2 id="upload-title">Documentos do processo</h2></div>
+          </div>
+          <div id="dropzone" class="dropzone">
+            <span class="dropzone-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></span>
+            <strong>Arraste os documentos para cá</strong>
+            <label class="browse-button" for="files"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg> Escolher documentos</label>
+            <input id="files" type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif" />
+          </div>
+          <div class="upload-meta"><span id="selection-meta">Nenhum arquivo selecionado</span><span>Até <strong>10 arquivos</strong> · 50 MB</span></div>
+          <div class="format-list" aria-label="Formatos aceitos"><span class="format-label">Formatos aceitos</span><span>PDF</span><span>JPG</span><span>PNG</span><span>WEBP</span><span>HEIC</span></div>
+          <ul id="file-list" class="hidden" aria-label="Arquivos selecionados"></ul>
+          <button id="send" type="button" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg> Enviar documentação</button>
+          <p id="status" class="status" role="status"></p>
+        </section>
+      </main>
+
+      <section class="trust-strip" aria-label="Informações de segurança">
+        <div class="trust-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><div><strong>Acesso controlado</strong><small>A equipe libera o recebimento quando necessário.</small></div></div>
+        <div class="trust-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v5c0 4.8 3.4 7.8 8 9 4.6-1.2 8-4.2 8-9V7Z"/><path d="m9 12 2 2 4-4"/></svg><div><strong>Recebimento controlado</strong><small>Os arquivos chegam diretamente à equipe.</small></div></div>
+        <div class="trust-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg><div><strong>Sem cadastro</strong><small>Você não precisa entrar no CRM.</small></div></div>
+      </section>
+      <footer><span class="footer-rule"></span><span>Karrer Advogados · Assessoria e consultoria jurídica</span><span class="footer-rule"></span></footer>
+    </div>
+
+    <script src="/app.js?v=20261107-open" defer></script>
+  </body>
+</html>

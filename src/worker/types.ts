@@ -4,6 +4,7 @@ export interface SecretBindings {
   ZAPI_INSTANCE_TOKEN?: string;
   ZAPI_CLIENT_TOKEN?: string;
   ZAPI_WEBHOOK_TOKEN?: string;
+  API_HUB_ENCRYPTION_KEY?: string;
   RESEND_API_KEY?: string;
   OPENAI_API_KEY?: string;
   OPENAI_LUNA_AGENT_ID?: string;
@@ -30,6 +31,7 @@ export interface AppEnv extends SecretBindings {
   ASSETS: Fetcher;
   APP_NAME: string;
   ENVIRONMENT: string;
+  ACCESSORY_PUBLIC_ORIGIN?: string;
 }
 
 export interface SessionUser {
@@ -57,6 +59,9 @@ export interface Permissions {
 export interface ZApiPayload {
   type?: string;
   instanceId?: string;
+  connected?: boolean;
+  connectedPhone?: string;
+  disconnected?: boolean;
   messageId?: string;
   phone?: string;
   chatLid?: string;

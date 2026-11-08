@@ -31,7 +31,7 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0052_process_client_origin.sql"]) {
+  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0039_legal_referrals.sql", "0052_process_client_origin.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
   }
 }
@@ -68,6 +68,43 @@ describe("relatório de processos", () => {
       const archivedBody = await archivedResponse.json() as { processes: Array<{ status: string }> };
       expect(archivedBody.processes).toHaveLength(1);
       expect(archivedBody.processes[0].status).toBe("archived");
+    } finally { sqlite.close(); }
+  });
+
+  it("faz busca global por nome, parte, CPF e telefone na listagem", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-1", "Usuario de teste", "test@example.test", "hash", "salt");
+      sqlite.prepare("INSERT INTO contacts (id, phone, phone2, name, cpf) VALUES (?, ?, ?, ?, ?)")
+        .run("contact-global", "5592999887766", "559298887766", "Cliente Global", "12345678901");
+      const env = buildEnv(sqlite);
+      const user = { id: "user-1" } as SessionUser;
+      const created = await createProcess(new Request("https://example.test/api/processes", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: "Processo de busca global",
+          status: "active",
+          responsibleUserId: user.id,
+          parties: [
+            { name: "Cliente Global", role: "client", contactId: "contact-global", document: "123.456.789-01" },
+            { name: "Parte Contraria", role: "passive" },
+          ],
+        }),
+      }), env, user).then((response) => response.json() as Promise<{ processId: string }>);
+
+      const search = async (value: string) => {
+        const response = await listProcesses(env, new URL(`https://example.test/api/processes?q=${encodeURIComponent(value)}&limit=50`));
+        const body = await response.json() as { processes: Array<{ id: string }>; pagination: { total: number } };
+        expect(body.pagination.total).toBe(1);
+        expect(body.processes.map((process) => process.id)).toEqual([created.processId]);
+      };
+
+      await search("Cliente Global");
+      await search("Parte Contraria");
+      await search("123.456.789-01");
+      await search("(92) 99988-7766");
     } finally { sqlite.close(); }
   });
 
@@ -141,8 +178,9 @@ describe("relatório de processos", () => {
       const env = buildEnv(sqlite);
       const user = { id: "user-1" } as SessionUser;
       const { alpha } = await seed(env, user);
+      const latestMovementAt = new Date(Date.now() + 60_000).toISOString();
       sqlite.prepare("INSERT INTO process_timeline (id, process_id, event_type, title, description, source, happened_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run("timeline-1", alpha.processId, "updated", "Petição protocolada", "Documentos recebidos.", "judicial", "2026-10-30T12:00:00.000Z", "user-1");
+        .run("timeline-1", alpha.processId, "updated", "Petição protocolada", "Documentos recebidos.", "judicial", latestMovementAt, "user-1");
 
       const byParty = await processesReport(env, new URL("https://example.test/api/processes/report?party=bruno"));
       const byPartyBody = await byParty.json() as { total: number; processes: Array<{ clientNames: string | null }> };

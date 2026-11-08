@@ -1,8 +1,24 @@
 import { HttpError, cleanText, json, normalizePhone } from "./http";
+import { getApiHubSecret } from "./api-hub-secrets";
 import { assertSameWhatsAppRecipient, isZApiLid, normalizeZApiRecipient } from "./recipient-safety";
 import type { AppEnv, ZApiPayload } from "./types";
 
 export type ZApiMessageStatus = "sent" | "delivered" | "read" | "failed";
+
+export interface ZApiCredentials {
+  instanceId: string;
+  instanceToken: string;
+  clientToken: string;
+}
+
+async function zApiCredentials(env: AppEnv): Promise<ZApiCredentials | null> {
+  const [instanceId, instanceToken, clientToken] = await Promise.all([
+    getApiHubSecret(env, "ZAPI_INSTANCE_ID"),
+    getApiHubSecret(env, "ZAPI_INSTANCE_TOKEN"),
+    getApiHubSecret(env, "ZAPI_CLIENT_TOKEN"),
+  ]);
+  return instanceId && instanceToken && clientToken ? { instanceId, instanceToken, clientToken } : null;
+}
 
 interface ZApiPhoneLookup {
   exists?: boolean;
@@ -84,23 +100,24 @@ export function normalizeStatusUpdate(payload: ZApiPayload): Array<{ messageId: 
 
 export async function sendTextDetailed(env: AppEnv, phone: string, message: string): Promise<{ messageId: string | null; recipientPhone: string }> {
   const normalizedPhone = normalizeZApiRecipient(phone);
-  if (!env.ZAPI_INSTANCE_ID || !env.ZAPI_INSTANCE_TOKEN || !env.ZAPI_CLIENT_TOKEN) {
+  const credentials = await zApiCredentials(env);
+  if (!credentials) {
     if (env.ENVIRONMENT === "development") return { messageId: `local-${crypto.randomUUID()}`, recipientPhone: normalizedPhone };
     throw new HttpError("Integração Z-API ainda não configurada.", 503);
   }
-  const baseUrl = `https://api.z-api.io/instances/${encodeURIComponent(env.ZAPI_INSTANCE_ID)}/token/${encodeURIComponent(env.ZAPI_INSTANCE_TOKEN)}`;
+  const baseUrl = `https://api.z-api.io/instances/${encodeURIComponent(credentials.instanceId)}/token/${encodeURIComponent(credentials.instanceToken)}`;
   let recipientPhone = normalizedPhone;
-  let response = await postText(env, `${baseUrl}/send-text`, env.ZAPI_CLIENT_TOKEN, normalizedPhone, message);
+  let response = await postText(env, `${baseUrl}/send-text`, credentials.clientToken, normalizedPhone, message);
   if (response.status === 400 && !isZApiLid(normalizedPhone)) {
     const lookupResponse = await fetchZApi(env, "phone_exists", `${baseUrl}/phone-exists/${encodeURIComponent(normalizedPhone)}`, {
-      headers: { "Client-Token": env.ZAPI_CLIENT_TOKEN },
+      headers: { "Client-Token": credentials.clientToken },
     });
     if (lookupResponse.ok) {
       const lookupResult = await lookupResponse.json<ZApiPhoneLookup | ZApiPhoneLookup[]>();
       const lookup = Array.isArray(lookupResult) ? lookupResult[0] : lookupResult;
       const canonicalPhone = lookup?.exists && lookup.phone ? assertSameWhatsAppRecipient(normalizedPhone, lookup.phone) : normalizedPhone;
       if (canonicalPhone !== normalizedPhone) {
-        response = await postText(env, `${baseUrl}/send-text`, env.ZAPI_CLIENT_TOKEN, canonicalPhone, message);
+        response = await postText(env, `${baseUrl}/send-text`, credentials.clientToken, canonicalPhone, message);
         recipientPhone = canonicalPhone;
       }
     }
@@ -117,11 +134,12 @@ export async function sendText(env: AppEnv, phone: string, message: string): Pro
 }
 
 export async function sendMedia(env: AppEnv, phone: string, kind: "image" | "audio" | "document", dataUrl: string, fileName: string | null, caption: string | null): Promise<string | null> {
-  if (!env.ZAPI_INSTANCE_ID || !env.ZAPI_INSTANCE_TOKEN || !env.ZAPI_CLIENT_TOKEN) {
+  const credentials = await zApiCredentials(env);
+  if (!credentials) {
     if (env.ENVIRONMENT === "development") return `local-${crypto.randomUUID()}`;
     throw new HttpError("Integração Z-API ainda não configurada.", 503);
   }
-  const baseUrl = `https://api.z-api.io/instances/${encodeURIComponent(env.ZAPI_INSTANCE_ID)}/token/${encodeURIComponent(env.ZAPI_INSTANCE_TOKEN)}`;
+  const baseUrl = `https://api.z-api.io/instances/${encodeURIComponent(credentials.instanceId)}/token/${encodeURIComponent(credentials.instanceToken)}`;
   const normalizedPhone = normalizeZApiRecipient(phone);
   if (isZApiLid(normalizedPhone)) throw new HttpError("Envio de arquivo para identificador privado ainda não confirmado pela Z-API.", 422);
   const extension = (fileName?.split(".").pop() ?? "bin").toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
@@ -133,7 +151,7 @@ export async function sendMedia(env: AppEnv, phone: string, kind: "image" | "aud
       : { phone: normalizedPhone, document: dataUrl, ...(fileName ? { fileName } : {}), ...(caption ? { caption } : {}) };
   const response = await fetchZApi(env, "send_media", endpoint, {
     method: "POST",
-    headers: { "Client-Token": env.ZAPI_CLIENT_TOKEN, "Content-Type": "application/json" },
+    headers: { "Client-Token": credentials.clientToken, "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   if (!response.ok) throw new HttpError("A Z-API recusou o envio do arquivo.", 502);
@@ -148,31 +166,33 @@ function messageMutationPhone(phone: string): string {
 }
 
 export async function editTextMessage(env: AppEnv, phone: string, messageId: string, message: string): Promise<void> {
-  if (!env.ZAPI_INSTANCE_ID || !env.ZAPI_INSTANCE_TOKEN || !env.ZAPI_CLIENT_TOKEN) {
+  const credentials = await zApiCredentials(env);
+  if (!credentials) {
     if (env.ENVIRONMENT === "development") return;
     throw new HttpError("Integração Z-API ainda não configurada.", 503);
   }
   const recipient = messageMutationPhone(phone);
-  const endpoint = `https://api.z-api.io/instances/${encodeURIComponent(env.ZAPI_INSTANCE_ID)}/token/${encodeURIComponent(env.ZAPI_INSTANCE_TOKEN)}/send-text`;
+  const endpoint = `https://api.z-api.io/instances/${encodeURIComponent(credentials.instanceId)}/token/${encodeURIComponent(credentials.instanceToken)}/send-text`;
   const response = await fetchZApi(env, "edit_text", endpoint, {
     method: "POST",
-    headers: { "Client-Token": env.ZAPI_CLIENT_TOKEN, "Content-Type": "application/json" },
+    headers: { "Client-Token": credentials.clientToken, "Content-Type": "application/json" },
     body: JSON.stringify({ phone: recipient, message, editMessageId: messageId }),
   });
   if (!response.ok) throw new HttpError("A Z-API recusou a edição da mensagem.", 502);
 }
 
 export async function deleteMessageForEveryone(env: AppEnv, phone: string, messageId: string): Promise<void> {
-  if (!env.ZAPI_INSTANCE_ID || !env.ZAPI_INSTANCE_TOKEN || !env.ZAPI_CLIENT_TOKEN) {
+  const credentials = await zApiCredentials(env);
+  if (!credentials) {
     if (env.ENVIRONMENT === "development") return;
     throw new HttpError("Integração Z-API ainda não configurada.", 503);
   }
   const recipient = messageMutationPhone(phone);
-  const endpoint = new URL(`https://api.z-api.io/instances/${encodeURIComponent(env.ZAPI_INSTANCE_ID)}/token/${encodeURIComponent(env.ZAPI_INSTANCE_TOKEN)}/messages`);
+  const endpoint = new URL(`https://api.z-api.io/instances/${encodeURIComponent(credentials.instanceId)}/token/${encodeURIComponent(credentials.instanceToken)}/messages`);
   endpoint.searchParams.set("messageId", messageId);
   endpoint.searchParams.set("phone", recipient);
   endpoint.searchParams.set("owner", "true");
-  const response = await fetchZApi(env, "delete_message", endpoint, { method: "DELETE", headers: { "Client-Token": env.ZAPI_CLIENT_TOKEN } });
+  const response = await fetchZApi(env, "delete_message", endpoint, { method: "DELETE", headers: { "Client-Token": credentials.clientToken } });
   if (!response.ok) throw new HttpError("A Z-API recusou apagar a mensagem para todos.", 502);
   if (response.status === 204) return;
   const result: unknown = await response.json().catch(() => null);
@@ -182,17 +202,18 @@ export async function deleteMessageForEveryone(env: AppEnv, phone: string, messa
 }
 
 export async function getZApiHealth(env: AppEnv): Promise<Response> {
-  if (!env.ZAPI_INSTANCE_ID || !env.ZAPI_INSTANCE_TOKEN || !env.ZAPI_CLIENT_TOKEN) {
+  const credentials = await zApiCredentials(env);
+  if (!credentials) {
     throw new HttpError("IntegraÃ§Ã£o Z-API ainda nÃ£o configurada.", 503);
   }
-  const baseUrl = `https://api.z-api.io/instances/${encodeURIComponent(env.ZAPI_INSTANCE_ID)}/token/${encodeURIComponent(env.ZAPI_INSTANCE_TOKEN)}`;
+  const baseUrl = `https://api.z-api.io/instances/${encodeURIComponent(credentials.instanceId)}/token/${encodeURIComponent(credentials.instanceToken)}`;
   const checkedAt = new Date().toISOString();
   let statusCode: number | null = null;
   let connected = false;
   let smartphoneConnected = false;
   let errorCode: string | null = null;
   try {
-    const response = await fetchZApi(env, "status", `${baseUrl}/status`, { headers: { "Client-Token": env.ZAPI_CLIENT_TOKEN } });
+    const response = await fetchZApi(env, "status", `${baseUrl}/status`, { headers: { "Client-Token": credentials.clientToken } });
     statusCode = response.status;
     const payload = await response.json().catch(() => null) as { connected?: unknown; smartphoneConnected?: unknown } | null;
     connected = payload?.connected === true;
@@ -243,10 +264,11 @@ export async function getZApiHealth(env: AppEnv): Promise<Response> {
 
 export async function fetchContactProfilePicture(env: AppEnv, phone: string): Promise<{ body: ArrayBuffer; mime: string } | null> {
   if (isZApiLid(phone)) return null;
-  if (!env.ZAPI_INSTANCE_ID || !env.ZAPI_INSTANCE_TOKEN || !env.ZAPI_CLIENT_TOKEN) return null;
-  const baseUrl = `https://api.z-api.io/instances/${encodeURIComponent(env.ZAPI_INSTANCE_ID)}/token/${encodeURIComponent(env.ZAPI_INSTANCE_TOKEN)}`;
+  const credentials = await zApiCredentials(env);
+  if (!credentials) return null;
+  const baseUrl = `https://api.z-api.io/instances/${encodeURIComponent(credentials.instanceId)}/token/${encodeURIComponent(credentials.instanceToken)}`;
   const metadata = await fetchZApi(env, "profile_picture", `${baseUrl}/profile-picture?phone=${encodeURIComponent(normalizePhone(phone))}`, {
-    headers: { "Client-Token": env.ZAPI_CLIENT_TOKEN },
+    headers: { "Client-Token": credentials.clientToken },
   });
   if (!metadata.ok) return null;
   const result = await metadata.json<{ link?: string }>();

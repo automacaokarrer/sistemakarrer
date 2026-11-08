@@ -1,4 +1,5 @@
 import { safeEqual } from "./auth";
+import { getApiHubSecret } from "./api-hub-secrets";
 import { HttpError, json, readJson } from "./http";
 import { audit, messageSelect, presentMessage, type StoredMessageRow } from "./repository";
 import type { AppEnv, ZApiPayload } from "./types";
@@ -9,6 +10,59 @@ import { scheduleAutonomousReply } from "./luna-autonomous";
 import { scheduleAutomaticLeadClassification } from "./lead-classification";
 import { scheduleWeekendAutoReply } from "./luna-weekend";
 import { callbackMatchesRecipient, isZApiLid, normalizeZApiRecipient } from "./recipient-safety";
+
+function normalizeApiHubPhone(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const phone = value.replace(/\D/g, "");
+  return phone.length >= 10 && phone.length <= 15 ? phone : null;
+}
+
+async function persistApiHubWebhookStatus(env: AppEnv, instanceRef: string | null, payload: ZApiPayload): Promise<boolean> {
+  const type = payload.type?.toLowerCase() ?? "";
+  const connectedCallback = type === "connectedcallback";
+  const disconnectedCallback = type === "disconnectedcallback";
+  const callbackPhone = connectedCallback ? normalizeApiHubPhone(payload.phone) : normalizeApiHubPhone(payload.connectedPhone);
+  const legacyInstanceId = await getApiHubSecret(env, "ZAPI_INSTANCE_ID");
+  const target = instanceRef ?? (payload.instanceId && payload.instanceId === legacyInstanceId ? "env-default" : null);
+  if (!target || (!connectedCallback && !disconnectedCallback && !callbackPhone)) return false;
+
+  const now = new Date().toISOString();
+  const connected = connectedCallback ? (payload.connected === false ? 0 : 1) : disconnectedCallback ? 0 : null;
+  const smartphoneConnected = connectedCallback ? 1 : disconnectedCallback ? 0 : null;
+  const errorMessage = disconnectedCallback && typeof payload.error === "string" ? payload.error.trim().slice(0, 240) || "Instância desconectada." : null;
+  if (target === "env-default") {
+    if (connectedCallback || disconnectedCallback) {
+      await env.DB.prepare(`INSERT INTO api_hub_legacy_status
+        (instance_ref, phone, connected, smartphone_connected, last_status_code, last_checked_at, last_error, updated_at)
+        VALUES ('env-default', ?1, ?2, ?3, NULL, ?4, ?5, ?4)
+        ON CONFLICT(instance_ref) DO UPDATE SET
+          phone = COALESCE(excluded.phone, api_hub_legacy_status.phone),
+          connected = excluded.connected,
+          smartphone_connected = excluded.smartphone_connected,
+          last_checked_at = excluded.last_checked_at,
+          last_error = excluded.last_error,
+          updated_at = excluded.updated_at`)
+        .bind(callbackPhone, connected, smartphoneConnected, now, errorMessage).run();
+    } else {
+      await env.DB.prepare(`INSERT INTO api_hub_legacy_status (instance_ref, phone, updated_at)
+        VALUES ('env-default', ?1, ?2)
+        ON CONFLICT(instance_ref) DO UPDATE SET phone = COALESCE(excluded.phone, api_hub_legacy_status.phone), updated_at = excluded.updated_at`)
+        .bind(callbackPhone, now).run();
+    }
+    return true;
+  }
+
+  await env.DB.prepare(`UPDATE api_hub_zapi_instances SET
+    phone = COALESCE(?1, phone),
+    connected = COALESCE(?2, connected),
+    smartphone_connected = COALESCE(?3, smartphone_connected),
+    last_checked_at = COALESCE(?4, last_checked_at),
+    last_error = CASE WHEN ?4 IS NULL THEN last_error ELSE ?5 END,
+    updated_at = ?6
+    WHERE id = ?7 AND enabled = 1`)
+    .bind(callbackPhone, connected, smartphoneConnected, connectedCallback || disconnectedCallback ? now : null, errorMessage, now, target).run();
+  return true;
+}
 
 export function presencePhoneCandidates(phone: string): string[] {
   if (isZApiLid(phone)) return [phone];
@@ -30,11 +84,15 @@ async function claimInboundEvent(env: AppEnv, messageId: string): Promise<boolea
 }
 
 export async function handleZApiWebhook(request: Request, env: AppEnv, suppliedToken: string,
-  ctx?: ExecutionContext): Promise<Response> {
-  if (!env.ZAPI_WEBHOOK_TOKEN) throw new HttpError("Webhook Z-API ainda não configurado.", 503);
-  if (!(await safeEqual(suppliedToken, env.ZAPI_WEBHOOK_TOKEN))) throw new HttpError("Webhook não autorizado.", 401);
+  ctx?: ExecutionContext, expectedToken?: string, instanceRef: string | null = null): Promise<Response> {
+  expectedToken = expectedToken ?? await getApiHubSecret(env, "ZAPI_WEBHOOK_TOKEN");
+  if (!expectedToken) throw new HttpError("Webhook Z-API ainda não configurado.", 503);
+  if (!(await safeEqual(suppliedToken, expectedToken))) throw new HttpError("Webhook não autorizado.", 401);
 
   const payload = await readJson<ZApiPayload>(request, 2_000_000);
+  const connectionCallback = payload.type?.toLowerCase() === "connectedcallback" || payload.type?.toLowerCase() === "disconnectedcallback";
+  await persistApiHubWebhookStatus(env, instanceRef, payload);
+  if (connectionCallback) return json({ ok: true });
   if (payload.type?.toLowerCase() === "presencechatcallback") {
     const phone = normalizeZApiRecipient(payload.phone);
     const chatLid = payload.chatLid && isZApiLid(payload.chatLid) ? payload.chatLid.trim() : isZApiLid(phone) ? phone : "";

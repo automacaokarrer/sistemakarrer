@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { HttpError } from "./http";
 import type { AppEnv } from "./types";
+import { getApiHubSecret } from "./api-hub-secrets";
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 
@@ -9,9 +10,10 @@ export async function transcribeAudio(client: OpenAI, env: AppEnv, object: R2Obj
   if (object.size > MAX_AUDIO_BYTES) throw new HttpError("O áudio excede o limite de 10 MB para transcrição.", 413);
   const bytes = await object.arrayBuffer();
   const file = new File([bytes], fileName || "audio", { type: mime });
+  const transcriptionModel = await getApiHubSecret(env, "OPENAI_TRANSCRIPTION_MODEL");
   const result = await client.audio.transcriptions.create({
     file,
-    model: env.OPENAI_TRANSCRIPTION_MODEL || "gpt-4o-mini-transcribe",
+    model: transcriptionModel || "gpt-4o-mini-transcribe",
     language: "pt",
     response_format: "json",
   });

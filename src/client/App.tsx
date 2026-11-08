@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  Cable,
   Bot,
   Bell,
   BriefcaseBusiness,
@@ -65,7 +66,7 @@ import { leadStageLabel, leadStageOptions, leadStageValue } from "./types";
 import { bankOptions } from "./banks";
 import { processTypeExtraFields, processTypeOptions } from "./processType";
 import { serviceAreaExtraFields, serviceAreaLabel, serviceAreaOptions, type ServiceAreaValue } from "./serviceArea";
-import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationEntryEvent, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, Message, Permissions, ProcessAlert, ServiceStatus, Task, TaskPriority, TaskProcessOption, TaskStatus, User, ZApiHealth } from "./types";
+import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationEntryEvent, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, MaintenanceState, Message, Permissions, ProcessAlert, ServiceStatus, Task, TaskPriority, TaskProcessOption, TaskStatus, User, ZApiHealth } from "./types";
 import { TeamChat } from "./TeamChat";
 import { PublicationsPage } from "./PublicationsPage";
 import { ProcessesPage } from "./ProcessesPage";
@@ -74,8 +75,11 @@ import { WelcomePage } from "./WelcomePage";
 import { playNotificationSound, primeNotificationSound } from "./notification-sound";
 import { ModalShell } from "./ui";
 import { ThemeToggle } from "./theme";
+import { ApiHubPage } from "./ApiHubPage";
+import { AccessoryProcessesPage } from "./AccessoryProcessesPage";
+import "./accessory-processes.css";
 
-type View = "welcome" | "chat" | "leads" | "clients" | "processes" | "drive" | "calendar" | "tasks" | "publications" | "legal" | "lead" | "settings" | "activity";
+type View = "welcome" | "chat" | "leads" | "clients" | "processes" | "accessory" | "drive" | "calendar" | "tasks" | "publications" | "legal" | "lead" | "settings" | "activity" | "api-hub";
 type PendingAttachment = { id: string; file: File; kind: "image" | "audio" | "document"; previewUrl: string | null; duration?: number };
 type LinkPreviewData = { url: string; title: string; description: string | null; siteName: string };
 type ConversationFilter = "all" | "mine" | "unassigned" | "unread" | "hot" | "archived";
@@ -92,7 +96,7 @@ const activationRequiresPassword = new URLSearchParams(location.search).get("inv
 const urlPattern = /https?:\/\/[^\s<>]+/gi;
 const trailingUrlPunctuation = /[),.!?;:]+$/;
 const linkPreviewCache = new Map<string, Promise<LinkPreviewData | null>>();
-const dashboardViews = new Set<View>(["welcome", "chat", "leads", "clients", "processes", "drive", "calendar", "tasks", "publications", "legal", "settings", "activity"]);
+const dashboardViews = new Set<View>(["welcome", "chat", "leads", "clients", "processes", "accessory", "drive", "calendar", "tasks", "publications", "legal", "settings", "activity", "api-hub"]);
 
 function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "welcome") return true;
@@ -100,10 +104,12 @@ function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "leads") return user.permissions.leads;
   if (view === "clients") return user.permissions.clients;
   if (view === "processes") return user.permissions.clients || user.permissions.leads || user.role === "admin";
+  if (view === "accessory") return user.permissions.clients || user.permissions.leads || user.role === "admin";
   if (view === "drive") return true;
   if (view === "calendar" || view === "tasks") return user.permissions.chat || user.permissions.leads;
   if (view === "publications") return user.permissions.publications || user.role === "admin";
   if (view === "legal") return user.permissions.leads || user.permissions.publications || user.role === "admin";
+  if (view === "api-hub") return user.role === "admin";
   return user.role === "admin";
 }
 
@@ -170,8 +176,13 @@ function App() {
     );
   }
 
-  if (!auth.user) return <><ThemeToggle className="theme-toggle-auth" /><AuthScreen setupRequired={auth.setupRequired} onAuthenticated={loadAuth} /></>;
-  return <Dashboard user={auth.user} googleDrive={auth.features.googleDrive} onLogout={() => setAuth({ setupRequired: false, user: null, features: auth.features })} />;
+  if (!auth.user) {
+    if (auth.maintenance?.active === true && location.pathname !== "/admin") {
+      return <><ThemeToggle className="theme-toggle-auth" /><MaintenancePage /></>;
+    }
+    return <><ThemeToggle className="theme-toggle-auth" /><AuthScreen setupRequired={auth.setupRequired} maintenance={auth.maintenance?.active === true} onAuthenticated={loadAuth} /></>;
+  }
+  return <Dashboard user={auth.user} googleDrive={auth.features.googleDrive} onLogout={() => setAuth({ setupRequired: false, user: null, maintenance: auth.maintenance ?? { active: false }, features: auth.features })} />;
 }
 
 function ActivateAccountScreen({ email, requiresPassword }: { email: string; requiresPassword: boolean }) {
@@ -213,7 +224,25 @@ function ResetPasswordScreen({ token }: { token: string }) {
   return <main className="auth-page"><section className="auth-brand"><Brand /><p>Crie uma nova senha para continuar com segurança.</p></section><form className="auth-card" onSubmit={submit}><span className="eyebrow">Recuperação de acesso</span><h1>Redefinir senha</h1><Field label="Nova senha" name="password" type="password" minLength={10} required /><Field label="Confirmar nova senha" name="confirmation" type="password" minLength={10} required />{error && <p className="form-error">{error}</p>}<button className="primary wide" disabled={busy}>{busy ? "Salvando..." : "Salvar nova senha"}</button></form></main>;
 }
 
-function AuthScreen({ setupRequired, onAuthenticated }: { setupRequired: boolean; onAuthenticated: () => Promise<void> }) {
+function MaintenancePage() {
+  return <main className="auth-page maintenance-page">
+    <section className="auth-brand">
+      <Brand />
+      <span className="eyebrow maintenance-eyebrow">Manutenção ativa</span>
+      <h1>Sistema temporariamente indisponível</h1>
+      <p>Estamos realizando uma manutenção no ambiente. O acesso da equipe será liberado assim que o administrador mestre encerrar este modo.</p>
+    </section>
+    <section className="maintenance-card">
+      <AlertTriangle size={34} />
+      <span className="eyebrow">Acesso restrito</span>
+      <h2>CRM em manutenção</h2>
+      <p>Os serviços estão protegidos no momento. Se você é o administrador mestre, use a entrada administrativa para continuar.</p>
+      <a className="primary wide" href="/admin">Acessar como administrador</a>
+    </section>
+  </main>;
+}
+
+function AuthScreen({ setupRequired, maintenance = false, onAuthenticated }: { setupRequired: boolean; maintenance?: boolean; onAuthenticated: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -241,24 +270,25 @@ function AuthScreen({ setupRequired, onAuthenticated }: { setupRequired: boolean
   }
 
   return (
-    <main className="auth-page">
+    <main className={`auth-page${maintenance ? " maintenance-page" : ""}`}>
       <section className="auth-brand">
         <Brand />
-        <p>Atendimento jurídico, relacionamento e documentos em um só lugar.</p>
+        {maintenance ? <><span className="eyebrow maintenance-eyebrow">Acesso administrativo</span><h1>Manutenção ativa</h1><p>Somente o administrador mestre pode entrar enquanto o modo de manutenção estiver ativo.</p></> : <p>Atendimento jurídico, relacionamento e documentos em um só lugar.</p>}
       </section>
       <form className={`auth-card ${mode === "register" ? "register-card" : ""}`} onSubmit={submit}>
-        {!setupRequired && <div className="auth-tabs"><button type="button" className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); setError(""); }}>Entrar</button><button type="button" className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setError(""); }}>Criar conta</button></div>}
-        <span className="eyebrow">{setupRequired ? "Configuração inicial" : mode === "register" ? "Novo acesso" : "Acesso seguro"}</span>
-        <h1>{setupRequired ? "Criar administrador" : mode === "register" ? "Cadastre-se" : "Entrar no sistema"}</h1>
-        {(setupRequired || mode === "register") && <Field label="Nome completo" name="name" autoComplete="name" required />}
+        {!setupRequired && !maintenance && <div className="auth-tabs"><button type="button" className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); setError(""); }}>Entrar</button><button type="button" className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setError(""); }}>Criar conta</button></div>}
+        <span className="eyebrow">{maintenance ? "Acesso seguro" : setupRequired ? "Configuração inicial" : mode === "register" ? "Novo acesso" : "Acesso seguro"}</span>
+        <h1>{maintenance ? "Entrar como administrador" : setupRequired ? "Criar administrador" : mode === "register" ? "Cadastre-se" : "Entrar no sistema"}</h1>
+        {!maintenance && (setupRequired || mode === "register") && <Field label="Nome completo" name="name" autoComplete="name" required />}
         <Field label="E-mail" name="email" type="email" autoComplete="email" required />
-        {mode === "register" && !setupRequired && <Field label="Perfil do Instagram" name="instagram" placeholder="@seuperfil" autoComplete="off" required />}
-        {mode === "register" && !setupRequired && <label>Função profissional<select name="professionalRole" required defaultValue=""><option value="" disabled>Selecione sua função</option><option value="advogado">Advogado</option><option value="advogada">Advogada</option><option value="estagiario">Estagiário</option><option value="secretaria">Secretaria</option><option value="atendente_chat">Atendente de chat</option></select></label>}
+        {!maintenance && mode === "register" && !setupRequired && <Field label="Perfil do Instagram" name="instagram" placeholder="@seuperfil" autoComplete="off" required />}
+        {!maintenance && mode === "register" && !setupRequired && <label>Função profissional<select name="professionalRole" required defaultValue=""><option value="" disabled>Selecione sua função</option><option value="advogado">Advogado</option><option value="advogada">Advogada</option><option value="estagiario">Estagiário</option><option value="secretaria">Secretaria</option><option value="atendente_chat">Atendente de chat</option></select></label>}
         <Field label="Senha" name="password" type="password" autoComplete={setupRequired || mode === "register" ? "new-password" : "current-password"} minLength={10} required />
-        {mode === "register" && !setupRequired && <><Field label="Confirmar senha" name="confirmation" type="password" minLength={10} required /><label className="photo-field">Foto de perfil *<span><CircleUserRound size={22} />{photoName || "Escolher foto JPG, PNG ou WebP"}</span><input name="avatar" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhotoName(event.target.files?.[0]?.name ?? "")} required /></label><small className="register-note">Enviaremos um código de 6 dígitos para confirmar seu e-mail.</small></>}
-        {setupRequired && <Field label="Código de inicialização" name="bootstrapToken" type="password" required />}
+        {!maintenance && mode === "register" && !setupRequired && <><Field label="Confirmar senha" name="confirmation" type="password" minLength={10} required /><label className="photo-field">Foto de perfil *<span><CircleUserRound size={22} />{photoName || "Escolher foto JPG, PNG ou WebP"}</span><input name="avatar" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhotoName(event.target.files?.[0]?.name ?? "")} required /></label><small className="register-note">Enviaremos um código de 6 dígitos para confirmar seu e-mail.</small></>}
+        {!maintenance && setupRequired && <Field label="Código de inicialização" name="bootstrapToken" type="password" required />}
+        {maintenance && <p className="maintenance-auth-note">O link administrativo não substitui seu login. A validação continua sendo feita pelo servidor.</p>}
         {error && <p className="form-error">{error}</p>}
-        <button className="primary wide" disabled={busy}>{busy ? "Aguarde..." : setupRequired ? "Criar acesso" : mode === "register" ? "Cadastrar e confirmar e-mail" : "Entrar"}</button>
+        <button className="primary wide" disabled={busy}>{busy ? "Aguarde..." : maintenance ? "Entrar como administrador" : setupRequired ? "Criar acesso" : mode === "register" ? "Cadastrar e confirmar e-mail" : "Entrar"}</button>
       </form>
     </main>
   );
@@ -414,7 +444,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", ping); };
   }, [view]);
   useEffect(() => {
-    if (view === "clients" || view === "drive" || view === "calendar" || view === "tasks" || view === "processes") void loadContacts();
+    if (view === "clients" || view === "drive" || view === "calendar" || view === "tasks" || view === "processes" || view === "accessory") void loadContacts();
   }, [loadContacts, view]);
   const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
 
@@ -452,6 +482,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "lead" && user.permissions.leads && <LeadDetail conversation={selected} onBack={() => navigate("leads")} onChat={() => user.permissions.chat && navigate("chat")} onEdit={() => { if (selected) { setClientEditId(selected.contactId); navigate("clients"); } }} canEdit={user.permissions.clients} onRefresh={reloadConversations} />}
         {view === "clients" && user.permissions.clients && <ClientsPage contacts={contacts} googleDrive={googleDrive} canManageDrive onRefresh={refreshClients} initialSelectedId={clientEditId} />}
         {view === "processes" && (user.permissions.clients || user.permissions.leads || user.role === "admin") && <ProcessesPage currentUser={user} contacts={contacts} initialProcessId={processOpenId} onInitialProcessOpened={() => setProcessOpenId(null)} />}
+        {view === "accessory" && (user.permissions.clients || user.permissions.leads || user.role === "admin") && <AccessoryProcessesPage currentUser={user} contacts={contacts} />}
         {view === "drive" && <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => navigate("clients")} />}
         {view === "calendar" && (user.permissions.chat || user.permissions.leads) && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "tasks" && (user.permissions.chat || user.permissions.leads) && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
@@ -459,6 +490,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "legal" && (user.permissions.leads || user.permissions.publications || user.role === "admin") && <LegalPage onOpenLead={(conversationId) => { setSelectedId(conversationId); navigate("lead", conversationId); }} onOpenProcess={(processId) => { setProcessOpenId(processId); navigate("processes"); }} />}
         {view === "settings" && user.role === "admin" && <SettingsPage currentUser={user} />}
         {view === "activity" && user.role === "admin" && <ActivityPage />}
+        {view === "api-hub" && user.role === "admin" && <ApiHubPage currentUser={user} />}
       </main>
       <TeamChat user={user} open={teamChatOpen} onClose={() => setTeamChatOpen(false)} onCounts={updateTeamCounts} />
       <TaskAlertPopup user={user} onOpenTasks={() => navigate("tasks")} />
@@ -660,6 +692,7 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
     { id: "leads", label: "Leads", icon: Users, allowed: user.permissions.leads },
     { id: "clients", label: "Cadastro de clientes", icon: Plus, allowed: user.permissions.clients },
     { id: "processes", label: "Processos", icon: BriefcaseBusiness, allowed: user.permissions.clients || user.permissions.leads || user.role === "admin" },
+    { id: "accessory", label: "Processos Acessoria", icon: FileText, allowed: user.permissions.clients || user.permissions.leads || user.role === "admin" },
     { id: "drive", label: "Google Drive", icon: HardDrive, allowed: true },
     { id: "calendar", label: "Agenda", icon: CalendarDays, allowed: user.permissions.chat || user.permissions.leads },
     { id: "tasks", label: "Tarefas", icon: ListTodo, allowed: user.permissions.chat || user.permissions.leads },
@@ -689,6 +722,7 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
           </div>
           <ThemeToggle />
           {user.role === "admin" && <button className={`settings-nav ${view === "activity" ? "active" : ""}`} onClick={() => onNavigate("activity")}><span><Clock3 size={18} /></span><strong>Atividade da equipe</strong></button>}
+          {user.role === "admin" && <button className={`settings-nav ${view === "api-hub" ? "active" : ""}`} onClick={() => onNavigate("api-hub")}><span><Cable size={18} /></span><strong>API Hub</strong></button>}
           {user.role === "admin" && <button className={`settings-nav ${view === "settings" ? "active" : ""}`} onClick={() => onNavigate("settings")}><span><Settings size={18} /></span><strong>Configurações</strong></button>}
         </div>
       </div>
@@ -2228,6 +2262,56 @@ function ProcessAutocompleteField({ name, processes, defaultValue, defaultLabel,
   </>;
 }
 
+function TaskProcessFilter({ processes, value, onChange }: { processes: TaskProcessOption[]; value: string; onChange: (value: string) => void }) {
+  const [query, setQuery] = useState("");
+  const [remoteProcesses, setRemoteProcesses] = useState<TaskProcessOption[]>([]);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!value) { setQuery(""); return; }
+    const selected = [...processes, ...remoteProcesses].find((process) => process.id === value);
+    if (selected) setQuery(selected.internalCode);
+  }, [processes, remoteProcesses, value]);
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
+  const trimmed = query.trim();
+  useEffect(() => {
+    if (!open || trimmed.length < 2) { setRemoteProcesses([]); return; }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void api<{ processes: TaskProcessOption[] }>(`/api/tasks/process-options?q=${encodeURIComponent(trimmed)}&limit=50`)
+        .then((result) => { if (active) setRemoteProcesses(Array.isArray(result.processes) ? result.processes : []); })
+        .catch(() => { if (active) setRemoteProcesses([]); });
+    }, 220);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [open, trimmed]);
+  const availableProcesses = [...processes, ...remoteProcesses].filter((process, index, list) => list.findIndex((item) => item.id === process.id) === index);
+  const suggestions = (trimmed ? availableProcesses.filter((process) => matchesSearch(`${process.internalCode} ${process.cnjNumber ?? ""} ${process.title}`, trimmed)) : processes).slice(0, 8);
+  function select(process: TaskProcessOption) {
+    setQuery(process.internalCode);
+    onChange(process.id);
+    setOpen(false);
+  }
+  function clear() {
+    setQuery("");
+    onChange("");
+    setOpen(false);
+  }
+  return <div className="task-process-filter"><BriefcaseBusiness size={13} /><div ref={rootRef} className="process-autocomplete">
+    <input value={query} autoComplete="off" placeholder="Todos os processos" onChange={(event) => { setQuery(event.target.value); onChange(""); setOpen(true); }} onFocus={() => setOpen(true)} aria-label="Filtrar por processo" />
+    {value && <button type="button" className="process-autocomplete-clear" aria-label="Limpar filtro de processo" onClick={clear}><X size={13} /></button>}
+    {open && suggestions.length > 0 && <div className="client-autocomplete-menu" role="listbox">
+      {suggestions.map((process) => <button type="button" key={process.id} role="option" onClick={() => select(process)}>
+        <strong>{process.internalCode} · {process.cnjNumber ?? "CNJ não informado"}</strong><small>{process.title}</small>
+      </button>)}
+    </div>}
+  </div></div>;
+}
+
 function TaskEditModal({ task, attendants, processes, busy, onClose, onSave, onDelete }: {
   task: Task;
   attendants: Array<{ id: string; name: string }>;
@@ -2756,6 +2840,9 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
   const [processes, setProcesses] = useState<TaskProcessOption[]>([]);
   const [columnPages, setColumnPages] = useState<Record<TaskStatus, number>>({ todo: 1, in_progress: 1, done: 1, cancelled: 1 });
   const [assigneeFilter, setAssigneeFilter] = useState("");
+  const [taskSearch, setTaskSearch] = useState("");
+  const [appliedTaskSearch, setAppliedTaskSearch] = useState("");
+  const [processFilter, setProcessFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -2770,6 +2857,8 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
         Promise.all(taskStatuses.map(async (status) => {
           const params = new URLSearchParams({ status, page: String(columnPages[status]), limit: "50" });
           if (assigneeFilter) params.set("assigneeId", assigneeFilter);
+          if (appliedTaskSearch) params.set("q", appliedTaskSearch);
+          if (processFilter) params.set("processId", processFilter);
           const result = await api<{ tasks: Task[]; pagination: TaskPagination }>(`/api/tasks?${params.toString()}`);
           return [status, result] as const;
         })),
@@ -2782,7 +2871,7 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
       setAttendants(attendantResult.attendants);
       setProcesses(Array.isArray(processResult.processes) ? processResult.processes : []);
     } finally { setLoading(false); }
-  }, [columnPages, assigneeFilter, currentUser.permissions.chat]);
+  }, [columnPages, assigneeFilter, appliedTaskSearch, processFilter, currentUser.permissions.chat]);
   useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar as tarefas.", tone: "error" })); }, [load]);
   async function saveTaskEdit(changes: Record<string, string | null>) {
     if (!editingTask) return;
@@ -2833,11 +2922,30 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
     } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir a tarefa.", tone: "error" }); }
   }
   const taskProgress = (status: TaskStatus) => status === "todo" ? 15 : status === "in_progress" ? 55 : 100;
-  function changeAssigneeFilter(value: string) {
-    setAssigneeFilter(value);
+  function resetTaskPages() {
     setColumnPages({ todo: 1, in_progress: 1, done: 1, cancelled: 1 });
   }
-  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Operação da equipe</span><h1>Tarefas e demandas</h1><p>Encaminhe pendências diretamente para um responsável, lead ou conversa.</p></div><div className="planning-actions"><label className="calendar-user-filter"><UserCheck size={13} /><select value={assigneeFilter} onChange={(event) => changeAssigneeFilter(event.target.value)} aria-label="Filtrar por usuário"><option value="">Todos os usuários</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><button className="outline" onClick={() => void load()}>Atualizar</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<form className="card task-form" onSubmit={create}><div className="planning-form-heading"><ListTodo size={20} /><div><strong>Nova demanda</strong><small>Use o vínculo para manter a tarefa no contexto do atendimento.</small></div></div><FormSection icon={<ListTodo size={18} />} title="Detalhes da tarefa"><div className="planning-form-grid"><label className="planning-form-wide">Título<input name="title" required placeholder="Ex.: Conferir contrato e retornar ao cliente" /></label><label>Responsável<select name="assigneeId" defaultValue={currentUser.id}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal">{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label></div></FormSection><FormSection icon={<Users size={18} />} title="Vínculos" subtitle="Opcional — mantém a tarefa no contexto do cliente, conversa ou processo."><div className="planning-form-grid"><label>Cliente<LinkAutocompleteField key={formResetKey} name="contactId" items={contacts} getId={(contact) => contact.id} getLabel={(contact) => contact.name ?? contact.phone} getSubLabel={(contact) => contact.name ? contact.phone : null} matchText={(contact) => `${contact.name ?? ""} ${contact.phone}`} placeholder="Nome ou telefone do cliente" /></label><label>Conversa/Lead<LinkAutocompleteField key={formResetKey} name="conversationId" items={conversations} getId={(conversation) => conversation.id} getLabel={(conversation) => conversation.name} getSubLabel={(conversation) => conversation.phone} matchText={(conversation) => `${conversation.name} ${conversation.phone}`} placeholder="Nome ou telefone da conversa" /></label><ProcessAutocompleteField key={formResetKey} name="processId" processes={processes} /></div></FormSection><FormSection icon={<FileText size={18} />} title="Observações"><div className="planning-form-grid"><label className="planning-form-wide">Link (pasta, documento etc.) — opcional<input name="linkUrl" type="url" placeholder="https://drive.google.com/..." /></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Detalhes da demanda" /></label></div></FormSection><div className="form-actions"><button className="primary" disabled={busy}>{busy ? "Encaminhando..." : "Criar tarefa"}</button></div></form><div className="task-board">{loading ? <div className="card empty"><LoaderCircle className="spin" size={18} /> Carregando tarefas...</div> : taskStatuses.map((status) => { const column = columns[status]; const columnTasks = column.tasks; const StatusIcon = taskStatusIcons[status]; return <section className={`task-column task-column-${status}`} key={status}><header><h2><StatusIcon size={14} /> {taskStatusLabels[status]}</h2><span>{column.pagination.total}</span></header>{columnTasks.length === 0 ? <Empty text="Nenhuma tarefa nesta etapa." /> : columnTasks.map((task) => { const overdue = isTaskOverdue(task); return <article className={`card task-card task-status-${status} priority-${task.priority}${overdue ? " overdue" : ""}${task.isCriminal ? " criminal" : ""}${task.status === "done" ? " status-done" : ""}`} key={task.id} onClick={() => setEditingTask(task)}><div className="task-card-top"><span className="task-priority-pill">{taskPriorityLabels[task.priority]}</span><button title="Excluir tarefa" onClick={(event) => { event.stopPropagation(); void remove(task); }}><Trash2 size={14} /></button></div><strong>{task.title}</strong><div className="task-progress" aria-label={`Progresso: ${taskProgress(task.status)}%`}><span style={{ width: `${taskProgress(task.status)}%` }} /></div>{task.description && <p>{task.description}</p>}<div className="task-card-badges">{task.publicationId && <span className={`task-publication-badge${task.isCriminal ? " criminal" : ""}`}>{task.isCriminal ? <AlertTriangle size={11} /> : <Gavel size={11} />} {task.isCriminal ? "Criminal" : "Intimação"}{task.publicationCnj ? ` · ${task.publicationCnj}` : ""}</span>}{task.processId && <span className="task-process-badge"><BriefcaseBusiness size={11} /> {task.processInternalCode ?? task.processTitle ?? "Processo vinculado"}</span>}{task.linkUrl && <a className="task-link-badge" href={task.linkUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} title={task.linkUrl}><Folder size={11} /> Abrir link</a>}</div><small>{task.contactName ? `${task.contactName} · ${task.contactPhone ?? "Telefone indisponível"}` : task.contactPhone ?? (task.conversationId ? "Conversa vinculada" : "Sem vínculo")}</small><footer><span className="task-card-assignee"><UserCheck size={11} /> {task.assigneeName ?? "Sem responsável"}</span>{task.createdByName && task.createdByName !== task.assigneeName && <span className="task-card-creator">Criada por {task.createdByName}</span>}{task.dueAt && <time className={overdue ? "overdue" : ""}><Clock3 size={11} /> {overdue ? "Atrasada · " : ""}{localDateTime(task.dueAt)}</time>}</footer><div className="task-card-actions">{status !== "todo" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "todo"); }}>A fazer</button>}{status !== "in_progress" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "in_progress"); }}>Em andamento</button>}{status !== "done" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "done"); }}><CheckCircle2 size={13} /> Concluir</button>}</div></article>; })}{column.pagination.pages > 1 && <nav className="task-pagination" aria-label={`Paginação de ${taskStatusLabels[status]}`}><span>Página {column.pagination.page} de {column.pagination.pages}</span><div><button type="button" className="outline" disabled={column.pagination.page <= 1} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] - 1 }))}>Anterior</button><button type="button" className="outline" disabled={column.pagination.page >= column.pagination.pages} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] + 1 }))}>Próxima</button></div></nav>}</section>; })}</div>{editingTask && <TaskEditModal task={editingTask} attendants={attendants} processes={processes} busy={taskEditBusy} onClose={() => setEditingTask(null)} onSave={(changes) => void saveTaskEdit(changes)} onDelete={() => void removeEditingTask()} />}</section>;
+  function submitTaskSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAppliedTaskSearch(taskSearch.trim());
+    resetTaskPages();
+  }
+  function changeAssigneeFilter(value: string) {
+    setAssigneeFilter(value);
+    resetTaskPages();
+  }
+  function changeProcessFilter(value: string) {
+    setProcessFilter(value);
+    resetTaskPages();
+  }
+  function clearTaskFilters() {
+    setTaskSearch("");
+    setAppliedTaskSearch("");
+    setAssigneeFilter("");
+    setProcessFilter("");
+    resetTaskPages();
+  }
+  return <section className="page planning-page"><header className="planning-hero"><div><span className="eyebrow">Operação da equipe</span><h1>Tarefas e demandas</h1><p>Encaminhe pendências diretamente para um responsável, lead ou conversa.</p></div><div className="planning-actions"><label className="calendar-user-filter"><UserCheck size={13} /><select value={assigneeFilter} onChange={(event) => changeAssigneeFilter(event.target.value)} aria-label="Filtrar por usuário"><option value="">Todos os usuários</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><button className="outline" onClick={() => void load()}>Atualizar</button></div></header>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="task-filters"><form className="task-search" onSubmit={submitTaskSearch}><Search size={15} /><input value={taskSearch} onChange={(event) => setTaskSearch(event.target.value)} placeholder="Buscar tarefa, descrição, código, CNJ ou título do processo" /><button type="submit" className="outline">Buscar</button></form><TaskProcessFilter processes={processes} value={processFilter} onChange={changeProcessFilter} />{(taskSearch || appliedTaskSearch || assigneeFilter || processFilter) && <button type="button" className="outline task-filter-clear" onClick={clearTaskFilters}>Limpar filtros</button>}</div><form className="card task-form" onSubmit={create}><div className="planning-form-heading"><ListTodo size={20} /><div><strong>Nova demanda</strong><small>Use o vínculo para manter a tarefa no contexto do atendimento.</small></div></div><FormSection icon={<ListTodo size={18} />} title="Detalhes da tarefa"><div className="planning-form-grid"><label className="planning-form-wide">Título<input name="title" required placeholder="Ex.: Conferir contrato e retornar ao cliente" /></label><label>Responsável<select name="assigneeId" defaultValue={currentUser.id}><option value="">Sem responsável</option>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label>Prioridade<select name="priority" defaultValue="normal">{Object.entries(taskPriorityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Prazo<input name="dueAt" type="datetime-local" /></label></div></FormSection><FormSection icon={<Users size={18} />} title="Vínculos" subtitle="Opcional — mantém a tarefa no contexto do cliente, conversa ou processo."><div className="planning-form-grid"><label>Cliente<LinkAutocompleteField key={formResetKey} name="contactId" items={contacts} getId={(contact) => contact.id} getLabel={(contact) => contact.name ?? contact.phone} getSubLabel={(contact) => contact.name ? contact.phone : null} matchText={(contact) => `${contact.name ?? ""} ${contact.phone}`} placeholder="Nome ou telefone do cliente" /></label><label>Conversa/Lead<LinkAutocompleteField key={formResetKey} name="conversationId" items={conversations} getId={(conversation) => conversation.id} getLabel={(conversation) => conversation.name} getSubLabel={(conversation) => conversation.phone} matchText={(conversation) => `${conversation.name} ${conversation.phone}`} placeholder="Nome ou telefone da conversa" /></label><ProcessAutocompleteField key={formResetKey} name="processId" processes={processes} /></div></FormSection><FormSection icon={<FileText size={18} />} title="Observações"><div className="planning-form-grid"><label className="planning-form-wide">Link (pasta, documento etc.) — opcional<input name="linkUrl" type="url" placeholder="https://drive.google.com/..." /></label><label className="planning-form-wide">Descrição<textarea name="description" placeholder="Detalhes da demanda" /></label></div></FormSection><div className="form-actions"><button className="primary" disabled={busy}>{busy ? "Encaminhando..." : "Criar tarefa"}</button></div></form><div className="task-board">{loading ? <div className="card empty"><LoaderCircle className="spin" size={18} /> Carregando tarefas...</div> : taskStatuses.map((status) => { const column = columns[status]; const columnTasks = column.tasks; const StatusIcon = taskStatusIcons[status]; return <section className={`task-column task-column-${status}`} key={status}><header><h2><StatusIcon size={14} /> {taskStatusLabels[status]}</h2><span>{column.pagination.total}</span></header>{columnTasks.length === 0 ? <Empty text="Nenhuma tarefa nesta etapa." /> : columnTasks.map((task) => { const overdue = isTaskOverdue(task); return <article className={`card task-card task-status-${status} priority-${task.priority}${overdue ? " overdue" : ""}${task.isCriminal ? " criminal" : ""}${task.status === "done" ? " status-done" : ""}`} key={task.id} onClick={() => setEditingTask(task)}><div className="task-card-top"><span className="task-priority-pill">{taskPriorityLabels[task.priority]}</span><button title="Excluir tarefa" onClick={(event) => { event.stopPropagation(); void remove(task); }}><Trash2 size={14} /></button></div><strong>{task.title}</strong><div className="task-progress" aria-label={`Progresso: ${taskProgress(task.status)}%`}><span style={{ width: `${taskProgress(task.status)}%` }} /></div>{task.description && <p>{task.description}</p>}<div className="task-card-badges">{task.publicationId && <span className={`task-publication-badge${task.isCriminal ? " criminal" : ""}`}>{task.isCriminal ? <AlertTriangle size={11} /> : <Gavel size={11} />} {task.isCriminal ? "Criminal" : "Intimação"}{task.publicationCnj ? ` · ${task.publicationCnj}` : ""}</span>}{task.processId && <span className="task-process-badge"><BriefcaseBusiness size={11} /> {task.processInternalCode ?? task.processTitle ?? "Processo vinculado"}</span>}{task.linkUrl && <a className="task-link-badge" href={task.linkUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} title={task.linkUrl}><Folder size={11} /> Abrir link</a>}</div><small>{task.contactName ? `${task.contactName} · ${task.contactPhone ?? "Telefone indisponível"}` : task.contactPhone ?? (task.conversationId ? "Conversa vinculada" : "Sem vínculo")}</small><footer><span className="task-card-assignee"><UserCheck size={11} /> {task.assigneeName ?? "Sem responsável"}</span>{task.createdByName && task.createdByName !== task.assigneeName && <span className="task-card-creator">Criada por {task.createdByName}</span>}{task.dueAt && <time className={overdue ? "overdue" : ""}><Clock3 size={11} /> {overdue ? "Atrasada · " : ""}{localDateTime(task.dueAt)}</time>}</footer><div className="task-card-actions">{status !== "todo" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "todo"); }}>A fazer</button>}{status !== "in_progress" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "in_progress"); }}>Em andamento</button>}{status !== "done" && <button onClick={(event) => { event.stopPropagation(); void updateStatus(task, "done"); }}><CheckCircle2 size={13} /> Concluir</button>}</div></article>; })}{column.pagination.pages > 1 && <nav className="task-pagination" aria-label={`Paginação de ${taskStatusLabels[status]}`}><span>Página {column.pagination.page} de {column.pagination.pages}</span><div><button type="button" className="outline" disabled={column.pagination.page <= 1} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] - 1 }))}>Anterior</button><button type="button" className="outline" disabled={column.pagination.page >= column.pagination.pages} onClick={() => setColumnPages((current) => ({ ...current, [status]: current[status] + 1 }))}>Próxima</button></div></nav>}</section>; })}</div>{editingTask && <TaskEditModal task={editingTask} attendants={attendants} processes={processes} busy={taskEditBusy} onClose={() => setEditingTask(null)} onSave={(changes) => void saveTaskEdit(changes)} onDelete={() => void removeEditingTask()} />}</section>;
 }
 
 function formatDocumentSize(size: number | null): string {
@@ -3485,7 +3593,7 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
   const lastStreetLookup = useRef("");
   const streetLookupTimer = useRef<number | null>(null);
   const selected = contacts.find((contact) => contact.id === selectedId) ?? null;
-  const visible = contacts.filter((contact) => matchesSearch(`${contact.name} ${contact.phone} ${serviceAreaLabel(contact.serviceArea)} ${contact.origin ? clientOriginLabel[contact.origin] : ""} ${contact.referrerName ?? ""}`, search));
+  const visible = contacts.filter((contact) => matchesSearch(`${contact.name} ${contact.phone} ${contact.phone2 ?? ""} ${contact.cpf ?? ""} ${serviceAreaLabel(contact.serviceArea)} ${contact.origin ? clientOriginLabel[contact.origin] : ""} ${contact.referrerName ?? ""}`, search));
   const completeContacts = contacts.filter((contact) => contact.profileComplete).length;
   const pendingContacts = contacts.length - completeContacts;
   const bankContacts = contacts.filter((contact) => Boolean(contact.bank)).length;
@@ -3620,7 +3728,7 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
       {googleDrive ? <label className="dropzone"><Paperclip /> <span>{documentCount ? `${documentCount} documento(s) selecionado(s)` : "Selecionar documentos para salvar no Google Drive"}</span><input name="documents" type="file" multiple onChange={(event) => setDocumentCount(event.target.files?.length ?? 0)} /></label> : <div className="dropzone drive-pending"><Paperclip /> <span>Google Drive aguardando configuração do administrador</span></div>}
       {clientNotice && <div className={`client-notice ${clientNotice.tone}`} role="status">{clientNotice.message}</div>}
       <div className="form-actions">{selected ? <button type="button" className="outline" disabled={busy} onClick={newClient}>Novo cliente</button> : <button type="reset" className="outline" onClick={() => { setFormResetKey((value) => value + 1); setCepStatus(""); setClientNotice(null); setDocumentCount(0); }}>Limpar formulário</button>}<button className="primary" disabled={busy}>{busy ? "Salvando..." : selected ? "Salvar alterações" : "Salvar cliente"}</button></div>
-    </form><aside className="card recent-card"><header><div><span>Base de clientes</span><h2>Clientes</h2></div><strong>{visible.length}</strong></header><p className="recent-hint">Selecione um cliente para editar seus dados.</p><div className="recent-list">{visible.map((contact) => <button type="button" className={`recent-person ${selectedId === contact.id ? "selected" : ""}`} aria-label={`Editar ${contact.name ?? contact.phone}`} aria-pressed={selectedId === contact.id} key={contact.id} onClick={() => edit(contact)}><Avatar name={contact.name} size="xs" /><span><strong>{contact.name ?? contact.phone}</strong><small>{contact.origin ? clientOriginLabel[contact.origin] : "Origem não informada"} · {leadStageLabel(contact.leadStage)}</small><small>{contact.origin === "referral" && contact.referrerName ? `Indicado por ${contact.referrerName}` : contact.bank ?? "Sem banco informado"}</small></span><i title={contact.profileComplete ? "Cadastro completo" : "Cadastro pendente"} className={contact.profileComplete ? "complete" : ""} /></button>)}{visible.length === 0 && <Empty text={search ? "Nenhum cliente corresponde à busca." : "Nenhum cliente cadastrado."} />}</div><div className="pending-box"><strong>{pendingContacts} contatos pendentes de cadastro</strong><span>Chegaram pelo WhatsApp sem ficha completa.</span></div></aside></div></section>
+    </form><aside className="card recent-card"><header><div><span>Base de clientes</span><h2>Clientes</h2></div><strong>{visible.length}</strong></header><p className="recent-hint">Selecione um cliente para editar seus dados.</p><div className="recent-list">{visible.map((contact) => <button type="button" className={`recent-person ${selectedId === contact.id ? "selected" : ""}`} aria-label={`Editar ${contact.name ?? contact.phone}`} aria-pressed={selectedId === contact.id} key={contact.id} onClick={() => edit(contact)}><Avatar name={contact.name} size="xs" /><span><strong>{contact.name ?? contact.phone}</strong><small>{formatBrazilianPhone(contact.phone)}{contact.cpf ? ` · CPF ${contact.cpf}` : " · CPF não informado"}</small><small>{contact.origin ? clientOriginLabel[contact.origin] : "Origem não informada"} · {contact.origin === "referral" && contact.referrerName ? `Indicado por ${contact.referrerName}` : contact.bank ?? "Sem banco informado"} · {leadStageLabel(contact.leadStage)}</small></span><i title={contact.profileComplete ? "Cadastro completo" : "Cadastro pendente"} className={contact.profileComplete ? "complete" : ""} /></button>)}{visible.length === 0 && <Empty text={search ? "Nenhum cliente corresponde à busca." : "Nenhum cliente cadastrado."} />}</div><div className="pending-box"><strong>{pendingContacts} contatos pendentes de cadastro</strong><span>Chegaram pelo WhatsApp sem ficha completa.</span></div></aside></div></section>
   );
 }
 
@@ -3735,6 +3843,7 @@ function accessRoleLabel(role: User["role"]): string {
 function SettingsPage({ currentUser }: { currentUser: User }) {
   const canManageUsers = currentUser.role === "admin";
   const [users, setUsers] = useState<ManagedUser[]>([]);
+  const [maintenance, setMaintenance] = useState<MaintenanceState | null>(null);
   const [zapiHealth, setZapiHealth] = useState<ZApiHealth | null>(null);
   const [zapiHealthError, setZapiHealthError] = useState("");
   const [modal, setModal] = useState<SettingsModal>(null);
@@ -3747,6 +3856,10 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
   const loadUsers = useCallback(async () => {
     const data = await api<{ users: ManagedUser[] }>("/api/settings/users");
     setUsers(data.users);
+  }, []);
+  const loadMaintenance = useCallback(async () => {
+    const data = await api<{ maintenance: MaintenanceState }>("/api/settings/maintenance");
+    setMaintenance(data.maintenance);
   }, []);
   const loadZapiHealth = useCallback(async () => {
     try {
@@ -3769,16 +3882,18 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
   }, []);
   useEffect(() => {
     void loadUsers();
+    void loadMaintenance();
     void loadZapiHealth();
     const refresh = () => {
       if (document.visibilityState !== "visible") return;
       void loadUsers();
+      void loadMaintenance();
       void loadZapiHealth();
     };
     const timer = window.setInterval(refresh, 2 * 60 * 1000);
     document.addEventListener("visibilitychange", refresh);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [loadUsers, loadZapiHealth]);
+  }, [loadMaintenance, loadUsers, loadZapiHealth]);
   useEffect(() => {
     if (!profileImage) return;
     const previousOverflow = document.body.style.overflow;
@@ -3851,6 +3966,22 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
     finally { setBusy(false); }
   }
 
+  async function updateMaintenance(active: boolean) {
+    if (!canManageUsers) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const data = await api<{ maintenance: MaintenanceState }>("/api/settings/maintenance", {
+        method: "PATCH",
+        body: JSON.stringify({ active }),
+      });
+      setMaintenance(data.maintenance);
+      setNotice(active ? "Modo de manutenção ativado. Somente o administrador mestre pode acessar o CRM." : "Modo de manutenção desativado. O acesso da equipe voltou ao normal.");
+    } catch (reason) {
+      await loadMaintenance();
+      setError(reason instanceof Error ? reason.message : "Não foi possível atualizar o modo de manutenção.");
+    } finally { setBusy(false); }
+  }
+
   return <section className="page settings-page">
     <div className="settings-hero">
       <div className="page-heading settings-heading"><div><span className="eyebrow">Administração</span><h1>Configurações</h1><p>{canManageUsers ? "Gerencie segurança, funções, usuários, presença e acessos por área." : "Consulte a equipe e os acessos cadastrados. Alterações ficam protegidas pelo administrador mestre."}</p></div></div>
@@ -3860,6 +3991,10 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
     <div className="settings-overview">
       <div className="card security-card"><Avatar name={currentUser.name} imageUrl={currentUser.avatarUrl} /><div><span className="eyebrow">Minha conta</span><h2>{currentUser.name}</h2><p>{currentUser.email} · {accessRoleLabel(currentUser.role)}</p></div><button className="outline" onClick={() => open({ kind: "password" })}><KeyRound size={16} /> Alterar minha senha</button></div>
       <div className="card access-summary"><span className="eyebrow">Equipe</span><strong>{users.filter((user) => user.active).length}</strong><p>usuários ativos</p><small>{users.length} contas cadastradas</small></div>
+    </div>
+    <div className={`card maintenance-control-card${maintenance?.active ? " is-active" : ""}`}>
+      <div className="maintenance-control-copy"><span className="eyebrow">Controle de acesso</span><h2>Modo manutenção</h2><p>{maintenance?.active ? "Ativo: somente o administrador mestre pode fazer login e usar o CRM." : "Desativado: a equipe pode usar o CRM conforme suas permissões habituais."}</p><small>O estado é persistido no banco, auditado e aplicado no servidor, inclusive para sessões já abertas.</small></div>
+      <div className="maintenance-control-action"><span className={`maintenance-state-pill${maintenance?.active ? " active" : ""}`}><i />{maintenance?.active ? "Ativo" : "Desativado"}</span><Toggle checked={Boolean(maintenance?.active)} disabled={!canManageUsers || maintenance === null || busy} label={maintenance?.active ? "Desativar modo manutenção" : "Ativar modo manutenção"} ariaLabel="Modo manutenção" onChange={(checked) => void updateMaintenance(checked)} /></div>
     </div>
     <div className="card zapi-health-card"><header><div><span className="eyebrow">Integração operacional</span><h2>Saúde da Z-API</h2><p>Consulta somente leitura; nenhum envio é disparado por esta tela.</p></div>{zapiHealth && <span className={`zapi-health-pill ${zapiHealth.ok ? "ok" : "warning"}`}><i />{zapiHealth.ok ? "Conectada" : "Atenção"}</span>}</header>{zapiHealth ? <><div className="zapi-health-summary">
       <div className="zapi-health-stat"><span className="zapi-health-stat-icon"><Send size={15} /></span><div><strong>{zapiHealth.last24h.requests}</strong><span>requisições em 24h</span></div></div>

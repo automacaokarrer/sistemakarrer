@@ -9,6 +9,7 @@ import type { MessageRow } from "./repository";
 import { INBOX_ROOM } from "./realtime";
 import type { AppEnv } from "./types";
 import { sendTextDetailed } from "./zapi";
+import { getApiHubSecret } from "./api-hub-secrets";
 
 interface AutonomousConversationRow {
   contactId: string;
@@ -68,7 +69,8 @@ async function setReplyStatus(env: AppEnv, messageId: string, status: "sent" | "
 }
 
 export async function processAutonomousReply(env: AppEnv, message: PassiveMessage): Promise<void> {
-  if (!autonomousRepliesEnabled(env) || !env.OPENAI_API_KEY || !env.OPENAI_LUNA_AGENT_ID || message.direction !== "inbound") return;
+  const [openAiApiKey, lunaAgentId] = await Promise.all([getApiHubSecret(env, "OPENAI_API_KEY"), getApiHubSecret(env, "OPENAI_LUNA_AGENT_ID")]);
+  if (!autonomousRepliesEnabled(env) || !openAiApiKey || !lunaAgentId || message.direction !== "inbound") return;
   const startedAt = Date.now();
   const requestId = `autonomous-${message.id}`;
   let input: ValidatedLunaRequest | null = null;
@@ -158,6 +160,6 @@ export async function processAutonomousReply(env: AppEnv, message: PassiveMessag
 }
 
 export function scheduleAutonomousReply(env: AppEnv, ctx: ExecutionContext | undefined, message: PassiveMessage): void {
-  if (!ctx || !autonomousRepliesEnabled(env) || !env.OPENAI_API_KEY || !env.OPENAI_LUNA_AGENT_ID) return;
+  if (!ctx || !autonomousRepliesEnabled(env)) return;
   ctx.waitUntil(processAutonomousReply(env, message));
 }

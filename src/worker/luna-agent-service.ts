@@ -5,6 +5,7 @@ import { getAuthorizedFile, getClientContext } from "./luna-memory";
 import { executeLunaTool, toolsForLunaRequest } from "./luna-tools";
 import { lunaInputTypes, lunaStatuses, type LunaAnalysis, type LunaInputType, type ValidatedLunaRequest } from "./luna-types";
 import { transcribeAudio } from "./transcription-service";
+import { getApiHubSecret } from "./api-hub-secrets";
 import type { AppEnv, LunaActor } from "./types";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -110,11 +111,12 @@ function mapOpenAIError(reason: unknown): LunaServiceError {
 }
 
 export async function runLunaAgent(env: AppEnv, user: LunaActor, input: ValidatedLunaRequest, requestId: string): Promise<LunaServiceResult> {
-  if (!env.OPENAI_API_KEY || !env.OPENAI_LUNA_AGENT_ID) throw new LunaServiceError("AI_NOT_CONFIGURED", "A Luna ainda não foi configurada pelo administrador.", 503);
-  const client = new OpenAI({ apiKey: env.OPENAI_API_KEY, maxRetries: 1, timeout: 45_000 });
+  const [openAiApiKey, lunaAgentId] = await Promise.all([getApiHubSecret(env, "OPENAI_API_KEY"), getApiHubSecret(env, "OPENAI_LUNA_AGENT_ID")]);
+  if (!openAiApiKey || !lunaAgentId) throw new LunaServiceError("AI_NOT_CONFIGURED", "A Luna ainda não foi configurada pelo administrador.", 503);
+  const client = new OpenAI({ apiKey: openAiApiKey, maxRetries: 1, timeout: 45_000 });
   try {
     const [agent, fullContext] = await Promise.all([
-      client.beta.agents.retrieve(env.OPENAI_LUNA_AGENT_ID),
+      client.beta.agents.retrieve(lunaAgentId),
       getClientContext(env, input.clientId, input.conversationId),
     ]);
     const passive = input.metadata.mode === "human_passive_memory";

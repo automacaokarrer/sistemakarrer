@@ -5,6 +5,7 @@ import { normalizeZApiRecipient } from "./recipient-safety";
 import { isCriminalPublication } from "./publications";
 import { sendTextDetailed } from "./zapi";
 import type { AppEnv, SessionUser } from "./types";
+import { getApiHubSecret } from "./api-hub-secrets";
 
 type TaskRow = {
   id: string;
@@ -98,8 +99,10 @@ async function validateTaskReferences(
 }
 
 export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promise<Response> {
+  const query = cleanText(url.searchParams.get("q"), 240);
   const status = cleanText(url.searchParams.get("status"), 30);
   const assigneeId = cleanText(url.searchParams.get("assigneeId"), 160);
+  const processId = cleanText(url.searchParams.get("processId"), 160);
   const createdBy = cleanText(url.searchParams.get("createdBy"), 160);
   const conversationId = cleanText(url.searchParams.get("conversationId"), 160);
   const dueFrom = cleanText(url.searchParams.get("dueFrom"), 40);
@@ -107,8 +110,15 @@ export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promi
   const conditions: string[] = [];
   const values: string[] = [];
   if (url.searchParams.get("mine") === "1") { conditions.push(`t.assignee_id = ?${values.length + 1}`); values.push(user.id); }
+  if (query) {
+    const text = `%${query.replace(/[%_]/g, "")}%`;
+    const index = values.length + 1;
+    conditions.push(`(t.title LIKE ?${index} OR t.description LIKE ?${index + 1} OR a.name LIKE ?${index + 2} OR c.name LIKE ?${index + 3} OR c.phone LIKE ?${index + 4} OR lp.internal_code LIKE ?${index + 5} OR lp.cnj_number LIKE ?${index + 6} OR lp.normalized_cnj LIKE ?${index + 7} OR lp.title LIKE ?${index + 8})`);
+    values.push(text, text, text, text, text, text, text, text, text);
+  }
   if (status) { conditions.push(`t.status = ?${values.length + 1}`); values.push(status); }
   if (assigneeId) { conditions.push(`t.assignee_id = ?${values.length + 1}`); values.push(assigneeId); }
+  if (processId) { conditions.push(`t.process_id = ?${values.length + 1}`); values.push(processId); }
   if (createdBy) { conditions.push(`t.created_by = ?${values.length + 1}`); values.push(createdBy); }
   if (conversationId) { conditions.push(`t.conversation_id = ?${values.length + 1}`); values.push(conversationId); }
   if (dueFrom) { conditions.push(`t.due_at >= ?${values.length + 1}`); values.push(dueFrom); }
@@ -116,7 +126,7 @@ export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promi
   const page = Math.max(1, Math.min(Number(url.searchParams.get("page") ?? 1) || 1, 500));
   const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? 20) || 20, 200));
   const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
-  const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM tasks t${where}`).bind(...values).first<{ total: number }>();
+  const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN legal_processes lp ON lp.id = t.process_id${where}`).bind(...values).first<{ total: number }>();
   const offset = (page - 1) * limit;
   const result = await env.DB.prepare(`${taskSelect}${where} ORDER BY CASE t.status WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'done' THEN 3 ELSE 4 END, CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, t.due_at IS NULL, t.due_at ASC, t.updated_at DESC LIMIT ?${values.length + 1} OFFSET ?${values.length + 2}`).bind(...values, limit, offset).all<TaskRow>();
   const total = Number(count?.total ?? 0);
@@ -269,7 +279,7 @@ async function broadcastLegalNotification(env: AppEnv, conversationId: string, m
 }
 
 export async function forwardContractToLegal(env: AppEnv, user: SessionUser, conversationId: string, note?: string | null): Promise<Response> {
-  const phone = cleanText(env.KARINY_WHATSAPP_PHONE, 40);
+  const phone = cleanText(await getApiHubSecret(env, "KARINY_WHATSAPP_PHONE"), 40);
   if (!phone) throw new HttpError("O WhatsApp da Dra. Kariny ainda não está configurado.", 503);
   const assignee = await env.DB.prepare(`SELECT id, name FROM users
     WHERE active = 1 AND email_verified = 1 AND role = 'admin'

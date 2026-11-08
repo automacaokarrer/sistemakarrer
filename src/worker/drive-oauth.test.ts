@@ -39,8 +39,8 @@ describe("reconexão do Google Drive via botão", () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
       loadSchema(sqlite);
-      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
-        .run("user-1", "Admin", "admin@example.test", "hash", "salt");
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, ?)")
+        .run("user-1", "Admin", "admin@example.test", "hash", "salt", "admin");
       const env = buildEnv(sqlite);
       const user = { id: "user-1" } as SessionUser;
 
@@ -63,17 +63,15 @@ describe("reconexão do Google Drive via botão", () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
       loadSchema(sqlite);
-      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
-        .run("user-1", "Admin", "admin@example.test", "hash", "salt");
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, ?)")
+        .run("user-1", "Admin", "admin@example.test", "hash", "salt", "admin");
       sqlite.prepare("INSERT INTO google_oauth_states (state, created_by, created_at) VALUES (?, ?, ?)")
         .run("state-abc", "user-1", new Date().toISOString());
       const env = buildEnv(sqlite);
-      const user = { id: "user-1" } as SessionUser;
-
       vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ refresh_token: "brand-new-refresh-token" }), { status: 200 })));
 
       const request = new Request("https://crmkarrer.com.br/api/drive/oauth-callback?code=auth-code&state=state-abc");
-      const response = await completeDriveOAuth(request, env, user);
+      const response = await completeDriveOAuth(request, env);
       expect(response.status).toBe(302);
       const location = new URL(response.headers.get("Location")!);
       expect(location.searchParams.get("driveAuth")).toBe("connected");
@@ -91,15 +89,14 @@ describe("reconexão do Google Drive via botão", () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
       loadSchema(sqlite);
-      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
-        .run("user-1", "Admin", "admin@example.test", "hash", "salt");
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, ?)")
+        .run("user-1", "Admin", "admin@example.test", "hash", "salt", "admin");
       const env = buildEnv(sqlite);
-      const user = { id: "user-1" } as SessionUser;
       const fetchSpy = vi.fn();
       vi.stubGlobal("fetch", fetchSpy);
 
       const request = new Request("https://crmkarrer.com.br/api/drive/oauth-callback?code=auth-code&state=unknown-state");
-      const response = await completeDriveOAuth(request, env, user);
+      const response = await completeDriveOAuth(request, env);
       const location = new URL(response.headers.get("Location")!);
       expect(location.searchParams.get("driveAuth")).toBe("error");
       expect(fetchSpy).not.toHaveBeenCalled();
@@ -111,9 +108,8 @@ describe("reconexão do Google Drive via botão", () => {
     try {
       loadSchema(sqlite);
       const env = buildEnv(sqlite);
-      const user = { id: "user-1" } as SessionUser;
       const request = new Request("https://crmkarrer.com.br/api/drive/oauth-callback?error=access_denied");
-      const response = await completeDriveOAuth(request, env, user);
+      const response = await completeDriveOAuth(request, env);
       const location = new URL(response.headers.get("Location")!);
       expect(location.searchParams.get("driveAuth")).toBe("error");
     } finally { sqlite.close(); }

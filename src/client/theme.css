@@ -1003,6 +1003,265 @@ body {
   color: var(--theme-text) !important;
 }
 
+/* Refinamento visual da operação de tarefas, alinhado ao painel escuro de referência. */
+:root[data-theme="dark"] .planning-page:has(.task-board) {
+  background: radial-gradient(circle at 88% 0, rgb(224 180 91 / 8%), transparent 28%), var(--theme-bg) !important;
+}
+
+:root[data-theme="dark"] .planning-page:has(.task-board) .planning-hero {
+  margin-bottom: 14px;
+  padding: 24px 28px;
+  border-color: var(--theme-border-strong) !important;
+  border-radius: 18px;
+  background: linear-gradient(135deg, var(--theme-surface-raised), var(--theme-surface)) !important;
+  box-shadow: 0 16px 36px rgb(0 0 0 / 22%);
+}
+
+:root[data-theme="dark"] .planning-page:has(.task-board) .planning-hero h1 {
+  color: var(--theme-text-strong) !important;
+  font-size: 32px;
+  letter-spacing: -.045em;
+}
+
+:root[data-theme="dark"] .planning-page:has(.task-board) .planning-hero p {
+  color: var(--theme-text-muted) !important;
+  font-size: 12px;
+}
+
+:root[data-theme="dark"] .planning-page:has(.task-board) .planning-actions {
+  align-self: center;
+}
+
+:root[data-theme="dark"] .planning-page .task-filters {
+  grid-template-columns: minmax(0, 2fr) minmax(240px, 1.2fr) auto;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+:root[data-theme="dark"] .planning-page .task-search,
+:root[data-theme="dark"] .planning-page .task-process-filter {
+  min-height: 38px;
+  border-color: var(--theme-border-strong) !important;
+  border-radius: 9px;
+  background: var(--theme-control) !important;
+  color: var(--theme-accent) !important;
+  box-shadow: inset 0 1px rgb(255 255 255 / 3%);
+}
+
+:root[data-theme="dark"] .planning-page .task-search input,
+:root[data-theme="dark"] .planning-page .task-process-filter input {
+  height: 36px;
+  color: var(--theme-text) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-search input::placeholder,
+:root[data-theme="dark"] .planning-page .task-process-filter input::placeholder {
+  color: var(--theme-text-faint) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-filter-clear {
+  border-color: var(--theme-border-strong);
+  background: var(--theme-control);
+  color: var(--theme-text-muted);
+}
+
+:root[data-theme="dark"] .planning-page .task-form {
+  margin-bottom: 18px;
+  padding: 16px 24px 14px;
+  border-color: var(--theme-border-strong) !important;
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--theme-surface-raised), var(--theme-surface)) !important;
+  box-shadow: 0 16px 36px rgb(0 0 0 / 20%);
+}
+
+:root[data-theme="dark"] .planning-page .task-form .form-section {
+  border-color: var(--theme-border) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-form .form-section-header svg,
+:root[data-theme="dark"] .planning-page .task-form .planning-form-heading svg {
+  background: var(--theme-accent-soft) !important;
+  color: var(--theme-accent) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-form .form-section-header strong,
+:root[data-theme="dark"] .planning-page .task-form .planning-form-heading strong {
+  color: var(--theme-text-strong) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-form .form-section-header small,
+:root[data-theme="dark"] .planning-page .task-form .planning-form-heading small,
+:root[data-theme="dark"] .planning-page .task-form .planning-form-grid label {
+  color: var(--theme-text-muted) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-form .planning-form-grid input,
+:root[data-theme="dark"] .planning-page .task-form .planning-form-grid select,
+:root[data-theme="dark"] .planning-page .task-form .planning-form-grid textarea {
+  border-color: var(--theme-border-strong) !important;
+  background: var(--theme-control) !important;
+  color: var(--theme-text) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-form > .form-actions {
+  border-color: var(--theme-border) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-board {
+  gap: 10px;
+}
+
+:root[data-theme="dark"] .planning-page .task-column {
+  min-height: 430px;
+  border-color: var(--theme-border-strong) !important;
+  border-top-width: 3px;
+  border-radius: 15px;
+  background: var(--theme-surface) !important;
+  box-shadow: 0 12px 28px rgb(0 0 0 / 18%);
+}
+
+:root[data-theme="dark"] .planning-page .task-column > header {
+  min-height: 46px;
+  margin-inline: -8px;
+  padding-inline: 12px;
+  border-bottom-color: var(--theme-border) !important;
+  background: var(--theme-control-hover) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-column > header h2 {
+  color: var(--theme-text-strong) !important;
+  font-size: 14px;
+}
+
+:root[data-theme="dark"] .planning-page .task-column > header h2 svg {
+  color: var(--theme-accent) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-column > header span {
+  border: 1px solid rgb(255 255 255 / 12%);
+  background: var(--theme-accent-soft) !important;
+  color: var(--theme-accent) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-column-in_progress > header span {
+  background: #2a3d4b !important;
+  color: #b9d9ef !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-column-done > header span {
+  background: #2b4330 !important;
+  color: #c5e5ca !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-column-cancelled > header span {
+  background: #3a3331 !important;
+  color: #ded2cd !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-card,
+:root[data-theme="dark"] .planning-page .task-card.task-status-todo,
+:root[data-theme="dark"] .planning-page .task-card.task-status-in_progress,
+:root[data-theme="dark"] .planning-page .task-card.task-status-done,
+:root[data-theme="dark"] .planning-page .task-card.task-status-cancelled {
+  border-color: var(--theme-border-strong) !important;
+  border-left-width: 1px;
+  border-radius: 12px;
+  background: var(--theme-surface-raised) !important;
+  box-shadow: inset 0 2px 0 rgb(255 255 255 / 5%), 0 4px 14px rgb(0 0 0 / 15%);
+}
+
+:root[data-theme="dark"] .planning-page .task-card.task-status-in_progress { background: #242d34 !important; }
+:root[data-theme="dark"] .planning-page .task-card.task-status-done { background: #25352b !important; }
+:root[data-theme="dark"] .planning-page .task-card.task-status-cancelled { background: #2a2726 !important; }
+
+:root[data-theme="dark"] .planning-page .task-card:hover {
+  border-color: var(--theme-accent) !important;
+  box-shadow: 0 12px 26px rgb(0 0 0 / 25%);
+}
+
+:root[data-theme="dark"] .planning-page .task-card > strong {
+  color: var(--theme-text-strong) !important;
+  font-size: 12.5px;
+}
+
+:root[data-theme="dark"] .planning-page .task-card > p,
+:root[data-theme="dark"] .planning-page .task-card > small,
+:root[data-theme="dark"] .planning-page .task-card footer,
+:root[data-theme="dark"] .planning-page .task-card-assignee,
+:root[data-theme="dark"] .planning-page .task-card-creator {
+  color: var(--theme-text-muted) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-card footer,
+:root[data-theme="dark"] .planning-page .task-card-actions {
+  border-color: var(--theme-border) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-card-actions button {
+  border-color: var(--theme-border-strong) !important;
+  background: var(--theme-control) !important;
+  color: var(--theme-text) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-card-actions button:hover {
+  border-color: var(--theme-accent) !important;
+  background: var(--theme-control-hover) !important;
+  color: var(--theme-text-strong) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-process-badge,
+:root[data-theme="dark"] .planning-page .task-link-badge {
+  border: 1px solid var(--theme-border);
+  background: var(--theme-control) !important;
+  color: var(--theme-text-muted) !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-publication-badge {
+  border: 1px solid #684f37;
+  background: #3b2e21 !important;
+  color: #e9c993 !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-publication-badge.criminal {
+  border-color: #743d37;
+  background: #421f1d !important;
+  color: #ffb9b2 !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-priority-pill {
+  border: 1px solid var(--theme-border);
+  background: #3b342d !important;
+  color: #e6d5bd !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-card.priority-urgent .task-priority-pill {
+  border-color: #7d4b46;
+  background: #4b2927 !important;
+  color: #ffc2ba !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-card.priority-high .task-priority-pill {
+  border-color: #806236;
+  background: #4a3b25 !important;
+  color: #f5d58f !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-card.priority-low .task-priority-pill {
+  border-color: #4b5e50;
+  background: #29362e !important;
+  color: #b9d7c0 !important;
+}
+
+:root[data-theme="dark"] .planning-page .task-pagination {
+  background: var(--theme-surface) !important;
+  color: var(--theme-text-muted) !important;
+}
+
+@media (max-width: 767px) {
+  :root[data-theme="dark"] .planning-page:has(.task-board) .planning-hero { padding: 18px 16px; }
+  :root[data-theme="dark"] .planning-page .task-filters { grid-template-columns: 1fr; }
+}
+
 :root[data-theme="dark"] .calendar-event-row:hover,
 :root[data-theme="dark"] .calendar-day-event-detail:hover,
 :root[data-theme="dark"] .calendar-more:hover {

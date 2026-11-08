@@ -62,4 +62,27 @@ describe("GET /api/tasks — filtro por intervalo de prazo (dueFrom/dueTo)", () 
       expect(result.tasks.map((task) => task.id)).toEqual(["task-ana"]);
     } finally { sqlite.close(); }
   });
+  it("combina busca textual com responsavel e processo vinculado", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-ana", "Ana", "ana@karrer.test", "hash", "salt");
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
+        .run("user-joao", "Joao", "joao@karrer.test", "hash", "salt");
+      sqlite.prepare("INSERT INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, title) VALUES (?, ?, ?, ?, ?)")
+        .run("process-1", "KRR-2026-0001", "00000012320268040001", "0000001-23.2026.8.04.0001", "Execucao tributaria");
+      sqlite.prepare("INSERT INTO tasks (id, process_id, title, description, status, priority, assignee_id) VALUES (?, ?, ?, ?, 'todo', 'normal', ?)")
+        .run("task-ana", "process-1", "Conferir contestacao", "Revisar documentos", "user-ana");
+      sqlite.prepare("INSERT INTO tasks (id, process_id, title, description, status, priority, assignee_id) VALUES (?, ?, ?, ?, 'todo', 'normal', ?)")
+        .run("task-joao", "process-1", "Protocolar peticao", "Atualizar andamento", "user-joao");
+
+      const env = buildEnv(sqlite);
+      const byProcess = await (await listTasks(env, new URL("https://example.test/api/tasks?q=Execucao%20tributaria&limit=200"), { id: "user-1" } as SessionUser)).json() as { tasks: Array<{ id: string }> };
+      expect(byProcess.tasks.map((task) => task.id).sort()).toEqual(["task-ana", "task-joao"]);
+
+      const combined = await (await listTasks(env, new URL("https://example.test/api/tasks?q=contestacao&assigneeId=user-ana&processId=process-1&limit=200"), { id: "user-1" } as SessionUser)).json() as { tasks: Array<{ id: string }> };
+      expect(combined.tasks.map((task) => task.id)).toEqual(["task-ana"]);
+    } finally { sqlite.close(); }
+  });
 });
