@@ -1,0 +1,27 @@
+// Casos reais (anonimizados) de intimações do DJEN usados nos testes. Nomes de partes e magistrados são fictícios.
+
+export const CNJ_ATA = "0001421-96.2025.8.04.2900";
+export const CNJ_ATA_CANCELADO = "0699153-05.2025.8.04.1000";
+
+const ataItens = [
+  "31. 0166790-11.2026.8.04.1000 - Recurso Inominado Cível - 1ª Turma Recursal. Relator: Juiz Fulano de Tal. Recorrente: Empresa Alfa Ltda. Recorrido: João Exemplo. Decisão principal: 219 - Com Resolução do Mérito - Procedência, atribuído à(s) parte(s) João Exemplo - Unânime. Magistrado(s) que votaram: Fulano de Tal, Beltrano Silva.",
+  "32. 0166791-26.2026.8.04.1000 - Recurso Inominado Cível - 1ª Turma Recursal. Relator: Juiz Fulano de Tal. Recorrente: Banco Beta S.A. Recorrido: Maria Exemplo. Decisão principal: 220 - Sem Resolução do Mérito - Extinção - Unânime. Magistrado(s) que votaram: Fulano de Tal.",
+  `33. ${CNJ_ATA} - Recurso Inominado Cível - 2ª Turma Recursal. Relator: Juíza Sicrana Modelo. Recorrente: Cliente Teste da Silva. Recorrido: Banco Gama S.A. Decisão principal: 242 - Com Resolução do Mérito - Improcedência, atribuído à(s) parte(s) Cliente Teste da Silva - Por maioria. Magistrado(s) que votaram: Sicrana Modelo, Fulano de Tal, Beltrano Silva.`,
+  `34. ${CNJ_ATA_CANCELADO} - Recurso Inominado Cível - 2ª Turma Recursal. Relator: Juíza Sicrana Modelo. Recorrente: Outra Pessoa. Recorrido: Seguradora Delta. Julgamento cancelado.`,
+  "35. 0166795-40.2026.8.04.1000 - Recurso Inominado Cível - 2ª Turma Recursal. Relator: Juíza Sicrana Modelo. Recorrente: Terceiro Um. Recorrido: Terceiro Dois. Retirado de pauta.",
+  "36. 0166796-55.2026.8.04.1000 - Recurso Inominado Cível - 2ª Turma Recursal. Relator: Juíza Sicrana Modelo. Recorrente: Terceiro Três. Recorrido: Terceiro Quatro. Decisão principal: 242 - Com Resolução do Mérito - Improcedência - Unânime.",
+];
+
+export const ATA_DE_SESSAO = `PODER JUDICIÁRIO DO ESTADO DO AMAZONAS TURMAS RECURSAIS Ata da 12ª Sessão Ordinária de Julgamento das Turmas Recursais, realizada em 18/11/2026. ${ataItens.join(" ")} Documento assinado eletronicamente pela Secretaria das Turmas Recursais.`;
+
+export const SENTENCA_COM_AUDIENCIA = `PODER JUDICIÁRIO DO ESTADO DO AMAZONAS Juízo da 3ª Vara Cível Processo nº 0600109-36.2025.8.04.2900 Advogado(s): Advogado Exemplo (OAB/AM 0000) SENTENÇA Trata-se de ação de indenização. Na audiência de conciliação realizada em 10/10/2026 as partes não chegaram a acordo, e o pagamento da verba pleiteada foi contestado. DISPOSITIVO Ante o exposto, julgo parcialmente procedentes os pedidos para condenar a ré ao pagamento de R$ 5.000,00 a título de danos morais. Publique-se. Intimem-se. Manaus, 17 de novembro de 2026. Juiz Exemplo Documento assinado eletronicamente por Juiz Exemplo.`;
+
+export const DECISAO_MONOCRATICA = `TRIBUNAL REGIONAL FEDERAL DA 1ª REGIÃO DECISÃO Defiro o pedido de tutela de urgência para suspender a cobrança até o julgamento do mérito. Intime-se.`;
+
+export const ATO_ORDINATORIO_TRF1 = `PODER JUDICIÁRIO JUSTIÇA FEDERAL Processo nº 1000669-10.2019.4.01.3200 Advogados: Fulano (OAB/AM 1), Beltrano (OAB/AM 2) ATO ORDINATÓRIO Nos termos da Portaria deste Juízo, ficam as partes intimadas para, no prazo de 15 (quinze) dias, manifestarem-se sobre o laudo pericial. Manaus, 20 de novembro de 2026. Servidor Exemplo Observação: A presente intimação foi gerada eletronicamente e se considera realizada com a leitura.`;
+
+export const EXTINCAO_POR_PAGAMENTO = `PODER JUDICIÁRIO DO ESTADO DO AMAZONAS Processo nº 0703821-44.2024.8.04.0001 SENTENÇA Vistos. Trata-se de cumprimento de sentença. A parte executada efetuou o pagamento do débito e comprovou o depósito nos autos. DISPOSITIVO Ante o exposto, com fundamento no art. 924, II, do CPC, julgo extinta a execução pelo pagamento. Arquive-se com as cautelas de praxe. Documento assinado eletronicamente por Juiz Exemplo.`;
+
+export const AVISO_SIGILO = "Sigilo - Acesse o sistema Projudi do Tribunal para ter acesso ao conteúdo desta intimação.";
+
+export const TEXTO_COM_ENTIDADES = "&Aacute;gua Branca &ordf; Vara C&iacute;vel &ndash; audi&ecirc;ncia em Manaus &#8211; Jo&atilde;o &amp; Maria. Aten&ccedil;&atilde;o &agrave; decis&atilde;o";

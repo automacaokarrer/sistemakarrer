@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { actTypeLabel, decodeHtmlEntities, detectActType, extractProcessSection, firstContentSentence, isSigiloso, summarizeAct } from "./intimacao-analysis";
+import { ATA_DE_SESSAO, ATO_ORDINATORIO_TRF1, AVISO_SIGILO, CNJ_ATA, CNJ_ATA_CANCELADO, DECISAO_MONOCRATICA, EXTINCAO_POR_PAGAMENTO, SENTENCA_COM_AUDIENCIA, TEXTO_COM_ENTIDADES } from "./intimacao-fixtures";
+
+describe("tarefa 1 — trecho do processo em atas de sessão", () => {
+  it("acha o item do CNJ dentro da ata e extrai relator, partes, decisão e votação", () => {
+    const section = extractProcessSection(ATA_DE_SESSAO, CNJ_ATA)!;
+    expect(section.texto.startsWith(`33. ${CNJ_ATA}`)).toBe(true);
+    expect(section.texto).not.toContain("0166794");
+    expect(section.texto).not.toContain("34. ");
+    expect(section).toMatchObject({ classe: "Recurso Inominado Cível", relator: "Juíza Sicrana Modelo", recorrente: "Cliente Teste da Silva", recorrido: "Banco Gama S.A.", situacao: "julgado", votacao: "por maioria" });
+    expect(section.decisao).toContain("Improcedência");
+    expect(section.magistrados).toContain("Beltrano Silva");
+  });
+
+  it("trata item sem decisão (julgamento cancelado) e CNJ ausente", () => {
+    expect(extractProcessSection(ATA_DE_SESSAO, CNJ_ATA_CANCELADO)).toMatchObject({ situacao: "julgamento_cancelado", decisao: null });
+    expect(extractProcessSection(ATA_DE_SESSAO, "9999999-99.2026.8.04.0000")).toBeNull();
+    expect(extractProcessSection(ATA_DE_SESSAO, null)).toBeNull();
+    expect(extractProcessSection(ATA_DE_SESSAO, "123")).toBeNull();
+  });
+
+  it("encontra o item mesmo quando a ata vem cortada logo depois dele", () => {
+    const cut = ATA_DE_SESSAO.slice(0, ATA_DE_SESSAO.indexOf("34. "));
+    expect(extractProcessSection(cut, CNJ_ATA)?.decisao).toContain("Improcedência");
+  });
+
+  it("o resumo de uma ata fala do processo, não do cabeçalho do tribunal", () => {
+    const summary = summarizeAct(ATA_DE_SESSAO, CNJ_ATA);
+    expect(summary.tipo).toBe("ata_de_sessao");
+    expect(summary.whatHappened).toContain("Improcedência");
+    expect(summary.whatHappened).not.toContain("PODER JUDICIÁRIO");
+    expect(summary.trechoDoProcesso?.recorrente).toBe("Cliente Teste da Silva");
+  });
+});
+
+describe("tarefa 5 — tipo do ato e resumo pelo dispositivo", () => {
+  it("identifica o tipo de cada ato", () => {
+    expect(detectActType(ATA_DE_SESSAO)).toBe("ata_de_sessao");
+    expect(detectActType(SENTENCA_COM_AUDIENCIA)).toBe("sentenca");
+    expect(detectActType(EXTINCAO_POR_PAGAMENTO)).toBe("sentenca");
+    expect(detectActType(DECISAO_MONOCRATICA)).toBe("decisao_monocratica");
+    expect(detectActType(ATO_ORDINATORIO_TRF1)).toBe("ato_ordinatorio");
+    expect(detectActType(AVISO_SIGILO)).toBe("sigilo");
+    expect(detectActType("Intime-se a parte para se manifestar em 5 dias.")).toBe("intimacao");
+    expect(actTypeLabel("sentenca")).toBe("Sentença");
+  });
+
+  it("sentença que cita audiência e pagamento resume o DISPOSITIVO", () => {
+    const summary = summarizeAct(SENTENCA_COM_AUDIENCIA, "0600109-36.2025.8.04.2900");
+    expect(summary.determination).toContain("julgo parcialmente procedentes");
+    expect(summary.whatHappened).toContain("julgo parcialmente procedentes");
+    expect(summary.whatHappened).not.toContain("PODER JUDICIÁRIO");
+    expect(summary.determination).not.toContain("assinado");
+  });
+
+  it("extinção por pagamento: decisão é a extinção da execução", () => {
+    expect(summarizeAct(EXTINCAO_POR_PAGAMENTO).determination).toContain("julgo extinta a execução");
+  });
+
+  it("ato ordinatório: determinação é o comando, não a assinatura nem a observação padrão", () => {
+    const summary = summarizeAct(ATO_ORDINATORIO_TRF1);
+    expect(summary.determination).toContain("no prazo de 15");
+    expect(summary.determination).not.toContain("Observação");
+    expect(summary.whatHappened).not.toContain("Advogados:");
+  });
+
+  it("firstContentSentence pula cabeçalhos e listas de advogados", () => {
+    expect(firstContentSentence("PODER JUDICIÁRIO DO ESTADO DO AMAZONAS. Processo nº 123. Advogado(s): Fulano (OAB 1). Fica a parte intimada para juntar documentos no prazo de 5 dias.")).toContain("Fica a parte intimada");
+  });
+});
+
+describe("tarefa 9 — entidades HTML e sigilo", () => {
+  it("decodifica entidades nomeadas e numéricas sem tocar no restante", () => {
+    expect(decodeHtmlEntities(TEXTO_COM_ENTIDADES)).toBe("Água Branca ª Vara Cível – audiência em Manaus – João & Maria. Atenção à decisão");
+    expect(decodeHtmlEntities("sem entidade & nada &naoexiste; fim")).toBe("sem entidade & nada &naoexiste; fim");
+  });
+
+  it("aviso de sigilo não é resumido", () => {
+    expect(isSigiloso(AVISO_SIGILO)).toBe(true);
+    expect(isSigiloso("Intime-se para manifestação sobre o sigilo bancário dos autos, no prazo de 5 dias, conforme petição anexa e documentos já juntados ao processo eletrônico.")).toBe(false);
+    expect(summarizeAct(AVISO_SIGILO)).toMatchObject({ sigiloso: true, determination: null });
+  });
+});
