@@ -25,3 +25,15 @@ export const EXTINCAO_POR_PAGAMENTO = `PODER JUDICIÁRIO DO ESTADO DO AMAZONAS P
 export const AVISO_SIGILO = "Sigilo - Acesse o sistema Projudi do Tribunal para ter acesso ao conteúdo desta intimação.";
 
 export const TEXTO_COM_ENTIDADES = "&Aacute;gua Branca &ordf; Vara C&iacute;vel &ndash; audi&ecirc;ncia em Manaus &#8211; Jo&atilde;o &amp; Maria. Aten&ccedil;&atilde;o &agrave; decis&atilde;o";
+
+// Sentença dos Juizados sem o título "SENTENÇA" no começo (caso real: foi classificada como "Pagamento").
+export const EXTINCAO_JUIZADO_SEM_TITULO = `Dispensado relatório, decido.
+
+De acordo com os elementos constantes nos autos houve total pagamento do valor objeto de execução, o que gera a extinção da obrigação.
+
+Diante do exposto, JULGO EXTINTA a presente execução, nos termos do disposto no artigo 924, inciso II do Código de Processo Civil.
+
+Eventuais custas e despesas processuais pendentes serão cobradas na forma da lei.`;
+
+export const CNJ_ATA_IMPEDIMENTO = "0699999-99.2025.8.04.1000";
+export const ATA_COM_IMPEDIMENTO = `Ata da 15ª Sessão Ordinária de Julgamento das Turmas Recursais. 10. 0166790-11.2026.8.04.1000 - Recurso Inominado Cível - 1ª Turma Recursal. Relator: Juiz Fulano de Tal. Recorrente: A. Recorrido: B. Decisão principal: 242 - Improcedência - Unânime. 11. 0166791-26.2026.8.04.1000 - Recurso Inominado Cível - 1ª Turma Recursal. Relator: Juiz Fulano de Tal. Recorrente: C. Recorrido: D. Decisão principal: 242 - Improcedência - Unânime. 12. ${CNJ_ATA_IMPEDIMENTO} - Recurso Inominado Cível - 1ª Turma Recursal. Relator: Juiz Fulano de Tal. Impedimentos: 1. Juíza Beltrana Exemplo.). Recorrente: APA Móveis. Recorrido: José Exemplo. Decisão principal: 239 - Não-Provimento, atribuído à(s) parte(s) APA Móveis - Unânime. Magistrado(s) que votaram: Fulano de Tal. 13. 0166793-56.2026.8.04.1000 - Recurso Inominado Cível - 1ª Turma Recursal. Relator: Juiz Fulano de Tal. Recorrente: E. Recorrido: F. Decisão principal: 242 - Improcedência - Unânime.`;

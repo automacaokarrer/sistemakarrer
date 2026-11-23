@@ -99,3 +99,27 @@ describe("tarefa 5 — classificação do CRM corrigida pelo tipo do ato", () =>
     expect(classifyPublicationText("Ficam apresentadas contrarrazões no prazo legal.")).toBe("Contrarrazões");
   });
 });
+
+import { ATA_COM_IMPEDIMENTO, CNJ_ATA_IMPEDIMENTO, EXTINCAO_JUIZADO_SEM_TITULO } from "./intimacao-fixtures";
+
+describe("achados na conferência em produção (23/11)", () => {
+  it("sentença de Juizado sem o título SENTENÇA é sentença (não 'Pagamento') e o resumo é o dispositivo", () => {
+    expect(detectActType(EXTINCAO_JUIZADO_SEM_TITULO)).toBe("sentenca");
+    expect(classifyPublicationText(EXTINCAO_JUIZADO_SEM_TITULO)).toBe("Sentença / decisão");
+    const summary = summarizeAct(EXTINCAO_JUIZADO_SEM_TITULO);
+    expect(summary.determination).toContain("JULGO EXTINTA");
+    expect(summary.whatHappened).toContain("JULGO EXTINTA");
+    expect(summary.whatHappened).not.toContain("Dispensado relatório, decido.");
+  });
+
+  it("'Impedimentos' não entra no nome do relator", () => {
+    const section = extractProcessSection(ATA_COM_IMPEDIMENTO, CNJ_ATA_IMPEDIMENTO)!;
+    expect(section.relator).toBe("Juiz Fulano de Tal");
+    expect(section.recorrente).toBe("APA Móveis");
+    expect(section.decisao).toContain("Não-Provimento");
+  });
+
+  it("aviso comum que só cita 'julgo' sem dispositivo não vira sentença", () => {
+    expect(detectActType("Intime-se a parte autora para, no prazo de 5 dias, informar se julgo antecipado interessa.")).toBe("intimacao");
+  });
+});

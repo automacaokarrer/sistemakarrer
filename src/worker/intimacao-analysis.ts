@@ -47,6 +47,9 @@ export function detectActType(text: string): ActType {
   if (distinctCnjCount(text) >= 8 && /relator:/.test(normalized) && /decisao principal:|magistrado\(s\)/.test(normalized)) return "ata_de_sessao";
   if (/\bato ordinatorio\b/.test(head) || /\bde ordem d[oa] (meritissim|juiz|excelentissim)/.test(normalized.slice(0, 1500))) return "ato_ordinatorio";
   if (/\bsentenca\b/.test(head) && /dispositivo|julgo|extingo|homologo|ante o exposto|diante do exposto/.test(normalized)) return "sentenca";
+  // Sentença sem o título "SENTENÇA" no começo (comum nos Juizados): relatório dispensado/dispositivo com "julgo extinta/procedente...".
+  if (/dispensado (o )?relatorio/.test(normalized) && /\bjulgo\b|extingo|homologo/.test(normalized) && /ante o exposto|diante do exposto|pelo exposto|isto posto/.test(normalized)) return "sentenca";
+  if (/\bjulgo\s+(extint|procedente|improcedente|parcialmente)/.test(normalized) && /ante o exposto|diante do exposto|pelo exposto|isto posto/.test(normalized) && distinctCnjCount(text) < 3) return "sentenca";
   if (/\bacordao\b|\bementa\b/.test(head) && /nego provimento|dou provimento|conheco d[oe]|negaram provimento|deram provimento|por unanimidade/.test(normalized)) return "acordao";
   if (/\bdecisao monocratica\b/.test(head) || (/\bdecisao\b/.test(head) && /\b(defiro|indefiro|decido|determino|nego seguimento|nao conheco)\b/.test(normalized))) return "decisao_monocratica";
   if (/\bdespacho\b/.test(head)) return "despacho";
@@ -167,7 +170,7 @@ export function extractProcessSection(fullText: string, cnj: string | null | und
   }
   const head = section.replace(new RegExp(`^\\d{1,4}\\.\\s+${CNJ_PATTERN}\\s+-\\s+`), "");
   const classe = /^(.*?)(?:\s+-\s+\d+[ªaº]?\s*Turma|\.\s*Relator|\s+Relator\s*:)/i.exec(head)?.[1]?.trim() ?? null;
-  const relator = between(section, "Relator", ["Recorrente", "Recorrido", "Apelante", "Apelado", "Decis[aã]o principal", "Magistrado"]);
+  const relator = between(section, "Relator", ["Recorrente", "Recorrido", "Apelante", "Apelado", "Impedimentos?", "Suspei[cç][aã]o", "Decis[aã]o principal", "Magistrado"]);
   const recorrente = between(section, "(?:Recorrente|Apelante|Agravante|Embargante)", ["Recorrido", "Apelado", "Agravado", "Embargado", "Decis[aã]o principal", "Magistrado"]);
   const recorrido = between(section, "(?:Recorrido|Apelado|Agravado|Embargado)", ["Decis[aã]o principal", "Magistrado", "Recorrente"]);
   const decisionRaw = between(section, "Decis[aã]o principal", ["Magistrado\\(s\\)", "Magistrados?"]);
