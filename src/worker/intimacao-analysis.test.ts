@@ -82,3 +82,20 @@ describe("tarefa 9 — entidades HTML e sigilo", () => {
     expect(summarizeAct(AVISO_SIGILO)).toMatchObject({ sigiloso: true, determination: null });
   });
 });
+
+import { classifyPublicationText } from "./publications";
+
+describe("tarefa 5 — classificação do CRM corrigida pelo tipo do ato", () => {
+  it("sentença que cita audiência/pagamento não vira Audiência/Pagamento; ata vira Ata de sessão", () => {
+    expect(classifyPublicationText(SENTENCA_COM_AUDIENCIA)).toBe("Sentença / decisão");
+    expect(classifyPublicationText(EXTINCAO_POR_PAGAMENTO)).toBe("Sentença / decisão");
+    expect(classifyPublicationText(ATA_DE_SESSAO)).toBe("Ata de sessão");
+    expect(classifyPublicationText(DECISAO_MONOCRATICA)).toBe("Sentença / decisão");
+  });
+
+  it("o que já funcionava continua igual", () => {
+    expect(classifyPublicationText("Designada audiência de conciliação.")).toBe("Audiência");
+    expect(classifyPublicationText("O pagamento deverá ser comprovado nos autos.")).toBe("Pagamento");
+    expect(classifyPublicationText("Ficam apresentadas contrarrazões no prazo legal.")).toBe("Contrarrazões");
+  });
+});

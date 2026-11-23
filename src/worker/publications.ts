@@ -5,6 +5,7 @@ import { socksFetch } from "./socks-fetch-cf";
 import { holidaysFromDate } from "./holidays";
 import { logProcessTimeline, propagateProcessToTasks } from "./process-timeline";
 import { repairMojibake, repairMojibakeJson } from "./text-normalization";
+import { detectActType, summarizeAct } from "./intimacao-analysis";
 import { safeDispatchCriminalAlert } from "./criminal-alert";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -330,6 +331,11 @@ export function publicationSubject(classification: string | null | undefined, su
 }
 
 export function classifyPublicationText(text: string): string {
+  // O tipo do ato vem primeiro: uma sentença que cita "audiência" ou "pagamento" continua sendo sentença.
+  const act = detectActType(text);
+  if (act === "ata_de_sessao") return "Ata de sessão";
+  if (act === "sentenca" || act === "decisao_monocratica") return "Sentença / decisão";
+  if (act === "acordao") return "Acórdão";
   const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
   if (/audienc/.test(normalized)) return /redesign/.test(normalized) ? "Audiência redesignada" : "Audiência";
   if (/contrarraz/.test(normalized)) return "Contrarrazões";
@@ -345,9 +351,10 @@ export function classifyPublicationText(text: string): string {
   return "Intimação";
 }
 
-function heuristicAnalysis(text: string, lawyerName: string): PublicationAnalysis {
+function heuristicAnalysis(text: string, lawyerName: string, cnj: string | null = null): PublicationAnalysis {
   const deadline = extractDeadline(text);
   const classification = classifyPublicationText(text);
+  const act = summarizeAct(text, cnj);
   let suggestedAction = "Conferir o teor original e registrar a providência necessária.";
   if (classification === "Sentença / decisão") suggestedAction = "Analisar a sentença e avaliar a medida processual cabível.";
   else if (classification === "Acórdão") suggestedAction = "Analisar o acórdão e verificar eventual prazo recursal.";
@@ -360,6 +367,8 @@ function heuristicAnalysis(text: string, lawyerName: string): PublicationAnalysi
   else if (classification === "Recurso") suggestedAction = "Analisar o teor e verificar a medida recursal cabível.";
   else if (classification === "Embargos") suggestedAction = "Analisar o teor e verificar a necessidade de apresentar embargos.";
   else if (classification === "Perícia") suggestedAction = "Conferir a perícia, a data designada e as providências de preparação.";
+  else if (classification === "Ata de sessão") suggestedAction = "Conferir o resultado do julgamento deste processo na ata e avaliar a medida cabível (acórdão, embargos).";
+  if (act.sigiloso) suggestedAction = "Acessar o sistema do tribunal para ler o teor (intimação sob sigilo).";
   const identifiedDeadline = deadline ? String(deadline.days) + " dias " + (deadline.method === "business" ? "úteis" : "corridos") + " — aguardando validação jurídica." : "Não identificado no texto; depende de conferência jurídica.";
   return {
     classification,
@@ -369,8 +378,8 @@ function heuristicAnalysis(text: string, lawyerName: string): PublicationAnalysi
     needsReview: true,
     summary: {
       subject: classification,
-      whatHappened: firstSentence(text, "A fonte oficial não forneceu um resumo estruturado."),
-      determination: /julgo|determina|intima|deverá|deve|fica|condeno|defiro|indefiro|declaro|ordeno|manifeste|apresente/i.test(text) ? determinationSentence(text, "Há referência a uma determinação no teor original.") : "Não identificado com segurança no texto.",
+      whatHappened: act.whatHappened || firstSentence(text, "A fonte oficial não forneceu um resumo estruturado."),
+      determination: act.determination ?? (act.tipo === "ata_de_sessao" || act.sigiloso ? "Não identificado com segurança no texto." : /julgo|determina|intima|deverá|deve|fica|condeno|defiro|indefiro|declaro|ordeno|manifeste|apresente/i.test(text) ? determinationSentence(text, "Há referência a uma determinação no teor original.") : "Não identificado com segurança no texto."),
       suggestedAction,
       identifiedDeadline,
       risk: "Não utilizar esta classificação para encerrar a demanda ou confirmar prazo legal sem conferência.",
@@ -617,7 +626,7 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
   const tribunal = itemString(item, ["siglaTribunal", "tribunal"]);
   const courtBody = itemString(item, ["nomeOrgao", "nome_orgao", "orgaoJulgador"]);
   const lawyers = await matchingLawyers(env, (item.nomeAdvogado ?? item.nome_advogado ?? "") + " " + text, currentLawyer);
-  const analysis = heuristicAnalysis(text, lawyers[0]?.fullName ?? currentLawyer.fullName);
+  const analysis = heuristicAnalysis(text, lawyers[0]?.fullName ?? currentLawyer.fullName, cnj);
   const publicationId = existing?.id ?? crypto.randomUUID();
   const stamp = now();
   const cancellationReason = item.motivoCancelamento ?? item.motivo_cancelamento ?? null;
