@@ -1,4 +1,5 @@
 import { HttpError, cleanText, json, readJson } from "./http";
+import { audit } from "./repository";
 import type { AppEnv, SessionUser } from "./types";
 
 type ApiHubSecretRow = {
@@ -22,6 +23,8 @@ type ApiHubSecretDefinition = {
   critical: boolean;
   editable: boolean;
   showWhenMissing?: boolean;
+  whereToGet?: string;
+  usedFor?: string;
 };
 
 export type ApiHubSecretStatus = ApiHubSecretDefinition & {
@@ -35,69 +38,201 @@ export type ApiHubSecretStatus = ApiHubSecretDefinition & {
 
 const SECRET_DEFINITIONS: Record<string, ApiHubSecretDefinition> = {
   ZAPI_INSTANCE_ID: {
-    integration: "Z-API",
-    label: "Instance ID",
-    description: "Identificador da instância Z-API principal.",
+    integration: "Z-API · Instância Tráfego",
+    label: "Instance ID (Tráfego)",
+    description: "Identificador da instância Z-API principal (Tráfego).",
     critical: false,
     editable: true,
     showWhenMissing: true,
+    whereToGet: "Painel app.z-api.io → Instâncias → (sua instância Tráfego) → campo \"Instance ID\" ou \"ID\"",
+    usedFor: "Receber e enviar mensagens WhatsApp pelo número principal (Tráfego). Instâncias adicionais (Karrer etc.) se cadastram em Diagnóstico → Nova instância.",
   },
   ZAPI_INSTANCE_TOKEN: {
-    integration: "Z-API",
-    label: "Instance Token",
-    description: "Token da instância Z-API principal.",
+    integration: "Z-API · Instância Tráfego",
+    label: "Instance Token (Tráfego)",
+    description: "Token da instância Z-API principal (Tráfego).",
     critical: false,
     editable: true,
     showWhenMissing: true,
+    whereToGet: "Painel app.z-api.io → Instâncias → (sua instância Tráfego) → campo \"Token\" ou \"Instance Token\"",
+    usedFor: "Autenticar as chamadas à API Z-API da instância Tráfego. Para corrigir o token de outra instância, use Diagnóstico → cartão da instância → Editar.",
   },
   ZAPI_CLIENT_TOKEN: {
-    integration: "Z-API",
-    label: "Client Token",
-    description: "Token de segurança da conta Z-API, compartilhado entre as instâncias da mesma conta.",
+    integration: "Z-API · Conta",
+    label: "Client Token (conta Z-API)",
+    description: "Token de segurança da conta Z-API, compartilhado por todas as instâncias da mesma conta.",
     critical: true,
     editable: true,
     showWhenMissing: true,
+    whereToGet: "Painel app.z-api.io → topo da página → ícone de cadeado / \"Client Token\" (não é o Instance Token)",
+    usedFor: "Autenticar todas as chamadas feitas pelo CRM à Z-API, válido para qualquer instância da conta.",
   },
   ZAPI_WEBHOOK_TOKEN: {
-    integration: "Z-API",
-    label: "Webhook Secret",
-    description: "Segredo usado para autenticar callbacks recebidos da Z-API.",
+    integration: "Z-API · Instância Tráfego",
+    label: "Webhook Secret (Tráfego)",
+    description: "Segredo usado para autenticar os callbacks da instância principal (Tráfego).",
     critical: true,
     editable: true,
     showWhenMissing: true,
+    whereToGet: "Você define — é uma senha longa aleatória. Coloque o mesmo valor em app.z-api.io → Webhooks → campo de verificação.",
+    usedFor: "Validar que os eventos recebidos em /api/webhooks/zapi vieram mesmo da Z-API. Instâncias adicionais já usam chave individual gerada no cadastro.",
   },
-  ZAPI_INSTANCE_2_ID: {
-    integration: "Z-API",
-    label: "Instance 2 ID",
-    description: "Identificador preparado para a próxima instância Z-API.",
+  RESEND_API_KEY: {
+    integration: "Resend",
+    label: "API Key",
+    description: "Chave usada para enviar e-mails transacionais pelo Resend.",
+    critical: true,
+    editable: true,
+    whereToGet: "Painel resend.com → API Keys → Create API Key",
+    usedFor: "Envio de convites de acesso, redefinição de senha e e-mails automáticos do sistema.",
+  },
+  EMAIL_FROM: {
+    integration: "Resend",
+    label: "Remetente",
+    description: "Remetente verificado usado nos e-mails do sistema.",
+    critical: true,
+    editable: true,
+    whereToGet: "Precisa ser um domínio verificado em resend.com → Domains. Ex.: Karrer Atendimento <acesso@crmkarrer.com.br>",
+    usedFor: "Nome e endereço que aparecem no \"De:\" dos e-mails enviados pelo sistema.",
+  },
+  OPENAI_API_KEY: {
+    integration: "OpenAI",
+    label: "API Key",
+    description: "Chave usada pelos recursos de IA do sistema.",
+    critical: true,
+    editable: true,
+    whereToGet: "platform.openai.com → API Keys → Create new secret key",
+    usedFor: "Transcrição de áudios, classificação automática de leads, Luna autônoma e demais recursos de IA.",
+  },
+  OPENAI_LUNA_AGENT_ID: {
+    integration: "OpenAI",
+    label: "Luna Agent ID",
+    description: "Identificador do agente usado pela Luna.",
+    critical: false,
+    editable: true,
+    whereToGet: "platform.openai.com → Agents → agente da Luna → ID (começa com \"agt_\")",
+    usedFor: "Direcionar as mensagens da Luna autônoma ao agente treinado específico.",
+  },
+  OPENAI_TRANSCRIPTION_MODEL: {
+    integration: "OpenAI",
+    label: "Modelo de transcrição",
+    description: "Modelo padrão usado para transcrição de áudio.",
+    critical: false,
+    editable: true,
+    whereToGet: "Nome exato do modelo da OpenAI. Padrão atual: gpt-4o-mini-transcribe",
+    usedFor: "Transcrever os áudios de WhatsApp recebidos pelo Chat.",
+  },
+  GOOGLE_SERVICE_ACCOUNT_EMAIL: {
+    integration: "Google",
+    label: "Service Account",
+    description: "E-mail da conta de serviço usada pelo Google Drive.",
+    critical: false,
+    editable: true,
+    whereToGet: "Google Cloud Console → IAM → Service Accounts → (conta) → campo \"Email\" (termina em iam.gserviceaccount.com)",
+    usedFor: "Acesso programático ao Google Drive da Karrer para listar, baixar e enviar documentos.",
+  },
+  GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY: {
+    integration: "Google",
+    label: "Private Key",
+    description: "Chave privada da conta de serviço do Google.",
+    critical: false,
+    editable: true,
+    whereToGet: "Google Cloud Console → Service Accounts → Keys → Create key (JSON) → campo \"private_key\" do JSON",
+    usedFor: "Assinar as requisições da conta de serviço ao Google Drive.",
+  },
+  GOOGLE_DRIVE_FOLDER_ID: {
+    integration: "Google",
+    label: "Pasta raiz",
+    description: "Pasta raiz usada para arquivos do Google Drive.",
+    critical: false,
+    editable: true,
+    whereToGet: "Abra a pasta no drive.google.com — o ID é a sequência depois de /folders/ na URL.",
+    usedFor: "Local onde o sistema cria subpastas de clientes/processos e armazena anexos.",
+  },
+  GOOGLE_OAUTH_CLIENT_ID: {
+    integration: "Google",
+    label: "OAuth Client ID",
+    description: "Client ID usado na autorização OAuth do Google.",
+    critical: false,
+    editable: true,
+    whereToGet: "Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client IDs → (cliente Web) → Client ID",
+    usedFor: "Autorizar o usuário a conectar seu Google Drive/Calendar pessoal ao CRM.",
+  },
+  GOOGLE_OAUTH_CLIENT_SECRET: {
+    integration: "Google",
+    label: "OAuth Client Secret",
+    description: "Client secret usado na autorização OAuth do Google.",
+    critical: false,
+    editable: true,
+    whereToGet: "Mesmo cliente do Client ID → campo \"Client secret\". É um valor que começa com GOCSPX-",
+    usedFor: "Complementar o Client ID para concluir o fluxo OAuth do Google.",
+  },
+  GOOGLE_OAUTH_REFRESH_TOKEN: {
+    integration: "Google",
+    label: "OAuth Refresh Token",
+    description: "Token de longa duração usado pelo Google Drive.",
+    critical: false,
+    editable: true,
+    whereToGet: "Gerado automaticamente ao clicar em \"Conectar Google Drive\" nas Configurações. Não precisa colar aqui — só se for forçar reconexão.",
+    usedFor: "Renovar o acesso ao Google Drive/Calendar sem exigir novo login.",
+  },
+  WEBSHARE_USER: {
+    integration: "Webshare",
+    label: "Usuário",
+    description: "Usuário do proxy Webshare (Rotating Residential) para consultas autorizadas. Sem o sufixo -br-rotate — o sistema adiciona automaticamente.",
+    critical: true,
+    editable: true,
+    showWhenMissing: true,
+    whereToGet: "webshare.io → Rotating Residential → Proxy Settings → Proxy Username",
+    usedFor: "Permitir que o sistema faça consultas externas (ex.: sincronização DJEN) por IP rotativo brasileiro.",
+  },
+  WEBSHARE_PASS: {
+    integration: "Webshare",
+    label: "Senha",
+    description: "Senha do proxy Webshare (Rotating Residential).",
+    critical: true,
+    editable: true,
+    showWhenMissing: true,
+    whereToGet: "webshare.io → Rotating Residential → Proxy Settings → Proxy Password",
+    usedFor: "Autenticar o par usuário/senha no proxy Webshare. Rotacione esta senha se ela vazar em log, print ou mensagem.",
+  },
+  BOOTSTRAP_ADMIN_TOKEN: {
+    integration: "Sistema",
+    label: "Bootstrap Admin Token",
+    description: "Token usado somente para a configuração inicial do administrador.",
+    critical: true,
+    editable: true,
+    whereToGet: "Valor definido manualmente na primeira instalação. Pode ser rotacionado se já existe admin cadastrado.",
+    usedFor: "Permitir criar o primeiro usuário administrador antes de qualquer login real existir.",
+  },
+  KARINY_WHATSAPP_PHONE: {
+    integration: "WhatsApp",
+    label: "WhatsApp Kariny",
+    description: "Telefone operacional usado nos relatórios diários.",
+    critical: false,
+    editable: true,
+    whereToGet: "Formato internacional, só dígitos. Ex.: 55 92 99XXX XXXX → 5592999XXXXXX",
+    usedFor: "Destino do relatório diário automático de 17h (Manaus) sobre processos, atendimentos e intimações.",
+  },
+  THIAGO_WHATSAPP_PHONE: {
+    integration: "WhatsApp",
+    label: "WhatsApp Thiago",
+    description: "Telefone operacional usado nos relatórios diários.",
+    critical: false,
+    editable: true,
+    whereToGet: "Mesmo formato internacional só dígitos.",
+    usedFor: "Segundo destinatário do relatório diário automático.",
+  },
+  ALYSSON_WHATSAPP_PHONE: {
+    integration: "WhatsApp",
+    label: "WhatsApp Dr. Alysson",
+    description: "Telefone do Dr. Alysson para relatórios diários e alertas criminais imediatos.",
     critical: false,
     editable: true,
     showWhenMissing: true,
+    whereToGet: "Formato internacional, só dígitos. Ex.: 55 92 99125 9399 → 5592991259399",
+    usedFor: "Terceiro destinatário do relatório diário + alerta imediato toda vez que uma intimação criminal nova é capturada no DJEN.",
   },
-  ZAPI_INSTANCE_2_TOKEN: {
-    integration: "Z-API",
-    label: "Instance 2 Token",
-    description: "Token preparado para a próxima instância Z-API.",
-    critical: false,
-    editable: true,
-    showWhenMissing: true,
-  },
-  RESEND_API_KEY: { integration: "Resend", label: "API Key", description: "Chave usada para enviar e-mails transacionais pelo Resend.", critical: true, editable: true },
-  EMAIL_FROM: { integration: "Resend", label: "Remetente", description: "Remetente verificado usado nos e-mails do sistema.", critical: true, editable: true },
-  OPENAI_API_KEY: { integration: "OpenAI", label: "API Key", description: "Chave usada pelos recursos de IA do sistema.", critical: true, editable: true },
-  OPENAI_LUNA_AGENT_ID: { integration: "OpenAI", label: "Luna Agent ID", description: "Identificador do agente usado pela Luna.", critical: false, editable: true },
-  OPENAI_TRANSCRIPTION_MODEL: { integration: "OpenAI", label: "Modelo de transcriÃ§Ã£o", description: "Modelo padrÃ£o usado para transcriÃ§Ã£o de Ã¡udio.", critical: false, editable: true },
-  GOOGLE_SERVICE_ACCOUNT_EMAIL: { integration: "Google", label: "Service Account", description: "E-mail da conta de serviÃ§o usada pelo Google Drive.", critical: false, editable: true },
-  GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY: { integration: "Google", label: "Private Key", description: "Chave privada da conta de serviÃ§o do Google.", critical: false, editable: true },
-  GOOGLE_DRIVE_FOLDER_ID: { integration: "Google", label: "Pasta raiz", description: "Pasta raiz usada para arquivos do Google Drive.", critical: false, editable: true },
-  GOOGLE_OAUTH_CLIENT_ID: { integration: "Google", label: "OAuth Client ID", description: "Client ID usado na autorizaÃ§Ã£o OAuth do Google.", critical: false, editable: true },
-  GOOGLE_OAUTH_CLIENT_SECRET: { integration: "Google", label: "OAuth Client Secret", description: "Client secret usado na autorizaÃ§Ã£o OAuth do Google.", critical: false, editable: true },
-  GOOGLE_OAUTH_REFRESH_TOKEN: { integration: "Google", label: "OAuth Refresh Token", description: "Token de longa duraÃ§Ã£o usado pelo Google Drive.", critical: false, editable: true },
-  WEBSHARE_USER: { integration: "Webshare", label: "UsuÃ¡rio", description: "UsuÃ¡rio do proxy Webshare para consultas autorizadas.", critical: false, editable: true },
-  WEBSHARE_PASS: { integration: "Webshare", label: "Senha", description: "Senha do proxy Webshare.", critical: false, editable: true },
-  BOOTSTRAP_ADMIN_TOKEN: { integration: "Sistema", label: "Bootstrap Admin Token", description: "Token usado somente para a configuraÃ§Ã£o inicial do administrador.", critical: true, editable: true },
-  KARINY_WHATSAPP_PHONE: { integration: "WhatsApp", label: "WhatsApp Kariny", description: "Telefone operacional usado nos relatÃ³rios.", critical: false, editable: true },
-  THIAGO_WHATSAPP_PHONE: { integration: "WhatsApp", label: "WhatsApp Thiago", description: "Telefone operacional usado nos relatÃ³rios.", critical: false, editable: true },
   API_HUB_ENCRYPTION_KEY: {
     integration: "Sistema",
     label: "Chave de criptografia do API Hub",
@@ -307,6 +442,23 @@ export async function importApiHubEnvSecrets(env: AppEnv, user: SessionUser): Pr
     imported += 1;
   }
   return json({ ok: true, imported, verified, statuses: await listApiHubSecretStatuses(env) });
+}
+
+export async function revealApiHubSecret(env: AppEnv, user: SessionUser, nameValue: string): Promise<Response> {
+  const name = normalizeSecretName(nameValue);
+  const row = await storedRow(env, name);
+  let value: string | undefined;
+  let source: "database" | "env" | "missing" = "missing";
+  if (row && row.valueCiphertext) {
+    value = await decryptApiHubValue(env, row.valueCiphertext);
+    source = "database";
+  } else {
+    const fallback = envValue(env, name);
+    if (fallback) { value = fallback; source = "env"; }
+  }
+  if (!value) throw new HttpError("Secret não configurado.", 404);
+  await audit(env, user, "api_hub.secret.reveal", "api_hub_secret", name, { source });
+  return json({ ok: true, name, value, source });
 }
 
 export async function deleteApiHubSecret(env: AppEnv, nameValue: string): Promise<Response> {

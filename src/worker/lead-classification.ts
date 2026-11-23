@@ -1,5 +1,6 @@
 import { INBOX_ROOM } from "./realtime";
 import type { AppEnv } from "./types";
+import { resolveConversationChannel } from "./conversation-channels";
 
 export type AutomaticClassification = "hot" | "warm" | "cold";
 
@@ -87,11 +88,12 @@ export function calculateAutomaticClassification(messages: ClassificationMessage
 }
 
 export async function refreshAutomaticLeadClassification(env: AppEnv, conversationId: string): Promise<void> {
+  const channel = await resolveConversationChannel(env, conversationId);
   const messages = await env.DB.prepare(`SELECT direction, type, body, status FROM messages
-    WHERE conversation_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 30`)
-    .bind(conversationId).all<ClassificationMessage>();
+    WHERE channel_id = ?1 AND COALESCE(kind, '') NOT IN ('notification', 'unsupported', 'media_unavailable', 'lead_lost', 'lead_reopened') ORDER BY created_at DESC, id DESC LIMIT 30`)
+    .bind(channel.channelId).all<ClassificationMessage>();
   const result = calculateAutomaticClassification([...messages.results].reverse());
-  const updated = await env.DB.prepare(`UPDATE conversations SET classification = ?1, score = ?2,
+  const updated = await env.DB.prepare(`UPDATE conversation_channels SET classification = ?1, score = ?2,
     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     WHERE id = ?3 AND classification_source = 'automatic'
       AND (classification <> ?1 OR score <> ?2)`)

@@ -45,11 +45,14 @@ export function downloadFile(path: string, filename: string): void {
 export function initials(name: string | null | undefined): string {
   if (!name) return "?";
   return name
+    .split(" · ")[0] // "🙏 · (92) 9…": o telefone anexado ao nome não entra nas iniciais
     .trim()
     .split(/\s+/)
+    .filter((part) => /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(part))
     .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("");
+    // Por pontos de código: part[0] quebrava emoji (par substituto) e aparecia como "�".
+    .map((part) => Array.from(part)[0]?.toUpperCase() ?? "")
+    .join("") || "?";
 }
 
 export function formatTime(value: string | null): string {

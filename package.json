@@ -17,6 +17,7 @@
     "db:migrate:local": "wrangler d1 migrations apply karrer-atendimento-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply karrer-atendimento-db --remote",
     "test": "vitest run",
+    "check": "tsc -b --pretty false && vitest run",
     "test:e2e": "playwright test"
   },
   "dependencies": {
@@ -25,7 +26,8 @@
     "lucide-react": "latest",
     "openai": "^7.15.0",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "latest",

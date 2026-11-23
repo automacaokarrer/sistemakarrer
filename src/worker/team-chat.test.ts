@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { getTeamImage, listTeamMessages, markTeamRead, postTeamMessage, teamChatSummary, validTeamImage } from "./team-chat";
+import { getTeamAudio, getTeamImage, listTeamMessages, markTeamRead, postTeamMessage, teamChatSummary, validTeamImage } from "./team-chat";
 import type { AppEnv, SessionUser } from "./types";
 
 function setup() {
@@ -32,7 +32,9 @@ function setup() {
     },
     CHAT_ROOMS: { getByName: () => ({ broadcast: async (event: unknown) => { events.push(event); } }) },
     MEDIA: { put: async (key: string, value: Uint8Array) => { media.set(key, value); },
-      get: async (key: string) => media.has(key) ? { body: new Response(media.get(key)).body } : null,
+      head: async (key: string) => media.has(key) ? { size: media.get(key)!.length } : null,
+      get: async (key: string, options?: { range?: { offset: number; length: number } }) => media.has(key)
+        ? { body: new Response(options?.range ? media.get(key)!.slice(options.range.offset, options.range.offset + options.range.length) : media.get(key)).body } : null,
       delete: async (key: string) => { media.delete(key); } },
   } as unknown as AppEnv;
   const ana = { id: "ana", name: "Ana Karrer" } as SessionUser;
@@ -101,5 +103,47 @@ describe("chat interno", () => {
       expect(new Uint8Array(await image.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
       await expect(getTeamImage(env, "9999")).rejects.toThrow("não encontrado");
     } finally { sqlite.close(); }
+  });
+
+  describe("áudio", () => {
+    const webm = () => new File([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4, 5, 6])], "a.webm", { type: "audio/webm;codecs=opus" });
+    function audioRequest(file: File, extra: Record<string, string | File> = {}) {
+      const form = new FormData();
+      form.set("mentionUserIds", "[]"); form.set("mentionAll", "false"); form.set("audio", file);
+      for (const [key, value] of Object.entries(extra)) form.set(key, value);
+      return new Request("https://crm.test/api/team-chat/messages", { method: "POST", body: form });
+    }
+    it("grava o áudio, devolve audioUrl e serve o arquivo (inclusive por faixa de bytes)", async () => {
+      const { sqlite, env, ana, media } = setup();
+      try {
+        const response = await postTeamMessage(audioRequest(webm()), env, ana);
+        expect(response.status).toBe(201);
+        const message = (await response.json() as { message: { id: number; audioUrl: string | null; imageUrl: string | null } }).message;
+        expect(message.audioUrl).toBe(`/api/team-chat/messages/${message.id}/audio`);
+        expect(message.imageUrl).toBeNull();
+        expect(sqlite.prepare("SELECT media_mime AS m FROM team_messages").get()).toEqual({ m: "audio/webm" });
+        expect(media.size).toBe(1);
+        const full = await getTeamAudio(new Request("https://crm.test/a"), env, String(message.id));
+        expect(full.status).toBe(200);
+        expect(full.headers.get("content-type")).toBe("audio/webm");
+        const part = await getTeamAudio(new Request("https://crm.test/a", { headers: { range: "bytes=2-5" } }), env, String(message.id));
+        expect(part.status).toBe(206);
+        expect(part.headers.get("content-range")).toBe("bytes 2-5/10");
+        expect(new Uint8Array(await part.arrayBuffer())).toEqual(new Uint8Array([0xdf, 0xa3, 1, 2]));
+        const beyond = await getTeamAudio(new Request("https://crm.test/a", { headers: { range: "bytes=99-" } }), env, String(message.id));
+        expect(beyond.status).toBe(416);
+      } finally { sqlite.close(); }
+    });
+    it("recusa formato fora da lista, assinatura falsa, áudio junto com print e áudio vazio", async () => {
+      const { sqlite, env, ana } = setup();
+      try {
+        await expect(postTeamMessage(audioRequest(new File([new Uint8Array([1, 2, 3, 4])], "x.exe", { type: "application/x-msdownload" })), env, ana)).rejects.toMatchObject({ status: 422 });
+        await expect(postTeamMessage(audioRequest(new File([new Uint8Array([9, 9, 9, 9, 9])], "x.webm", { type: "audio/webm" })), env, ana)).rejects.toMatchObject({ status: 422 });
+        const png = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0])], "p.png", { type: "image/png" });
+        await expect(postTeamMessage(audioRequest(webm(), { image: png }), env, ana)).rejects.toMatchObject({ status: 422 });
+        await expect(postTeamMessage(audioRequest(new File([], "v.webm", { type: "audio/webm" })), env, ana)).rejects.toMatchObject({ status: 422 });
+        expect(sqlite.prepare("SELECT COUNT(*) AS n FROM team_messages").get()).toEqual({ n: 0 });
+      } finally { sqlite.close(); }
+    });
   });
 });

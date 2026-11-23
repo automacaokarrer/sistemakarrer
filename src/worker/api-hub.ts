@@ -1,8 +1,9 @@
 import { digest, safeEqual } from "./auth";
-import { HttpError, cleanText, json, readJson } from "./http";
+import { HttpError, cleanText, json, phoneVariants, readJson } from "./http";
 import { handleZApiWebhook } from "./webhook";
-import { deleteApiHubSecret, getApiHubSecret, importApiHubEnvSecrets, listApiHubSecretStatuses, saveApiHubSecret } from "./api-hub-secrets";
+import { deleteApiHubSecret, getApiHubSecret, importApiHubEnvSecrets, listApiHubSecretStatuses, revealApiHubSecret, saveApiHubSecret } from "./api-hub-secrets";
 import type { AppEnv, SessionUser } from "./types";
+import { fetchZApiContactName } from "./zapi";
 import type { ZApiCredentials } from "./zapi";
 
 type ApiHubInstanceRow = {
@@ -73,6 +74,50 @@ function normalizeConnectedPhone(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const phone = value.replace(/\D/g, "");
   return phone.length >= 10 && phone.length <= 15 ? phone : null;
+}
+
+function sanitizeZApiMessage(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  let message = value.replace(/\s+/g, " ").trim();
+  if (!message) return null;
+  message = message
+    .replace(/(https?:\/\/[^\s/]+\/instances\/[^\s/]+\/token\/)[^\s/]+/gi, "$1[redacted]")
+    .replace(/\b(client[- ]?token|instance[- ]?token|token|secret|password)\s*[:=]\s*[^,;\s]+/gi, "$1=[redacted]");
+  return message.slice(0, 240);
+}
+
+function providerMessage(payload: unknown): string | null {
+  if (typeof payload === "string") return sanitizeZApiMessage(payload);
+  if (!payload || typeof payload !== "object") return null;
+  for (const key of ["error", "message", "detail", "description"]) {
+    const value = (payload as Record<string, unknown>)[key];
+    const message = sanitizeZApiMessage(value);
+    if (message) return message;
+  }
+  return null;
+}
+
+type ZApiQrResult = { qrCode?: string; challengeRequired?: boolean; error?: string };
+
+async function readZApiQrResponse(response: Response): Promise<ZApiQrResult> {
+  const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim() ?? "";
+  if (contentType.startsWith("image/")) {
+    return { qrCode: `data:${contentType};base64,${encodeBase64(new Uint8Array(await response.arrayBuffer()))}` };
+  }
+  const body = (await response.text()).trim();
+  let payload: unknown = null;
+  try { payload = body ? JSON.parse(body) : null; } catch { /* Some Z-API responses are raw base64. */ }
+  if (!response.ok) return { error: providerMessage(payload) ?? sanitizeZApiMessage(body) ?? `HTTP_${response.status}` };
+  if (payload && typeof payload === "object" && "challenge" in payload) {
+    return { challengeRequired: true, error: "A Z-API solicitou uma chave de acesso para concluir a conexão." };
+  }
+  const candidates = ["qrCode", "qrcode", "image", "value", "data"];
+  const value = payload && typeof payload === "object"
+    ? candidates.map((key) => (payload as Record<string, unknown>)[key]).find((item): item is string => typeof item === "string" && item.trim().length > 20)
+    : typeof payload === "string" ? payload : body;
+  if (!value) return { error: providerMessage(payload) ?? "A Z-API não retornou um QR Code válido." };
+  const trimmed = value.trim();
+  return { qrCode: trimmed.startsWith("data:image/") ? trimmed : `data:image/png;base64,${trimmed}` };
 }
 
 async function encryptionKey(env: AppEnv): Promise<CryptoKey> {
@@ -290,6 +335,23 @@ export async function createApiHubInstance(request: Request, env: AppEnv, user: 
   return json({ instance: { id, name, instanceId, managed: true, webhookUrl: env.APP_BASE_URL ? `${env.APP_BASE_URL}/api/webhooks/zapi-hub/${encodeURIComponent(id)}/${encodeURIComponent(webhookKey)}` : null } }, { status: 201 });
 }
 
+export async function updateApiHubInstance(request: Request, env: AppEnv, user: SessionUser, instanceRef: string): Promise<Response> {
+  const row = await loadManagedRow(env, instanceRef);
+  const input = await readJson<{ name?: unknown; instanceId?: unknown; instanceToken?: unknown }>(request);
+  const name = cleanText(input.name, 120);
+  const instanceId = cleanText(input.instanceId, 160);
+  const instanceToken = cleanText(input.instanceToken, 240);
+  if (instanceId && !/^[A-Za-z0-9_-]+$/.test(instanceId)) throw new HttpError("ID da instância Z-API inválido.", 422);
+  if (!name && !instanceId && !instanceToken) throw new HttpError("Informe ao menos um dado para atualizar.", 422);
+  const tokenCiphertext = instanceToken ? await encryptValue(env, instanceToken) : row.tokenCiphertext;
+  const now = new Date().toISOString();
+  await env.DB.prepare(`UPDATE api_hub_zapi_instances SET name = COALESCE(?1, name), instance_id = COALESCE(?2, instance_id),
+    token_ciphertext = ?3, updated_by = ?4, updated_at = ?5 WHERE id = ?6`).bind(name, instanceId, tokenCiphertext, user.id, now, instanceRef).run();
+  await recordApiHubEvent(env, "api-hub", "zapi.instance.updated", instanceRef, "success", "Credenciais da instância atualizadas pelo administrador.");
+  const updated = await loadManagedRow(env, instanceRef);
+  return json({ ok: true, instance: { id: updated.id, name: updated.name, instanceId: updated.instanceId, managed: true } });
+}
+
 export async function getApiHubInstanceStatus(env: AppEnv, instanceRef: string): Promise<Response> {
   const credentials = await resolveCredentials(env, instanceRef);
   try {
@@ -298,8 +360,8 @@ export async function getApiHubInstanceStatus(env: AppEnv, instanceRef: string):
     const row = credentials.managed ? await loadManagedRow(env, instanceRef) : null;
     const cachedPhone = row?.phone ?? (await loadLegacyStatus(env))?.phone ?? null;
     const phone = normalizeConnectedPhone(payload.phone) ?? cachedPhone;
-    const payloadError = typeof payload.error === "string" && payload.error.trim() ? payload.error.trim().slice(0, 240) : null;
-    const statusError = response.ok && payload.connected === true ? null : response.ok ? payloadError : `HTTP_${response.status}`;
+    const payloadError = sanitizeZApiMessage(payload.error);
+    const statusError = payload.connected === true ? null : payloadError ?? (response.ok ? "A Z-API não confirmou a conexão." : `HTTP_${response.status}`);
     if (credentials.managed) {
       await updateManagedStatus(env, row!, { ...payload, phone }, response.status, statusError);
     } else {
@@ -320,29 +382,261 @@ export async function getApiHubInstanceStatus(env: AppEnv, instanceRef: string):
   }
 }
 
+interface ZApiChatSummary {
+  phone?: string;
+  name?: string;
+  isGroup?: boolean;
+  lastMessageTime?: number;
+  archived?: boolean;
+}
+
+interface ZApiHistoryMessage {
+  messageId?: string;
+  phone?: string;
+  participantPhone?: string;
+  participantLid?: string;
+  fromMe?: boolean;
+  isGroup?: boolean;
+  senderName?: string;
+  chatName?: string;
+  momment?: number;
+  text?: { message?: string };
+  image?: { imageUrl?: string; caption?: string; mimeType?: string };
+  audio?: { audioUrl?: string; seconds?: number; mimeType?: string };
+  video?: { videoUrl?: string; caption?: string; mimeType?: string };
+  document?: { documentUrl?: string; fileName?: string; mimeType?: string };
+}
+
+async function fetchZApiChats(credentials: ApiHubCredentials): Promise<ZApiChatSummary[]> {
+  const collected: ZApiChatSummary[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const response = await zapiFetch(credentials, `chats?page=${page}&pageSize=100`);
+    if (!response.ok) break;
+    const rows = await response.json().catch(() => []) as unknown;
+    if (!Array.isArray(rows) || rows.length === 0) break;
+    for (const row of rows) collected.push(row as ZApiChatSummary);
+    if (rows.length < 100) break;
+  }
+  return collected;
+}
+
+async function fetchZApiChatMessages(credentials: ApiHubCredentials, phone: string, maxMessages: number): Promise<ZApiHistoryMessage[]> {
+  const collected: ZApiHistoryMessage[] = [];
+  const pageSize = 50;
+  for (let page = 1; page <= 20 && collected.length < maxMessages; page++) {
+    const response = await zapiFetch(credentials, `chat-messages/${encodeURIComponent(phone)}?page=${page}&pageSize=${pageSize}`);
+    if (!response.ok) break;
+    const rows = await response.json().catch(() => []) as unknown;
+    if (!Array.isArray(rows) || rows.length === 0) break;
+    for (const row of rows) collected.push(row as ZApiHistoryMessage);
+    if (rows.length < pageSize) break;
+  }
+  return collected.slice(0, maxMessages);
+}
+
+async function importChat(env: AppEnv, credentials: ApiHubCredentials, chat: ZApiChatSummary, maxMessages: number): Promise<{ imported: number; skipped: number }> {
+  if (!chat.phone) return { imported: 0, skipped: 0 };
+  const chatId = chat.phone.trim();
+  const isGroup = Boolean(chat.isGroup);
+  const now = new Date().toISOString();
+  const importVariants = isGroup || chatId.includes("@") || chatId.includes("-") ? [chatId] : phoneVariants(chatId).slice(0, 8);
+  const existing = await env.DB.prepare(`SELECT id, name, is_group AS isGroup FROM contacts WHERE phone IN (${importVariants.map((_, index) => `?${index + 1}`).join(", ")}) ORDER BY (phone = ?1) DESC LIMIT 1`)
+    .bind(...importVariants).first<{ id: string; name: string | null; isGroup: number }>();
+  let contactId: string;
+  if (existing) {
+    contactId = existing.id;
+    const needsFlagFix = isGroup && existing.isGroup !== 1;
+    const needsNameUpdate = chat.name && existing.name !== chat.name;
+    if (needsFlagFix || needsNameUpdate) {
+      await env.DB.prepare("UPDATE contacts SET is_group = COALESCE(?1, is_group), name = COALESCE(?2, name), updated_at = ?3 WHERE id = ?4")
+        .bind(isGroup ? 1 : null, chat.name ?? null, now, contactId).run();
+    }
+  } else {
+    contactId = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO contacts (id, phone, name, is_group) VALUES (?1, ?2, ?3, ?4)")
+      .bind(contactId, chatId, chat.name ?? chatId, isGroup ? 1 : 0).run();
+  }
+  let parent = await env.DB.prepare("SELECT id FROM conversations WHERE contact_id = ?1 ORDER BY created_at, id LIMIT 1")
+    .bind(contactId).first<{ id: string }>();
+  if (!parent) {
+    parent = { id: crypto.randomUUID() };
+    await env.DB.prepare("INSERT INTO conversations (id, contact_id) VALUES (?1, ?2)").bind(parent.id, contactId).run();
+  }
+  const channelId = (await env.DB.prepare("SELECT id FROM conversation_channels WHERE contact_id = ?1 AND instance_ref = ?2")
+    .bind(contactId, credentials.instanceRef).first<{ id: string }>())?.id
+    ?? (async () => {
+      const newId = crypto.randomUUID();
+      await env.DB.prepare(`INSERT INTO conversation_channels (id, conversation_id, contact_id, instance_ref)
+        VALUES (?1, ?2, ?3, ?4)`).bind(newId, parent!.id, contactId, credentials.instanceRef).run();
+      return newId;
+    })();
+  const resolvedChannelId = typeof channelId === "string" ? channelId : await channelId;
+  const history = await fetchZApiChatMessages(credentials, chatId, maxMessages);
+  let imported = 0;
+  let skipped = 0;
+  for (const raw of history) {
+    if (!raw.messageId) { skipped++; continue; }
+    const dup = await env.DB.prepare("SELECT 1 FROM messages WHERE zapi_message_id = ?1 AND zapi_instance_ref = ?2")
+      .bind(raw.messageId, credentials.instanceRef).first();
+    if (dup) { skipped++; continue; }
+    const messageId = crypto.randomUUID();
+    const createdAt = new Date(raw.momment && raw.momment > 0 ? raw.momment : Date.now()).toISOString();
+    const direction = raw.fromMe ? "outbound" : "inbound";
+    let type: "text" | "image" | "audio" | "video" | "document" = "text";
+    let body: string | null = null;
+    let fileName: string | null = null;
+    let mime: string | null = null;
+    let duration: number | null = null;
+    if (raw.text?.message) { type = "text"; body = raw.text.message.slice(0, 10_000); }
+    else if (raw.image?.imageUrl) { type = "image"; body = raw.image.caption?.slice(0, 2_000) ?? null; mime = raw.image.mimeType ?? "image/jpeg"; }
+    else if (raw.audio?.audioUrl) { type = "audio"; mime = raw.audio.mimeType ?? "audio/ogg"; duration = raw.audio.seconds ?? null; }
+    else if (raw.video?.videoUrl) { type = "video"; body = raw.video.caption?.slice(0, 2_000) ?? null; mime = raw.video.mimeType ?? "video/mp4"; }
+    else if (raw.document?.documentUrl) { type = "document"; fileName = raw.document.fileName?.slice(0, 240) ?? "documento"; mime = raw.document.mimeType ?? "application/octet-stream"; }
+    else { skipped++; continue; }
+    const participant = raw.participantPhone ?? null; // nunca grava o LID cru como remetente
+    await env.DB.prepare(`INSERT INTO messages
+      (id, conversation_id, channel_id, direction, type, body, file_name, mime, duration, status, zapi_message_id, zapi_instance_ref, sender_participant, created_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`)
+      .bind(messageId, parent.id, resolvedChannelId, direction, type, body, fileName, mime, duration,
+        direction === "inbound" ? "received" : "sent", raw.messageId, credentials.instanceRef, participant, createdAt).run();
+    imported++;
+  }
+  if (imported > 0) {
+    // Pega o mais recente do histórico (a ordem da API não é garantida) e nunca recua um horário já gravado por mensagem ao vivo.
+    const newest = Math.max(0, ...history.map((item) => (item.momment && item.momment > 0 ? item.momment : 0)));
+    const lastAt = newest > 0 ? new Date(newest).toISOString() : now;
+    await env.DB.prepare("UPDATE conversation_channels SET last_message_at = CASE WHEN last_message_at IS NULL OR last_message_at < ?1 THEN ?1 ELSE last_message_at END, updated_at = ?2 WHERE id = ?3")
+      .bind(lastAt, now, resolvedChannelId).run();
+  }
+  return { imported, skipped };
+}
+
+export async function backfillApiHubContactNames(env: AppEnv, instanceRef: string, ctx?: ExecutionContext): Promise<Response> {
+  if (instanceRef === "env-default") throw new HttpError("O backfill de nomes está disponível apenas para instâncias gerenciadas.", 409);
+  await resolveCredentials(env, instanceRef); // valida que a instância existe antes de aceitar o job
+  await recordApiHubEvent(env, "api-hub", "zapi.names.started", instanceRef, "info", "Backfill de nomes iniciado.");
+  const run = async () => {
+    try {
+      const pending = await env.DB.prepare(`SELECT DISTINCT ct.id, ct.phone, ct.chat_lid AS chatLid
+        FROM contacts ct JOIN conversation_channels ch ON ch.contact_id = ct.id
+        WHERE ch.instance_ref = ?1 AND (ct.name IS NULL OR ct.name = ct.phone OR ct.name LIKE '%@lid')`)
+        .bind(instanceRef).all<{ id: string; phone: string; chatLid: string | null }>();
+      const rows = pending.results;
+      let updated = 0;
+      for (const row of rows) {
+        const target = row.phone || row.chatLid;
+        if (!target) continue;
+        try {
+          const resolved = await fetchZApiContactName(env, target, instanceRef);
+          if (resolved) {
+            await env.DB.prepare("UPDATE contacts SET name = ?1, updated_at = ?2 WHERE id = ?3")
+              .bind(resolved, new Date().toISOString(), row.id).run();
+            updated++;
+          }
+        } catch (reason) {
+          const message = reason instanceof Error ? reason.message : "Falha no lookup.";
+          await recordApiHubEvent(env, "api-hub", "zapi.names.lookup", instanceRef, "error", `${target}: ${message}`);
+        }
+      }
+      await recordApiHubEvent(env, "api-hub", "zapi.names.finished", instanceRef, "success",
+        `Backfill concluído: ${updated} nome(s) atualizado(s) de ${rows.length} contato(s) sem nome.`);
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "Falha no backfill.";
+      await recordApiHubEvent(env, "api-hub", "zapi.names.finished", instanceRef, "error", message);
+    }
+  };
+  if (ctx) ctx.waitUntil(run()); else await run();
+  return json({ ok: true, accepted: true, message: "Backfill em andamento — acompanhe no Monitor." }, { status: 202 });
+}
+
+export async function importApiHubChats(env: AppEnv, instanceRef: string, ctx?: ExecutionContext): Promise<Response> {
+  if (instanceRef === "env-default") throw new HttpError("A importação de histórico está disponível apenas para instâncias gerenciadas.", 409);
+  const credentials = await resolveCredentials(env, instanceRef);
+  await recordApiHubEvent(env, "api-hub", "zapi.import.started", instanceRef, "info", "Importação de chats e histórico iniciada.");
+  const run = async () => {
+    try {
+      const chats = await fetchZApiChats(credentials);
+      const valid = chats.filter((chat) => chat.phone);
+      const groups = valid.filter((chat) => chat.isGroup);
+      const directs = valid.filter((chat) => !chat.isGroup);
+      await recordApiHubEvent(env, "api-hub", "zapi.import.scanned", instanceRef, "info",
+        `${valid.length} chat(s) localizado(s): ${groups.length} grupo(s) e ${directs.length} conversa(s) 1:1.`);
+      let totalImported = 0;
+      let totalSkipped = 0;
+      for (const chat of valid) {
+        const label = chat.name ?? chat.phone;
+        const kind = chat.isGroup ? "group" : "direct";
+        try {
+          const result = await importChat(env, credentials, chat, 100);
+          totalImported += result.imported;
+          totalSkipped += result.skipped;
+          if (result.imported > 0) {
+            await recordApiHubEvent(env, "api-hub", `zapi.import.${kind}`, instanceRef, "success",
+              `${label}: ${result.imported} mensagem(ns) importada(s).`);
+          }
+        } catch (reason) {
+          const message = reason instanceof Error ? reason.message : "Falha ao importar chat.";
+          await recordApiHubEvent(env, "api-hub", `zapi.import.${kind}`, instanceRef, "error",
+            `${label}: ${message}`);
+        }
+      }
+      await recordApiHubEvent(env, "api-hub", "zapi.import.finished", instanceRef, "success",
+        `Importação concluída: ${totalImported} mensagem(ns) nova(s), ${totalSkipped} ignorada(s), ${groups.length} grupo(s) e ${directs.length} conversa(s) 1:1.`);
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "Falha na importação.";
+      await recordApiHubEvent(env, "api-hub", "zapi.import.finished", instanceRef, "error", message);
+    }
+  };
+  if (ctx) ctx.waitUntil(run()); else await run();
+  return json({ ok: true, accepted: true, message: "Importação em andamento — acompanhe no Monitor." }, { status: 202 });
+}
+
+export async function disconnectApiHubInstance(env: AppEnv, instanceRef: string): Promise<Response> {
+  const credentials = await resolveCredentials(env, instanceRef);
+  try {
+    const response = await zapiFetch(credentials, "disconnect");
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({})) as { error?: unknown };
+      const errorMessage = sanitizeZApiMessage(payload.error) ?? `HTTP_${response.status}`;
+      await recordApiHubEvent(env, "zapi", "instance.disconnect", instanceRef, "error", errorMessage);
+      return json({ ok: false, statusCode: response.status, error: errorMessage }, { status: 502 });
+    }
+    if (credentials.managed) {
+      const row = await loadManagedRow(env, instanceRef);
+      await updateManagedStatus(env, row, { connected: false, smartphoneConnected: false, phone: row.phone }, response.status, "Desconectado pelo administrador.");
+    } else {
+      await updateLegacyStatus(env, { connected: false, smartphoneConnected: false, phone: null }, response.status, "Desconectado pelo administrador.");
+    }
+    await recordApiHubEvent(env, "zapi", "instance.disconnect", instanceRef, "success", "Instância desconectada pelo administrador.");
+    return json({ ok: true, statusCode: response.status });
+  } catch (reason) {
+    const message = reason instanceof Error ? reason.message : "Não foi possível desconectar a instância.";
+    await recordApiHubEvent(env, "zapi", "instance.disconnect", instanceRef, "error", message);
+    return json({ ok: false, statusCode: null, error: message }, { status: 502 });
+  }
+}
+
 export async function getApiHubQrCode(env: AppEnv, instanceRef: string): Promise<Response> {
   const credentials = await resolveCredentials(env, instanceRef);
   try {
-    const response = await zapiFetch(credentials, "qr-code/image");
-    if (!response.ok) {
-      await recordApiHubEvent(env, "zapi", "instance.qr", instanceRef, "error", `HTTP_${response.status}`);
-      return json({ ok: false, statusCode: response.status, error: "A Z-API não retornou um QR Code para esta instância." }, { status: 502 });
+    let lastStatusCode: number | null = null;
+    let lastError = "A Z-API não retornou um QR Code para esta instância.";
+    for (const path of ["qr-code/image", "qr-code"]) {
+      const response = await zapiFetch(credentials, path);
+      const result = await readZApiQrResponse(response);
+      lastStatusCode = response.status;
+      if (result.qrCode) {
+        await recordApiHubEvent(env, "zapi", "instance.qr", instanceRef, "success", `QR Code solicitado pelo administrador via ${path}.`);
+        return json({ ok: true, statusCode: response.status, qrCode: result.qrCode, expiresInSeconds: 20 });
+      }
+      if (result.challengeRequired) {
+        await recordApiHubEvent(env, "zapi", "instance.qr", instanceRef, "error", "A Z-API solicitou challenge para a conexão.");
+        return json({ ok: false, statusCode: response.status, challengeRequired: true, error: result.error }, { status: 409 });
+      }
+      lastError = result.error ?? lastError;
     }
-    const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim() ?? "";
-    let qrCode: string;
-    if (contentType.startsWith("image/")) {
-      qrCode = `data:${contentType};base64,${encodeBase64(new Uint8Array(await response.arrayBuffer()))}`;
-    } else {
-      const text = (await response.text()).trim();
-      try {
-        const payload = JSON.parse(text) as { qrCode?: unknown; image?: unknown; value?: unknown };
-        const value = [payload.qrCode, payload.image, payload.value].find((candidate): candidate is string => typeof candidate === "string" && candidate.length > 20);
-        qrCode = value ?? text;
-      } catch { qrCode = text; }
-      if (!qrCode.startsWith("data:image/") && qrCode) qrCode = `data:image/png;base64,${qrCode}`;
-    }
-    await recordApiHubEvent(env, "zapi", "instance.qr", instanceRef, "success", "QR Code solicitado pelo administrador.");
-    return json({ ok: true, statusCode: response.status, qrCode, expiresInSeconds: 20 });
+    await recordApiHubEvent(env, "zapi", "instance.qr", instanceRef, "error", lastError);
+    return json({ ok: false, statusCode: lastStatusCode, error: lastError }, { status: 502 });
   } catch (reason) {
     const message = reason instanceof Error ? reason.message : "Não foi possível consultar o QR Code.";
     await recordApiHubEvent(env, "zapi", "instance.qr", instanceRef, "error", message);
@@ -351,14 +645,21 @@ export async function getApiHubQrCode(env: AppEnv, instanceRef: string): Promise
 }
 
 export async function getApiHubEvents(env: AppEnv, url: URL): Promise<Response> {
-  const limit = Math.max(1, Math.min(Number(url.searchParams.get("limit") ?? 200) || 200, 200));
+  const pageSize = Math.max(1, Math.min(Number(url.searchParams.get("pageSize") ?? url.searchParams.get("limit") ?? 8) || 8, 20));
+  const requestedPage = Math.max(1, Number(url.searchParams.get("page") ?? 1) || 1);
   const source = cleanText(url.searchParams.get("source"), 40);
   const conditions = ["created_at >= datetime('now', '-24 hours')"];
   const values: Array<string | number> = [];
   if (source) { conditions.push(`source = ?${values.length + 1}`); values.push(source); }
+  const where = conditions.join(" AND ");
+  const totalRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM api_hub_events WHERE ${where}`).bind(...values).first<{ total: number }>();
+  const total = Number(totalRow?.total ?? 0);
+  const totalPages = total ? Math.ceil(total / pageSize) : 0;
+  const page = totalPages ? Math.min(requestedPage, totalPages) : 1;
+  const offset = (page - 1) * pageSize;
   const result = await env.DB.prepare(`SELECT id, source, event_type AS eventType, instance_ref AS instanceRef, status, detail, created_at AS createdAt
-    FROM api_hub_events WHERE ${conditions.join(" AND ")} ORDER BY created_at DESC LIMIT ?${values.length + 1}`).bind(...values, limit).all<ApiHubEventRow>();
-  return json({ events: result.results });
+    FROM api_hub_events WHERE ${where} ORDER BY created_at DESC LIMIT ?${values.length + 1} OFFSET ?${values.length + 2}`).bind(...values, pageSize, offset).all<ApiHubEventRow>();
+  return json({ events: result.results, page, pageSize, total, totalPages });
 }
 
 export async function getApiHubSummary(env: AppEnv): Promise<Response> {
@@ -368,7 +669,7 @@ export async function getApiHubSummary(env: AppEnv): Promise<Response> {
     SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors
     FROM api_hub_events WHERE created_at >= datetime('now', '-24 hours')`).first<{ total: number; success: number; errors: number }>();
   const events = await env.DB.prepare(`SELECT id, source, event_type AS eventType, instance_ref AS instanceRef, status, detail, created_at AS createdAt
-    FROM api_hub_events ORDER BY created_at DESC LIMIT 200`).all<ApiHubEventRow>();
+    FROM api_hub_events ORDER BY created_at DESC LIMIT 8`).all<ApiHubEventRow>();
   return json({
     instances,
     metrics: { total: Number(metrics?.total ?? 0), success: Number(metrics?.success ?? 0), errors: Number(metrics?.errors ?? 0) },
@@ -377,7 +678,7 @@ export async function getApiHubSummary(env: AppEnv): Promise<Response> {
   });
 }
 
-export { deleteApiHubSecret, importApiHubEnvSecrets, saveApiHubSecret };
+export { deleteApiHubSecret, importApiHubEnvSecrets, revealApiHubSecret, saveApiHubSecret };
 
 export async function handleApiHubWebhook(request: Request, env: AppEnv, instanceRef: string, webhookRef: string, ctx?: ExecutionContext): Promise<Response> {
   const match = await env.DB.prepare(`SELECT id, webhook_key_ciphertext AS webhookKeyCiphertext
@@ -385,7 +686,16 @@ export async function handleApiHubWebhook(request: Request, env: AppEnv, instanc
   if (!match) throw new HttpError("Webhook Z-API não autorizado.", 401);
   const expectedToken = await decryptValue(env, match.webhookKeyCiphertext);
   if (!(await safeEqual(webhookRef, expectedToken))) throw new HttpError("Webhook Z-API não autorizado.", 401);
-  const response = await handleZApiWebhook(request, env, webhookRef, ctx, expectedToken, match.id);
+  let response: Response;
+  try {
+    response = await handleZApiWebhook(request, env, webhookRef, ctx, expectedToken, match.id);
+  } catch (reason) {
+    // Sem este registro, payloads rejeitados (ex.: formato inesperado) somem sem deixar rastro no monitor.
+    const ignored = reason instanceof HttpError && reason.status < 300;
+    await recordApiHubEvent(env, "zapi", "webhook.received", match.id, ignored ? "info" : "error",
+      (reason instanceof Error ? reason.message : "Falha ao processar webhook.").slice(0, 300));
+    throw reason;
+  }
   await recordApiHubEvent(env, "zapi", "webhook.received", match.id, response.ok ? "success" : "error", null);
   return response;
 }

@@ -3,6 +3,7 @@ import { HttpError } from "./http";
 import { getAuthorizedFile, getClientContext, getClientDocuments, saveAnalysis, saveFact, savePendingItems } from "./luna-memory";
 import { lunaStatuses, type LunaAnalysis, type LunaStatus, type ValidatedLunaRequest } from "./luna-types";
 import type { AppEnv, LunaActor } from "./types";
+import { resolveConversationChannel } from "./conversation-channels";
 
 export interface LunaToolContext {
   env: AppEnv;
@@ -91,7 +92,7 @@ export async function executeLunaTool(call: ResponseFunctionToolCall, context: L
   const { env, user, request } = context;
   switch (call.name) {
     case "get_client_context": return getClientContext(env, request.clientId, request.conversationId);
-    case "get_client_documents": return { documents: await getClientDocuments(env, request.clientId) };
+    case "get_client_documents": return { documents: await getClientDocuments(env, request.clientId, request.conversationId) };
     case "get_case_context": return { case: (await getClientContext(env, request.clientId, request.conversationId)).case };
     case "get_client_memory": return { memories: (await getClientContext(env, request.clientId, request.conversationId)).importantFacts };
     case "save_client_fact": {
@@ -123,10 +124,11 @@ export async function executeLunaTool(call: ResponseFunctionToolCall, context: L
     }
     case "update_pending_documents": {
       await savePendingItems(env, request.clientId, request.conversationId, stringList(args, "pendingItems"));
+      const channel = request.conversationId ? await resolveConversationChannel(env, request.conversationId) : null;
       for (const description of stringList(args, "resolvedItems")) await env.DB.prepare(`UPDATE luna_pending_items SET status = 'resolved',
         resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         WHERE contact_id = ?1 AND COALESCE(conversation_id, '') = COALESCE(?2, '') AND description = ?3 AND status = 'open'`)
-        .bind(request.clientId, request.conversationId, description).run();
+        .bind(request.clientId, channel?.conversationId ?? null, description).run();
       return { updated: true };
     }
     case "save_conversation_summary": {
@@ -134,10 +136,11 @@ export async function executeLunaTool(call: ResponseFunctionToolCall, context: L
       if (request.metadata.mode === "human_passive_memory") {
         return { saved: false, reason: "O resumo passivo é persistido pelo CRM com controle de ordem." };
       }
+      const channel = await resolveConversationChannel(env, request.conversationId);
       await env.DB.prepare(`INSERT INTO luna_conversation_summaries (conversation_id, contact_id, summary)
         VALUES (?1, ?2, ?3) ON CONFLICT(conversation_id) DO UPDATE SET summary = excluded.summary,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`)
-        .bind(request.conversationId, request.clientId, textArg(args, "summary", 2000)!).run();
+        .bind(channel.conversationId, request.clientId, textArg(args, "summary", 2000)!).run();
       return { saved: true };
     }
     default: throw new HttpError("Ferramenta da Luna não permitida.", 422);

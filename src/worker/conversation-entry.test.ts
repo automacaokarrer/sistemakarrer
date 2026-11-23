@@ -6,11 +6,13 @@ function fixture() {
   const db = new DatabaseSync(":memory:");
   db.exec(`
     CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT);
-    CREATE TABLE conversations (id TEXT PRIMARY KEY);
+    CREATE TABLE conversations (id TEXT PRIMARY KEY, contact_id TEXT);
+    CREATE TABLE conversation_channels (id TEXT PRIMARY KEY, conversation_id TEXT, contact_id TEXT, instance_ref TEXT DEFAULT 'env-default');
     CREATE TABLE conversation_entry_events (id TEXT PRIMARY KEY, conversation_id TEXT, user_id TEXT, user_name TEXT, created_at TEXT);
     INSERT INTO users VALUES ('ana', 'Ana');
     INSERT INTO users VALUES ('joao', 'Joao');
-    INSERT INTO conversations VALUES ('conversation-1');
+    INSERT INTO conversations VALUES ('conversation-1', 'contact-1');
+    INSERT INTO conversation_channels VALUES ('conversation-1', 'conversation-1', 'contact-1', 'env-default');
   `);
   const broadcasts: unknown[] = [];
   const env = {

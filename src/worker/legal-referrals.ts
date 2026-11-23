@@ -2,6 +2,8 @@ import { HttpError, cleanText, json, readJson } from "./http";
 import { audit, conversationTimelineRows } from "./repository";
 import { criminalConditionSql } from "./publications";
 import { logProcessTimeline } from "./process-timeline";
+import { postTeamNotice } from "./team-chat";
+import { formatCnj } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
 type ReferralStatus = "pending" | "filed";
@@ -87,6 +89,28 @@ export async function listLegalReferrals(env: AppEnv): Promise<Response> {
     };
   });
   return json({ referrals });
+}
+
+/** Chamado quando um processo é cadastrado a partir de um encaminhamento jurídico: marca como protocolado, liga a tarefa ao processo e avisa a equipe no chat. Nunca lança. */
+export async function onProcessRegisteredFromReferral(env: AppEnv, user: SessionUser, referralId: string, process: { id: string; internalCode: string; cnj: string | null }): Promise<void> {
+  try {
+    const referral = await env.DB.prepare(`SELECT lr.id, lr.status, lr.task_id AS taskId, lr.created_by AS createdBy, c.name AS contactName, c.phone AS contactPhone, conv.assignee_id AS assigneeId
+      FROM legal_referrals lr JOIN contacts c ON c.id = lr.contact_id JOIN conversations conv ON conv.id = lr.conversation_id WHERE lr.id = ?1`)
+      .bind(referralId).first<{ id: string; status: ReferralStatus; taskId: string | null; createdBy: string | null; contactName: string | null; contactPhone: string; assigneeId: string | null }>();
+    if (!referral) return;
+    const now = new Date().toISOString();
+    if (referral.status !== "filed") {
+      await env.DB.prepare("UPDATE legal_referrals SET status = 'filed', filed_at = ?1, updated_at = ?1 WHERE id = ?2").bind(now, referralId).run();
+    }
+    if (referral.taskId) await env.DB.prepare("UPDATE tasks SET process_id = COALESCE(process_id, ?1), updated_at = ?2 WHERE id = ?3").bind(process.id, now, referral.taskId).run();
+    await logProcessTimeline(env, process.id, "legal_referral_filed", "Processo cadastrado após o encaminhamento jurídico", `Cadastrado por ${user.name}.`, "internal", user.id);
+    await audit(env, user, "legal.referral.process_registered", "legal_referral", referralId, { processId: process.id });
+    const clientName = referral.contactName?.trim() || referral.contactPhone;
+    const cnj = process.cnj ? formatCnj(process.cnj) : null;
+    await postTeamNotice(env, user, `✅ Processo cadastrado — foi dada entrada no processo de ${clientName}.\nProcesso: ${process.internalCode}${cnj ? ` · CNJ ${cnj}` : ""}\nCadastrado por ${user.name}.`, [referral.assigneeId ?? "", referral.createdBy ?? ""]);
+  } catch (reason) {
+    console.error(JSON.stringify({ event: "legal_referral.process_registered_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+  }
 }
 
 export async function updateLegalReferral(request: Request, env: AppEnv, user: SessionUser, id: string): Promise<Response> {

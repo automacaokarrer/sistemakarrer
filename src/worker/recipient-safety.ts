@@ -8,9 +8,16 @@ function isZApiPhoneJid(value: unknown): value is string {
   return typeof value === "string" && /^\d{10,15}@(c\.us|s\.whatsapp\.net)$/.test(value.trim());
 }
 
+/** Identificador de grupo da Z-API: `120363019502650977-group`, `5544999999999-group` ou o formato antigo `5511999999999-1623281429`. */
+export function isZApiGroupId(value: unknown): value is string {
+  return typeof value === "string" && /^\d{5,25}-(?:group|\d{5,25})$/i.test(value.trim());
+}
+
 /** Z-API accepts a telephone number, a public phone JID or the full private @lid address. */
 export function normalizeZApiRecipient(value: unknown): string {
   if (isZApiLid(value)) return value.trim();
+  // Grupos: a Z-API aceita o ID do grupo (…-group) no campo phone de todos os envios.
+  if (isZApiGroupId(value)) return value.trim();
   if (isZApiPhoneJid(value)) return normalizePhone(value.trim().replace(/@(c\.us|s\.whatsapp\.net)$/, ""));
   if (typeof value !== "string" || !/^[+()\s\d-]+$/.test(value)) {
     throw new HttpError("Identificador de WhatsApp inválido.", 422);

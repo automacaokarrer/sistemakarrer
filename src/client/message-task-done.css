@@ -1,0 +1,14 @@
+/* Mensagem de grupo marcada como "tarefa concluída": fica verde (só o balão marcado; o resto do chat não muda). */
+.message-row .bubble.task-done, .message-row.outbound .bubble.task-done, :root[data-theme="dark"] .message-row:not(.outbound) .bubble.task-done {
+  background: #d7f0dc !important; border: 1.5px solid #4aa564 !important; color: #17381f !important; box-shadow: 0 0 0 3px rgb(74 165 100 / 14%);
+}
+.message-row .bubble.task-done .message-text, .message-row .bubble.task-done .message-text p, .message-row .bubble.task-done .message-text span,
+.message-row.outbound .bubble.task-done .message-text, .message-row.outbound .bubble.task-done .message-text p, .message-row.outbound .bubble.task-done .message-text span,
+:root[data-theme="dark"] .message-row:not(.outbound) .bubble.task-done .message-text, :root[data-theme="dark"] .message-row:not(.outbound) .bubble.task-done .message-text p, :root[data-theme="dark"] .message-row:not(.outbound) .bubble.task-done .message-text span { color: #17381f !important; }
+.message-row .bubble.task-done footer, .message-row.outbound .bubble.task-done footer, .message-row .bubble.task-done .message-participant, .message-row .bubble.task-done .message-sender,
+:root[data-theme="dark"] .message-row:not(.outbound) .bubble.task-done footer { color: #3f6b4b !important; }
+.message-task-done-badge { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; margin: 6px 0 2px; padding: 3px 9px; border-radius: 999px; background: #2f8a4a; color: #fff; font-size: 10.5px; font-weight: 700; }
+.message-row .bubble.task-done .message-action-bar { border-top-color: rgb(47 138 74 / 30%); }
+.message-row .bubble.task-done .message-action-bar button, .message-row.outbound .bubble.task-done .message-action-bar button { color: #1f4f2d !important; }
+.message-row .bubble .message-action-bar button.task-complete { color: #1f6b38; font-weight: 700; }
+:root[data-theme="dark"] .message-row:not(.outbound) .bubble:not(.task-done) .message-action-bar button.task-complete { color: #8be0a4; }

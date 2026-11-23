@@ -16,6 +16,7 @@ interface ActionMessage {
   status: string;
   zapiMessageId: string | null;
   recipientPhone: string | null;
+  instanceRef?: string;
   createdAt: string;
   editedAt: string | null;
   deletedAt: string | null;
@@ -44,8 +45,9 @@ export function assertMessageActionAllowed(message: ActionMessage, action: Actio
 async function loadMessage(env: AppEnv, conversationId: string, messageId: string): Promise<ActionMessage> {
   const message = await env.DB.prepare(`SELECT id, direction, type, body, media_key AS mediaKey, status,
     zapi_message_id AS zapiMessageId, recipient_phone AS recipientPhone, created_at AS createdAt,
-    edited_at AS editedAt, deleted_at AS deletedAt, recipient_mismatch_at AS recipientMismatchAt, mutation_token AS mutationToken
-    FROM messages WHERE conversation_id = ?1 AND id = ?2`).bind(conversationId, messageId).first<ActionMessage>();
+    edited_at AS editedAt, deleted_at AS deletedAt, recipient_mismatch_at AS recipientMismatchAt, mutation_token AS mutationToken,
+    zapi_instance_ref AS instanceRef
+    FROM messages WHERE channel_id = ?1 AND id = ?2`).bind(conversationId, messageId).first<ActionMessage>();
   if (!message) throw new HttpError("Mensagem não encontrada nesta conversa.", 404);
   return message;
 }
@@ -64,8 +66,28 @@ async function releaseClaim(env: AppEnv, messageId: string, token: string): Prom
   await env.DB.prepare("UPDATE messages SET mutation_token = NULL WHERE id = ?1 AND mutation_token = ?2").bind(messageId, token).run();
 }
 
+/** Marca (ou desmarca) uma mensagem de GRUPO como tarefa concluída. Só existe no CRM: nada é enviado ao WhatsApp. */
+export async function setMessageTaskDone(request: Request, env: AppEnv, user: SessionUser, conversationId: string, messageId: string): Promise<Response> {
+  const input = await readJson<{ done?: unknown }>(request);
+  if (typeof input.done !== "boolean") throw new HttpError("Informe done: true ou false.", 422);
+  const row = await env.DB.prepare(`SELECT m.id, m.kind, m.deleted_at AS deletedAt, c.is_group AS isGroup
+    FROM messages m JOIN conversation_channels cc ON cc.id = m.channel_id JOIN contacts c ON c.id = cc.contact_id
+    WHERE m.channel_id = ?1 AND m.id = ?2`).bind(conversationId, messageId).first<{ id: string; kind: string | null; deletedAt: string | null; isGroup: number }>();
+  if (!row) throw new HttpError("Mensagem não encontrada nesta conversa.", 404);
+  if (!row.isGroup) throw new HttpError("Marcar tarefa concluída está disponível somente em grupos.", 409);
+  if (row.deletedAt || row.kind) throw new HttpError("Esta mensagem não pode ser marcada como tarefa.", 409);
+  if (input.done) {
+    // Idempotente: se já estava concluída, mantém quem concluiu e quando.
+    await env.DB.prepare("UPDATE messages SET task_done_at = ?1, task_done_by = ?2 WHERE id = ?3 AND task_done_at IS NULL").bind(new Date().toISOString(), user.id, messageId).run();
+  } else {
+    await env.DB.prepare("UPDATE messages SET task_done_at = NULL, task_done_by = NULL WHERE id = ?1").bind(messageId).run();
+  }
+  await audit(env, user, input.done ? "message.task_done" : "message.task_reopened", "message", messageId, { conversationId });
+  return broadcastUpdated(env, conversationId, messageId);
+}
+
 async function broadcastUpdated(env: AppEnv, conversationId: string, messageId: string): Promise<Response> {
-  const row = await env.DB.prepare(`${messageSelect} WHERE messages.id = ?1 AND conversation_id = ?2`)
+  const row = await env.DB.prepare(`${messageSelect} WHERE messages.id = ?1 AND channel_id = ?2`)
     .bind(messageId, conversationId).first<StoredMessageRow>();
   if (!row) throw new HttpError("Mensagem não encontrada nesta conversa.", 404);
   const message = presentMessage(row);
@@ -85,7 +107,8 @@ export async function editMessage(request: Request, env: AppEnv, user: SessionUs
   if (body === message.body) throw new HttpError("Escreva um texto diferente para editar.", 422);
   const token = await claimMessage(env, message);
   try {
-    await editTextMessage(env, message.recipientPhone!, message.zapiMessageId!, body);
+    if (!message.instanceRef || message.instanceRef === "env-default") await editTextMessage(env, message.recipientPhone!, message.zapiMessageId!, body);
+    else await editTextMessage(env, message.recipientPhone!, message.zapiMessageId!, body, message.instanceRef);
   } catch (reason) {
     await releaseClaim(env, message.id, token);
     throw reason;
@@ -102,7 +125,8 @@ export async function deleteMessage(env: AppEnv, user: SessionUser, conversation
   assertMessageActionAllowed(message, "delete");
   const token = await claimMessage(env, message);
   try {
-    await deleteMessageForEveryone(env, message.recipientPhone!, message.zapiMessageId!);
+    if (!message.instanceRef || message.instanceRef === "env-default") await deleteMessageForEveryone(env, message.recipientPhone!, message.zapiMessageId!);
+    else await deleteMessageForEveryone(env, message.recipientPhone!, message.zapiMessageId!, message.instanceRef);
   } catch (reason) {
     await releaseClaim(env, message.id, token);
     throw reason;

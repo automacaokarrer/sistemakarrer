@@ -69,6 +69,65 @@ describe("webhook Z-API", () => {
     expect(() => normalizeIncoming({ isGroup: true, phone: "5592999990000" })).toThrow(HttpError);
   });
 
+  it("registra contato compartilhado (vCard) como mensagem de texto legível", () => {
+    const message = normalizeIncoming({
+      messageId: "za-contact", phone: "5592999990000", fromMe: true, momment: 1_788_700_000_000,
+      contact: { displayName: "Cesar Baleco", vCard: "BEGIN:VCARD\\nVERSION:3.0\\nFN:Cesar Baleco\\nTEL;type=CELL;waid=5544999999999:+55 44 99999-9999\\nEND:VCARD", phones: ["5544999999999"] },
+    });
+
+    expect(message).toMatchObject({ type: "text", direction: "outbound", zapiMessageId: "za-contact" });
+    expect(message.body).toBe("📇 Contato compartilhado\nNome: Cesar Baleco\nTelefone: +55 (44) 99999-9999");
+  });
+
+  it("extrai telefones do vCard quando a Z-API não envia o array phones", () => {
+    const message = normalizeIncoming({
+      messageId: "za-contact-2", phone: "5592999990000",
+      contact: { vCard: "BEGIN:VCARD\nVERSION:3.0\nFN:Maria Lima\nTEL;type=CELL:+55 92 98888-7777\nitem1.TEL:+1 202 555 0123\nEND:VCARD" },
+    });
+
+    expect(message.body).toBe("📇 Contato compartilhado\nNome: Maria Lima\nTelefone: +55 (92) 98888-7777\nTelefone: +12025550123");
+  });
+
+  it("aceita mensagem de grupo (phone terminado em -group) em instância gerenciada", () => {
+    const message = normalizeIncoming({
+      messageId: "za-group-1", phone: "120363019502650977-group", isGroup: true,
+      chatName: "Grupo Clientes Apagão", senderName: "Maria Souza", participantPhone: "5592999990000",
+      momment: 1_788_700_000_000, text: { message: "Bom dia, pessoal" },
+    });
+
+    expect(message).toMatchObject({ phone: "120363019502650977-group", isGroup: true, type: "text", body: "Bom dia, pessoal", senderParticipant: "Maria Souza · +55 (92) 99999-0000" });
+  });
+
+  it("nomeia o contato de grupo pelo nome do grupo e não pelo participante", () => {
+    const message = normalizeIncoming({
+      messageId: "za-group-2", phone: "5592999990000-group", isGroup: true,
+      chatName: "Equipe Jurídica", senderName: "Maria Souza", participantPhone: "5592888880000", text: { message: "Ok" },
+    });
+
+    expect(message.name).toBe("Equipe Jurídica");
+  });
+
+  it("envia texto para grupo usando o ID do grupo no campo phone", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ messageId: "grp-msg-1" }), { status: 200 }));
+    const result = await sendTextDetailed({ ENVIRONMENT: "production", ZAPI_INSTANCE_ID: "instance",
+      ZAPI_INSTANCE_TOKEN: "token", ZAPI_CLIENT_TOKEN: "client" } as never, "120363019502650977-group", "Olá");
+    expect(result).toEqual({ messageId: "grp-msg-1", recipientPhone: "120363019502650977-group" });
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({ phone: "120363019502650977-group", message: "Olá" });
+  });
+
+  it("responde citando uma mensagem: manda o messageId junto no envio de texto", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ messageId: "reply-1" }), { status: 200 }));
+    const env = { ENVIRONMENT: "production", ZAPI_INSTANCE_ID: "instance", ZAPI_INSTANCE_TOKEN: "token", ZAPI_CLIENT_TOKEN: "client" } as never;
+    await sendTextDetailed(env, "5592984078295", "Combinado", "env-default", "orig-9");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ phone: "5592984078295", message: "Combinado", messageId: "orig-9" });
+    await sendTextDetailed(env, "5592984078295", "Sem citação");
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({ phone: "5592984078295", message: "Sem citação" });
+  });
+
+  it("continua descartando tipos sem conteúdo suportado", () => {
+    expect(() => normalizeIncoming({ messageId: "za-sticker", phone: "5592999990000" })).toThrow(HttpError);
+  });
+
   it("normaliza confirmação de envio", () => {
     expect(normalizeStatusUpdate({
       type: "DeliveryCallback",
@@ -175,6 +234,25 @@ describe("webhook Z-API", () => {
     expect(providerId).toBe("za-image");
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/send-image");
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ phone: "5592999990000", image: "data:image/png;base64,AAAA", caption: "Legenda" });
+  });
+
+  it("envia documento para identificador privado @lid pelo campo phone", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ messageId: "za-lid-document" }));
+    const providerId = await sendMedia({
+      ENVIRONMENT: "production", ZAPI_INSTANCE_ID: "instance", ZAPI_INSTANCE_TOKEN: "token", ZAPI_CLIENT_TOKEN: "client",
+    } as never, "214478201290854@lid", "document", "data:application/pdf;base64,AAAA", "procuracao.pdf", null);
+
+    expect(providerId).toBe("za-lid-document");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/send-document/pdf");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ phone: "214478201290854@lid", fileName: "procuracao.pdf" });
+  });
+
+  it("propaga a recusa da Z-API ao enviar arquivo para @lid", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ error: "invalid phone" }, { status: 400 }));
+    await expect(sendMedia({
+      ENVIRONMENT: "production", ZAPI_INSTANCE_ID: "instance", ZAPI_INSTANCE_TOKEN: "token", ZAPI_CLIENT_TOKEN: "client",
+    } as never, "214478201290854@lid", "document", "data:application/pdf;base64,AAAA", "procuracao.pdf", null))
+      .rejects.toThrow("A Z-API recusou o envio do arquivo.");
   });
 
   it("envia documento com extensão e nome corretos", async () => {

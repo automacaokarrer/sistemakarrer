@@ -2,6 +2,7 @@ import { audit, type MessageRow } from "./repository";
 import { INBOX_ROOM } from "./realtime";
 import type { AppEnv } from "./types";
 import { sendTextDetailed } from "./zapi";
+import { resolveConversationChannel } from "./conversation-channels";
 
 export const WEEKEND_AUTO_REPLY_TEXT = "Olá! Aqui é a Luna, assistente virtual da Karrer. Recebemos sua mensagem. Nosso atendimento funciona de segunda a sexta, das 09h às 17h. Deixe sua dúvida por aqui e responderemos dentro do horário de funcionamento do escritório.";
 
@@ -30,7 +31,7 @@ export function weekendKeyForManaus(value: Date): string | null {
   return date.toISOString().slice(0, 10);
 }
 
-type WeekendConversation = { phone: string; contactId: string };
+type WeekendConversation = { phone: string; contactId: string; instanceRef: string };
 
 async function markWeekendReply(env: AppEnv, conversationId: string, weekendKey: string, status: "sent" | "failed", values: { outboundMessageId?: string | null; errorCode?: string | null }): Promise<void> {
   await env.DB.prepare(`UPDATE weekend_auto_replies SET status = ?1, outbound_message_id = COALESCE(?2, outbound_message_id), error_code = ?3,
@@ -42,8 +43,9 @@ export async function processWeekendAutoReply(env: AppEnv, message: Pick<Message
   if (message.direction !== "inbound") return;
   const weekendKey = weekendKeyForManaus(new Date(message.createdAt));
   if (!weekendKey) return;
-  const conversation = await env.DB.prepare(`SELECT ct.phone, ct.id AS contactId
-    FROM conversations c JOIN contacts ct ON ct.id = c.contact_id WHERE c.id = ?1`).bind(message.conversationId).first<WeekendConversation>();
+  const channel = await resolveConversationChannel(env, message.conversationId);
+  const conversation = await env.DB.prepare(`SELECT ct.phone, ct.id AS contactId, ch.instance_ref AS instanceRef
+    FROM conversation_channels ch JOIN contacts ct ON ct.id = ch.contact_id WHERE ch.id = ?1`).bind(channel.channelId).first<WeekendConversation>();
   if (!conversation) return;
   const claim = await env.DB.prepare(`INSERT INTO weekend_auto_replies
     (id, conversation_id, weekend_key, inbound_message_id, status)
@@ -53,21 +55,24 @@ export async function processWeekendAutoReply(env: AppEnv, message: Pick<Message
       status = 'processing', error_code = NULL,
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     WHERE weekend_auto_replies.status = 'failed'`)
-    .bind(crypto.randomUUID(), message.conversationId, weekendKey, message.id).run();
+    .bind(crypto.randomUUID(), channel.conversationId, weekendKey, message.id).run();
   if (!claim.meta.changes) return;
   try {
-    const sent = await sendTextDetailed(env, conversation.phone, WEEKEND_AUTO_REPLY_TEXT);
+    const instanceRef = conversation.instanceRef ?? "env-default";
+    const sent = instanceRef === "env-default"
+      ? await sendTextDetailed(env, conversation.phone, WEEKEND_AUTO_REPLY_TEXT)
+      : await sendTextDetailed(env, conversation.phone, WEEKEND_AUTO_REPLY_TEXT, instanceRef);
     const outboundId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO messages
-        (id, conversation_id, sender_user_id, direction, type, body, status, zapi_message_id, recipient_phone, created_at)
-        VALUES (?1, ?2, NULL, 'outbound', 'text', ?3, 'sent', ?4, ?5, ?6)`)
-        .bind(outboundId, message.conversationId, WEEKEND_AUTO_REPLY_TEXT, sent.messageId, sent.recipientPhone, createdAt),
-      env.DB.prepare("UPDATE conversations SET last_message_at = ?1, updated_at = ?1 WHERE id = ?2")
-        .bind(createdAt, message.conversationId),
+        (id, conversation_id, channel_id, sender_user_id, direction, type, body, status, zapi_message_id, recipient_phone, zapi_instance_ref, created_at)
+        VALUES (?1, ?2, ?3, NULL, 'outbound', 'text', ?4, 'sent', ?5, ?6, ?7, ?8)`)
+        .bind(outboundId, channel.conversationId, channel.channelId, WEEKEND_AUTO_REPLY_TEXT, sent.messageId, sent.recipientPhone, instanceRef, createdAt),
+      env.DB.prepare("UPDATE conversation_channels SET last_message_at = ?1, updated_at = ?1 WHERE id = ?2")
+        .bind(createdAt, channel.channelId),
     ]);
-    await markWeekendReply(env, message.conversationId, weekendKey, "sent", { outboundMessageId: outboundId });
+    await markWeekendReply(env, channel.conversationId, weekendKey, "sent", { outboundMessageId: outboundId });
     const outbound: MessageRow = { id: outboundId, conversationId: message.conversationId, direction: "outbound", type: "text", body: WEEKEND_AUTO_REPLY_TEXT,
       mediaKey: null, fileName: null, duration: null, status: "sent", createdAt, editedAt: null, deletedAt: null,
       recipientMismatch: false, senderUserId: null, senderName: null, canEdit: false, canDelete: false };
@@ -76,7 +81,7 @@ export async function processWeekendAutoReply(env: AppEnv, message: Pick<Message
     await audit(env, null, "luna.weekend_auto_reply", "conversation", message.conversationId, { weekendKey, inboundMessageId: message.id });
   } catch (reason) {
     const errorCode = reason instanceof Error ? reason.name || "WEEKEND_AUTO_REPLY_FAILED" : "WEEKEND_AUTO_REPLY_FAILED";
-    await markWeekendReply(env, message.conversationId, weekendKey, "failed", { errorCode }).catch(() => undefined);
+    await markWeekendReply(env, channel.conversationId, weekendKey, "failed", { errorCode }).catch(() => undefined);
     console.error(JSON.stringify({ event: "luna.weekend_auto_reply.failed", conversationId: message.conversationId, weekendKey, code: errorCode }));
   }
 }

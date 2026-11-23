@@ -5,6 +5,7 @@ import { socksFetch } from "./socks-fetch-cf";
 import { holidaysFromDate } from "./holidays";
 import { logProcessTimeline, propagateProcessToTasks } from "./process-timeline";
 import { repairMojibake, repairMojibakeJson } from "./text-normalization";
+import { safeDispatchCriminalAlert } from "./criminal-alert";
 import type { AppEnv, SessionUser } from "./types";
 
 const DJEN_API = "https://comunicaapi.pje.jus.br/api/v1";
@@ -29,7 +30,7 @@ interface LawyerRow {
   userName?: string | null;
 }
 
-interface PublicationRow {
+export interface PublicationRow {
   id: string;
   source: string;
   sourcePublicationId: string | null;
@@ -269,9 +270,25 @@ export function extractDeadline(text: string): { days: number; method: CountingM
 }
 
 function stripMarkup(value: unknown): string {
-  return typeof value === "string"
-    ? value.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/\s+/g, " ").trim()
-    : "";
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?(p|div|section|article|li|h[1-6])\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, "\"")
+    .replace(/&#39;/gi, "'")
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .trim();
 }
 
 function hashText(value: string): Promise<string> {
@@ -418,14 +435,79 @@ async function activeLawyers(env: AppEnv): Promise<LawyerRow[]> {
   return result.results;
 }
 
+/** Procura o processo cadastrado pelo CNJ, aceitando CNJ guardado sem máscara, com máscara ou só no campo de exibição (ex.: importados do Astrea). */
+async function findProcessByCnj(env: AppEnv, cnj: string): Promise<{ id: string } | null> {
+  const digitsOf = (column: string) => `REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(${column}, ''), '.', ''), '-', ''), '/', ''), ' ', '')`;
+  const rows = await env.DB.prepare(`SELECT id FROM legal_processes WHERE ${digitsOf("normalized_cnj")} = ?1 OR ${digitsOf("cnj_number")} = ?1 LIMIT 2`).bind(cnj).all<{ id: string }>();
+  // Mais de um cadastro com o mesmo CNJ = ambíguo: não vincula sozinho, cai no alerta manual.
+  return rows.results?.length === 1 ? rows.results[0] : null;
+}
+
 async function linkProcess(env: AppEnv, publicationId: string, cnj: string | null): Promise<string | null> {
   if (!cnj) return null;
-  const process = await env.DB.prepare("SELECT id FROM legal_processes WHERE normalized_cnj = ?1").bind(cnj).first<{ id: string }>();
+  const process = await findProcessByCnj(env, cnj);
   if (!process) return null;
-  await env.DB.prepare("UPDATE judicial_publications SET process_id = ?1, updated_at = ?2 WHERE id = ?3").bind(process.id, now(), publicationId).run();
+  await env.DB.prepare("UPDATE judicial_publications SET process_id = ?1, updated_at = ?2 WHERE id = ?3 AND process_id IS NULL").bind(process.id, now(), publicationId).run();
   await logProcessTimeline(env, process.id, "publication_linked", "Nova intimação vinculada automaticamente", `CNJ ${formatCnj(cnj)} identificado no teor da publicação.`, "judicial", null);
   await propagateProcessToTasks(env, process.id);
   return process.id;
+}
+
+/** Varre intimações ainda sem processo e vincula as que já têm processo cadastrado (CNJ idêntico). Nunca lança. */
+export async function relinkUnlinkedPublications(env: AppEnv, limit = 300): Promise<{ checked: number; linked: number }> {
+  const result = { checked: 0, linked: 0 };
+  try {
+    // Só candidatas com processo de mesmo CNJ já cadastrado: as sem correspondência não ocupam a fila.
+    const digits = (column: string) => `REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(${column}, ''), '.', ''), '-', ''), '/', ''), ' ', '')`;
+    const rows = await env.DB.prepare(`SELECT pub.id, pub.cnj_number AS cnj FROM judicial_publications pub
+      WHERE pub.process_id IS NULL AND pub.cancelled_at IS NULL AND pub.cnj_number IS NOT NULL
+        AND EXISTS (SELECT 1 FROM legal_processes lp WHERE ${digits("lp.normalized_cnj")} = ${digits("pub.cnj_number")} OR ${digits("lp.cnj_number")} = ${digits("pub.cnj_number")})
+      ORDER BY COALESCE(pub.published_on, pub.created_at) DESC LIMIT ?1`).bind(limit).all<{ id: string; cnj: string }>();
+    for (const row of rows.results ?? []) {
+      result.checked += 1;
+      if (await linkProcess(env, row.id, normalizeCnj(row.cnj))) result.linked += 1;
+    }
+  } catch (reason) {
+    console.error(JSON.stringify({ event: "publications.relink_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+  }
+  return result;
+}
+
+function partyNamesFromJson(value: string | null): string[] {
+  const names = new Set<string>();
+  const visit = (node: unknown, depth: number) => {
+    if (depth > 4 || node === null || node === undefined) return;
+    if (Array.isArray(node)) { node.forEach((item) => visit(item, depth + 1)); return; }
+    if (typeof node === "object") {
+      for (const [key, entry] of Object.entries(node as Record<string, unknown>)) {
+        if (typeof entry === "string" && /^(nome|name)$/i.test(key)) { const clean = entry.replace(/\s+/g, " ").trim(); if (clean.length >= 6) names.add(clean); }
+        else visit(entry, depth + 1);
+      }
+    }
+  };
+  try { visit(JSON.parse(value ?? "null"), 0); } catch { /* sem partes estruturadas */ }
+  return [...names].slice(0, 8);
+}
+
+/** Sugestões (nunca vínculo automático) de processo já cadastrado para uma intimação sem CNJ conhecido: por nome de parte. */
+export async function publicationProcessSuggestions(env: AppEnv, user: SessionUser, publicationId: string): Promise<Response> {
+  const values: Array<string | number> = [];
+  const scope = scopeWhere(user, values);
+  const publication = await env.DB.prepare("SELECT p.id, p.process_id AS processId, p.parties_json AS partiesJson, p.original_text AS text FROM judicial_publications p WHERE p.id = ?" + (values.length + 1) + " AND " + scope).bind(...values, publicationId).first<{ id: string; processId: string | null; partiesJson: string | null; text: string | null }>();
+  if (!publication) throw new HttpError("Intimação não encontrada.", 404);
+  if (publication.processId) return json({ suggestions: [] });
+  const names = partyNamesFromJson(publication.partiesJson);
+  const referente = publication.text?.match(/(?:advogados?(?:\/curador)?(?:\/defensor)?\s+de|em face de|contra)\s+([^,.;]{6,80})/i)?.[1]?.trim();
+  if (referente) names.push(referente);
+  const suggestions = new Map<string, { id: string; title: string; cnj: string | null; reason: string }>();
+  for (const name of names.slice(0, 6)) {
+    const like = "%" + name.replace(/[%_]/g, "").toLowerCase() + "%";
+    const rows = await env.DB.prepare(`SELECT DISTINCT lp.id, lp.title, lp.cnj_number AS cnj FROM legal_processes lp
+      LEFT JOIN process_parties pp ON pp.process_id = lp.id
+      WHERE LOWER(lp.title) LIKE ?1 OR LOWER(COALESCE(pp.name, '')) LIKE ?1 LIMIT 3`).bind(like).all<{ id: string; title: string; cnj: string | null }>();
+    for (const row of rows.results ?? []) if (!suggestions.has(row.id)) suggestions.set(row.id, { ...row, reason: `Parte "${name}" consta neste processo` });
+  }
+  return json({ suggestions: [...suggestions.values()].slice(0, 5) });
 }
 
 async function upsertDeadline(env: AppEnv, publicationId: string, input: DeadlineInput): Promise<string> {
@@ -560,6 +642,18 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
   await linkProcess(env, publicationId, cnj);
   await storeDeadlines(env, publicationId, availableOn, publishedOn, analysis);
   await env.DB.prepare("INSERT INTO publication_audit_logs (id, publication_id, actor_id, action, metadata_json) VALUES (?1, ?2, ?3, ?4, ?5)").bind(crypto.randomUUID(), publicationId, actor?.id ?? null, existing ? "publication.updated" : "publication.captured", JSON.stringify({ source: "djen", sourcePublicationId, needsReview: true })).run();
+  if (!existing && !cancellationReason && isCriminalPublication(courtBody, itemString(item, ["classeProcessual", "nomeClasse", "classe"]))) {
+    await safeDispatchCriminalAlert(env, {
+      publicationId,
+      tribunal,
+      courtBody,
+      cnj,
+      text,
+      publishedOn,
+      availableOn,
+      proceduralClass: itemString(item, ["classeProcessual", "nomeClasse", "classe"]),
+    });
+  }
   return existing ? "updated" : "imported";
 }
 
@@ -633,7 +727,7 @@ function foldedSearchSql(field: string): string {
   return expression;
 }
 
-function scopeWhere(user: SessionUser, values: Array<string | number>): string {
+export function scopeWhere(user: SessionUser, values: Array<string | number>): string {
   if (user.role === "admin" || user.permissions.publications) return "1 = 1";
   const first = values.length + 1;
   const second = values.length + 2;
@@ -641,15 +735,34 @@ function scopeWhere(user: SessionUser, values: Array<string | number>): string {
   return "(p.assigned_user_id = ?" + first + " OR EXISTS (SELECT 1 FROM publication_lawyers pl_scope JOIN monitored_lawyers ml_scope ON ml_scope.id = pl_scope.lawyer_id WHERE pl_scope.publication_id = p.id AND ml_scope.user_id = ?" + second + "))";
 }
 
-const CRIMINAL_SIGNAL = /criminal|penal|viol[êe]ncia dom[ée]stica|habeas corpus|inqu[ée]rito|j[úu]ri/i;
+const CRIMINAL_SIGNAL = /\b(criminal|penal|viol[êe]ncia dom[ée]stica|habeas corpus|inqu[ée]rito|j[úu]ri)\b/i;
+const CRIMINAL_CLASS_SIGNAL = /\b(criminal|penal|habeas corpus|j[úu]ri|inqu[ée]rito|viol[êe]ncia dom[ée]stica)\b/i;
+const CIVIL_CLASS_SIGNAL = /\b(c[íi]vel|consumidor|trabalh|fam[íi]lia|empresarial|tribut[áa]ri|fazend|previd[êe]nci|administrativ|comercial|falimentar|execu[çc][ãa]o fiscal)\b/i;
 
 export function isCriminalPublication(courtBody: string | null, proceduralClass: string | null): boolean {
-  return CRIMINAL_SIGNAL.test(`${courtBody ?? ""} ${proceduralClass ?? ""}`);
+  const classText = proceduralClass ?? "";
+  // 1) Classe explicitamente criminal vence tudo.
+  if (CRIMINAL_CLASS_SIGNAL.test(classText)) return true;
+  // 2) Classe explicitamente cível/fazendária/trabalhista etc. NÃO é criminal,
+  //    mesmo que o nome do órgão seja misto tipo "Vara Cível, Criminal e de Execuções Penais".
+  if (CIVIL_CLASS_SIGNAL.test(classText)) return false;
+  // 3) Fallback: olhar órgão + classe (classe ambígua ou vazia).
+  return CRIMINAL_SIGNAL.test(`${courtBody ?? ""} ${classText}`);
 }
 
 export function criminalConditionSql(alias: string): string {
-  const field = `LOWER(COALESCE(${alias}.court_body,'') || ' ' || COALESCE(${alias}.procedural_class,''))`;
-  return `(${field} LIKE '%criminal%' OR ${field} LIKE '%penal%' OR ${field} LIKE '%viol_ncia dom_stica%' OR ${field} LIKE '%habeas corpus%' OR ${field} LIKE '%inqu_rito%' OR ${field} LIKE '%j_ri%')`;
+  // Normaliza pontuação em espaço e circunda com espaços pra testar palavras isoladas.
+  // Evita o bug antigo: "jurisdicional" NÃO deve casar "júri", "penalidade" NÃO deve casar "penal", etc.
+  // Mesma lógica do isCriminalPublication: classe cível vence órgão misto.
+  const classWrapped = `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(' ' || COALESCE(${alias}.procedural_class,'') || ' '),',',' '),'.',' '),'/',' '),'(',' '),')',' '),'-',' ')`;
+  const bothWrapped = `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(' ' || COALESCE(${alias}.court_body,'') || ' ' || COALESCE(${alias}.procedural_class,'') || ' '),',',' '),'.',' '),'/',' '),'(',' '),')',' '),'-',' ')`;
+  const criminalClassWords = ["criminal", "penal", "habeas corpus", "júri", "juri", "inquérito", "inquerito", "violência doméstica", "violencia domestica"];
+  const civilClassWords = ["cível", "civel", "consumidor", "trabalhista", "trabalho", "família", "familia", "empresarial", "tributário", "tributario", "fazenda", "fazendária", "fazendaria", "previdenciário", "previdenciario", "administrativo", "administrativa", "comercial", "falimentar", "fiscal"];
+  const fallbackWords = ["criminal", "penal", "violência doméstica", "violencia domestica", "habeas corpus", "inquérito", "inquerito", "júri", "juri"];
+  const criminalClassCond = criminalClassWords.map((word) => `${classWrapped} LIKE '% ${word} %'`).join(" OR ");
+  const civilClassCond = civilClassWords.map((word) => `${classWrapped} LIKE '% ${word} %'`).join(" OR ");
+  const fallbackCond = fallbackWords.map((word) => `${bothWrapped} LIKE '% ${word} %'`).join(" OR ");
+  return `((${criminalClassCond}) OR (NOT (${civilClassCond}) AND (${fallbackCond})))`;
 }
 
 export type UrgencyLevel = "medio" | "urgente" | "prioritario";
@@ -667,7 +780,7 @@ function effectiveDueOn(row: Pick<PublicationRow, "legalOn" | "legalStatus" | "c
   return row.criticalOn ?? row.legalOn ?? null;
 }
 
-function mapPublication(row: PublicationRow): Record<string, unknown> {
+export function mapPublication(row: PublicationRow): Record<string, unknown> {
   const { originalText, ...publicRow } = row;
   void originalText;
   const repairedPublicRow = Object.fromEntries(Object.entries(publicRow).map(([key, value]) => [
@@ -691,7 +804,7 @@ function mapPublication(row: PublicationRow): Record<string, unknown> {
   };
 }
 
-const publicationColumns = "p.id, p.source, p.source_publication_id AS sourcePublicationId, p.content_hash AS contentHash, p.process_id AS processId, p.cnj_number AS cnjNumber, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass, p.communication_type AS communicationType, p.document_type AS documentType, p.available_on AS availableOn, p.published_on AS publishedOn, p.official_url AS officialUrl, p.certificate_url AS certificateUrl, p.parties_json AS partiesJson, p.original_text AS originalText, p.processing_status AS processingStatus, p.operational_status AS operationalStatus, p.classification, p.classification_confidence AS classificationConfidence, p.classification_reason AS classificationReason, p.summary_json AS summaryJson, p.suggested_action AS suggestedAction, p.assigned_user_id AS assignedUserId, assigned.name AS assignedUserName, GROUP_CONCAT(DISTINCT ml.full_name) AS lawyerNames, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'ideal') AS idealOn, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'critical') AS criticalOn, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalOn, (SELECT status FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalStatus, p.last_consulted_at AS lastConsultedAt, p.created_at AS createdAt, p.updated_at AS updatedAt";
+export const publicationColumns = "p.id, p.source, p.source_publication_id AS sourcePublicationId, p.content_hash AS contentHash, p.process_id AS processId, p.cnj_number AS cnjNumber, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass, p.communication_type AS communicationType, p.document_type AS documentType, p.available_on AS availableOn, p.published_on AS publishedOn, p.official_url AS officialUrl, p.certificate_url AS certificateUrl, p.parties_json AS partiesJson, p.original_text AS originalText, p.processing_status AS processingStatus, p.operational_status AS operationalStatus, p.classification, p.classification_confidence AS classificationConfidence, p.classification_reason AS classificationReason, p.summary_json AS summaryJson, p.suggested_action AS suggestedAction, p.assigned_user_id AS assignedUserId, assigned.name AS assignedUserName, GROUP_CONCAT(DISTINCT ml.full_name) AS lawyerNames, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'ideal') AS idealOn, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'critical') AS criticalOn, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalOn, (SELECT status FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalStatus, p.last_consulted_at AS lastConsultedAt, p.created_at AS createdAt, p.updated_at AS updatedAt";
 
 async function assertAccess(env: AppEnv, user: SessionUser, publicationId: string): Promise<PublicationRow> {
   const row = await env.DB.prepare("SELECT " + publicationColumns + " FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE p.id = ?1 GROUP BY p.id").bind(publicationId).first<PublicationRow>();
@@ -711,7 +824,8 @@ export async function publicationSummary(env: AppEnv, user: SessionUser): Promis
   const values: Array<string | number> = [];
   const scope = scopeWhere(user, values);
   const todayInManaus = manausDate();
-  const stats = await env.DB.prepare("SELECT SUM(CASE WHEN date(p.created_at, '-4 hours') = ?" + (values.length + 1) + " THEN 1 ELSE 0 END) AS receivedToday, SUM(CASE WHEN p.operational_status = 'new' THEN 1 ELSE 0 END) AS pendingReading, SUM(CASE WHEN p.operational_status = 'new' THEN 1 ELSE 0 END) AS awaitingReading, SUM(CASE WHEN p.operational_status != 'new' THEN 1 ELSE 0 END) AS read, SUM(CASE WHEN p.operational_status IN ('action_started', 'awaiting_documents', 'awaiting_guidance') THEN 1 ELSE 0 END) AS pendingAction, SUM(CASE WHEN d.due_on IS NOT NULL AND d.due_on BETWEEN date('now', '-4 hours') AND date('now', '-4 hours', '+7 day') AND d.kind IN ('ideal', 'critical', 'legal') AND d.status != 'invalidated' THEN 1 ELSE 0 END) AS upcomingDeadlines, SUM(CASE WHEN p.operational_status != 'completed' AND (d.status = 'suggested' OR d.due_on < date('now', '-4 hours')) THEN 1 ELSE 0 END) AS critical, SUM(CASE WHEN p.operational_status = 'completed' THEN 1 ELSE 0 END) AS completed FROM judicial_publications p LEFT JOIN publication_deadlines d ON d.publication_id = p.id AND d.kind = 'legal' WHERE " + scope).bind(...values, todayInManaus).first<Record<string, number>>();
+  const stats = await env.DB.prepare("SELECT SUM(CASE WHEN p.published_on = ?" + (values.length + 1) + " OR p.available_on = ?" + (values.length + 1) + " THEN 1 ELSE 0 END) AS receivedToday, SUM(CASE WHEN p.operational_status = 'new' THEN 1 ELSE 0 END) AS pendingReading, SUM(CASE WHEN p.operational_status = 'new' THEN 1 ELSE 0 END) AS awaitingReading, SUM(CASE WHEN p.operational_status != 'new' THEN 1 ELSE 0 END) AS read, SUM(CASE WHEN p.operational_status IN ('action_started', 'awaiting_documents', 'awaiting_guidance') THEN 1 ELSE 0 END) AS pendingAction, SUM(CASE WHEN d.due_on IS NOT NULL AND d.due_on BETWEEN date('now', '-4 hours') AND date('now', '-4 hours', '+7 day') AND d.kind IN ('ideal', 'critical', 'legal') AND d.status != 'invalidated' THEN 1 ELSE 0 END) AS upcomingDeadlines, SUM(CASE WHEN p.operational_status != 'completed' AND (d.status = 'suggested' OR d.due_on < date('now', '-4 hours')) THEN 1 ELSE 0 END) AS critical, SUM(CASE WHEN p.operational_status = 'completed' THEN 1 ELSE 0 END) AS completed FROM judicial_publications p LEFT JOIN publication_deadlines d ON d.publication_id = p.id AND d.kind = 'legal' WHERE " + scope).bind(...values, todayInManaus).first<Record<string, number>>();
+  const unlinkedRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM judicial_publications p WHERE p.cancelled_at IS NULL AND p.process_id IS NULL AND p.operational_status != 'completed' AND " + scope).bind(...values).first<{ n: number }>();
   const lastSync = await env.DB.prepare("SELECT id, source, started_at AS startedAt, finished_at AS finishedAt, status, window_start AS windowStart, window_end AS windowEnd, request_count AS requestCount, imported_count AS importedCount, updated_count AS updatedCount, error_message AS errorMessage FROM publication_sync_logs ORDER BY started_at DESC LIMIT 1").first();
   const source = await env.DB.prepare("SELECT active, interval_minutes AS intervalMinutes, lookback_days AS lookbackDays FROM publication_settings WHERE id = 'default'").first<{ active: number; intervalMinutes: number; lookbackDays: number }>();
   return json({
@@ -724,6 +838,7 @@ export async function publicationSummary(env: AppEnv, user: SessionUser): Promis
       upcomingDeadlines: Number(stats?.upcomingDeadlines ?? 0),
       critical: Number(stats?.critical ?? 0),
       completed: Number(stats?.completed ?? 0),
+      unlinked: Number(unlinkedRow?.n ?? 0),
     },
     source: { name: "DJEN / CNJ", active: Boolean(source?.active), intervalMinutes: source?.intervalMinutes ?? 60, scheduleLabel: "07h, 12h e 17h (Manaus)", lookbackDays: source?.lookbackDays ?? 7, lastSync: lastSync ?? null },
   });
@@ -817,7 +932,29 @@ export async function publicationsReport(env: AppEnv, user: SessionUser, url: UR
   });
 }
 
-export async function listPublications(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
+async function renormalizeLegacyPublications(env: AppEnv): Promise<void> {
+  const startedAt = new Date().toISOString();
+  const staleBefore = new Date(Date.now() - 2 * 60_000).toISOString();
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO publication_sync_locks (id, sync_id, started_at) VALUES (2, 'renorm', ?1)").bind(startedAt),
+    env.DB.prepare("UPDATE publication_sync_locks SET sync_id = 'renorm', started_at = ?1 WHERE id = 2 AND started_at < ?2").bind(startedAt, staleBefore),
+  ]);
+  const lock = await env.DB.prepare("SELECT started_at AS startedAt FROM publication_sync_locks WHERE id = 2 AND sync_id = 'renorm'").first<{ startedAt: string }>();
+  if (!lock || lock.startedAt !== startedAt) return;
+  try {
+    const rows = await env.DB.prepare("SELECT id, original_text AS originalText FROM judicial_publications WHERE original_text LIKE '%<style%' OR original_text LIKE '%</style>%' OR original_text LIKE '%<script%' OR original_text LIKE '%body{%' OR original_text LIKE '%#div%' LIMIT 100").all<{ id: string; originalText: string }>();
+    for (const row of rows.results ?? []) {
+      const normalized = repairMojibake(stripMarkup(row.originalText));
+      if (!normalized || normalized === row.originalText) continue;
+      const stamp = now();
+      await env.DB.prepare("UPDATE judicial_publications SET original_text = ?1, updated_at = ?2 WHERE id = ?3").bind(normalized, stamp, row.id).run();
+    }
+  } finally {
+    await env.DB.prepare("DELETE FROM publication_sync_locks WHERE id = 2 AND sync_id = 'renorm'").run();
+  }
+}
+
+export async function listPublications(env: AppEnv, user: SessionUser, url: URL, ctx?: ExecutionContext): Promise<Response> {
   const values: Array<string | number> = [];
   const conditions = [scopeWhere(user, values)];
   const query = cleanText(url.searchParams.get("q"), 160);
@@ -866,7 +1003,8 @@ export async function listPublications(env: AppEnv, user: SessionUser, url: URL)
   if (lawyerId) { conditions.push("EXISTS (SELECT 1 FROM publication_lawyers pl_l WHERE pl_l.publication_id = p.id AND pl_l.lawyer_id = ?" + (values.length + 1) + ")"); values.push(lawyerId); }
   if (url.searchParams.get("unlinked") === "true") conditions.push("p.process_id IS NULL");
   if (url.searchParams.get("criminal") === "1") conditions.push(criminalConditionSql("p"));
-  if (focus === "received_today") { conditions.push("date(p.created_at, '-4 hours') = ?" + (values.length + 1)); values.push(manausDate()); }
+  if (focus === "received_today") { const idx = values.length + 1; conditions.push("(p.published_on = ?" + idx + " OR p.available_on = ?" + idx + ")"); values.push(manausDate()); }
+  if (focus === "unlinked") conditions.push("p.cancelled_at IS NULL AND p.process_id IS NULL AND p.operational_status != 'completed'");
   if (focus === "pending_reading") conditions.push("p.operational_status = 'new'");
   if (focus === "read") conditions.push("p.operational_status != 'new'");
   if (focus === "pending_action") conditions.push("p.operational_status IN ('action_started', 'awaiting_documents', 'awaiting_guidance')");
@@ -885,6 +1023,7 @@ export async function listPublications(env: AppEnv, user: SessionUser, url: URL)
   const listValues = values.concat([limit, offset]);
   const result = await env.DB.prepare("SELECT " + publicationColumns + " FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE " + conditions.join(" AND ") + " GROUP BY p.id ORDER BY CASE WHEN p.operational_status = 'completed' THEN 2 ELSE 1 END, CASE WHEN " + criminalConditionSql("p") + " THEN 0 ELSE 1 END, COALESCE(p.published_on, p.created_at) DESC LIMIT ?" + (listValues.length - 1) + " OFFSET ?" + listValues.length).bind(...listValues).all<PublicationRow>();
   const total = Number(count?.total ?? 0);
+  if (ctx) ctx.waitUntil(renormalizeLegacyPublications(env).catch(() => undefined));
   return json({ publications: result.results.map(mapPublication), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 }
 
@@ -1112,7 +1251,118 @@ export async function scheduledPublicationSync(env: AppEnv): Promise<void> {
   const settings = await env.DB.prepare("SELECT active FROM publication_settings WHERE id = 'default'").first<{ active: number }>();
   if (settings?.active === 0) return;
   await syncPublications(env, null);
+  await relinkUnlinkedPublications(env);
+}
+
+export async function backfillCriminalAlerts(env: AppEnv, user: SessionUser): Promise<Response> {
+  if (user.role !== "admin") throw new HttpError("Apenas o administrador pode disparar alertas retroativos.", 403);
+  const criminalCondition = criminalConditionSql("p");
+  const rows = await env.DB.prepare(`
+    SELECT p.id, p.tribunal, p.court_body AS courtBody, p.cnj_number AS cnjNumber, p.original_text AS text, p.published_on AS publishedOn, p.available_on AS availableOn, p.procedural_class AS proceduralClass
+    FROM judicial_publications p
+    LEFT JOIN publication_criminal_alerts a ON a.publication_id = p.id
+    WHERE a.publication_id IS NULL
+      AND p.cancelled_at IS NULL
+      AND p.operational_status != 'completed'
+      AND ${criminalCondition}
+    ORDER BY p.published_on DESC
+    LIMIT 100
+  `).all<{ id: string; tribunal: string | null; courtBody: string | null; cnjNumber: string | null; text: string | null; publishedOn: string | null; availableOn: string | null; proceduralClass: string | null }>();
+  let dispatched = 0;
+  let skipped = 0;
+  for (const row of rows.results) {
+    if (!row.text) { skipped += 1; continue; }
+    await safeDispatchCriminalAlert(env, {
+      publicationId: row.id,
+      tribunal: row.tribunal,
+      courtBody: row.courtBody,
+      cnj: row.cnjNumber,
+      text: row.text,
+      publishedOn: row.publishedOn,
+      availableOn: row.availableOn,
+      proceduralClass: row.proceduralClass,
+    });
+    dispatched += 1;
+  }
+  await audit(env, user, "publication.criminal_alerts.backfill", "publication_criminal_alert", null, { dispatched, skipped, totalCandidates: rows.results.length });
+  return json({ ok: true, dispatched, skipped, totalCandidates: rows.results.length });
 }
 
 
 
+
+// ---------------------------------------------------------------- uso pelo MCP (Claude/Codex)
+
+/** Mesma regra do sistema: a contagem começa no próximo dia útil depois da publicação; metas internas ficam antes do prazo legal. */
+export function computeDeadlineDates(publishedOn: string, days: number, method: CountingMethod): { start: string; ideal: string; critical: string; legal: string } {
+  const holidays = holidaysFromDate(publishedOn);
+  const start = nextBusinessDay(publishedOn, holidays);
+  return { start, ...calculateInternalDeadlines(start, days, method, holidays) };
+}
+
+export interface AnalyzedDeadlineInput { days: number; method: CountingMethod; publishedOn?: string | null; justification: string; excerpt?: string | null; actorLabel: string }
+
+/**
+ * Registra, como SUGESTÃO (nunca confirmada), o prazo que a análise do Claude encontrou no teor da intimação.
+ * A Dra. Kariny valida na tela da intimação/Agenda. Prazo já confirmado por advogado não é alterado.
+ */
+export async function suggestDeadlineFromAnalysis(env: AppEnv, user: SessionUser, publicationId: string, input: AnalyzedDeadlineInput): Promise<Record<string, unknown>> {
+  const publication = await assertAccess(env, user, publicationId);
+  const publishedOn = input.publishedOn ?? publication.publishedOn;
+  if (!publishedOn) throw new HttpError("A intimação não tem data de publicação; informe 'data_publicacao'.", 422);
+  const confirmed = await env.DB.prepare("SELECT id FROM publication_deadlines WHERE publication_id = ?1 AND kind = 'legal' AND status = 'confirmed'").bind(publicationId).first();
+  if (confirmed) throw new HttpError("O prazo legal desta intimação já foi confirmado por um advogado; o MCP não altera prazo confirmado.", 409);
+  const dates = computeDeadlineDates(publishedOn, input.days, input.method);
+  const note = `Sugerido pela análise do Claude (MCP) a pedido de ${input.actorLabel}: ${input.justification}`.slice(0, 1_500);
+  const excerpt = input.excerpt ?? null;
+  const startId = await upsertDeadline(env, publicationId, { kind: "start", dueOn: dates.start, daysCount: input.days, countingMethod: input.method, ruleKey: "mcp_analysis_start", sourceText: excerpt, notes: note });
+  const idealId = await upsertDeadline(env, publicationId, { kind: "ideal", dueOn: dates.ideal, countingMethod: input.method, ruleKey: "internal_five_business_day_margin", sourceText: excerpt, notes: "Meta ideal operacional; não é prazo legal." });
+  const criticalId = await upsertDeadline(env, publicationId, { kind: "critical", dueOn: dates.critical, daysCount: Math.max(1, input.days - 2), countingMethod: input.method, ruleKey: "internal_critical_margin", sourceText: excerpt, notes: "Meta operacional; não é prazo legal." });
+  const legalId = await upsertDeadline(env, publicationId, { kind: "legal", dueOn: dates.legal, daysCount: input.days, countingMethod: input.method, ruleKey: "mcp_analysis_legal", status: "suggested", sourceText: excerpt, notes: note });
+  await ensureCalendarSuggestion(env, publicationId, startId, "start", dates.start, excerpt, note);
+  await ensureCalendarSuggestion(env, publicationId, idealId, "ideal", dates.ideal, excerpt, "Meta ideal operacional.");
+  await ensureCalendarSuggestion(env, publicationId, criticalId, "critical", dates.critical, excerpt, "Meta operacional.");
+  await ensureCalendarSuggestion(env, publicationId, legalId, "legal", dates.legal, excerpt, `Prazo sugerido — aguardando validação jurídica. ${note}`);
+  await env.DB.prepare("INSERT INTO publication_audit_logs (id, publication_id, actor_id, action, metadata_json) VALUES (?1, ?2, ?3, 'publication.deadline.suggested_by_mcp', ?4)")
+    .bind(crypto.randomUUID(), publicationId, user.id, JSON.stringify({ days: input.days, method: input.method, legal: dates.legal })).run();
+  return { prazo_legal_sugerido: dates.legal, meta_critica: dates.critical, meta_ideal: dates.ideal, inicio_da_contagem: dates.start, dias: input.days, modalidade: input.method === "business" ? "uteis" : "corridos", status: "sugerido_aguardando_validacao_juridica" };
+}
+
+export interface DjenLookupItem { id: string | null; tribunal: string | null; orgao: string | null; classe: string | null; tipo: string | null; disponibilizadaEm: string | null; publicadaEm: string | null; texto: string; link: string | null }
+
+/** Consulta ao vivo no DJEN todas as comunicações de UM processo (somente leitura; não grava nada no CRM). */
+export async function djenQueryByCnj(env: AppEnv, cnj: string, maxItems = 20): Promise<DjenLookupItem[]> {
+  const digits = normalizeCnj(cnj);
+  if (!digits) throw new HttpError("CNJ inválido: informe os 20 dígitos.", 422);
+  const params = new URLSearchParams({ numeroProcesso: digits, pagina: "1", itensPorPagina: String(Math.min(Math.max(maxItems, 1), 50)) });
+  let response: { status: number; body: string } | null = null;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      response = await socksFetch(env, DJEN_API + "/comunicacao?" + params.toString(), { headers: { Accept: "application/json" } });
+      if (response.status !== 408 && response.status !== 429 && response.status < 500) break;
+    } catch (reason) { lastError = reason; }
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+  }
+  if (!response) throw new HttpError(lastError instanceof Error ? lastError.message : "DJEN não respondeu.", 502);
+  if (response.status === 403) throw new HttpError("O DJEN recusou a origem da consulta (HTTP 403).", 502);
+  if (response.status === 429) throw new HttpError("O DJEN aplicou limite de requisições (HTTP 429). Tente de novo em alguns minutos.", 429);
+  if (response.status < 200 || response.status >= 300) throw new HttpError(`DJEN indisponível (HTTP ${response.status}).`, 502);
+  let body: DjenResponse;
+  try { body = JSON.parse(response.body) as DjenResponse; } catch { throw new HttpError("O DJEN retornou uma resposta inválida.", 502); }
+  if (!Array.isArray(body.items)) throw new HttpError("O DJEN retornou uma resposta sem a lista de comunicações.", 502);
+  return body.items.slice(0, maxItems).map((item) => {
+    const availableOn = dateOnly(item.dataDisponibilizacao ?? item.data_disponibilizacao ?? item.datadisponibilizacao);
+    return {
+    id: sourceId(item),
+    tribunal: itemString(item, ["siglaTribunal", "tribunal"]),
+    orgao: itemString(item, ["nomeOrgao", "nome_orgao", "orgaoJulgador", "orgao"]),
+    classe: itemString(item, ["nomeClasse", "classeProcessual", "classe"]),
+    tipo: itemString(item, ["tipoComunicacao", "tipoDocumento"]),
+    disponibilizadaEm: availableOn,
+    publicadaEm: dateOnly(item.dataPublicacao ?? item.data_publicacao) ?? (availableOn ? nextBusinessDay(availableOn) : null),
+    texto: itemText(item).slice(0, 6_000),
+    link: officialUrl(item),
+    };
+  });
+}

@@ -32,7 +32,7 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0039_legal_referrals.sql", "0044_contact_origin.sql", "0045_contact_service_area.sql", "0052_process_client_origin.sql"]) {
+  for (const migration of ["0001_initial.sql", "0006_conversation_waiting.sql", "0011_luna_conversation_control.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0039_legal_referrals.sql", "0044_contact_origin.sql", "0045_contact_service_area.sql", "0052_process_client_origin.sql", "0064_zapi_channel_threads.sql", "0070_client_type.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
   }
 }

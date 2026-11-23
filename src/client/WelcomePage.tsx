@@ -39,10 +39,12 @@ const cardDefinitions: Array<Omit<TutorialCard, "allowed"> & { allowed: (user: U
   {
     id: "leads",
     icon: Users,
-    title: "Leads",
-    summary: "Todos os contatos classificados automaticamente por interesse (quente/morno/frio).",
-    intro: "Visão gerencial de todos os contatos que já conversaram com a Karrer, com classificação automática de interesse e métricas de atendimento por pessoa da equipe.",
+    title: "Clientes",
+    summary: "Leads e cadastros em uma só página: classificação de interesse, ficha completa e documentos.",
+    intro: "Visão única de todas as pessoas que já conversaram com a Karrer (uma linha por pessoa, mesmo que tenha falado nos dois números), com classificação automática de interesse, métricas de atendimento e o cadastro completo do cliente.",
     steps: [
+      "Quem tem permissão de clientes vê os botões 'Novo cliente', 'Editar cadastro', 'Documentos' e 'Drive completo' na própria página; digitando o CEP, o endereço é preenchido automaticamente.",
+      "A busca encontra por nome, telefone, segundo telefone e CPF.",
       "Use os filtros de período, atendente, classificação e horário de entrada para encontrar um lead específico ou fechar um recorte (ex.: só leads quentes da semana).",
       "Clique em um lead para abrir a ficha: histórico completo da conversa, tempo até a primeira resposta e dados de contato.",
       "A classificação (quente/morno/frio) é recalculada automaticamente a cada mensagem recebida, com base no que o cliente está dizendo — você pode sobrescrevê-la manualmente quando o algoritmo errar.",
@@ -64,7 +66,7 @@ const cardDefinitions: Array<Omit<TutorialCard, "allowed"> & { allowed: (user: U
       "Envie até 10 documentos por vez (10 MB por arquivo e 16 MB no total); eles ficam disponíveis no Google Drive institucional quando a integração estiver configurada.",
       "Na área Documentos, filtre por cliente, baixe, renomeie ou exclua os arquivos já enviados.",
     ],
-    allowed: (user) => user.permissions.clients,
+    allowed: (user) => user.permissions.clients && !user.permissions.leads,
   },
   {
     id: "processes",

@@ -4,6 +4,7 @@ import { recordLunaRun } from "./luna-observability";
 import type { LunaInputType, ValidatedLunaRequest } from "./luna-types";
 import type { AppEnv } from "./types";
 import { getApiHubSecret } from "./api-hub-secrets";
+import { resolveConversationChannel } from "./conversation-channels";
 
 export interface PassiveMessage {
   id: string;
@@ -93,22 +94,23 @@ async function captureHumanConversationMemory(env: AppEnv, message: PassiveMessa
   let input: ValidatedLunaRequest | null = null;
   let actorId: string | null = null;
   try {
+    const channel = await resolveConversationChannel(env, message.conversationId);
     const conversation = await env.DB.prepare(`SELECT contact_id AS contactId, assignee_id AS assigneeId,
-      service_status AS serviceStatus FROM conversations WHERE id = ?1`)
-      .bind(message.conversationId).first<HumanConversationRow>();
+      service_status AS serviceStatus FROM conversation_channels WHERE id = ?1`)
+      .bind(channel.channelId).first<HumanConversationRow>();
     if (!conversation || !conversation.assigneeId || (!options.allowResolved && !isHumanAttending(conversation.assigneeId, conversation.serviceStatus))) return;
     actorId = conversation.assigneeId!;
     const pending = await env.DB.prepare(`SELECT COUNT(*) AS count FROM messages m
-      LEFT JOIN luna_conversation_summaries s ON s.conversation_id = m.conversation_id
-      WHERE m.conversation_id = ?1 AND m.created_at <= ?2
+      LEFT JOIN luna_conversation_summaries s ON s.conversation_id = ?3
+      WHERE m.channel_id = ?1 AND m.created_at <= ?2
         AND (s.through_message_at IS NULL OR m.created_at > s.through_message_at)`)
-      .bind(message.conversationId, message.createdAt).first<{ count: number }>();
+      .bind(channel.channelId, message.createdAt, channel.conversationId).first<{ count: number }>();
     const pendingCount = Number(pending?.count ?? 0);
     const immediateAttachment = Boolean(lunaInputTypeForMessage(message));
     if (!shouldAnalyzePassiveMessage(pendingCount, immediateAttachment, options.force)) return;
     const recent = await env.DB.prepare(`SELECT direction, type, body, file_name AS fileName, created_at AS createdAt
-      FROM messages WHERE conversation_id = ?1 AND created_at <= ?2 ORDER BY created_at DESC LIMIT 8`)
-      .bind(message.conversationId, message.createdAt).all<RecentMessageRow>();
+      FROM messages WHERE channel_id = ?1 AND created_at <= ?2 AND COALESCE(kind, '') NOT IN ('notification', 'unsupported', 'media_unavailable', 'lead_lost', 'lead_reopened') ORDER BY created_at DESC LIMIT 8`)
+      .bind(channel.channelId, message.createdAt).all<RecentMessageRow>();
     input = buildPassiveLunaInput(message, conversation.contactId, [...recent.results].reverse());
     const result = await runLunaAgent(env, { id: actorId }, input, requestId);
     await saveAnalysis(env, { id: actorId }, input, result.analysis, result.fileHash);
@@ -119,7 +121,7 @@ async function captureHumanConversationMemory(env: AppEnv, message: PassiveMessa
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       WHERE luna_conversation_summaries.through_message_at IS NULL
         OR excluded.through_message_at >= luna_conversation_summaries.through_message_at`)
-      .bind(message.conversationId, conversation.contactId, result.analysis.summary, message.createdAt).run();
+      .bind(channel.conversationId, conversation.contactId, result.analysis.summary, message.createdAt).run();
     await recordLunaRun(env, { id: crypto.randomUUID(), requestId, input, userId: actorId, status: "completed", model: result.model,
       durationMs: Date.now() - startedAt, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens,
       cachedInputTokens: result.usage.cachedInputTokens, totalTokens: result.usage.totalTokens, toolCalls: result.toolCalls });
@@ -142,10 +144,11 @@ export function scheduleHumanConversationMemory(env: AppEnv, ctx: ExecutionConte
 }
 
 async function flushHumanConversationMemory(env: AppEnv, conversationId: string): Promise<void> {
-  const message = await env.DB.prepare(`SELECT id, conversation_id AS conversationId, direction, type, body,
+  const channel = await resolveConversationChannel(env, conversationId);
+  const message = await env.DB.prepare(`SELECT id, channel_id AS conversationId, direction, type, body,
     media_key AS mediaKey, file_name AS fileName, mime, created_at AS createdAt
-    FROM messages WHERE conversation_id = ?1 ORDER BY created_at DESC LIMIT 1`)
-    .bind(conversationId).first<PassiveMessage>();
+    FROM messages WHERE channel_id = ?1 ORDER BY created_at DESC LIMIT 1`)
+    .bind(channel.channelId).first<PassiveMessage>();
   if (message) await captureHumanConversationMemory(env, message, { force: true, allowResolved: true });
 }
 

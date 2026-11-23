@@ -49,6 +49,8 @@ describe("normalização das publicações judiciais", () => {
   it("lê o campo de teor usado pela resposta real do DJEN", () => {
     expect(djenItemText({ texto: "<p>Intimação&nbsp;para manifestação.</p>" })).toBe("Intimação para manifestação.");
     expect(djenItemText({ texto: "<p>DistribuiÃ§Ã£o&nbsp;Processual do Segundo Grau.</p>" })).toBe("Distribuição Processual do Segundo Grau.");
+    // Regressão: teor do DJEN com <style>...</style> não pode vazar CSS como texto.
+    expect(djenItemText({ texto: '<style type="text/css">body{ padding: 10px; font-family: Times New Roman; font-size:13pt }; #divHeader{ line-height:25px; margin-bottom:30px }</style><div id="divBody"><p>PROCEDIMENTO Nº 1028034-82.2026.8.13.0433 ATO ORDINÁRIO</p></div>' })).toBe("PROCEDIMENTO Nº 1028034-82.2026.8.13.0433 ATO ORDINÁRIO");
   });
 
   it("classifica o assunto jurídico em vez de deixar tudo como publicação genérica", () => {
@@ -64,6 +66,10 @@ describe("normalização das publicações judiciais", () => {
     expect(isCriminalPublication("Vara Única da Comarca de Borba - Juizado Especializado da Violência Doméstica (Maria da Penha)", "AçãO PENAL - PROCEDIMENTO ORDINáRIO")).toBe(true);
     expect(isCriminalPublication("1ª Vara Cível", "PROCEDIMENTO COMUM CíVEL")).toBe(false);
     expect(isCriminalPublication(null, null)).toBe(false);
+    // Regressão: "jurisdicional" contém a substring "juri" — não deve casar.
+    expect(isCriminalPublication("TJMG - 1ª Unidade Jurisdicional do Juizado Especial - 1º JD da Comarca de Montes Claros", "PROCEDIMENTO DO JUIZADO ESPECIAL CíVEL")).toBe(false);
+    // Regressão: "penalidade" contém "penal" — não deve casar quando não é palavra isolada.
+    expect(isCriminalPublication("Vara Cível", "Cobrança de penalidade contratual")).toBe(false);
   });
 
   it("classifica a urgência de uma intimação pela proximidade do prazo fatal", () => {

@@ -76,7 +76,7 @@ export interface DailyReportDeliverySummary {
 }
 
 type ReportRecipient = {
-  key: "karine" | "thiago";
+  key: "karine" | "thiago" | "alysson";
   label: string;
   phone: string | undefined;
 };
@@ -306,10 +306,11 @@ export async function sendDailyWhatsAppReports(env: AppEnv, generatedAt: Date = 
   const reportDate = manausDate(generatedAt);
   const snapshot = await loadDailyReportSnapshot(env, reportDate);
   const messages = buildDailyReportMessages(snapshot);
-  const [karinyPhone, thiagoPhone] = await Promise.all([getApiHubSecret(env, "KARINY_WHATSAPP_PHONE"), getApiHubSecret(env, "THIAGO_WHATSAPP_PHONE")]);
+  const [karinyPhone, thiagoPhone, alyssonPhone] = await Promise.all([getApiHubSecret(env, "KARINY_WHATSAPP_PHONE"), getApiHubSecret(env, "THIAGO_WHATSAPP_PHONE"), getApiHubSecret(env, "ALYSSON_WHATSAPP_PHONE")]);
   const recipients: ReportRecipient[] = [
     { key: "karine", label: "Dra. Karine", phone: karinyPhone },
     { key: "thiago", label: "Thiago", phone: thiagoPhone },
+    { key: "alysson", label: "Dr. Alysson", phone: alyssonPhone },
   ];
   const summary: DailyReportDeliverySummary = { reportDate, recipientsConfigured: 0, messagesSent: 0, messagesSkipped: 0, messagesFailed: 0 };
 

@@ -1,0 +1,103 @@
+// Servidor MCP (Streamable HTTP, JSON-RPC 2.0) do CRM + rotas OAuth/descoberta. Sem sessão SSE: toda chamada é POST /mcp com Bearer.
+
+import { HttpError } from "./http";
+import {
+  approveAuthorization, authenticateMcp, authorizationServerMetadata, authorizePage, protectedResourceMetadata, registerOAuthClient,
+  revokeEndpoint, tokenEndpoint, unauthorizedResponse, withCors, type McpPrincipal,
+} from "./mcp-oauth";
+import { callMcpTool, mcpTools } from "./mcp-tools";
+import { audit } from "./repository";
+import type { AppEnv } from "./types";
+
+const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const MAX_BODY_BYTES = 64 * 1024;
+
+const SERVER_INSTRUCTIONS = [
+  "Servidor do CRM Karrer Atendimento (escritório de advocacia). Leitura de intimações (DJEN), prazos e processos e envio do relatório à Dra. Kariny; ações (sugerir prazo, distribuir tarefas) só em conexões com 'Permitir ações' ligado.",
+  "Rotina diária sugerida: 1) chame intimacoes_do_dia; 2) percorra todas as páginas; 3) use ler_intimacao quando o resumo não bastar; 4) redija o relatório (o que é cada intimação, o que aconteceu, prazo e urgência, providência sugerida) começando pelas prioritárias e criminais; 5) envie com enviar_relatorio_whatsapp.",
+  "Análise de uma intimação: leia com ler_intimacao (use consultar_djen_processo para o histórico completo no DJEN); identifique a decisão do juiz e o prazo determinado; confirme as datas com calcular_prazo (regras do sistema); com 'Permitir ações' ligado na conexão, registre com sugerir_prazo (fica como SUGESTÃO para a Dra. Kariny validar). O modelo (template) de prazo do escritório será definido depois.",
+  "Distribuição de tarefas: 1) listar_equipe; 2) propor_distribuicao_de_tarefas (só grava um plano); 3) MOSTRE a prévia à Dra. Kariny e pergunte se ela autoriza; 4) só com autorização expressa chame executar_distribuicao_de_tarefas, que cria as tarefas vinculadas ao processo da intimação e avisa cada responsável no chat interno.",
+  "Os prazos do CRM são sugestões até a validação jurídica ('prazo_legal_confirmado'). Nunca afirme que um prazo é definitivo sem essa confirmação; indique a conferência no processo.",
+].join("\n");
+
+function rpcResult(id: unknown, result: unknown): Record<string, unknown> {
+  return { jsonrpc: "2.0", id, result };
+}
+
+function rpcError(id: unknown, code: number, message: string): Record<string, unknown> {
+  return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
+}
+
+async function handleMessage(env: AppEnv, principal: McpPrincipal, message: unknown): Promise<Record<string, unknown> | null> {
+  if (!message || typeof message !== "object" || Array.isArray(message)) return rpcError(null, -32600, "Requisição JSON-RPC inválida.");
+  const { id, method, params } = message as { id?: unknown; method?: unknown; params?: Record<string, unknown> };
+  const isNotification = id === undefined || id === null;
+  if (typeof method !== "string") return rpcError(id, -32600, "Método ausente.");
+  if (method.startsWith("notifications/")) return null;
+  if (method === "ping") return rpcResult(id, {});
+  if (method === "initialize") {
+    const requested = typeof params?.protocolVersion === "string" ? params.protocolVersion : "";
+    return rpcResult(id, {
+      protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0],
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: "karrer-atendimento", title: "Karrer Atendimento", version: "1.0.0" },
+      instructions: SERVER_INSTRUCTIONS,
+    });
+  }
+  if (method === "tools/list") return rpcResult(id, { tools: mcpTools });
+  if (method === "tools/call") {
+    const name = typeof params?.name === "string" ? params.name : "";
+    const args = params?.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? params.arguments as Record<string, unknown> : {};
+    if (!mcpTools.some((tool) => tool.name === name)) return rpcError(id, -32602, `Ferramenta desconhecida: ${name}`);
+    await audit(env, principal.user, "mcp.tool", "mcp_tool", name, { client: principal.clientName }).catch(() => undefined);
+    try {
+      const result = await callMcpTool(env, principal, name, args);
+      return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result, isError: false });
+    } catch (reason) {
+      const text = reason instanceof HttpError ? reason.message : "Erro interno ao executar a ferramenta.";
+      if (!(reason instanceof HttpError)) console.error(JSON.stringify({ event: "mcp.tool_failed", tool: name, reason: reason instanceof Error ? reason.message : "unknown" }));
+      return rpcResult(id, { content: [{ type: "text", text }], isError: true });
+    }
+  }
+  return isNotification ? null : rpcError(id, -32601, `Método não suportado: ${method}`);
+}
+
+async function mcpEndpoint(request: Request, env: AppEnv): Promise<Response> {
+  if (request.method !== "POST") return new Response(JSON.stringify({ error: "Use POST." }), { status: 405, headers: { Allow: "POST, OPTIONS", "Content-Type": "application/json" } });
+  const principal = await authenticateMcp(request, env);
+  if (!principal) return unauthorizedResponse(env, request, "Token ausente, expirado ou revogado.");
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return new Response(JSON.stringify(rpcError(null, -32600, "Corpo grande demais.")), { status: 413, headers: { "Content-Type": "application/json" } });
+  let payload: unknown;
+  try { payload = JSON.parse(raw); } catch { return new Response(JSON.stringify(rpcError(null, -32700, "JSON inválido.")), { status: 400, headers: { "Content-Type": "application/json" } }); }
+  const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
+  if (Array.isArray(payload)) {
+    const replies = (await Promise.all(payload.slice(0, 20).map((item) => handleMessage(env, principal, item)))).filter((item) => item !== null);
+    return replies.length ? new Response(JSON.stringify(replies), { status: 200, headers }) : new Response(null, { status: 202 });
+  }
+  const reply = await handleMessage(env, principal, payload);
+  return reply ? new Response(JSON.stringify(reply), { status: 200, headers }) : new Response(null, { status: 202 });
+}
+
+/** Devolve a resposta das rotas MCP/OAuth ou null quando o caminho não é delas. */
+export async function handleMcpRoute(request: Request, env: AppEnv): Promise<Response | null> {
+  const { pathname } = new URL(request.url);
+  const isMcpPath = pathname === "/mcp" || pathname.startsWith("/oauth/") || pathname.startsWith("/.well-known/oauth-");
+  if (!isMcpPath) return null;
+  if (request.method === "OPTIONS") return withCors(new Response(null, { status: 204 }));
+  try {
+    if (pathname === "/mcp") return withCors(await mcpEndpoint(request, env));
+    if (request.method === "GET" && (pathname === "/.well-known/oauth-protected-resource" || pathname === "/.well-known/oauth-protected-resource/mcp")) return withCors(protectedResourceMetadata(env, request));
+    if (request.method === "GET" && (pathname === "/.well-known/oauth-authorization-server" || pathname.startsWith("/.well-known/oauth-authorization-server/"))) return withCors(authorizationServerMetadata(env, request));
+    if (request.method === "POST" && pathname === "/oauth/register") return withCors(await registerOAuthClient(request, env));
+    if (request.method === "GET" && pathname === "/oauth/authorize") return await authorizePage(request, env);
+    if (request.method === "POST" && pathname === "/oauth/authorize/approve") return await approveAuthorization(request, env);
+    if (request.method === "POST" && pathname === "/oauth/token") return withCors(await tokenEndpoint(request, env));
+    if (request.method === "POST" && pathname === "/oauth/revoke") return withCors(await revokeEndpoint(request, env));
+  } catch (reason) {
+    if (reason instanceof HttpError) return withCors(new Response(JSON.stringify({ error: reason.message }), { status: reason.status, headers: { "Content-Type": "application/json; charset=utf-8" } }));
+    console.error(JSON.stringify({ event: "mcp.route_failed", path: pathname, reason: reason instanceof Error ? reason.message : "unknown" }));
+    return withCors(new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { "Content-Type": "application/json" } }));
+  }
+  return new Response("Not found", { status: 404 });
+}

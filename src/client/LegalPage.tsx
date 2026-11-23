@@ -1,7 +1,8 @@
-import { AlertTriangle, Archive, ArchiveRestore, ArrowRightLeft, Bot, BriefcaseBusiness, Building2, Calendar, CheckCircle2, Clock3, FileText, Gavel, History, ListTodo, LoaderCircle, Mail, MapPin, MessageCircle, MessageSquare, Paperclip, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, Users, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { api } from "./api";
-import type { LegalReferral, LegalReferralTimelineItem } from "./types";
+import { AlertTriangle, Archive, ChevronDown, Search, ArchiveRestore, ArrowRightLeft, Bot, BriefcaseBusiness, Building2, Calendar, CheckCircle2, Clock3, FileText, Gavel, History, ListTodo, LoaderCircle, Mail, MapPin, MessageCircle, MessageSquare, Paperclip, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, Users, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, initials } from "./api";
+import "./legal-v2.css";
+import type { LegalReferral, LegalReferralTimelineItem, ProcessPrefill } from "./types";
 
 const conversationTimelineLabel: Record<string, string> = {
   "conversation.assign": "Atendimento atribuído",
@@ -79,8 +80,59 @@ function formatDateTime(value: string | null | undefined): string {
   if (Number.isNaN(date.getTime())) return formatDate(value);
   return date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
+const referralStatusLabel: Record<"pending" | "filed", string> = { pending: "Aguardando protocolo", filed: "Protocolado" };
+type StatusFilter = "all" | "pending" | "filed";
 
-export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversationId: string) => void; onOpenProcess: (processId: string) => void }) {
+function ReferralStatusBadge({ status, onClick, label }: { status: "pending" | "filed"; onClick?: () => void; label?: string }) {
+  const content = <>{status === "filed" ? <CheckCircle2 size={13} /> : <Clock3 size={13} />}<span>{referralStatusLabel[status]}</span>{onClick && <ChevronDown size={14} />}</>;
+  if (!onClick) return <span className={`lgl-status ${status}`}>{content}</span>;
+  return <button type="button" className={`lgl-status interactive ${status}`} onClick={(event) => { event.stopPropagation(); onClick(); }} aria-label={label ?? `Alterar status: ${referralStatusLabel[status]}`} title="Alterar status">{content}</button>;
+}
+
+function StatusModal({ referral, saving, error, onClose, onSave }: { referral: LegalReferral; saving: boolean; error: string; onClose: () => void; onSave: (status: "pending" | "filed") => void }) {
+  const [draft, setDraft] = useState<"pending" | "filed">(referral.status === "pending" ? "filed" : referral.status);
+  const name = referral.contactName ?? referral.contactPhone;
+  const unchanged = draft === referral.status;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !saving) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, saving]);
+  return <div className="lgl-backdrop" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}>
+    <section className="lgl-modal" role="dialog" aria-modal="true" aria-labelledby="lgl-modal-title">
+      <header><h2 id="lgl-modal-title">Atualizar status</h2><button type="button" className="lgl-icon-button" onClick={onClose} disabled={saving} aria-label="Fechar"><X size={18} /></button></header>
+      <div className="lgl-modal-client"><span className="lgl-avatar">{initials(name)}</span><div><strong>{name}</strong><small>{referral.contactPhone}</small></div></div>
+      <div className="lgl-modal-current"><span>Status atual:</span><strong className={referral.status}>{referralStatusLabel[referral.status]}</strong></div>
+      <div className="lgl-modal-options" role="radiogroup" aria-label="Novo status">
+        {(["pending", "filed"] as const).map((value) => <button type="button" role="radio" aria-checked={draft === value} className={draft === value ? "selected" : ""} key={value} disabled={saving} onClick={() => setDraft(value)}>
+          <i aria-hidden="true" /><span>{referralStatusLabel[value]}</span>
+        </button>)}
+      </div>
+      {error && <p className="lgl-modal-error" role="alert">{error}</p>}
+      <footer><button type="button" className="lgl-btn ghost" onClick={onClose} disabled={saving}>Cancelar</button><button type="button" className="lgl-btn primary" onClick={() => onSave(draft)} disabled={saving || unchanged}>{saving ? "Salvando…" : "Salvar status"}</button></footer>
+    </section>
+  </div>;
+}
+
+/** Depois de "protocolado": leva a pessoa direto ao cadastro do processo (cliente já preenchido). */
+function RegisterProcessModal({ referral, onClose, onRegister }: { referral: LegalReferral; onClose: () => void; onRegister: () => void }) {
+  const name = referral.contactName ?? referral.contactPhone;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return <div className="lgl-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <section className="lgl-modal lgl-register-modal" role="dialog" aria-modal="true" aria-labelledby="lgl-register-title">
+      <header><h2 id="lgl-register-title">Processo protocolado</h2><button type="button" className="lgl-icon-button" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header>
+      <div className="lgl-modal-client"><span className="lgl-avatar">{initials(name)}</span><div><strong>{name}</strong><small>{referral.contactPhone}</small></div></div>
+      <p className="lgl-register-text">Gerou o número do processo? Cadastre-o agora no Karrer para acompanhar prazos e intimações. Ao salvar, a equipe é avisada no chat de que foi dada entrada no processo.</p>
+      <footer><button type="button" className="lgl-btn ghost" onClick={onClose}>Fazer depois</button><button type="button" className="lgl-btn primary" onClick={onRegister}><BriefcaseBusiness size={14} /> Cadastrar processo agora</button></footer>
+    </section>
+  </div>;
+}
+
+export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canRegisterProcess = false }: { onOpenLead: (conversationId: string) => void; onOpenProcess: (processId: string) => void; onRegisterProcess?: (prefill: ProcessPrefill) => void; canRegisterProcess?: boolean }) {
   const [referrals, setReferrals] = useState<LegalReferral[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
@@ -92,29 +144,56 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
   const [historyItems, setHistoryItems] = useState<LegalReferralTimelineItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyLoadedFor, setHistoryLoadedFor] = useState<string | null>(null);
+  const [filter, setFilter] = useState<StatusFilter>("all");
+  const [search, setSearch] = useState("");
+  const [statusTargetId, setStatusTargetId] = useState<string | null>(null);
+  const [statusSaving, setStatusSaving] = useState(false);
+  const [statusError, setStatusError] = useState("");
+  const [registerTargetId, setRegisterTargetId] = useState<string | null>(null);
+  function startRegister(referral: LegalReferral) {
+    setRegisterTargetId(null);
+    onRegisterProcess?.({ contactId: referral.contactId, contactName: referral.contactName ?? referral.contactPhone, contactCpf: referral.contactCpf ?? null, referralId: referral.id });
+  }
+  const noticeTimer = useRef<number | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const result = await api<{ referrals: LegalReferral[] }>("/api/legal-referrals");
       setReferrals(Array.isArray(result.referrals) ? result.referrals : []);
     } catch (reason) {
       setNotice({ tone: "error", message: reason instanceof Error ? reason.message : "Não foi possível carregar os encaminhamentos." });
-    } finally { setLoading(false); }
+    } finally { if (!silent) setLoading(false); }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => () => { if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current); }, []);
 
-  async function setStatus(referral: LegalReferral, status: "pending" | "filed") {
-    setBusyId(referral.id);
-    setNotice(null);
+  function showNotice(tone: "success" | "error", message: string) {
+    setNotice({ tone, message });
+    if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
+    if (tone === "success") noticeTimer.current = window.setTimeout(() => setNotice(null), 4000);
+  }
+
+  function openStatusModal(referral: LegalReferral) { setStatusError(""); setStatusTargetId(referral.id); }
+
+  /** Persiste em PATCH /api/legal-referrals/:id ({ status: "pending" | "filed" }) e atualiza a lista local sem recarregar a página. */
+  async function saveStatus(status: "pending" | "filed") {
+    const target = referrals.find((item) => item.id === statusTargetId);
+    if (!target || statusSaving) return;
+    setStatusSaving(true); setStatusError("");
     try {
-      await api(`/api/legal-referrals/${referral.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
-      await load();
-      setNotice({ tone: "success", message: status === "filed" ? "Marcado como protocolado." : "Encaminhamento reaberto." });
+      await api(`/api/legal-referrals/${target.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      const now = new Date().toISOString();
+      setReferrals((current) => current.map((item) => item.id === target.id ? { ...item, status, filedAt: status === "filed" ? now : null, updatedAt: now } : item));
+      setStatusTargetId(null);
+      showNotice("success", status === "filed" ? "Status atualizado: Protocolado." : "Status atualizado: Aguardando protocolo.");
+      // Protocolado e ainda sem processo cadastrado: abre o modal para cadastrar o processo.
+      if (status === "filed" && canRegisterProcess && !target.process) setRegisterTargetId(target.id);
+      void load(true);
     } catch (reason) {
-      setNotice({ tone: "error", message: reason instanceof Error ? reason.message : "Não foi possível atualizar o encaminhamento." });
-    } finally { setBusyId(null); }
+      setStatusError(reason instanceof Error ? reason.message : "Não foi possível salvar o status. Tente novamente.");
+    } finally { setStatusSaving(false); }
   }
 
   async function saveMessage(referral: LegalReferral) {
@@ -122,9 +201,9 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
     try {
       await api(`/api/legal-referrals/${referral.id}`, { method: "PATCH", body: JSON.stringify({ message: messageDraft.trim() || null }) });
       setEditingId(null);
-      await load();
+      await load(true);
     } catch (reason) {
-      setNotice({ tone: "error", message: reason instanceof Error ? reason.message : "Não foi possível salvar a observação." });
+      showNotice("error", reason instanceof Error ? reason.message : "Não foi possível salvar a observação.");
     } finally { setBusyId(null); }
   }
 
@@ -141,7 +220,7 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
       setHistoryItems(Array.isArray(result.timeline) ? result.timeline : []);
       setHistoryLoadedFor(referralId);
     } catch (reason) {
-      setNotice({ tone: "error", message: reason instanceof Error ? reason.message : "Não foi possível carregar o histórico." });
+      showNotice("error", reason instanceof Error ? reason.message : "Não foi possível carregar o histórico.");
     } finally { setHistoryLoading(false); }
   }, []);
 
@@ -152,53 +231,72 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
   const pendingCount = referrals.filter((item) => item.status === "pending").length;
   const filedCount = referrals.filter((item) => item.status === "filed").length;
   const detail = detailId ? referrals.find((item) => item.id === detailId) ?? null : null;
+  const statusTarget = statusTargetId ? referrals.find((item) => item.id === statusTargetId) ?? null : null;
+  const term = search.trim().toLowerCase();
+  const visible = referrals.filter((item) => (filter === "all" || item.status === filter)
+    && (!term || `${item.contactName ?? ""} ${item.contactPhone} ${item.process?.internalCode ?? ""}`.toLowerCase().includes(term)));
+  const kpis: Array<{ key: StatusFilter; label: string; value: number }> = [
+    { key: "all", label: "Encaminhamentos", value: referrals.length },
+    { key: "pending", label: "Aguardando protocolo", value: pendingCount },
+    { key: "filed", label: "Protocolados", value: filedCount },
+  ];
 
-  return <section className="page legal-page">
-    <header className="legal-hero">
-      <div><span className="eyebrow">Operação jurídica</span><h1>Encaminhamentos para o Jurídico</h1><p>Leads com contrato assinado encaminhados para dar entrada no processo, com histórico ligado ao Chat, aos Processos e às Intimações.</p></div>
-      <button type="button" className="outline" onClick={() => void load()}><RefreshCw size={14} /> Atualizar</button>
+  return <section className="page legal-page lgl-page">
+    <header className="lgl-hero">
+      <div className="lgl-hero-copy">
+        <span className="lgl-eyebrow">Operação jurídica</span>
+        <h1>Encaminhamentos para o Jurídico</h1>
+        <p>Leads com contrato assinado enviados para dar entrada no processo, com histórico ligado ao Chat, Processos e Intimações.</p>
+      </div>
+      <button type="button" className="lgl-btn ghost" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} /> Atualizar</button>
     </header>
-    {notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}
-    <div className="legal-kpis">
-      <div><span>Encaminhamentos</span><strong>{referrals.length}</strong></div>
-      <div><span>Aguardando protocolo</span><strong>{pendingCount}</strong></div>
-      <div><span>Protocolados</span><strong>{filedCount}</strong></div>
+    {notice && <div className={`lgl-notice ${notice.tone}`} role="status">{notice.tone === "success" ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}<span>{notice.message}</span><button type="button" onClick={() => setNotice(null)} aria-label="Fechar aviso"><X size={14} /></button></div>}
+    <div className="lgl-kpis" role="tablist" aria-label="Filtrar por status">
+      {kpis.map((item) => <button type="button" role="tab" aria-selected={filter === item.key} className={`lgl-kpi${filter === item.key ? " active" : ""}`} key={item.key} onClick={() => setFilter(item.key)}><span>{item.label}</span><strong>{item.value}</strong></button>)}
     </div>
-    <div className="legal-referral-list">
-      {loading ? <div className="card legal-empty"><LoaderCircle className="spin" size={22} /> Carregando encaminhamentos...</div>
-        : referrals.length === 0 ? <div className="card legal-empty"><Scale size={28} /><strong>Nenhum encaminhamento ainda</strong><p>Quando um atendente marcar "Contrato assinado" e encaminhar para o jurídico no Chat, o lead aparece aqui.</p></div>
-        : referrals.map((referral) => {
+    <div className="lgl-toolbar">
+      <label className="lgl-search"><Search size={15} /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por nome, telefone ou processo" aria-label="Buscar encaminhamento" /></label>
+      <span className="lgl-count">{visible.length} {visible.length === 1 ? "encaminhamento" : "encaminhamentos"}</span>
+    </div>
+    <div className="lgl-list">
+      {loading ? <div className="lgl-empty"><LoaderCircle className="spin" size={22} /> Carregando encaminhamentos...</div>
+        : referrals.length === 0 ? <div className="lgl-empty"><Scale size={28} /><strong>Nenhum encaminhamento ainda</strong><p>Quando um atendente marcar "Contrato assinado" e encaminhar para o jurídico no Chat, o lead aparece aqui.</p></div>
+        : visible.length === 0 ? <div className="lgl-empty"><Search size={26} /><strong>Nada encontrado</strong><p>Nenhum encaminhamento corresponde ao filtro ou à busca atual.</p></div>
+        : visible.map((referral) => {
           const busy = busyId === referral.id;
-          return <article className={`card legal-referral-card${referral.status === "filed" ? " is-filed" : ""}`} key={referral.id} onClick={() => openDetail(referral)} role="button" tabIndex={0} aria-label={`Ver detalhes de ${referral.contactName ?? referral.contactPhone}`} onKeyDown={(event) => { if (event.key === "Enter") openDetail(referral); }}>
-            <header className="legal-referral-head">
-              <div className="legal-referral-identity"><span className="legal-referral-avatar">{(referral.contactName ?? referral.contactPhone).slice(0, 1).toUpperCase()}</span><div><strong>{referral.contactName ?? referral.contactPhone}</strong><small>{referral.contactPhone}</small></div></div>
-              <span className={`legal-referral-status ${referral.status}`}>{referral.status === "filed" ? <><CheckCircle2 size={12} /> Protocolado</> : <><Clock3 size={12} /> Aguardando protocolo</>}</span>
+          const name = referral.contactName ?? referral.contactPhone;
+          return <article className={`lgl-card${referral.status === "filed" ? " is-filed" : ""}`} key={referral.id} onClick={() => openDetail(referral)} role="button" tabIndex={0} aria-label={`Ver detalhes de ${name}`} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openDetail(referral); } }}>
+            <header className="lgl-card-head">
+              <div className="lgl-identity"><span className="lgl-avatar">{initials(name)}</span><div><strong>{name}</strong><small>{referral.contactPhone}</small></div></div>
+              <ReferralStatusBadge status={referral.status} onClick={() => openStatusModal(referral)} />
             </header>
-            <div className="legal-referral-tags">
-              <span className="legal-referral-tag contract"><CheckCircle2 size={12} /> Contrato assinado</span>
-              {referral.process && <span className="legal-referral-tag process"><BriefcaseBusiness size={12} /> {referral.process.internalCode}</span>}
-              {referral.publicationCount > 0 && <span className={`legal-referral-tag publications${referral.criminalPublicationCount > 0 ? " criminal" : ""}`}>{referral.criminalPublicationCount > 0 ? <AlertTriangle size={12} /> : <Gavel size={12} />} {referral.publicationCount} {referral.publicationCount === 1 ? "intimação" : "intimações"}{referral.criminalPublicationCount > 0 ? " · Criminal" : ""}</span>}
+            <div className="lgl-tags">
+              <span className="lgl-tag contract"><CheckCircle2 size={12} /> Contrato assinado</span>
+              {referral.process && <span className="lgl-tag process"><BriefcaseBusiness size={12} /> {referral.process.internalCode}</span>}
+              {referral.publicationCount > 0 && <span className={`lgl-tag publications${referral.criminalPublicationCount > 0 ? " criminal" : ""}`}>{referral.criminalPublicationCount > 0 ? <AlertTriangle size={12} /> : <Gavel size={12} />} {referral.publicationCount} {referral.publicationCount === 1 ? "intimação" : "intimações"}{referral.criminalPublicationCount > 0 ? " · Criminal" : ""}</span>}
+              {referral.status === "filed" && referral.filedAt && <span className="lgl-tag filed">Protocolado em {formatDateTime(referral.filedAt)}</span>}
             </div>
-            {editingId === referral.id ? <div className="legal-referral-message-edit" onClick={(event) => event.stopPropagation()}>
+            {editingId === referral.id ? <div className="lgl-message-edit" onClick={(event) => event.stopPropagation()}>
               <textarea value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} rows={3} placeholder="Observação para a equipe jurídica" disabled={busy} />
-              <div className="legal-referral-message-edit-actions"><button type="button" className="outline" onClick={() => setEditingId(null)} disabled={busy}>Cancelar</button><button type="button" className="primary" onClick={() => void saveMessage(referral)} disabled={busy}>{busy ? "Salvando..." : "Salvar"}</button></div>
-            </div> : referral.message ? <blockquote className="legal-referral-message"><MessageSquare size={13} /><p>{referral.message}</p><cite>{referral.createdByName} · {formatDateTime(referral.createdAt)}</cite><button type="button" className="legal-referral-message-edit-button" onClick={(event) => { event.stopPropagation(); setEditingId(referral.id); setMessageDraft(referral.message ?? ""); }} disabled={busy}><Pencil size={12} /></button></blockquote>
-              : <p className="legal-referral-message-empty">Nenhuma observação enviada pelo atendente. <button type="button" onClick={(event) => { event.stopPropagation(); setEditingId(referral.id); setMessageDraft(""); }} disabled={busy}>Adicionar</button></p>}
-            <div className="legal-referral-actions">
-              <strong>Ações</strong>
-              <div className="legal-referral-actions-row">
-                {referral.status === "pending"
-                  ? <button type="button" className="primary" onClick={(event) => { event.stopPropagation(); void setStatus(referral, "filed"); }} disabled={busy}>{busy ? "Salvando..." : "Marcar como protocolado"}</button>
-                  : <><span className="legal-referral-filed-note"><CheckCircle2 size={13} /> Protocolado em {formatDateTime(referral.filedAt)}</span>
-                    {referral.process && <button type="button" className="outline" onClick={(event) => { event.stopPropagation(); onOpenProcess(referral.process!.id); }}><BriefcaseBusiness size={13} /> Ver processo</button>}
-                    <button type="button" className="outline" onClick={(event) => { event.stopPropagation(); void setStatus(referral, "pending"); }} disabled={busy}>Reabrir</button></>}
-                <button type="button" className="outline" onClick={(event) => { event.stopPropagation(); onOpenLead(referral.conversationId); }}><Send size={13} /> Abrir lead</button>
-                <button type="button" className="outline" onClick={(event) => { event.stopPropagation(); openDetail(referral); }}><History size={13} /> Ver detalhes</button>
+              <div><button type="button" className="lgl-btn ghost" onClick={() => setEditingId(null)} disabled={busy}>Cancelar</button><button type="button" className="lgl-btn primary" onClick={() => void saveMessage(referral)} disabled={busy}>{busy ? "Salvando..." : "Salvar"}</button></div>
+            </div> : referral.message ? <blockquote className="lgl-message"><MessageSquare size={14} /><p>{referral.message}</p><cite>{referral.createdByName} · {formatDateTime(referral.createdAt)}</cite><button type="button" className="lgl-icon-button" aria-label="Editar observação" onClick={(event) => { event.stopPropagation(); setEditingId(referral.id); setMessageDraft(referral.message ?? ""); }} disabled={busy}><Pencil size={13} /></button></blockquote>
+              : <p className="lgl-message-empty">Nenhuma observação enviada pelo atendente. <button type="button" onClick={(event) => { event.stopPropagation(); setEditingId(referral.id); setMessageDraft(""); }} disabled={busy}>Adicionar</button></p>}
+            <footer className="lgl-actions">
+              <span className="lgl-actions-label">Ações</span>
+              <div>
+                {referral.status === "pending" && <button type="button" className="lgl-btn primary" onClick={(event) => { event.stopPropagation(); openStatusModal(referral); }}>Marcar como protocolado</button>}
+                {referral.status === "filed" && <button type="button" className="lgl-btn ghost" onClick={(event) => { event.stopPropagation(); openStatusModal(referral); }}><Clock3 size={14} /> Alterar status</button>}
+                {referral.status === "filed" && !referral.process && canRegisterProcess && <button type="button" className="lgl-btn primary" onClick={(event) => { event.stopPropagation(); startRegister(referral); }}><BriefcaseBusiness size={14} /> Cadastrar processo</button>}
+                {referral.process && <button type="button" className="lgl-btn ghost" onClick={(event) => { event.stopPropagation(); onOpenProcess(referral.process!.id); }}><BriefcaseBusiness size={14} /> Ver processo</button>}
+                <button type="button" className="lgl-btn ghost" onClick={(event) => { event.stopPropagation(); onOpenLead(referral.conversationId); }}><Send size={14} /> Abrir lead</button>
+                <button type="button" className="lgl-btn ghost" onClick={(event) => { event.stopPropagation(); openDetail(referral); }}><History size={14} /> Ver detalhes</button>
               </div>
-            </div>
+            </footer>
           </article>;
         })}
     </div>
+    {registerTargetId && referrals.find((item) => item.id === registerTargetId) && <RegisterProcessModal referral={referrals.find((item) => item.id === registerTargetId)!} onClose={() => setRegisterTargetId(null)} onRegister={() => startRegister(referrals.find((item) => item.id === registerTargetId)!)} />}
+    {statusTarget && <StatusModal key={statusTarget.id} referral={statusTarget} saving={statusSaving} error={statusError} onClose={() => setStatusTargetId(null)} onSave={(status) => void saveStatus(status)} />}
     {detail && <div className="legal-history-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setDetailId(null)}>
       <section className="legal-history-modal">
         <header>
@@ -244,10 +342,10 @@ export function LegalPage({ onOpenLead, onOpenProcess }: { onOpenLead: (conversa
               <strong>Ações</strong>
               <div className="legal-referral-actions-row">
                 {detail.status === "pending"
-                  ? <button type="button" className="primary" onClick={() => void setStatus(detail, "filed")} disabled={busyId === detail.id}>{busyId === detail.id ? "Salvando..." : "Marcar como protocolado"}</button>
+                  ? <button type="button" className="primary" onClick={() => openStatusModal(detail)}>Marcar como protocolado</button>
                   : <><span className="legal-referral-filed-note"><CheckCircle2 size={13} /> Protocolado em {formatDateTime(detail.filedAt)}</span>
                     {detail.process && <button type="button" className="outline" onClick={() => onOpenProcess(detail.process!.id)}><BriefcaseBusiness size={13} /> Ver processo</button>}
-                    <button type="button" className="outline" onClick={() => void setStatus(detail, "pending")} disabled={busyId === detail.id}>Reabrir</button></>}
+                    <button type="button" className="outline" onClick={() => openStatusModal(detail)}>Alterar status</button></>}
                 <button type="button" className="outline" onClick={() => onOpenLead(detail.conversationId)}><Send size={13} /> Abrir lead</button>
               </div>
             </div>

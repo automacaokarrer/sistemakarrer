@@ -1,7 +1,8 @@
-import { AlertCircle, BriefcaseBusiness, Building2, CheckCircle2, ChevronRight, FileText, LoaderCircle, Mail, Phone, Plus, RefreshCw, Search, ShieldCheck, UploadCloud, X } from "lucide-react";
+import { AlertCircle, BriefcaseBusiness, Building2, CheckCircle2, ChevronRight, FileText, FolderOpen, LoaderCircle, Mail, Phone, Plus, RefreshCw, Search, ShieldCheck, Trash2, UploadCloud, X } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { emptyForm, ProcessFormModal, type LawyerOption, type ParentProcessOption, type ProcessForm, type UserOption } from "./ProcessesPage";
+import { maskBrazilianPhone, maskCnpj } from "./masks";
 import type { Contact, User } from "./types";
 
 type AccessoryCard = {
@@ -11,6 +12,8 @@ type AccessoryCard = {
   companyId: string | null;
   contactName: string | null;
   companyCnpj: string | null;
+  companyLegalName?: string | null;
+  companyTradeName?: string | null;
   processId: string | null;
   status: string;
   title: string | null;
@@ -43,7 +46,10 @@ type AccessState = {
     companyCnpj?: string | null;
     expiresAt: string;
     createdAt: string;
+    token?: string;
+    intakeUrl?: string | null;
   } | null;
+  links?: Array<{ id: string; companyId: string | null; contactName: string | null; companyCnpj?: string | null; createdAt: string }>;
 };
 
 type AccessoryCompany = {
@@ -106,9 +112,15 @@ function extractedValue(fields: AccessoryCardDetail["extractedFields"], keys: st
 
 function formFromCard(card: AccessoryCardDetail): ProcessForm {
   const cnjNumber = extractedValue(card.extractedFields, ["cnj", "cnj_number", "numero_cnj"]);
-  const title = extractedValue(card.extractedFields, ["title", "process_title", "processo_titulo"]) || card.title || `Processo de ${card.contactName ?? "cliente"}`;
-  const ownerName = card.contactName ?? "";
-  const ownerDocument = card.companyCnpj ?? extractedValue(card.extractedFields, ["cnpj", "company_cnpj", "cpf_cnpj"]);
+  const title = extractedValue(card.extractedFields, ["title", "process_title", "processo_titulo"]) || card.title || "Processo recebido";
+  // O "cliente" do processo é a PARTE extraída do documento (ex: Sérgio da Silva),
+  // nunca a empresa que enviou pela Assessoria (ex: DNA). A Assessoria aparece como contexto nas notas.
+  const parteNome = extractedValue(card.extractedFields, ["parte_nome", "client_name", "parte"]);
+  const parteDoc = extractedValue(card.extractedFields, ["cpf_cnpj", "cnpj", "cpf", "client_document", "document"]);
+  const contrapartNome = extractedValue(card.extractedFields, ["contraparte_nome", "contraparte"]);
+  const assessoria = card.companyTradeName ?? card.companyLegalName ?? "Assessoria";
+  const tipo = extractedValue(card.extractedFields, ["tipo_documento"]);
+  const resumo = extractedValue(card.extractedFields, ["resumo"]);
   return {
     ...emptyForm,
     title,
@@ -119,10 +131,17 @@ function formFromCard(card: AccessoryCardDetail): ProcessForm {
     comarca: extractedValue(card.extractedFields, ["comarca", "city"]),
     courtDivision: extractedValue(card.extractedFields, ["court_division", "vara"]),
     courtBody: extractedValue(card.extractedFields, ["court_body", "orgao_julgador"]),
-    clientParty: ownerName,
-    clientDocument: ownerDocument,
-    clientContactId: card.contactId,
-    notes: "Recebido pela área Processos Acessoria. Valide os dados extraídos e complete o cadastro antes de salvar.",
+    clientParty: parteNome,
+    clientDocument: parteDoc,
+    clientContactId: null,
+    activeParty: parteNome,
+    passiveParty: contrapartNome,
+    notes: [
+      `Recebido via Assessoria ${assessoria}${card.companyCnpj ? ` (CNPJ ${card.companyCnpj})` : ""}.`,
+      tipo ? `Tipo de documento: ${tipo}.` : "",
+      resumo ? `Resumo: ${resumo}` : "",
+      "Valide os dados extraídos antes de salvar.",
+    ].filter(Boolean).join(" "),
   };
 }
 
@@ -152,6 +171,9 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
   const [companyForm, setCompanyForm] = useState<CompanyForm>(emptyCompanyForm);
   const [companyBusy, setCompanyBusy] = useState(false);
   const [accessState, setAccessState] = useState<AccessState>({ active: false, access: null });
+  const [activeLinks, setActiveLinks] = useState<NonNullable<AccessState["links"]>>([]);
+  const [generatedLink, setGeneratedLink] = useState<{ url: string; company: string } | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState("");
   const [accessCompanyId, setAccessCompanyId] = useState("");
   const [accessBusy, setAccessBusy] = useState(false);
 
@@ -170,7 +192,7 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
     try {
       const result = await api<AccessState>("/api/accessory/access");
       setAccessState({ active: Boolean(result.active && result.access), access: result.access ?? null });
-      setAccessCompanyId(result.access?.companyId ?? "");
+      setActiveLinks(Array.isArray(result.links) ? result.links : result.access ? [result.access] : []);
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível consultar o recebimento.", tone: "error" });
     }
@@ -216,6 +238,19 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
     } finally { setDetailLoading(false); }
   }
 
+  async function deleteCard(card: AccessoryCard) {
+    if (!window.confirm(`Apagar o card "${card.title || "sem título"}" e os arquivos enviados? Esta ação não pode ser desfeita.`)) return;
+    setNotice(null);
+    try {
+      await api(`/api/accessory/process-cards/${encodeURIComponent(card.id)}`, { method: "DELETE" });
+      setCards((prev) => prev.filter((item) => item.id !== card.id));
+      if (selected && selected.id === card.id) setSelected(null);
+      setNotice({ message: "Card apagado.", tone: "success" });
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível apagar o card.", tone: "error" });
+    }
+  }
+
   function openProcessForm() {
     if (!selected) return;
     setForm(formFromCard(selected));
@@ -236,22 +271,38 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
         body: JSON.stringify({ companyId: accessCompanyId }),
       });
       setAccessState({ active: Boolean(result.active && result.access), access: result.access ?? null });
+      await loadAccess();
       const company = companies.find((item) => item.id === accessCompanyId);
-      setNotice({ message: `Envio liberado para ${company?.tradeName || company?.legalName || "a Assessoria selecionada"}.`, tone: "success" });
+      const companyLabelText = company?.tradeName || company?.legalName || "a Assessoria selecionada";
+      // O token raw só vem UMA VEZ na resposta. Guarda no estado local para exibir e copiar.
+      if (result.access?.intakeUrl) {
+        setGeneratedLink({ url: result.access.intakeUrl, company: companyLabelText });
+      }
+      setNotice({ message: `Envio liberado para ${companyLabelText}.`, tone: "success" });
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível liberar o envio.", tone: "error" });
     } finally { setAccessBusy(false); }
   }
 
-  async function revokeAccess() {
+  async function copyLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyFeedback("Link copiado para a área de transferência.");
+      window.setTimeout(() => setCopyFeedback(""), 2500);
+    } catch {
+      setCopyFeedback("Não foi possível copiar automaticamente — selecione e copie o link manualmente.");
+    }
+  }
+
+  async function revokeAccess(linkId: string, label: string) {
     if (accessBusy) return;
+    if (!window.confirm(`Bloquear o recebimento de ${label}? O link atual deixa de funcionar e, para voltar a receber, será preciso gerar outro.`)) return;
     setAccessBusy(true);
     setNotice(null);
     try {
-      await api<{ active: false }>("/api/accessory/access/revoke", { method: "POST" });
-      setAccessState({ active: false, access: null });
-      setAccessCompanyId("");
-      setNotice({ message: "Recebimento bloqueado. A página pública não aceita novos envios.", tone: "success" });
+      await api<{ active: false }>("/api/accessory/access/revoke", { method: "POST", body: JSON.stringify({ linkId }) });
+      await loadAccess();
+      setNotice({ message: `Recebimento de ${label} bloqueado. O link antigo não aceita mais envios.`, tone: "success" });
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível bloquear o envio.", tone: "error" });
     } finally { setAccessBusy(false); }
@@ -300,23 +351,51 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
   }
 
   return <section className="page accessory-processes-page">
-    <header className="accessory-page-heading">
-      <div><span className="eyebrow">Entrada da Assessoria</span><h1>Processos Acessoria</h1><p>Valide os documentos recebidos, confira os dados extraídos e cadastre o processo no fluxo normal.</p></div>
-      <button className="outline" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} /> Atualizar</button>
+    <header className="accessory-page-heading accessory-hero">
+      <div className="accessory-hero-icon" aria-hidden="true"><Building2 size={30} /></div>
+      <div className="accessory-hero-copy">
+        <span className="eyebrow">Entrada da Assessoria</span>
+        <h1>Processos Assessoria</h1>
+        <p>Valide os documentos recebidos, confira os dados extraídos e cadastre o processo no fluxo normal.</p>
+        <ol className="accessory-hero-steps" aria-label="Fluxo da Assessoria">
+          <li><UploadCloud size={14} /> Assessoria envia</li>
+          <li><ShieldCheck size={14} /> Equipe valida</li>
+          <li><BriefcaseBusiness size={14} /> Processo cadastrado</li>
+          <li><FolderOpen size={14} /> Arquivado no Drive</li>
+        </ol>
+      </div>
+      <div className="accessory-hero-side">
+        <span className={`accessory-hero-status ${accessState.active ? "open" : "closed"}`}><i />{accessState.active ? "Recebimento liberado" : "Recebimento bloqueado"}</span>
+        <button className="outline" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} /> Atualizar</button>
+      </div>
     </header>
     <section className="card accessory-release-panel">
       <div className="accessory-release-copy">
         <span className="eyebrow">Controle de recebimento</span>
-        <strong>{accessState.active ? `Envio liberado para ${accessState.access?.contactName ?? "a Assessoria selecionada"}` : "Envio bloqueado"}</strong>
-        <small>{accessState.active ? "A página fixa está aberta até a equipe bloquear o recebimento." : "Cadastre a empresa e libere o recebimento para a Assessoria que fará o envio neste momento."}</small>
+        <strong>{activeLinks.length ? `${activeLinks.length} ${activeLinks.length === 1 ? "Assessoria com envio liberado" : "Assessorias com envio liberado"}` : "Envio bloqueado"}</strong>
+        <small>Escolha a Assessoria e gere o link. Gerar outro link para a mesma Assessoria substitui o anterior; Assessorias diferentes podem ficar liberadas ao mesmo tempo.</small>
       </div>
-      {!accessState.active ? <div className="accessory-release-actions"><select value={accessCompanyId} onChange={(event) => setAccessCompanyId(event.target.value)} disabled={accessBusy || companies.length === 0} aria-label="Cadastro da Assessoria"><option value="">Selecione a empresa da Assessoria</option>{companies.filter((company) => company.active).map((company) => <option key={company.id} value={company.id}>{company.tradeName || company.legalName} · {formatCnpj(company.cnpj)}</option>)}</select><button className="outline accessory-company-trigger" onClick={() => setShowCompanyForm(true)} disabled={accessBusy}><Plus size={14} /> Cadastrar empresa</button><button className="primary" onClick={() => void releaseAccess()} disabled={accessBusy || !accessCompanyId}>{accessBusy ? "Liberando..." : "Liberar envio"}</button></div> : <button className="outline accessory-revoke-button" onClick={() => void revokeAccess()} disabled={accessBusy}>{accessBusy ? "Bloqueando..." : "Bloquear envio"}</button>}
+      <div className="accessory-release-actions"><select value={accessCompanyId} onChange={(event) => setAccessCompanyId(event.target.value)} disabled={accessBusy || companies.length === 0} aria-label="Cadastro da Assessoria"><option value="">Selecione a empresa da Assessoria</option>{companies.filter((company) => company.active).map((company) => <option key={company.id} value={company.id}>{company.tradeName || company.legalName} · {formatCnpj(company.cnpj)}</option>)}</select><button className="outline accessory-company-trigger" onClick={() => setShowCompanyForm(true)} disabled={accessBusy}><Plus size={14} /> Cadastrar empresa</button><button className="primary" onClick={() => void releaseAccess()} disabled={accessBusy || !accessCompanyId}>{accessBusy ? "Gerando..." : "Gerar link / liberar envio"}</button></div>
+      {activeLinks.length > 0 && <ul className="accessory-active-links" aria-label="Assessorias com envio liberado">{activeLinks.map((link) => <li key={link.id}><span className="accessory-hero-status open"><i />Liberado</span><strong>{link.contactName || "Assessoria"}</strong>{link.companyCnpj && <small>{formatCnpj(link.companyCnpj)}</small>}<button className="outline accessory-revoke-button" onClick={() => void revokeAccess(link.id, link.contactName || "esta Assessoria")} disabled={accessBusy}>Bloquear envio</button></li>)}</ul>}
     </section>
-    {showCompanyForm && <div className="accessory-company-backdrop" onMouseDown={(event) => event.target === event.currentTarget && !companyBusy && setShowCompanyForm(false)}><form className="accessory-company-modal" onSubmit={createCompany}><header><div><span className="eyebrow">Cadastro da Assessoria</span><h2><Building2 size={19} /> Nova empresa</h2><p>Esse cadastro será usado para liberar a página pública e receber os documentos.</p></div><button type="button" className="icon-button" onClick={() => setShowCompanyForm(false)} disabled={companyBusy} aria-label="Fechar"><X size={18} /></button></header><div className="accessory-company-grid"><label>Razão social<input value={companyForm.legalName} onChange={(event) => updateCompanyField("legalName", event.target.value)} required placeholder="Nome empresarial completo" /></label><label>Nome fantasia<input value={companyForm.tradeName} onChange={(event) => updateCompanyField("tradeName", event.target.value)} placeholder="Opcional" /></label><label>CNPJ<input value={companyForm.cnpj} onChange={(event) => updateCompanyField("cnpj", event.target.value)} required placeholder="00.000.000/0000-00" /></label><label>Responsável na empresa<input value={companyForm.responsibleName} onChange={(event) => updateCompanyField("responsibleName", event.target.value)} placeholder="Nome do contato responsável" /></label><label><span><Phone size={12} /> Telefone</span><input value={companyForm.phone} onChange={(event) => updateCompanyField("phone", event.target.value)} placeholder="(92) 99999-9999" /></label><label><span><Mail size={12} /> E-mail</span><input type="email" value={companyForm.email} onChange={(event) => updateCompanyField("email", event.target.value)} placeholder="contato@empresa.com" /></label></div><footer><button type="button" className="outline" onClick={() => setShowCompanyForm(false)} disabled={companyBusy}>Cancelar</button><button className="primary" disabled={companyBusy}>{companyBusy ? "Salvando..." : "Salvar empresa"}</button></footer></form></div>}
+    {generatedLink && <div className="accessory-company-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setGeneratedLink(null)}>
+      <div className="accessory-company-modal" role="dialog" aria-modal="true" aria-label="Link da Assessoria gerado">
+        <header><div><span className="eyebrow">Link gerado</span><h2>Envie este endereço para {generatedLink.company}</h2><p>Esta é a única vez que o link será exibido. Copie e envie agora — se perder, revogue e gere outro.</p></div><button type="button" className="icon-button" onClick={() => setGeneratedLink(null)} aria-label="Fechar"><X size={18} /></button></header>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "16px 20px" }}>
+          <code style={{ padding: "10px 12px", borderRadius: 8, background: "rgba(43,43,43,.06)", fontSize: 12, wordBreak: "break-all" }}>{generatedLink.url}</code>
+          {copyFeedback && <small style={{ color: "#255f1a", fontWeight: 600 }}>{copyFeedback}</small>}
+        </div>
+        <footer>
+          <button type="button" className="outline" onClick={() => setGeneratedLink(null)}>Fechar</button>
+          <button type="button" className="primary" onClick={() => void copyLink(generatedLink.url)}>Copiar link</button>
+        </footer>
+      </div>
+    </div>}
+    {showCompanyForm && <div className="accessory-company-backdrop" onMouseDown={(event) => event.target === event.currentTarget && !companyBusy && setShowCompanyForm(false)}><form className="accessory-company-modal" onSubmit={createCompany}><header><div><span className="eyebrow">Cadastro da Assessoria</span><h2><Building2 size={19} /> Nova empresa</h2><p>Esse cadastro será usado para liberar a página pública e receber os documentos.</p></div><button type="button" className="icon-button" onClick={() => setShowCompanyForm(false)} disabled={companyBusy} aria-label="Fechar"><X size={18} /></button></header><div className="accessory-company-grid"><label>Razão social<input value={companyForm.legalName} onChange={(event) => updateCompanyField("legalName", event.target.value)} required placeholder="Nome empresarial completo" /></label><label>Nome fantasia<input value={companyForm.tradeName} onChange={(event) => updateCompanyField("tradeName", event.target.value)} placeholder="Opcional" /></label><label>CNPJ<input value={companyForm.cnpj} onChange={(event) => updateCompanyField("cnpj", maskCnpj(event.target.value))} required inputMode="numeric" placeholder="00.000.000/0000-00" /></label><label>Responsável na empresa<input value={companyForm.responsibleName} onChange={(event) => updateCompanyField("responsibleName", event.target.value)} placeholder="Nome do contato responsável" /></label><label><span><Phone size={12} /> Telefone</span><input value={companyForm.phone} onChange={(event) => updateCompanyField("phone", maskBrazilianPhone(event.target.value))} inputMode="tel" placeholder="(92) 99999-9999" /></label><label><span><Mail size={12} /> E-mail</span><input type="email" value={companyForm.email} onChange={(event) => updateCompanyField("email", event.target.value)} placeholder="contato@empresa.com" /></label></div><footer><button type="button" className="outline" onClick={() => setShowCompanyForm(false)} disabled={companyBusy}>Cancelar</button><button className="primary" disabled={companyBusy}>{companyBusy ? "Salvando..." : "Salvar empresa"}</button></footer></form></div>}
     {notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}
     <div className="accessory-kpis"><div><span>Cards recebidos</span><strong>{counters.total}</strong><small>Aguardando organização</small></div><div><span>Em validação</span><strong>{counters.review}</strong><small>Prontos para conferência</small></div><div><span>Arquivos recebidos</span><strong>{counters.files}</strong><small>PDFs e imagens vinculados</small></div></div>
     <div className="accessory-toolbar"><label><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar cliente, título ou CNJ" /></label><span>{filteredCards.length} {filteredCards.length === 1 ? "card" : "cards"}</span></div>
-    {loading ? <div className="card accessory-empty"><LoaderCircle className="spin" size={22} /> Carregando entradas da Assessoria...</div> : filteredCards.length === 0 ? <div className="card accessory-empty"><UploadCloud size={32} /><strong>Nenhuma documentação pendente</strong><p>Quando a Assessoria enviar arquivos pela página pública, o card aparecerá aqui para validação.</p></div> : <div className="accessory-card-grid">{filteredCards.map((card) => <article className="card accessory-intake-card" key={card.id} onClick={() => void openCard(card.id)}><header><span className={`accessory-status accessory-status-${card.status.replaceAll("_", "-")}`}><i />{statusLabel(card.status)}</span><time>{formatDateTime(card.updatedAt)}</time></header><div className="accessory-card-icon"><BriefcaseBusiness size={20} /></div><h2>{card.title || `Documentos de ${card.contactName || "cliente"}`}</h2><p className="accessory-card-contact">{card.contactName || "Cliente não identificado"}</p><div className="accessory-card-meta"><span><FileText size={13} /> {card.fileCount} {card.fileCount === 1 ? "arquivo" : "arquivos"}</span><span><ShieldCheck size={13} /> {card.extractedFieldCount} dados extraídos</span></div><footer><span>{card.processId ? "Processo vinculado" : "Aguardando cadastro"}</span><ChevronRight size={16} /></footer></article>)}</div>}
+    {loading ? <div className="card accessory-empty"><LoaderCircle className="spin" size={22} /> Carregando entradas da Assessoria...</div> : filteredCards.length === 0 ? <div className="card accessory-empty"><UploadCloud size={32} /><strong>Nenhuma documentação pendente</strong><p>Quando a Assessoria enviar arquivos pela página pública, o card aparecerá aqui para validação.</p></div> : <div className="accessory-card-grid">{filteredCards.map((card) => <article className="card accessory-intake-card" key={card.id} onClick={() => void openCard(card.id)}><header><span className={`accessory-status accessory-status-${card.status.replaceAll("_", "-")}`}><i />{statusLabel(card.status)}</span><time>{formatDateTime(card.updatedAt)}</time><button type="button" className="icon-button accessory-card-delete" aria-label="Apagar card" title="Apagar card" onClick={(event) => { event.stopPropagation(); void deleteCard(card); }}><Trash2 size={15} /></button></header><div className="accessory-card-icon"><BriefcaseBusiness size={20} /></div><h2>{card.title || `Documentos de ${card.contactName || "cliente"}`}</h2><p className="accessory-card-contact">{card.contactName || "Cliente não identificado"}</p><div className="accessory-card-meta"><span><FileText size={13} /> {card.fileCount} {card.fileCount === 1 ? "arquivo" : "arquivos"}</span><span><ShieldCheck size={13} /> {card.extractedFieldCount} dados extraídos</span></div><footer><span>{card.processId ? "Processo vinculado" : "Aguardando cadastro"}</span><ChevronRight size={16} /></footer></article>)}</div>}
     {detailLoading && <div className="accessory-review-backdrop"><div className="accessory-review-loading"><LoaderCircle className="spin" size={22} /> Abrindo documentação...</div></div>}
     {selected && !showForm && <div className="accessory-review-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSelected(null)}><section className="accessory-review-modal" role="dialog" aria-modal="true" aria-labelledby="accessory-review-title"><header><div><span className="eyebrow">Revisão da entrada</span><h2 id="accessory-review-title">{selected.contactName || "Documentação recebida"}</h2><p>{selected.title || "Card de documentação"} · atualizado em {formatDateTime(selected.updatedAt)}</p></div><button className="icon-button" onClick={() => setSelected(null)} aria-label="Fechar"><X size={18} /></button></header><div className="accessory-review-body"><div className="accessory-review-summary"><div><span>Contato</span><strong>{selected.contactName || "Não identificado"}</strong><small>{selected.contactEmail || selected.contactPhone || "Sem contato complementar"}</small></div><div><span>Status</span><strong>{statusLabel(selected.status)}</strong><small>{selected.files.length} arquivos recebidos</small></div></div><section className="accessory-review-section"><header><div><strong>Arquivos recebidos</strong><small>Documentos vinculados a este envio.</small></div><FileText size={19} /></header><ul className="accessory-file-list">{selected.files.map((file) => <li key={file.id}><FileText size={15} /><span><strong>{file.originalName}</strong><small>{file.mimeType} · {formatBytes(file.fileSize)}</small></span><CheckCircle2 size={15} /></li>)}</ul></section><section className="accessory-review-section"><header><div><strong>Dados extraídos</strong><small>Confira cada informação antes de cadastrar.</small></div><ShieldCheck size={19} /></header>{selected.extractedFields.length ? <div className="accessory-extracted-grid">{selected.extractedFields.map((field) => <div key={field.id}><span>{field.fieldKey}</span><strong>{field.normalizedValue || field.rawValue || "Não informado"}</strong><small>{field.confidence} · {field.reviewStatus}</small></div>)}</div> : <div className="accessory-no-extraction"><AlertCircle size={18} /><span>A extração ainda não foi executada para estes arquivos. A equipe pode preencher os campos no mesmo modal de cadastro.</span></div>}</section></div><footer><button className="outline" onClick={() => setSelected(null)}>Voltar</button><button className="primary" onClick={openProcessForm} disabled={selected.status === "registered_and_moved"}><BriefcaseBusiness size={15} /> Validar e cadastrar processo</button></footer></section></div>}
     {selected && showForm && <ProcessFormModal form={form} setField={setField} lawyers={options.lawyers} users={options.users} contacts={contacts} processes={options.processes} currentProcessId={null} editing={false} saving={saving} draftStatus="idle" draftUpdatedAt={null} draftAvailable={false} onDiscardDraft={() => undefined} onSubmit={submit} onClose={() => setShowForm(false)} />}

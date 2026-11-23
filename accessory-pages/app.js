@@ -7,8 +7,9 @@
         const selectionMeta = document.getElementById("selection-meta");
         const sendButton = document.getElementById("send");
         const status = document.getElementById("status");
-        const MAX_FILES = 10;
-        const MAX_TOTAL = 50 * 1024 * 1024;
+        const MAX_FILES = 20;
+        const MAX_FILE_BYTES = 95 * 1024 * 1024;
+        const MAX_TOTAL = 200 * 1024 * 1024;
         let activeLinkId = "";
         let selectedFiles = [];
 
@@ -50,8 +51,10 @@
         function setSelectedFiles(fileCollection) {
           const files = [...fileCollection];
           const total = files.reduce((sum, file) => sum + file.size, 0);
-          if (files.length > MAX_FILES) { selectedFiles = []; filesInput.value = ""; setStatus("Selecione no máximo 10 arquivos.", "error"); }
-          else if (total > MAX_TOTAL) { selectedFiles = []; filesInput.value = ""; setStatus("O envio não pode ultrapassar 50 MB.", "error"); }
+          const oversized = files.find((file) => file.size > MAX_FILE_BYTES);
+          if (files.length > MAX_FILES) { selectedFiles = []; filesInput.value = ""; setStatus(`Selecione no máximo ${MAX_FILES} arquivos.`, "error"); }
+          else if (oversized) { selectedFiles = []; filesInput.value = ""; setStatus(`Cada arquivo deve ter no máximo ${MAX_FILE_BYTES / 1024 / 1024} MB. "${oversized.name}" tem ${(oversized.size / 1024 / 1024).toFixed(1)} MB.`, "error"); }
+          else if (total > MAX_TOTAL) { selectedFiles = []; filesInput.value = ""; setStatus(`O envio não pode ultrapassar ${MAX_TOTAL / 1024 / 1024} MB.`, "error"); }
           else { selectedFiles = files; setStatus(files.length ? "Arquivos prontos para envio." : ""); }
           renderFiles();
         }

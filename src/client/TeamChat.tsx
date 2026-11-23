@@ -1,5 +1,5 @@
-import { AtSign, ImagePlus, LoaderCircle, Send, Users, X } from "lucide-react";
-import { type ClipboardEvent, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { AtSign, Check, ImagePlus, LoaderCircle, Mic, Send, Users, X } from "lucide-react";
+import { type ClipboardEvent, type FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, formatTime, initials } from "./api";
 import type { User } from "./types";
@@ -14,6 +14,7 @@ interface TeamMessage {
   authorAvatarUrl: string | null;
   body: string | null;
   imageUrl: string | null;
+  audioUrl?: string | null;
   mentionAll: boolean;
   mentions: Array<{ id: string; name: string }>;
   createdAt: string;
@@ -39,8 +40,17 @@ export function TeamChat({ user, open, onClose, onCounts }: {
   const [preview, setPreview] = useState<string | null>(null);
   const [openImage, setOpenImage] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recorderStreamRef = useRef<MediaStream | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
+  const discardRecordingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const historyRef = useRef<HTMLDivElement>(null);
+  // Abre sempre nas mensagens mais recentes; só sobe quando a pessoa rola para cima.
+  const stickToBottomRef = useRef(true);
   const openRef = useRef(open);
   const summaryInFlight = useRef<Promise<void> | null>(null);
   openRef.current = open;
@@ -60,24 +70,52 @@ export function TeamChat({ user, open, onClose, onCounts }: {
     return request;
   }, [onCounts]);
 
-  const markRead = useCallback(async (id: number) => {
-    await api("/api/team-chat/read", { method: "POST", body: JSON.stringify({ messageId: id }) });
-    await refreshSummary();
-  }, [refreshSummary]);
+  const messagesRef = useRef<TeamMessage[]>([]);
+  messagesRef.current = messages;
+  const lastReadRef = useRef(0);
+  const loadedAtRef = useRef(0);
+  const loadInFlight = useRef<Promise<void> | null>(null);
 
-  const loadMessages = useCallback(async () => {
-    setLoading(true);
+  // Marca como lida sem refazer o resumo: quem está com o chat aberto leu tudo, então zera o contador localmente
+  // (menos 1 requisição e 3 leituras no banco por abertura) e só repete se chegar mensagem mais nova.
+  const markRead = useCallback(async (id: number) => {
+    if (id <= lastReadRef.current) return;
+    const previous = lastReadRef.current;
+    lastReadRef.current = id;
     try {
-      const result = await api<MessagePage>("/api/team-chat/messages");
-      setMessages(result.messages);
-      setHasMore(result.hasMore);
-      setNextCursor(result.nextCursor);
-      if (result.messages.length) await markRead(result.messages.at(-1)!.id);
-      requestAnimationFrame(() => endRef.current?.scrollIntoView());
+      await api("/api/team-chat/read", { method: "POST", body: JSON.stringify({ messageId: id }) });
+      onCounts(0, 0);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Não foi possível carregar o chat interno.");
-    } finally { setLoading(false); }
+      lastReadRef.current = previous;
+      throw reason;
+    }
+  }, [onCounts]);
+
+  // Com mensagens já na tela, a recarga é silenciosa (sem "Carregando..."). Chamadas simultâneas viram uma só.
+  const loadMessages = useCallback((markAsRead = true) => {
+    if (loadInFlight.current) return loadInFlight.current;
+    const request = (async () => {
+      if (!messagesRef.current.length) setLoading(true);
+      try {
+        const result = await api<MessagePage>("/api/team-chat/messages");
+        setMessages(result.messages);
+        setHasMore(result.hasMore);
+        setNextCursor(result.nextCursor);
+        loadedAtRef.current = Date.now();
+        if (markAsRead && result.messages.length) void markRead(result.messages.at(-1)!.id).catch(() => undefined);
+      } catch (reason) {
+        if (!messagesRef.current.length) setError(reason instanceof Error ? reason.message : "Não foi possível carregar o chat interno.");
+      } finally { setLoading(false); loadInFlight.current = null; }
+    })();
+    loadInFlight.current = request;
+    return request;
   }, [markRead]);
+
+  // Pré-carrega a primeira página logo depois que o app abre (1 requisição), para o chat abrir já com as mensagens.
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void loadMessages(false); }, 1_200);
+    return () => window.clearTimeout(timer);
+  }, [loadMessages]);
 
   useEffect(() => {
     void refreshSummary().catch(() => undefined);
@@ -98,7 +136,7 @@ export function TeamChat({ user, open, onClose, onCounts }: {
       socket = new WebSocket(`${protocol}//${location.host}/api/team-chat/ws`);
       socket.onopen = () => {
         void refreshSummary().catch(() => undefined);
-        if (openRef.current) void loadMessages();
+        if (openRef.current && Date.now() - loadedAtRef.current > 3_000) void loadMessages();
         heartbeat = window.setInterval(() => { if (socket?.readyState === WebSocket.OPEN) socket.send("ping"); }, 25_000);
       };
       socket.onmessage = (event) => {
@@ -124,7 +162,18 @@ export function TeamChat({ user, open, onClose, onCounts }: {
     return () => { stopped = true; if (timer !== null) window.clearTimeout(timer); if (heartbeat !== null) window.clearInterval(heartbeat); socket?.close(); };
   }, [loadMessages, markRead, refreshSummary]);
 
-  useEffect(() => { if (open) { setError(""); void loadMessages(); } }, [open, loadMessages]);
+  useEffect(() => {
+    if (!open) return;
+    stickToBottomRef.current = true;
+    setError("");
+    const latest = messagesRef.current.at(-1);
+    if (latest) void markRead(latest.id).catch(() => undefined);
+    if (Date.now() - loadedAtRef.current > 5_000) void loadMessages();
+  }, [open, loadMessages, markRead]);
+  useLayoutEffect(() => {
+    const pane = historyRef.current;
+    if (open && pane && stickToBottomRef.current) pane.scrollTop = pane.scrollHeight;
+  }, [open, messages]);
   useEffect(() => {
     if (!open) return;
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") { if (openImage) setOpenImage(null); else onClose(); } };
@@ -169,16 +218,59 @@ export function TeamChat({ user, open, onClose, onCounts }: {
     if (inputRef.current) inputRef.current.value = "";
   }
 
-  async function sendMessage(event: FormEvent) {
-    event.preventDefault();
-    if (sending || (!body.trim() && !image)) return;
+  function releaseRecorder() {
+    if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
+    recordTimerRef.current = null;
+    recorderStreamRef.current?.getTracks().forEach((track) => track.stop());
+    recorderStreamRef.current = null;
+    recorderRef.current = null;
+    setRecording(false);
+    setRecordSeconds(0);
+  }
+
+  async function startRecording() {
+    if (recording || sending) return;
+    setError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(stream, preferred ? { mimeType: preferred } : undefined);
+      const chunks: Blob[] = [];
+      const startedAt = Date.now();
+      discardRecordingRef.current = false;
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      recorder.onstop = () => {
+        const mime = recorder.mimeType || "audio/webm";
+        const discard = discardRecordingRef.current;
+        releaseRecorder();
+        const blob = new Blob(chunks, { type: mime });
+        if (discard || !blob.size) return;
+        if (Date.now() - startedAt < 700) { setError("Áudio muito curto. Segure um pouco mais ao gravar."); return; }
+        void sendMessage(undefined, new File([blob], `audio-${Date.now()}.${mime.includes("mp4") ? "m4a" : "webm"}`, { type: mime }));
+      };
+      recorderRef.current = recorder; recorderStreamRef.current = stream;
+      recorder.start();
+      setRecording(true); setRecordSeconds(0);
+      recordTimerRef.current = window.setInterval(() => setRecordSeconds(Math.round((Date.now() - startedAt) / 1_000)), 500);
+    } catch { setError("Permita o acesso ao microfone para gravar o áudio."); }
+  }
+
+  function finishRecording(send: boolean) {
+    discardRecordingRef.current = !send;
+    if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop(); else releaseRecorder();
+  }
+  useEffect(() => () => { discardRecordingRef.current = true; if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop(); }, []);
+
+  async function sendMessage(event?: FormEvent, audio?: File) {
+    event?.preventDefault();
+    if (sending || (!audio && !body.trim() && !image)) return;
     setSending(true);
     setError("");
     const form = new FormData();
     form.set("body", body);
     form.set("mentionUserIds", JSON.stringify(mentionIds));
     form.set("mentionAll", String(mentionAll));
-    if (image) form.set("image", image);
+    if (audio) form.set("audio", audio); else if (image) form.set("image", image);
     try {
       const result = await api<{ message: TeamMessage }>("/api/team-chat/messages", { method: "POST", body: form });
       setMessages((current) => current.some((item) => item.id === result.message.id) ? current : [...current, result.message]);
@@ -198,7 +290,7 @@ export function TeamChat({ user, open, onClose, onCounts }: {
       <div className="team-chat-members" aria-label="Equipe online">
         {members.map((member) => <span key={member.id} className={member.online ? "online" : ""} title={`${member.name} · ${member.online ? "Online" : "Offline"}`}><TeamChatAvatar name={member.name} imageUrl={member.avatarUrl} size="member" /><span>{member.name.split(" ")[0]}</span></span>)}
       </div>
-      <div className="team-chat-history">
+      <div ref={historyRef} className="team-chat-history" onLoadCapture={() => { const pane = historyRef.current; if (pane && stickToBottomRef.current) pane.scrollTop = pane.scrollHeight; }} onScroll={(event) => { const pane = event.currentTarget; stickToBottomRef.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80; }}>
         {hasMore && <button type="button" className="team-chat-older" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? "Carregando..." : "Carregar mensagens anteriores"}</button>}
         {loading && <p className="team-chat-empty"><LoaderCircle className="spin" size={18} /> Carregando...</p>}
         {!loading && messages.length === 0 && <p className="team-chat-empty">Comece uma conversa com a equipe.</p>}
@@ -207,6 +299,7 @@ export function TeamChat({ user, open, onClose, onCounts }: {
           <div><header><strong>{message.authorId === user.id ? "Você" : message.authorName}</strong><time>{formatTime(message.createdAt)}</time></header>
             {(message.mentionAll || message.mentions.length > 0) && <div className="team-chat-mentions">{message.mentionAll && <span>@todos</span>}{message.mentions.map((person) => <span key={person.id}>@{person.name}</span>)}</div>}
             {message.body && <p>{message.body}</p>}
+            {message.audioUrl && <audio className="team-chat-audio" controls preload="metadata" src={message.audioUrl} aria-label={`Áudio de ${message.authorName}`} />}
             {message.imageUrl && <button type="button" className="team-chat-image" onClick={() => setOpenImage(message.imageUrl)} aria-label={`Abrir print de ${message.authorName}`}><img src={message.imageUrl} alt={`Print enviado por ${message.authorName}`} loading="lazy" /></button>}
           </div>
         </article>)}
@@ -217,8 +310,9 @@ export function TeamChat({ user, open, onClose, onCounts }: {
         {(mentionAll || mentionIds.length > 0) && <div className="team-chat-selected-mentions">{mentionAll && <button type="button" onClick={() => setMentionAll(false)}>@todos <X size={12} /></button>}{mentionIds.map((id) => { const person = members.find((member) => member.id === id); return person && <button type="button" key={id} onClick={() => setMentionIds((current) => current.filter((item) => item !== id))}>@{person.name} <X size={12} /></button>; })}</div>}
         {preview && <div className="team-chat-preview"><img src={preview} alt="Prévia do print" /><span>{image?.name || "Print colado"}</span><button type="button" onClick={clearImage} aria-label="Remover print"><X size={16} /></button></div>}
         {pickerOpen && <div className="team-chat-picker" role="listbox" aria-label="Marcar pessoas"><button type="button" role="option" aria-selected={mentionAll} onClick={() => { setMentionAll(true); setMentionIds([]); setPickerOpen(false); }}><Users size={15} /> @todos</button>{members.filter((member) => member.id !== user.id).map((member) => <button type="button" role="option" aria-selected={mentionIds.includes(member.id)} key={member.id} onClick={() => { setMentionAll(false); setMentionIds((current) => current.includes(member.id) ? current : [...current, member.id]); setPickerOpen(false); }}><i className={member.online ? "online" : ""} /> @{member.name}</button>)}</div>}
-        <textarea aria-label="Mensagem para a equipe" placeholder="Escreva para a equipe..." value={body} onChange={(event) => setBody(event.target.value)} onPaste={pasteImage} maxLength={4_000} rows={2} disabled={sending} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
-        <div className="team-chat-actions"><button type="button" aria-label="Marcar pessoas" title="Marcar pessoas" onClick={() => setPickerOpen((current) => !current)}><AtSign size={18} /></button><button type="button" aria-label="Anexar print" title="Anexar print" onClick={() => inputRef.current?.click()}><ImagePlus size={18} /></button><input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) stageImage(file); }} /><small>Enter envia · Shift + Enter quebra linha · Ctrl + V cola print</small><button type="submit" className="team-chat-send" disabled={sending || (!body.trim() && !image)} aria-label="Enviar ao chat interno">{sending ? <LoaderCircle className="spin" size={18} /> : <Send size={18} />}</button></div>
+        {recording && <div className="team-chat-recording" role="status"><i aria-hidden="true" /><strong>Gravando áudio</strong><time>{Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, "0")}</time><button type="button" onClick={() => finishRecording(false)} aria-label="Cancelar gravação" title="Cancelar"><X size={16} /></button><button type="button" className="ok" onClick={() => finishRecording(true)} aria-label="Enviar áudio" title="Enviar áudio"><Check size={16} /></button></div>}
+        <textarea aria-label="Mensagem para a equipe" placeholder="Escreva para a equipe..." value={body} onChange={(event) => setBody(event.target.value)} onPaste={pasteImage} maxLength={4_000} rows={2} disabled={sending || recording} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+        <div className="team-chat-actions"><button type="button" aria-label="Marcar pessoas" title="Marcar pessoas" onClick={() => setPickerOpen((current) => !current)}><AtSign size={18} /></button><button type="button" aria-label="Anexar print" title="Anexar print" onClick={() => inputRef.current?.click()}><ImagePlus size={18} /></button><input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) stageImage(file); }} /><button type="button" aria-label="Gravar áudio" title="Gravar áudio" disabled={sending || recording} onClick={() => void startRecording()}><Mic size={18} /></button><small>Enter envia · Shift + Enter quebra linha · Ctrl + V cola print</small><button type="submit" className="team-chat-send" disabled={sending || recording || (!body.trim() && !image)} aria-label="Enviar ao chat interno">{sending ? <LoaderCircle className="spin" size={18} /> : <Send size={18} />}</button></div>
       </form>
     </section>
     {openImage && <div className="team-chat-lightbox" role="dialog" aria-label="Print em tamanho completo" onClick={() => setOpenImage(null)}><button type="button" aria-label="Fechar print" onClick={() => setOpenImage(null)}><X size={20} /></button><img src={openImage} alt="Print em tamanho completo" onClick={(event) => event.stopPropagation()} /></div>}

@@ -15,3 +15,6 @@ coverage/
 worker-configuration.d.ts
 tmp/
 reference/
+
+# Logs locais do navegador/Playwright
+debug.log

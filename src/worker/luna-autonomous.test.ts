@@ -31,7 +31,8 @@ function createEnv(options: { assigneeId?: string | null; claimChanges?: number;
       bound.push({ sql, values });
       return {
       first: async () => {
-        if (sql.includes("c.contact_id AS contactId")) return { contactId: "client-1", phone: options.phone ?? "5592999990000",
+        if (sql.includes("SELECT id AS channelId")) return { channelId: "conversation-1", conversationId: "conversation-1", contactId: "client-1", instanceRef: "env-default" };
+        if (sql.includes("contact_id AS contactId")) return { contactId: "client-1", phone: options.phone ?? "5592999990000",
           assigneeId: options.assigneeId ?? null, serviceStatus: "new", lunaAutonomousEnabled: options.lunaEnabled ?? 1 };
         if (sql.includes("COUNT(*) AS count")) return { count: 0 };
         if (sql.includes("latestMessageId")) return { assigneeId: options.assigneeId ?? null, serviceStatus: "new",
@@ -103,7 +104,7 @@ describe("orquestração do atendimento autônomo", () => {
     await processAutonomousReply(env, message);
     expect(sendTextDetailed).toHaveBeenCalledWith(env, "5592999990000", "Olá! Sou a Luna, assistente virtual da Karrer.");
     expect(batches).toHaveLength(1);
-    expect(bound.find(({ sql }) => sql.includes("INSERT INTO messages"))?.values.slice(3, 5)).toEqual(["provider-1", "5592999990000"]);
+    expect(bound.find(({ sql }) => sql.includes("INSERT INTO messages"))?.values.slice(4, 6)).toEqual(["provider-1", "5592999990000"]);
     expect(broadcasts).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: "message.new" }),
       expect.objectContaining({ type: "conversation.updated", conversationId: "conversation-1" }),
@@ -115,7 +116,7 @@ describe("orquestração do atendimento autônomo", () => {
     const { env, bound, broadcasts } = createEnv({ phone: "65998849469@lid" });
     await processAutonomousReply(env, message);
     expect(sendTextDetailed).toHaveBeenCalledWith(env, "65998849469@lid", expect.any(String));
-    expect(bound.find(({ sql }) => sql.includes("INSERT INTO messages"))?.values.slice(3, 5)).toEqual([null, "65998849469@lid"]);
+    expect(bound.find(({ sql }) => sql.includes("INSERT INTO messages"))?.values.slice(4, 6)).toEqual([null, "65998849469@lid"]);
     expect(broadcasts).toContainEqual(expect.objectContaining({ type: "message.new", message: expect.objectContaining({ canEdit: false, canDelete: false }) }));
   });
 });

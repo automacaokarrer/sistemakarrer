@@ -189,24 +189,24 @@ describe("API Hub Z-API", () => {
     expect(row).toEqual({ phone: "5592999990000", connected: 1, smartphone_connected: 1, last_error: null });
   });
 
-  it("salva o secret da próxima instância cifrado e permite removê-lo sem expor o valor", async () => {
+  it("salva o Webhook Secret cifrado e, ao remover, volta ao fallback do Worker", async () => {
     const { db, env } = createTestEnv();
     const saved = await saveApiHubSecret(new Request("https://crm.test/api/api-hub/secrets", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "ZAPI_INSTANCE_2_ID", value: "second-instance-id" }),
+      body: JSON.stringify({ name: "ZAPI_WEBHOOK_TOKEN", value: "webhook-secret-value" }),
     }), env, admin);
     expect(saved.status).toBe(201);
-    const row = db.prepare("SELECT value_ciphertext FROM api_hub_secrets WHERE name = 'ZAPI_INSTANCE_2_ID'").get() as { value_ciphertext: string };
-    expect(row.value_ciphertext).not.toContain("second-instance-id");
+    const row = db.prepare("SELECT value_ciphertext FROM api_hub_secrets WHERE name = 'ZAPI_WEBHOOK_TOKEN'").get() as { value_ciphertext: string };
+    expect(row.value_ciphertext).not.toContain("webhook-secret-value");
     const summary = await getApiHubSummary(env);
-    const secret = ((await summary.json()) as { secrets: Array<{ name: string; source: string; maskedValue: string | null }> }).secrets.find((item) => item.name === "ZAPI_INSTANCE_2_ID");
-    expect(secret).toMatchObject({ source: "database", maskedValue: expect.stringContaining("e-id") });
-    const removed = await deleteApiHubSecret(env, "ZAPI_INSTANCE_2_ID");
+    const secret = ((await summary.json()) as { secrets: Array<{ name: string; source: string; maskedValue: string | null }> }).secrets.find((item) => item.name === "ZAPI_WEBHOOK_TOKEN");
+    expect(secret).toMatchObject({ source: "database", maskedValue: expect.stringContaining("alue") });
+    const removed = await deleteApiHubSecret(env, "ZAPI_WEBHOOK_TOKEN");
     expect(removed.status).toBe(200);
     const after = await getApiHubSummary(env);
-    const removedSecret = ((await after.json()) as { secrets: Array<{ name: string; source: string; configured: boolean }> }).secrets.find((item) => item.name === "ZAPI_INSTANCE_2_ID");
-    expect(removedSecret).toMatchObject({ source: "missing", configured: false });
+    const removedSecret = ((await after.json()) as { secrets: Array<{ name: string; source: string; configured: boolean }> }).secrets.find((item) => item.name === "ZAPI_WEBHOOK_TOKEN");
+    expect(removedSecret).toMatchObject({ source: "env", configured: true });
   });
 
   it("cadastra um secret arbitrÃ¡rio, associa a integraÃ§Ã£o e valida a leitura cifrada no banco", async () => {

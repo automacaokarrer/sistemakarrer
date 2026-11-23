@@ -9,12 +9,17 @@ describe("etiquetas da conversa", () => {
   it("registra inclusão e remoção, sem duplicar eventos idempotentes", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
-      sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0001_initial.sql"), "utf8"));
+      for (const migration of ["0001_initial.sql", "0006_conversation_waiting.sql", "0011_luna_conversation_control.sql"]) {
+        sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
+      }
       sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0013_conversation_tags.sql"), "utf8"));
+      sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0064_zapi_channel_threads.sql"), "utf8"));
       sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
         .run("user-1", "Ana", "ana@example.test", "hash", "salt");
       sqlite.prepare("INSERT INTO contacts (id, phone) VALUES (?, ?)").run("contact-1", "5592999999999");
       sqlite.prepare("INSERT INTO conversations (id, contact_id) VALUES (?, ?)").run("conversation-1", "contact-1");
+      sqlite.prepare("INSERT INTO conversation_channels (id, conversation_id, contact_id, instance_ref) VALUES (?, ?, ?, 'env-default')")
+        .run("conversation-1", "conversation-1", "contact-1");
       let broadcasts = 0;
       const env = {
         DB: { prepare: (query: string) => ({

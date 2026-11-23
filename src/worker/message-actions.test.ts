@@ -10,10 +10,12 @@ afterEach(() => vi.resetAllMocks());
 function fixture() {
   const db = new DatabaseSync(":memory:");
   db.exec(`CREATE TABLE messages (
-    id TEXT PRIMARY KEY, conversation_id TEXT, direction TEXT, type TEXT, body TEXT,
+    id TEXT PRIMARY KEY, conversation_id TEXT, channel_id TEXT DEFAULT 'conversation-1', direction TEXT, type TEXT, body TEXT,
     media_key TEXT, thumbnail_key TEXT, file_name TEXT, mime TEXT, size INTEGER, duration INTEGER,
     status TEXT, zapi_message_id TEXT, recipient_phone TEXT, sender_user_id TEXT, created_at TEXT,
-    edited_at TEXT, deleted_at TEXT, recipient_mismatch_at TEXT, mutation_token TEXT);
+    edited_at TEXT, deleted_at TEXT, recipient_mismatch_at TEXT, mutation_token TEXT, zapi_instance_ref TEXT DEFAULT 'env-default',
+    sender_participant TEXT, kind TEXT, payload_json TEXT, task_done_at TEXT, task_done_by TEXT);
+    CREATE TABLE message_reactions (channel_id TEXT, target_zapi_message_id TEXT, reactor TEXT, emoji TEXT, from_me INTEGER, reacted_at TEXT);
     CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, avatar_key TEXT, created_at TEXT);
     CREATE TABLE audit_logs (id TEXT, actor_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, metadata_json TEXT);`);
   const broadcast = vi.fn(async () => undefined);
@@ -34,9 +36,9 @@ function fixture() {
     const row = { id: "message-1", conversation_id: "conversation-1", direction: "outbound", type: "text",
       body: "Texto original", media_key: null, status: "sent", zapi_message_id: "provider-1",
       recipient_phone: "5592999990000", created_at: new Date().toISOString(), ...overrides };
-    db.prepare(`INSERT INTO messages (id, conversation_id, direction, type, body, media_key, status,
-      zapi_message_id, recipient_phone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(row.id, row.conversation_id, row.direction, row.type, row.body, row.media_key, row.status,
+    db.prepare(`INSERT INTO messages (id, conversation_id, channel_id, direction, type, body, media_key, status,
+      zapi_message_id, recipient_phone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(row.id, row.conversation_id, "conversation-1", row.direction, row.type, row.body, row.media_key, row.status,
         row.zapi_message_id, row.recipient_phone, row.created_at);
   };
   return { db, env, user, insert, broadcast, mediaDelete };

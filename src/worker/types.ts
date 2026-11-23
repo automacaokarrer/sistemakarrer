@@ -10,6 +10,7 @@ export interface SecretBindings {
   OPENAI_LUNA_AGENT_ID?: string;
   OPENAI_TRANSCRIPTION_MODEL?: string;
   LUNA_AUTONOMOUS_ENABLED?: string;
+  ACCESSORY_EXTRACT_MODEL?: string;
   EMAIL_FROM?: string;
   APP_BASE_URL?: string;
   GOOGLE_SERVICE_ACCOUNT_EMAIL?: string;
@@ -54,6 +55,12 @@ export interface Permissions {
   clients: boolean;
   publications: boolean;
   settings: boolean;
+  agenda: boolean;
+  tasks: boolean;
+  processes: boolean;
+  legal: boolean;
+  accessory: boolean;
+  drive: boolean;
 }
 
 export interface ZApiPayload {
@@ -71,11 +78,32 @@ export interface ZApiPayload {
   momment?: number;
   senderName?: string;
   chatName?: string;
-  text?: { message?: string };
-  image?: { imageUrl?: string; thumbnailUrl?: string; caption?: string; mimeType?: string };
-  audio?: { audioUrl?: string; seconds?: number; mimeType?: string };
-  video?: { videoUrl?: string; caption?: string; mimeType?: string };
-  document?: { documentUrl?: string; fileName?: string; mimeType?: string; pageCount?: number };
+  participantPhone?: string;
+  participantLid?: string;
+  isEdit?: boolean;
+  referenceMessageId?: string;
+  forwarded?: boolean;
+  referencedMessage?: { messageId?: string; fromMe?: boolean; phone?: string; participant?: string | null };
+  waitingMessage?: boolean;
+  notification?: string;
+  notificationParameters?: unknown;
+  text?: { message?: string; description?: string; title?: string; url?: string; thumbnailUrl?: string };
+  image?: { imageUrl?: string; thumbnailUrl?: string; caption?: string; mimeType?: string; downloadError?: unknown };
+  audio?: { audioUrl?: string; seconds?: number; mimeType?: string; ptt?: boolean };
+  video?: { videoUrl?: string; caption?: string; mimeType?: string; seconds?: number };
+  document?: { documentUrl?: string; fileName?: string; mimeType?: string; pageCount?: number; title?: string };
+  contact?: { displayName?: string; vCard?: string; phones?: string[] };
+  sticker?: { stickerUrl?: string; mimeType?: string };
+  location?: { latitude?: number; longitude?: number; address?: string; url?: string };
+  reaction?: { value?: string; time?: number; reactionBy?: string; referencedMessage?: { messageId?: string; fromMe?: boolean; phone?: string; participant?: string | null } };
+  poll?: { question?: string; pollMaxOptions?: number; options?: Array<{ name?: string }> };
+  pollVote?: { pollMessageId?: string; options?: Array<{ name?: string }> };
+  event?: { name?: string; description?: string; canceled?: boolean; joinLink?: string; scheduleTime?: number };
+  eventResponse?: { response?: string; responseFrom?: string; time?: number };
+  buttonsResponseMessage?: { buttonId?: string; message?: string };
+  listResponseMessage?: { message?: string; title?: string; selectedRowId?: string };
+  externalAdReply?: { title?: string; body?: string; sourceUrl?: string; sourceType?: string; thumbnailUrl?: string };
+  [key: string]: unknown;
   status?: string;
   lastSeen?: number | null;
   ids?: string[];

@@ -192,9 +192,12 @@ test("modo escuro mantém superfícies internas legíveis nas páginas principai
 
   await expectDarkSurface(".chat-welcome");
   await page.getByRole("button", { name: "Clientes", exact: true }).click();
+  await page.getByRole("button", { name: "Novo cliente" }).click();
+  await page.getByRole("button", { name: /Cliente novo/ }).click();
   await expect(page.locator(".client-origin-field")).toBeVisible();
   await expectDarkSurface(".client-origin-field");
   await expectDarkSurface(".clients-page .client-form .form-actions");
+  await page.getByRole("button", { name: "Fechar", exact: true }).first().click();
   await page.getByRole("button", { name: "Agenda", exact: true }).click();
   await expect(page.locator(".planning-hero")).toBeVisible();
   await expectDarkSurface(".planning-hero");
@@ -237,7 +240,7 @@ test("cadastro preserva banco e CCB ao trocar a área antes de salvar", async ({
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Clientes", exact: true }).click();
-  await page.getByRole("button", { name: "Editar Maria Oliveira" }).click();
+  await page.locator(".lead-card", { hasText: "Maria Oliveira" }).getByRole("button", { name: /Editar/ }).first().click();
   await page.locator('.client-form [name="bank"]').fill("Banco Atualizado");
   await page.locator('.client-form [name="ccb"]').fill("CCB-123");
   await page.locator('.client-form [name="serviceArea"]').selectOption("labor");
@@ -336,8 +339,8 @@ test("painel principal abre todos os módulos autorizados", async ({ page }, tes
   await page.getByRole("button", { name: "Minhas" }).click();
   await expect(page.locator(".conversation-list .conversation-row").filter({ hasText: "Maria Oliveira" })).toHaveCount(0);
   await page.getByRole("button", { name: "Todas" }).click();
-  await page.getByRole("button", { name: "Leads" }).click();
-  await expect(page.getByRole("heading", { name: "Leads", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Clientes", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Clientes", exact: true })).toBeVisible();
   await expect(page.getByText("(92) 99999-9999")).toBeVisible();
   await page.getByRole("button", { name: "Filtrar por hora de entrada" }).click();
   await expect(page.getByRole("dialog", { name: "Hora de entrada" })).toBeVisible();
@@ -345,28 +348,26 @@ test("painel principal abre todos os módulos autorizados", async ({ page }, tes
   if (testInfo.project.name === "desktop") await testInfo.attach("leads-page", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
   if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${testInfo.project.name}-leads-page.png`, fullPage: true });
 
-  await page.getByRole("button", { name: "Clientes", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Cadastro de clientes" })).toBeVisible();
   await expect(page.getByText("Cadastros completos")).toBeVisible();
   await expect(page.getByText("Com banco informado")).toBeVisible();
-  await page.getByRole("button", { name: "Editar Maria Oliveira" }).click();
+  const mariaCard = page.locator(".lead-card", { hasText: "Maria Oliveira" });
+  await mariaCard.getByRole("button", { name: /Editar/ }).first().click();
   await expect(page.getByRole("heading", { name: "Editar cliente" })).toBeVisible();
-  await expect(page.locator('.client-form [name="phone"]')).toHaveValue("5592999999999");
+  await expect(page.locator('.client-form [name="phone"]')).toHaveValue("(92) 99999-9999");
   await page.locator('.client-form [name="cpf"]').fill("11144477735");
   await page.locator('.client-form [name="bank"]').fill("Banco Atualizado");
   await page.locator('.client-form [name="rgIssuer"]').fill("SSP-AM");
   await page.locator('.client-form [name="classification"]').selectOption("cold");
   await page.getByRole("button", { name: "Salvar alterações" }).click();
   await expect(page.getByRole("status")).toContainText("Dados do cliente atualizados no banco.");
-  await expect(page.locator(".recent-person.selected")).toContainText("Banco Atualizado");
-  await page.getByRole("button", { name: "Novo cliente" }).click();
-  await page.getByRole("button", { name: "Editar Maria Oliveira" }).click();
-  await expect(page.locator('.client-form [name="cpf"]')).toHaveValue("11144477735");
+  await mariaCard.getByRole("button", { name: /Editar/ }).first().click();
+  await expect(page.locator('.client-form [name="cpf"]')).toHaveValue("111.444.777-35");
   await expect(page.locator('.client-form [name="rgIssuer"]')).toHaveValue("SSP-AM");
   await expect(page.locator('.client-form [name="classification"]')).toHaveValue("cold");
   if (testInfo.project.name === "desktop") await testInfo.attach("clients-page", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
   if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${testInfo.project.name}-clients-page.png`, fullPage: true });
 
+  await page.getByRole("button", { name: "Fechar", exact: true }).first().click();
   await page.getByRole("button", { name: "Configurações" }).click();
   await expect(page.getByRole("heading", { name: "Configurações" })).toBeVisible();
   await expect(page.getByText("Equipe online")).toBeVisible();
@@ -453,22 +454,22 @@ test("lista de leads exibe somente 20 registros por página", async ({ page }) =
     firstResponderName: null,
   })));
   await page.goto("/");
-  await page.getByRole("button", { name: "Leads" }).click();
+  await page.getByRole("button", { name: "Clientes", exact: true }).click();
 
-  const rows = page.locator(".lead-row:not(.lead-head)");
+  const rows = page.locator(".lead-card");
   await expect(rows).toHaveCount(20);
-  await expect(page.getByText("Mostrando 1–20 de 25 leads")).toBeVisible();
+  await expect(page.getByText("Mostrando 1–20 de 25 pessoas")).toBeVisible();
   await expect(page.getByText("Página 1 de 2")).toBeVisible();
   await expect(page.getByRole("button", { name: "Página anterior" })).toBeDisabled();
 
   await page.getByRole("button", { name: "Próxima página" }).click();
   await expect(rows).toHaveCount(5);
-  await expect(page.getByText("Mostrando 21–25 de 25 leads")).toBeVisible();
+  await expect(page.getByText("Mostrando 21–25 de 25 pessoas")).toBeVisible();
   await expect(page.getByText("Página 2 de 2")).toBeVisible();
 
   await page.getByPlaceholder("Buscar lead").fill("Maria Oliveira");
   await expect(rows).toHaveCount(1);
-  await expect(page.getByText("Mostrando 1–1 de 1 leads")).toBeVisible();
+  await expect(page.getByText("Mostrando 1–1 de 1 pessoas")).toBeVisible();
   await expect(page.getByText("Página 1 de 1")).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
@@ -520,7 +521,7 @@ test("média da primeira resposta muda conforme o atendente", async ({ page }, t
     firstResponseMinutes: 14.9, firstResponderId: "user-2", firstResponderName: "João Lima",
   }]);
   await page.goto("/");
-  await page.getByRole("button", { name: "Leads" }).click();
+  await page.getByRole("button", { name: "Clientes", exact: true }).click();
   await expect(page.locator(".response-time strong")).toContainText("2h 27min");
   const team = page.getByRole("region", { name: "Tempo médio por atendente" });
   await expect(team.locator(".attendant-response-person")).toHaveCount(3);
@@ -584,7 +585,7 @@ test("usuário somente de Leads recebe novas conversas pelo WebSocket", async ({
   await page.routeWebSocket(/\/api\/conversations\/ws$/, (socket) => { inboxSocket = socket; });
   await mockDashboard(page, () => additionalConversations, undefined, { chat: false, leads: true, clients: false, settings: false });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Leads", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Clientes", exact: true })).toBeVisible();
   await expect.poll(() => Boolean(inboxSocket)).toBe(true);
   additionalConversations = [{
     id: "conversation-2", contactId: "contact-2", createdAt: now, name: "Lead novo", phone: "5592888888888",
@@ -876,4 +877,94 @@ test("mensagem enviada pode ser editada e apagada com confirmação", async ({ p
   await page.getByRole("button", { name: "Apagar para todos" }).click();
   await expect(page.getByText("Mensagem apagada")).toBeVisible();
   await expect(page.getByRole("button", { name: "Editar", exact: true })).toHaveCount(0);
+});
+
+test("balão mostra a mensagem citada pelo cliente e a marca de encaminhada", async ({ page }, testInfo) => {
+  const base = { conversationId: "conversation-1", fileName: null, mediaKey: null, duration: null, createdAt: now };
+  await mockDashboard(page, () => [], () => ({ hasMore: false, nextCursor: null, messages: [
+    { ...base, id: "m-orig", direction: "outbound", type: "text", body: "Segue a guia para pagamento.", status: "read" },
+    { ...base, id: "m-reply", direction: "inbound", type: "text", body: "Já paguei", status: "received", payload: { quoted: { messageId: "orig-1", found: true, fromMe: true, text: "Segue a guia para pagamento." } } },
+    { ...base, id: "m-lost", direction: "inbound", type: "text", body: "ok", status: "received", payload: { quoted: { messageId: "x", found: false }, forwarded: true } },
+  ] }));
+  await page.goto("/");
+  await page.getByRole("button", { name: /Maria Oliveira/ }).click();
+  const quotes = page.locator(".message-quote");
+  await expect(quotes).toHaveCount(2);
+  await expect(quotes.first()).toContainText("Karrer");
+  await expect(quotes.first()).toContainText("Segue a guia para pagamento.");
+  await expect(quotes.nth(1)).toContainText("não está neste histórico");
+  await expect(page.locator(".message-forwarded")).toContainText("Encaminhada");
+  if (testInfo.project.name === "desktop") await page.screenshot({ path: "tmp/quote-bubble.png" });
+  await expectNoHorizontalOverflow(page);
+});
+
+test("Responder cita a mensagem escolhida e manda o identificador no envio", async ({ page }, testInfo) => {
+  const base = { conversationId: "conversation-1", fileName: null, mediaKey: null, duration: null, createdAt: now };
+  await mockDashboard(page, () => [], () => ({ hasMore: false, nextCursor: null, messages: [
+    { ...base, id: "m-client", direction: "inbound", type: "text", body: "Quando vence a guia?", status: "received" },
+  ] }));
+  const sent: Array<Record<string, unknown>> = [];
+  await page.route("**/api/conversations/conversation-1/messages", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const payload = route.request().postDataJSON() as Record<string, unknown>;
+    sent.push(payload);
+    await route.fulfill({ contentType: "application/json", status: 201, body: JSON.stringify({ message: {
+      ...base, id: "m-out", direction: "outbound", type: "text", body: payload.body, status: "sent",
+      payload: { quoted: { messageId: "cli-1", found: true, fromMe: false, text: "Quando vence a guia?" } },
+    } }) });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Maria Oliveira/ }).click();
+  await page.getByRole("button", { name: "Responder", exact: true }).click();
+  const preview = page.getByRole("region", { name: "Respondendo a uma mensagem" });
+  await expect(preview).toContainText("Quando vence a guia?");
+  if (testInfo.project.name === "desktop") await page.screenshot({ path: "tmp/reply-preview.png" });
+  const composer = page.getByLabel("Mensagem", { exact: true });
+  await composer.fill("Vence dia 10.");
+  await composer.press("Enter");
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({ body: "Vence dia 10.", replyToMessageId: "m-client" });
+  await expect(preview).toHaveCount(0);
+  await expect(page.locator(".message-quote")).toContainText("Quando vence a guia?");
+  await expectNoHorizontalOverflow(page);
+});
+
+test("grupo: marcar mensagem como tarefa concluída deixa o balão verde e dá para reabrir", async ({ page }, testInfo) => {
+  const base = { conversationId: "group-1", fileName: null, mediaKey: null, duration: null, createdAt: now, status: "received" };
+  await mockDashboard(page, () => [{
+    id: "group-1", contactId: "contact-g", createdAt: now, name: "Clientes Apagão", phone: "120363019502650977-group", isGroup: true, bank: null, stage: "Primeiro contato",
+    classification: "warm", score: 50, lastMessage: "Precisamos da guia", lastMessageType: "text", lastMessageAt: now, unreadCount: 0, online: false, lastSeenAt: null,
+    waitingSince: null, serviceStatus: "new", assigneeId: null, assigneeName: null, avatarUrl: null, firstResponseMinutes: null, firstResponderId: null, firstResponderName: null,
+  }], () => ({ hasMore: false, nextCursor: null, messages: [
+    { ...base, id: "g-1", direction: "inbound", type: "text", body: "Precisamos da guia hoje", senderParticipant: "Maria Souza" },
+    { ...base, id: "g-2", direction: "outbound", type: "text", body: "Enviada, pessoal.", status: "sent" },
+  ] }));
+  const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+  await page.route("**/api/conversations/group-1/messages/*/task-done", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    posts.push({ url: route.request().url(), body });
+    const id = route.request().url().split("/").at(-2)!;
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ message: {
+      ...base, id, direction: id === "g-1" ? "inbound" : "outbound", type: "text", body: id === "g-1" ? "Precisamos da guia hoje" : "Enviada, pessoal.",
+      taskDoneAt: body.done ? new Date().toISOString() : null, taskDoneByName: body.done ? "Ana Karrer" : null,
+    } }) });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Clientes Apagão/ }).click();
+  const first = page.locator(".message-row", { hasText: "Precisamos da guia hoje" }).locator(".bubble");
+  await expect(first).toBeVisible();
+  await first.getByRole("button", { name: "Tarefa concluída" }).click();
+  await expect(first).toHaveClass(/task-done/);
+  await expect(first.locator(".message-task-done-badge")).toContainText("Concluída por Ana Karrer");
+  const bg = await first.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const [r, g, b] = (bg.match(/\d+/g) ?? ["0", "0", "0"]).map(Number);
+  expect(g).toBeGreaterThan(r + 10); expect(g).toBeGreaterThan(b + 10);
+  expect(posts[0].body).toEqual({ done: true });
+  // a outra mensagem (enviada por nós) continua normal
+  await expect(page.locator(".message-row", { hasText: "Enviada, pessoal." }).locator(".bubble")).not.toHaveClass(/task-done/);
+  if (testInfo.project.name === "desktop") await page.screenshot({ path: "tmp/group-task-done.png" });
+  await first.getByRole("button", { name: "Reabrir tarefa" }).click();
+  await expect(first).not.toHaveClass(/task-done/);
+  expect(posts[1].body).toEqual({ done: false });
+  await expectNoHorizontalOverflow(page);
 });

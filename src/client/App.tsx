@@ -11,19 +11,24 @@ import {
   Check,
   CheckCheck,
   CheckCircle2,
+  RotateCcw,
   ChevronLeft,
   ChevronRight,
   ChevronDown,
   CircleUserRound,
   Clock3,
+  CornerUpLeft,
+  CornerUpRight,
   Download,
   Eye,
   FileText,
   Folder,
-  FolderUp,
+  FolderOpen, FolderUp,
   Gavel,
   HardDrive,
   Image,
+  Video,
+  UserPlus,
   LoaderCircle,
   LogOut,
   KeyRound,
@@ -48,6 +53,9 @@ import {
   Scale,
   Send,
   Settings,
+  ShieldAlert,
+  Headset,
+  FileUser,
   ShieldCheck,
   Sparkles,
   Tag,
@@ -57,7 +65,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { ClipboardEvent, DragEvent, FocusEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { ClipboardEvent, DragEvent, FocusEvent, FormEvent, forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, initials } from "./api";
 import { matchesSearch } from "./search";
@@ -66,21 +74,17 @@ import { leadStageLabel, leadStageOptions, leadStageValue } from "./types";
 import { bankOptions } from "./banks";
 import { processTypeExtraFields, processTypeOptions } from "./processType";
 import { serviceAreaExtraFields, serviceAreaLabel, serviceAreaOptions, type ServiceAreaValue } from "./serviceArea";
-import type { ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationEntryEvent, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, MaintenanceState, Message, Permissions, ProcessAlert, ServiceStatus, Task, TaskPriority, TaskProcessOption, TaskStatus, User, ZApiHealth } from "./types";
+import type { ProcessPrefill, ClientType, ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationEntryEvent, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, MaintenanceState, Message, Permissions, ProcessAlert, ServiceStatus, Task, TaskPriority, TaskProcessOption, TaskStatus, User, ZApiChannel, ZApiHealth } from "./types";
 import { TeamChat } from "./TeamChat";
-import { PublicationsPage } from "./PublicationsPage";
-import { ProcessesPage } from "./ProcessesPage";
-import { LegalPage } from "./LegalPage";
 import { WelcomePage } from "./WelcomePage";
 import { playNotificationSound, primeNotificationSound } from "./notification-sound";
 import { ModalShell } from "./ui";
 import { ThemeToggle } from "./theme";
-import { ApiHubPage } from "./ApiHubPage";
-import { AccessoryProcessesPage } from "./AccessoryProcessesPage";
+import { maskBrazilianPhone, maskCpf } from "./masks";
 import "./accessory-processes.css";
 
 type View = "welcome" | "chat" | "leads" | "clients" | "processes" | "accessory" | "drive" | "calendar" | "tasks" | "publications" | "legal" | "lead" | "settings" | "activity" | "api-hub";
-type PendingAttachment = { id: string; file: File; kind: "image" | "audio" | "document"; previewUrl: string | null; duration?: number };
+type PendingAttachment = { id: string; file: File; kind: "image" | "audio" | "document" | "video"; previewUrl: string | null; duration?: number };
 type LinkPreviewData = { url: string; title: string; description: string | null; siteName: string };
 type ConversationFilter = "all" | "mine" | "unassigned" | "unread" | "hot" | "archived";
 type ConversationSort = "recent" | "waiting";
@@ -96,6 +100,13 @@ const activationRequiresPassword = new URLSearchParams(location.search).get("inv
 const urlPattern = /https?:\/\/[^\s<>]+/gi;
 const trailingUrlPunctuation = /[),.!?;:]+$/;
 const linkPreviewCache = new Map<string, Promise<LinkPreviewData | null>>();
+// Páginas pesadas fora do atendimento carregam sob demanda: o primeiro carregamento (login/chat) baixa bem menos JavaScript.
+const PublicationsPage = lazy(() => import("./PublicationsPage").then((module) => ({ default: module.PublicationsPage })));
+const ProcessesPage = lazy(() => import("./ProcessesPage").then((module) => ({ default: module.ProcessesPage })));
+const LegalPage = lazy(() => import("./LegalPage").then((module) => ({ default: module.LegalPage })));
+const ApiHubPage = lazy(() => import("./ApiHubPage").then((module) => ({ default: module.ApiHubPage })));
+const AccessoryProcessesPage = lazy(() => import("./AccessoryProcessesPage").then((module) => ({ default: module.AccessoryProcessesPage })));
+
 const dashboardViews = new Set<View>(["welcome", "chat", "leads", "clients", "processes", "accessory", "drive", "calendar", "tasks", "publications", "legal", "settings", "activity", "api-hub"]);
 
 function canAccessDashboardView(view: View, user: User): boolean {
@@ -103,12 +114,13 @@ function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "chat") return user.permissions.chat;
   if (view === "leads") return user.permissions.leads;
   if (view === "clients") return user.permissions.clients;
-  if (view === "processes") return user.permissions.clients || user.permissions.leads || user.role === "admin";
-  if (view === "accessory") return user.permissions.clients || user.permissions.leads || user.role === "admin";
-  if (view === "drive") return true;
-  if (view === "calendar" || view === "tasks") return user.permissions.chat || user.permissions.leads;
+  if (view === "processes") return user.permissions.processes || user.role === "admin";
+  if (view === "accessory") return user.permissions.accessory || user.role === "admin";
+  if (view === "drive") return user.permissions.drive || user.role === "admin";
+  if (view === "calendar") return user.permissions.agenda || user.role === "admin";
+  if (view === "tasks") return user.permissions.tasks || user.role === "admin";
   if (view === "publications") return user.permissions.publications || user.role === "admin";
-  if (view === "legal") return user.permissions.leads || user.permissions.publications || user.role === "admin";
+  if (view === "legal") return user.permissions.legal || user.role === "admin";
   if (view === "api-hub") return user.role === "admin";
   return user.role === "admin";
 }
@@ -116,8 +128,20 @@ function canAccessDashboardView(view: View, user: User): boolean {
 function initialDashboardView(user: User, fallback: View): View {
   const requested = new URLSearchParams(location.search).get("view") as View | null;
   if (requested === "lead") return user.permissions.leads && new URLSearchParams(location.search).has("conversation") ? "lead" : "leads";
+  // "Cadastro de clientes" foi fundido em "Clientes" (view=leads): links antigos caem na página unificada.
+  if (requested === "clients" && user.permissions.leads && user.permissions.clients) return "leads";
   if (!requested || !dashboardViews.has(requested) || !canAccessDashboardView(requested, user)) return fallback;
   return requested;
+}
+
+function phoneIdentityBr(value: string): string {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  let bare = digits.startsWith("55") && (digits.length === 12 || digits.length === 13) ? digits.slice(2) : digits;
+  if (bare.length === 10) {
+    const ddd = parseInt(bare.slice(0, 2), 10);
+    if (ddd >= 11 && ddd <= 99 && /[6789]/.test(bare[2])) bare = bare.slice(0, 2) + "9" + bare.slice(2);
+  }
+  return bare;
 }
 
 function formatBrazilianPhone(value: string): string {
@@ -134,6 +158,8 @@ function formatBrazilianPhone(value: string): string {
 function conversationDisplayName(conversation: Pick<Conversation, "name" | "phone">): string {
   const name = conversation.name?.trim();
   if (!name || /@lid$/i.test(name) || name === conversation.phone) return formatBrazilianPhone(conversation.phone);
+  // Nome só com emoji/símbolos (ex.: 🙏) não identifica ninguém: acrescenta o telefone.
+  if (!/[\p{L}\p{N}]/u.test(name)) return `${name} · ${formatBrazilianPhone(conversation.phone)}`;
   return name;
 }
 
@@ -304,6 +330,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     return params.get("view") === "lead" ? params.get("conversation") : null;
   });
   const [clientEditId, setClientEditId] = useState<string | null>(null);
+  const [processPrefill, setProcessPrefill] = useState<ProcessPrefill | null>(null);
   const [processOpenId, setProcessOpenId] = useState<string | null>(null);
   const [teamChatOpen, setTeamChatOpen] = useState(false);
   const [teamUnread, setTeamUnread] = useState(0);
@@ -371,6 +398,8 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     let heartbeatTimer: number | null = null;
     let fallbackTimer: number | null = null;
     let refreshTimer: number | null = null;
+    const presenceTimers = new Map<string, number>();
+    let presenceExpiry: number | null = null;
     let awaitingPong = false;
     let stopped = false;
 
@@ -400,9 +429,25 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
       socket.onmessage = (event) => {
         if (event.data === "pong") { awaitingPong = false; return; }
         try {
-          const data = JSON.parse(event.data) as { type?: string };
+          const data = JSON.parse(event.data) as { type?: string; conversationId?: string; status?: string; online?: boolean; lastSeenAt?: string };
           if (data.type === "message.incoming") playNotificationSound(0.18);
           if (data.type === "conversation.updated") scheduleRefresh();
+          if (data.type === "conversation.presence" && data.conversationId) {
+            const id = data.conversationId;
+            const status = data.status === "composing" || data.status === "recording" ? data.status : null;
+            setConversations((current) => current.map((item) => item.id !== id ? item : {
+              ...item,
+              presenceStatus: status,
+              online: data.online === undefined ? item.online : data.online,
+              lastSeenAt: data.lastSeenAt ?? item.lastSeenAt,
+            }));
+            const previous = presenceTimers.get(id);
+            if (previous) window.clearTimeout(previous);
+            if (status) presenceTimers.set(id, window.setTimeout(() => {
+              presenceTimers.delete(id);
+              setConversations((current) => current.map((item) => item.id === id ? { ...item, presenceStatus: null } : item));
+            }, 9_000));
+          }
         } catch { /* mensagens de controle são ignoradas */ }
       };
       socket.onclose = () => {
@@ -416,12 +461,20 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
       if (document.visibilityState === "visible") connect();
     };
     connect();
+    // "Online" sem sinal há mais de 5 min deixa de valer (a Z-API nem sempre avisa a saída).
+    presenceExpiry = window.setInterval(() => {
+      setConversations((current) => current.some((item) => item.online && (!item.lastSeenAt || Date.now() - new Date(item.lastSeenAt).getTime() >= 5 * 60 * 1000))
+        ? current.map((item) => item.online && (!item.lastSeenAt || Date.now() - new Date(item.lastSeenAt).getTime() >= 5 * 60 * 1000) ? { ...item, online: false } : item)
+        : current);
+    }, 30_000);
     fallbackTimer = window.setInterval(() => {
       if (document.visibilityState === "visible" && socket?.readyState !== WebSocket.OPEN) void reloadConversations().catch(() => undefined);
     }, 30_000);
     document.addEventListener("visibilitychange", reconnectWhenVisible);
     return () => {
       stopped = true;
+      if (presenceExpiry !== null) window.clearInterval(presenceExpiry);
+      presenceTimers.forEach((timer) => window.clearTimeout(timer));
       document.removeEventListener("visibilitychange", reconnectWhenVisible);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (fallbackTimer !== null) window.clearInterval(fallbackTimer);
@@ -444,7 +497,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", ping); };
   }, [view]);
   useEffect(() => {
-    if (view === "clients" || view === "drive" || view === "calendar" || view === "tasks" || view === "processes" || view === "accessory") void loadContacts();
+    if (view === "clients" || view === "drive" || view === "calendar" || view === "tasks" || view === "processes" || view === "accessory" || view === "leads") void loadContacts();
   }, [loadContacts, view]);
   const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
 
@@ -462,6 +515,17 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     onLogout();
   }
 
+  // "Iniciar conversa" num cartão de contato: recarrega a lista, seleciona a conversa nova (vazia) e abre o chat.
+  useEffect(() => {
+    const openConversation = (event: Event) => {
+      const id = (event as CustomEvent<{ conversationId?: string }>).detail?.conversationId;
+      if (!id) return;
+      void reloadConversations().catch(() => undefined).then(() => { setSelectedId(id); setView("chat"); const url = new URL(window.location.href); url.searchParams.set("view", "chat"); url.searchParams.delete("conversation"); window.history.replaceState({ ...window.history.state, view: "chat" }, "", url); });
+    };
+    window.addEventListener("karrer:open-conversation", openConversation);
+    return () => window.removeEventListener("karrer:open-conversation", openConversation);
+  }, [reloadConversations]);
+
   function navigate(next: View, conversationId?: string | null) {
     setView(next);
     const nextUrl = new URL(window.location.href);
@@ -475,25 +539,28 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     <div className="app-shell">
       <Sidebar view={view} user={user} unread={conversations.reduce((sum, item) => sum + item.unreadCount, 0)} teamUnread={teamUnread} teamMentions={teamMentions} teamChatOpen={teamChatOpen} onTeamChat={() => setTeamChatOpen((current) => !current)} onNavigate={navigate} onLogout={logout} />
       <main className="workspace">
+        <Suspense fallback={<div className="page-loader"><LoaderCircle className="spin" /> Carregando...</div>}>
         {loading ? <div className="page-loader"><LoaderCircle className="spin" /> Carregando atendimento...</div> : null}
         {view === "welcome" && <WelcomePage user={user} onNavigate={navigate} />}
         {view === "chat" && user.permissions.chat && <ChatPage currentUser={user} conversations={conversations} selected={selected} onSelect={setSelectedId} onOpenLead={() => selected ? navigate("lead", selected.id) : navigate("lead")} onRefresh={reloadConversations} />}
-        {view === "leads" && user.permissions.leads && <LeadsPage currentUserId={user.id} conversations={conversations} onOpen={(id) => { setSelectedId(id); navigate("lead", id); }} onRefresh={reloadConversations} />}
-        {view === "lead" && user.permissions.leads && <LeadDetail conversation={selected} onBack={() => navigate("leads")} onChat={() => user.permissions.chat && navigate("chat")} onEdit={() => { if (selected) { setClientEditId(selected.contactId); navigate("clients"); } }} canEdit={user.permissions.clients} onRefresh={reloadConversations} />}
+        {view === "leads" && user.permissions.leads && <LeadsPage currentUserId={user.id} conversations={conversations} contacts={contacts} onOpen={(id) => { setSelectedId(id); navigate("lead", id); }} onRefresh={reloadConversations} googleDrive={googleDrive} canManageDrive={Boolean(user.permissions.clients)} canEditContacts={Boolean(user.permissions.clients)} refreshClients={refreshClients} editRequestId={clientEditId} onEditRequestHandled={() => setClientEditId(null)} />}
+        {view === "lead" && user.permissions.leads && <LeadDetail conversation={selected} onBack={() => navigate("leads")} onChat={() => user.permissions.chat && navigate("chat")} onEdit={() => { if (selected) { setClientEditId(selected.contactId); navigate(user.permissions.leads ? "leads" : "clients"); } }} canEdit={user.permissions.clients} onRefresh={reloadConversations} />}
         {view === "clients" && user.permissions.clients && <ClientsPage contacts={contacts} googleDrive={googleDrive} canManageDrive onRefresh={refreshClients} initialSelectedId={clientEditId} />}
-        {view === "processes" && (user.permissions.clients || user.permissions.leads || user.role === "admin") && <ProcessesPage currentUser={user} contacts={contacts} initialProcessId={processOpenId} onInitialProcessOpened={() => setProcessOpenId(null)} />}
-        {view === "accessory" && (user.permissions.clients || user.permissions.leads || user.role === "admin") && <AccessoryProcessesPage currentUser={user} contacts={contacts} />}
-        {view === "drive" && <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => navigate("clients")} />}
-        {view === "calendar" && (user.permissions.chat || user.permissions.leads) && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
-        {view === "tasks" && (user.permissions.chat || user.permissions.leads) && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
+        {view === "processes" && (user.permissions.processes || user.role === "admin") && <ProcessesPage currentUser={user} contacts={contacts} initialProcessId={processOpenId} onInitialProcessOpened={() => setProcessOpenId(null)} newProcessPrefill={processPrefill} onNewProcessPrefillHandled={() => setProcessPrefill(null)} taskEditor={user.permissions.tasks || user.role === "admin" ? (editor) => <ProcessTaskEditor currentUser={user} {...editor} /> : undefined} />}
+        {view === "accessory" && (user.permissions.accessory || user.role === "admin") && <AccessoryProcessesPage currentUser={user} contacts={contacts} />}
+        {view === "drive" && (user.permissions.drive || user.role === "admin") && <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => navigate(user.permissions.leads ? "leads" : "clients")} />}
+        {view === "calendar" && (user.permissions.agenda || user.role === "admin") && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
+        {view === "tasks" && (user.permissions.tasks || user.role === "admin") && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "publications" && (user.permissions.publications || user.role === "admin") && <PublicationsPage currentUser={user} />}
-        {view === "legal" && (user.permissions.leads || user.permissions.publications || user.role === "admin") && <LegalPage onOpenLead={(conversationId) => { setSelectedId(conversationId); navigate("lead", conversationId); }} onOpenProcess={(processId) => { setProcessOpenId(processId); navigate("processes"); }} />}
+        {view === "legal" && (user.permissions.legal || user.role === "admin") && <LegalPage canRegisterProcess={Boolean(user.permissions.processes || user.role === "admin")} onRegisterProcess={(prefill) => { setProcessPrefill(prefill); navigate("processes"); }} onOpenLead={(conversationId) => { setSelectedId(conversationId); navigate("lead", conversationId); }} onOpenProcess={(processId) => { setProcessOpenId(processId); navigate("processes"); }} />}
         {view === "settings" && user.role === "admin" && <SettingsPage currentUser={user} />}
         {view === "activity" && user.role === "admin" && <ActivityPage />}
         {view === "api-hub" && user.role === "admin" && <ApiHubPage currentUser={user} />}
+        </Suspense>
       </main>
       <TeamChat user={user} open={teamChatOpen} onClose={() => setTeamChatOpen(false)} onCounts={updateTeamCounts} />
       <TaskAlertPopup user={user} onOpenTasks={() => navigate("tasks")} />
+      <LoginAlertPopup user={user} onOpenProcess={(processId) => { setProcessOpenId(processId); navigate("processes"); }} onOpenTasks={() => navigate("tasks")} onOpenPublications={() => navigate("publications")} />
       <ProcessAlertPopup user={user} onOpenProcess={(processId) => { setProcessOpenId(processId); navigate("processes"); }} />
     </div>
   );
@@ -536,11 +603,11 @@ function TaskAlertPopup({ user, onOpenTasks }: { user: User; onOpenTasks: () => 
   const [open, setOpen] = useState(false);
   const deferredFingerprint = useRef("");
   const storageKey = `karrer.task-alert.ack.${user.id}`;
-  const canLoad = user.permissions.chat || user.permissions.leads;
+  const teamScope = user.role === "admin"; // administrador acompanha a equipe inteira, sem janela automática
+  const alertsHost = useSidebarAlertsHost();
   const load = useCallback(async () => {
-    if (!canLoad) return;
     try {
-      const result = await api<{ tasks: Task[] }>("/api/tasks?mine=1&limit=50");
+      const result = await api<{ tasks: Task[] }>(teamScope ? "/api/tasks?limit=100" : "/api/tasks?mine=1&limit=50");
       const pending = result.tasks.filter(taskIsPending);
       const critical = pending.filter(taskIsCritical);
       setTasks(pending);
@@ -548,24 +615,21 @@ function TaskAlertPopup({ user, onOpenTasks }: { user: User; onOpenTasks: () => 
         setOpen(false);
         return;
       }
-      const fingerprint = critical.map((task) => `${task.id}:${task.status}:${task.dueAt ?? ""}`).join("|");
-      const acknowledged = window.localStorage.getItem(storageKey);
-      if (acknowledged !== fingerprint && deferredFingerprint.current !== fingerprint) setOpen(true);
+      // A abertura automática é do LoginAlertPopup (uma vez por sessão); aqui só atualiza o contador da barra lateral.
     } catch {
       // O alerta não deve bloquear o uso do sistema quando a consulta falhar.
     }
-  }, [canLoad, storageKey]);
+  }, [storageKey, teamScope]);
 
   useEffect(() => {
-    if (!canLoad) return;
     void load();
     const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 60_000);
     const refresh = () => void load();
     window.addEventListener("karrer:tasks-updated", refresh);
     return () => { window.clearInterval(timer); window.removeEventListener("karrer:tasks-updated", refresh); };
-  }, [canLoad, load]);
+  }, [load]);
 
-  if (!canLoad || !tasks.length) return null;
+  if (!tasks.length) return null;
   const criticalTasks = tasks.filter(taskIsCritical);
   const overdueCount = criticalTasks.filter((task) => task.dueAt && new Date(task.dueAt).getTime() < Date.now()).length;
   const visibleTasks = [...tasks].sort((left, right) => Number(taskIsCritical(right)) - Number(taskIsCritical(left))).slice(0, 5);
@@ -585,9 +649,9 @@ function TaskAlertPopup({ user, onOpenTasks }: { user: User; onOpenTasks: () => 
   }
 
   return <>
-    <button type="button" className={`task-alert-launcher${criticalTasks.length ? " task-alert-launcher-critical" : ""}`} onClick={() => setOpen(true)} aria-label="Abrir minhas tarefas e prazos">
-      <Bell size={17} /><span>{criticalTasks.length || tasks.length}</span>
-    </button>
+    {alertsHost && createPortal(<button type="button" className={`task-alert-launcher${criticalTasks.length ? " task-alert-launcher-critical" : ""}`} onClick={() => setOpen(true)} aria-label={teamScope ? "Abrir tarefas e prazos da equipe" : "Abrir minhas tarefas e prazos"}>
+      <Bell size={17} /><em>{teamScope ? "Tarefas da equipe" : "Minhas tarefas"}</em><span>{criticalTasks.length || tasks.length}</span>
+    </button>, alertsHost)}
     {open && <div className="task-alert-backdrop" onMouseDown={(event) => event.target === event.currentTarget && closeForLater()}>
       <section className="task-alert-modal" role="dialog" aria-modal="true" aria-label="Minhas tarefas e prazos">
         <header className={criticalTasks.length ? "task-alert-header-critical" : ""}>
@@ -596,7 +660,7 @@ function TaskAlertPopup({ user, onOpenTasks }: { user: User; onOpenTasks: () => 
           <button type="button" className="task-alert-close" onClick={closeForLater} aria-label="Fechar">×</button>
         </header>
         <div className="task-alert-list">
-          {visibleTasks.map((task) => <button type="button" className={`task-alert-item${taskIsCritical(task) ? " task-alert-item-critical" : ""}`} key={task.id} onClick={openTaskPage}>
+          {visibleTasks.map((task) => <button type="button" className={`task-alert-item task-alert-task-${task.status}${taskIsCritical(task) ? " task-alert-item-critical" : ""}`} key={task.id} onClick={openTaskPage}>
             <span className="task-alert-item-icon">{taskIsCritical(task) ? <AlertTriangle size={15} /> : <ListTodo size={15} />}</span>
             <span className="task-alert-item-copy"><strong>{task.title}</strong><small>{taskDueLabel(task)}</small></span>
             <span className={`task-alert-badge${taskIsCritical(task) ? " task-alert-badge-critical" : ""}`}>{taskDueBadge(task)}</span><ChevronRight size={16} />
@@ -621,38 +685,110 @@ function processAlertDueLabel(alert: ProcessAlert): string {
   return `Prazo fatal: ${due.toLocaleDateString("pt-BR")} (em ${diffDays}d)`;
 }
 
+/** Posição dos alertas: dentro da barra lateral (não flutua sobre o chat). Devolve null até o anfitrião existir. */
+function useSidebarAlertsHost(): HTMLElement | null {
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const find = () => setHost(document.getElementById("sidebar-alerts"));
+    find();
+    const observer = new MutationObserver(find);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+  return host;
+}
+
+/**
+ * Pop-up ao entrar no sistema (uma vez por sessão, em qualquer tela): intimações urgentes dos processos do usuário
+ * (criminais primeiro) e tarefas críticas dele. O administrador acompanha a equipe pela barra lateral e não recebe o pop-up.
+ */
+function LoginAlertPopup({ user, onOpenProcess, onOpenTasks, onOpenPublications }: { user: User; onOpenProcess: (processId: string) => void; onOpenTasks: () => void; onOpenPublications: () => void }) {
+  const [alerts, setAlerts] = useState<ProcessAlert[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [open, setOpen] = useState(false);
+  const sessionKey = `karrer.login-alert.${user.id}`;
+  useEffect(() => {
+    if (user.role === "admin") return;
+    try { if (window.sessionStorage.getItem(sessionKey)) return; } catch { /* sessionStorage indisponível: segue sem trava */ }
+    let cancelled = false;
+    void (async () => {
+      const [processResult, taskResult] = await Promise.all([
+        api<{ alerts: ProcessAlert[] }>("/api/processes/alerts").catch(() => ({ alerts: [] as ProcessAlert[] })),
+        api<{ tasks: Task[] }>("/api/tasks?mine=1&limit=100").catch(() => ({ tasks: [] as Task[] })),
+      ]);
+      if (cancelled) return;
+      try { window.sessionStorage.setItem(sessionKey, "1"); } catch { /* ignora */ }
+      const list = (Array.isArray(processResult.alerts) ? processResult.alerts : []).slice()
+        .sort((left, right) => Number(right.isCriminal) - Number(left.isCriminal) || Number(right.urgencyLevel === "prioritario") - Number(left.urgencyLevel === "prioritario"));
+      const urgentTasks = (Array.isArray(taskResult.tasks) ? taskResult.tasks : []).filter((task) => taskIsPending(task) && taskIsCritical(task));
+      if (!list.length && !urgentTasks.length) return;
+      setAlerts(list); setTasks(urgentTasks); setOpen(true);
+    })();
+    return () => { cancelled = true; };
+  }, [sessionKey, user.role]);
+  if (!open) return null;
+  const criminalCount = alerts.filter((alert) => alert.isCriminal).length;
+  const total = alerts.length + tasks.length;
+  const visibleAlerts = alerts.slice(0, 6);
+  const visibleTasks = tasks.slice(0, 6);
+  const close = () => setOpen(false);
+  return <div className="task-alert-backdrop login-alert-backdrop" onMouseDown={(event) => event.target === event.currentTarget && close()}>
+    <section className="task-alert-modal login-alert-modal" role="dialog" aria-modal="true" aria-label="Alertas ao entrar no sistema">
+      <header className="task-alert-header-critical">
+        <div className="task-alert-header-icon"><AlertTriangle size={21} /></div>
+        <div><span>Atenção ao entrar</span><h2>{total} {total === 1 ? "item exige" : "itens exigem"} sua atenção</h2>
+          <p>{alerts.length ? `${alerts.length} ${alerts.length === 1 ? "intimação" : "intimações"}${criminalCount ? ` (${criminalCount} ${criminalCount === 1 ? "criminal" : "criminais"})` : ""}` : "Nenhuma intimação urgente"}{tasks.length ? ` · ${tasks.length} ${tasks.length === 1 ? "tarefa crítica" : "tarefas críticas"}` : ""}</p></div>
+        <button type="button" className="task-alert-close" onClick={close} aria-label="Fechar">×</button>
+      </header>
+      <div className="task-alert-list">
+        {visibleAlerts.length > 0 && <h3 className="login-alert-section">Intimações nos seus processos</h3>}
+        {visibleAlerts.map((alert) => <button type="button" className={`task-alert-item${alert.isCriminal || alert.urgencyLevel === "prioritario" ? " task-alert-item-critical" : ""}`} key={alert.publicationId} onClick={() => { close(); onOpenProcess(alert.processId); }}>
+          <span className="task-alert-item-icon">{alert.isCriminal ? <ShieldAlert size={15} /> : alert.urgencyLevel === "prioritario" ? <AlertTriangle size={15} /> : <Gavel size={15} />}</span>
+          <span className="task-alert-item-copy"><strong>{alert.processTitle}</strong><small>{alert.cnjNumber ?? alert.processInternalCode} — {processAlertDueLabel(alert)}</small></span>
+          <span className={`task-alert-badge${alert.isCriminal || alert.urgencyLevel === "prioritario" ? " task-alert-badge-critical" : ""}`}>{alert.isCriminal ? "Criminal" : processAlertUrgencyLabels[alert.urgencyLevel === "prioritario" ? "prioritario" : "urgente"]}</span><ChevronRight size={16} />
+        </button>)}
+        {alerts.length > visibleAlerts.length && <button type="button" className="task-alert-more" onClick={() => { close(); onOpenPublications(); }}>Ver todas as {alerts.length} intimações</button>}
+        {visibleTasks.length > 0 && <h3 className="login-alert-section">Tarefas urgentes</h3>}
+        {visibleTasks.map((task) => <button type="button" className={`task-alert-item task-alert-item-critical task-alert-task-${task.status}`} key={task.id} onClick={() => { close(); onOpenTasks(); }}>
+          <span className="task-alert-item-icon"><AlertTriangle size={15} /></span>
+          <span className="task-alert-item-copy"><strong>{task.title}</strong><small>{task.dueAt ? `Prazo final: ${new Date(task.dueAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : "Sem prazo definido"}</small></span>
+          <span className="task-alert-badge task-alert-badge-critical">{taskDueBadge(task)}</span><ChevronRight size={16} />
+        </button>)}
+        {tasks.length > visibleTasks.length && <button type="button" className="task-alert-more" onClick={() => { close(); onOpenTasks(); }}>Ver todas as {tasks.length} tarefas</button>}
+      </div>
+      <footer className="task-alert-actions"><button type="button" className="outline" onClick={close}>Ver depois</button><button type="button" className="primary" onClick={close}>Entendido — vou verificar</button></footer>
+    </section>
+  </div>;
+}
+
 function ProcessAlertPopup({ user, onOpenProcess }: { user: User; onOpenProcess: (processId: string) => void }) {
   const [alerts, setAlerts] = useState<ProcessAlert[]>([]);
   const [open, setOpen] = useState(false);
   const deferredFingerprint = useRef("");
   const storageKey = `karrer.process-alert.ack.${user.id}`;
-  const canLoad = user.permissions.clients || user.permissions.leads || user.permissions.publications || user.role === "admin";
+  const teamScope = user.role === "admin";
+  const alertsHost = useSidebarAlertsHost();
   const load = useCallback(async () => {
-    if (!canLoad) return;
     try {
-      const result = await api<{ alerts: ProcessAlert[] }>("/api/processes/alerts");
+      const result = await api<{ alerts: ProcessAlert[] }>(teamScope ? "/api/processes/alerts?team=1" : "/api/processes/alerts");
       const list = Array.isArray(result.alerts) ? result.alerts : [];
       setAlerts(list);
       if (!list.length) { setOpen(false); return; }
-      const fingerprint = list.map((alert) => `${alert.publicationId}:${alert.urgencyLevel}`).join("|");
-      const acknowledged = window.localStorage.getItem(storageKey);
-      if (acknowledged !== fingerprint && deferredFingerprint.current !== fingerprint) setOpen(true);
     } catch {
       setAlerts([]);
       // O alerta não deve bloquear o uso do sistema quando a consulta falhar.
     }
-  }, [canLoad, storageKey]);
+  }, [storageKey, teamScope]);
 
   useEffect(() => {
-    if (!canLoad) return;
     void load();
     const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 60_000);
     const refresh = () => void load();
     window.addEventListener("karrer:process-alerts-updated", refresh);
     return () => { window.clearInterval(timer); window.removeEventListener("karrer:process-alerts-updated", refresh); };
-  }, [canLoad, load]);
+  }, [load]);
 
-  if (!canLoad || !alerts.length) return null;
+  if (!alerts.length) return null;
   const prioritarioCount = alerts.filter((alert) => alert.urgencyLevel === "prioritario").length;
   const visibleAlerts = [...alerts].sort((left, right) => Number(left.urgencyLevel === "prioritario" ? 0 : 1) - Number(right.urgencyLevel === "prioritario" ? 0 : 1)).slice(0, 5);
   const fingerprint = alerts.map((alert) => `${alert.publicationId}:${alert.urgencyLevel}`).join("|");
@@ -661,9 +797,9 @@ function ProcessAlertPopup({ user, onOpenProcess }: { user: User; onOpenProcess:
   function openProcess(alert: ProcessAlert) { setOpen(false); onOpenProcess(alert.processId); }
 
   return <>
-    <button type="button" className={`task-alert-launcher process-alert-launcher${prioritarioCount ? " task-alert-launcher-critical" : ""}`} onClick={() => setOpen(true)} aria-label="Abrir intimações urgentes dos meus processos">
-      <Gavel size={17} /><span>{alerts.length}</span>
-    </button>
+    {alertsHost && createPortal(<button type="button" className={`task-alert-launcher process-alert-launcher${prioritarioCount ? " task-alert-launcher-critical" : ""}`} onClick={() => setOpen(true)} aria-label={teamScope ? "Abrir intimações urgentes da equipe" : "Abrir intimações urgentes dos meus processos"}>
+      <Gavel size={17} /><em>{teamScope ? "Intimações da equipe" : "Minhas intimações"}</em><span>{alerts.length}</span>
+    </button>, alertsHost)}
     {open && <div className="task-alert-backdrop" onMouseDown={(event) => event.target === event.currentTarget && closeForLater()}>
       <section className="task-alert-modal" role="dialog" aria-modal="true" aria-label="Intimações urgentes dos meus processos">
         <header className={prioritarioCount ? "task-alert-header-critical" : ""}>
@@ -689,15 +825,15 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
   const allItems: Array<{ id: View; label: string; icon: typeof MessageCircle; allowed: boolean }> = [
     { id: "welcome", label: "Bem-vindo", icon: Sparkles, allowed: true },
     { id: "chat", label: "Chat de atendimento", icon: MessageCircle, allowed: user.permissions.chat },
-    { id: "leads", label: "Leads", icon: Users, allowed: user.permissions.leads },
-    { id: "clients", label: "Cadastro de clientes", icon: Plus, allowed: user.permissions.clients },
-    { id: "processes", label: "Processos", icon: BriefcaseBusiness, allowed: user.permissions.clients || user.permissions.leads || user.role === "admin" },
-    { id: "accessory", label: "Processos Acessoria", icon: FileText, allowed: user.permissions.clients || user.permissions.leads || user.role === "admin" },
-    { id: "drive", label: "Google Drive", icon: HardDrive, allowed: true },
-    { id: "calendar", label: "Agenda", icon: CalendarDays, allowed: user.permissions.chat || user.permissions.leads },
-    { id: "tasks", label: "Tarefas", icon: ListTodo, allowed: user.permissions.chat || user.permissions.leads },
+    { id: "leads", label: "Clientes", icon: Users, allowed: user.permissions.leads },
+    { id: "clients", label: "Clientes", icon: Users, allowed: user.permissions.clients && !user.permissions.leads },
+    { id: "processes", label: "Processos", icon: BriefcaseBusiness, allowed: user.permissions.processes || user.role === "admin" },
+    { id: "accessory", label: "Processos Assessoria", icon: FileText, allowed: user.permissions.accessory || user.role === "admin" },
+    { id: "drive", label: "Google Drive", icon: HardDrive, allowed: user.permissions.drive || user.role === "admin" },
+    { id: "calendar", label: "Agenda", icon: CalendarDays, allowed: user.permissions.agenda || user.role === "admin" },
+    { id: "tasks", label: "Tarefas", icon: ListTodo, allowed: user.permissions.tasks || user.role === "admin" },
     { id: "publications", label: "Intimações", icon: Gavel, allowed: user.permissions.publications || user.role === "admin" },
-    { id: "legal", label: "Jurídico", icon: Scale, allowed: user.permissions.leads || user.permissions.publications || user.role === "admin" },
+    { id: "legal", label: "Jurídico", icon: Scale, allowed: user.permissions.legal || user.role === "admin" },
   ];
   const items = allItems.filter((item) => item.allowed);
   return (
@@ -715,6 +851,7 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
           <button type="button" className={`team-nav ${teamChatOpen ? "active" : ""}`} aria-label="Chat interno da equipe" aria-expanded={teamChatOpen} data-mobile-label="Equipe" title={teamMentions ? `${teamMentions} menções não lidas` : "Chat interno da equipe"} onClick={onTeamChat}><MessageSquare size={18} /><span>Equipe</span>{teamUnread > 0 && <b className={teamMentions ? "team-nav-mentioned" : ""}>{teamUnread > 99 ? "99+" : teamUnread}</b>}</button>
         </nav>
         <div className="sidebar-footer">
+          <div className="sidebar-alerts" id="sidebar-alerts" />
           <div className="sidebar-user">
             <Avatar name={user.name} imageUrl={user.avatarUrl} size="sm" />
             <span><strong>{user.name}</strong><small>Online <i /></small></span>
@@ -731,6 +868,7 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
 }
 
 function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, onRefresh }: { currentUser: User; conversations: Conversation[]; selected: Conversation | null; onSelect: (id: string | null) => void; onOpenLead: () => void; onRefresh: () => Promise<void> }) {
+  const messagesCacheRef = useRef<Map<string, Message[]>>(new Map());
   const [filter, setFilter] = useState<ConversationFilter>("all");
   const [sort, setSort] = useState<ConversationSort>("recent");
   const [search, setSearch] = useState("");
@@ -738,6 +876,8 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
   const [assigning, setAssigning] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [updatingLuna, setUpdatingLuna] = useState(false);
+  const [transferring, setTransferring] = useState(false);
+  const [channels, setChannels] = useState<ZApiChannel[]>([]);
   const [actionError, setActionError] = useState("");
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -747,6 +887,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
   useEffect(() => {
     if (!currentUser.permissions.chat) return;
     void api<{ attendants: Array<{ id: string; name: string }> }>("/api/chat/attendants").then((data) => setAttendants(data.attendants)).catch(() => setAttendants([]));
+    void api<{ channels?: ZApiChannel[] }>("/api/chat/zapi-channels").then((data) => setChannels(Array.isArray(data.channels) ? data.channels : [])).catch(() => setChannels([]));
   }, [currentUser.permissions.chat]);
   async function assign(userId: string) {
     if (!selected || assigning) return;
@@ -766,8 +907,9 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
     setUpdatingStatus(true);
     setActionError("");
     try {
-      await api(`/api/conversations/${selected.id}/status`, { method: "PATCH", body: JSON.stringify({ status, ...(stage ? { stage } : {}) }) });
-      if (forwardToLegalTeam) await api(`/api/conversations/${selected.id}/legal-forward`, { method: "POST", body: JSON.stringify({ message: forwardMessage.trim() || null }) });
+      const saved = await api<{ legalForwardError?: string }>(`/api/conversations/${selected.id}/status`, { method: "PATCH", body: JSON.stringify({ status, ...(stage ? { stage } : {}), ...(stage === "contract_signed" ? { legalNote: forwardMessage.trim() || null } : {}) }) });
+      // Contrato assinado: o servidor já avisou a Dra. Kariny e criou a tarefa; se isso falhar, o status continua salvo.
+      if (saved.legalForwardError) setActionError(`Status salvo, mas o aviso à Dra. Kariny falhou: ${saved.legalForwardError}`);
       await onRefresh();
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : "Não foi possível atualizar o status e a etapa do lead.");
@@ -797,12 +939,26 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
       setActionError(reason instanceof Error ? reason.message : "Não foi possível atualizar o arquivamento da conversa.");
     }
   }
+  async function transferConversation(instanceRef: string) {
+    if (!selected || transferring || instanceRef === selected.instanceRef) return;
+    setTransferring(true);
+    setActionError("");
+    try {
+      await api(`/api/conversations/${selected.id}/instance`, { method: "PATCH", body: JSON.stringify({ instanceRef }) });
+      await onRefresh();
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : "Não foi possível transferir a conversa.");
+    } finally { setTransferring(false); }
+  }
   useEffect(() => setActionError(""), [selected?.id]);
   const searching = search.trim().length > 0;
   const filtered = conversations.filter((item) => {
     if (!matchesSearch(`${item.name} ${item.phone}`, search)) return false;
+    // Cliente apenas cadastrado (sem nenhuma mensagem) não é conversa: só aparece no chat se for buscado ou estiver aberto.
+    if (!item.lastMessageAt && !searching && item.id !== selected?.id) return false;
     if (searching) return true;
-    const matchesArchive = filter === "archived" ? item.archived : !item.archived;
+    const archivedLike = Boolean(item.archived) || Boolean(item.lostAt);
+    const matchesArchive = filter === "archived" ? archivedLike : !archivedLike;
     const matchesFilter = filter === "archived" || filter === "all"
       || (filter === "mine" && item.assigneeId === currentUser.id)
       || (filter === "unassigned" && !item.assigneeId)
@@ -831,30 +987,31 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
         </div>
         <label className="conversation-sort"><span>Ordenar</span><select aria-label="Ordenar conversas" value={sort} onChange={(event) => setSort(event.target.value as ConversationSort)}><option value="recent">Mais recentes</option><option value="waiting">Maior espera</option></select><ChevronDown size={14} /></label>
         <div className="conversation-scroll">
-          {filtered.map((conversation) => <ConversationRow key={conversation.id} conversation={conversation} active={selected?.id === conversation.id} now={now} onClick={() => onSelect(conversation.id)} />)}
+          {filtered.map((conversation) => <ConversationRow key={conversation.id} conversation={conversation} channelLabel={channels.find((channel) => channel.instanceRef === conversation.instanceRef)?.label ?? (conversation.instanceRef === "env-default" ? "Tráfego" : "Canal Z-API")} active={selected?.id === conversation.id} now={now} onClick={() => onSelect(conversation.id)} />)}
           {filtered.length === 0 && <div className="conversation-empty"><span><MessageCircle size={19} /></span><strong>Nenhuma conversa</strong><p>{search || filter !== "all" ? "Tente alterar os filtros ou a busca." : "As novas conversas do WhatsApp aparecerão aqui."}</p></div>}
         </div>
       </div>
-      {selected ? <ConversationPanel key={selected.id} conversation={selected} attendants={attendants} canAssign={currentUser.permissions.chat} canManageLuna={currentUser.role === "admin"} assigning={assigning} updatingStatus={updatingStatus} updatingLuna={updatingLuna} actionError={actionError} onAssign={assign} onStatusFlow={updateStatusFlow} onToggleLuna={toggleLuna} onBack={() => onSelect(null)} onOpenLead={onOpenLead} onRefresh={onRefresh} onArchive={archiveConversation} /> : <div className="chat-welcome"><div className="welcome-mark"><MessageCircle size={28} /></div><span className="eyebrow">Central de atendimento</span><h2>Suas conversas em um só lugar</h2><p>Selecione um contato ao lado para visualizar o histórico e continuar o atendimento.</p><div className="welcome-features"><span><CheckCheck size={16} /> Histórico organizado</span><span><Users size={16} /> Leads integrados</span><span><ShieldCheck size={16} /> Dados protegidos</span></div><small><i /> Aguardando novas mensagens</small></div>}
+      {selected ? <ConversationPanel key={selected.id} conversation={selected} channels={channels} attendants={attendants} canAssign={currentUser.permissions.chat} canManageLuna={currentUser.role === "admin"} assigning={assigning} updatingStatus={updatingStatus} updatingLuna={updatingLuna} transferring={transferring} actionError={actionError} messagesCache={messagesCacheRef.current} onAssign={assign} onTransfer={transferConversation} onStatusFlow={updateStatusFlow} onToggleLuna={toggleLuna} onBack={() => onSelect(null)} onOpenLead={onOpenLead} onRefresh={onRefresh} onArchive={archiveConversation} /> : <div className="chat-welcome"><div className="welcome-mark"><MessageCircle size={28} /></div><span className="eyebrow">Central de atendimento</span><h2>Suas conversas em um só lugar</h2><p>Selecione um contato ao lado para visualizar o histórico e continuar o atendimento.</p><div className="welcome-features"><span><CheckCheck size={16} /> Histórico organizado</span><span><Users size={16} /> Leads integrados</span><span><ShieldCheck size={16} /> Dados protegidos</span></div><small><i /> Aguardando novas mensagens</small></div>}
     </section>
   );
 }
 
-function ConversationPanel({ conversation, attendants, canAssign, canManageLuna, assigning, updatingStatus, updatingLuna, actionError, onAssign, onStatusFlow, onToggleLuna, onBack, onOpenLead, onRefresh, onArchive }: { conversation: Conversation; attendants: Array<{ id: string; name: string }>; canAssign: boolean; canManageLuna: boolean; assigning: boolean; updatingStatus: boolean; updatingLuna: boolean; actionError: string; onAssign: (userId: string) => Promise<void>; onStatusFlow: (status: ServiceStatus, stage: LeadStage | null, forwardToLegalTeam?: boolean, forwardMessage?: string) => Promise<void>; onToggleLuna: () => Promise<void>; onBack: () => void; onOpenLead: () => void; onRefresh: () => Promise<void>; onArchive: (archived: boolean) => Promise<void> }) {
-  const [messages, setMessages] = useState<Message[]>([]);
+function ConversationPanel({ conversation, channels, attendants, canAssign, canManageLuna, assigning, updatingStatus, updatingLuna, transferring, actionError, messagesCache, onAssign, onTransfer, onStatusFlow, onToggleLuna, onBack, onOpenLead, onRefresh, onArchive }: { conversation: Conversation; channels: ZApiChannel[]; attendants: Array<{ id: string; name: string }>; canAssign: boolean; canManageLuna: boolean; assigning: boolean; updatingStatus: boolean; updatingLuna: boolean; transferring: boolean; actionError: string; messagesCache: Map<string, Message[]>; onAssign: (userId: string) => Promise<void>; onTransfer: (instanceRef: string) => Promise<void>; onStatusFlow: (status: ServiceStatus, stage: LeadStage | null, forwardToLegalTeam?: boolean, forwardMessage?: string) => Promise<void>; onToggleLuna: () => Promise<void>; onBack: () => void; onOpenLead: () => void; onRefresh: () => Promise<void>; onArchive: (archived: boolean) => Promise<void> }) {
+  const [messages, setMessages] = useState<Message[]>(() => messagesCache.get(conversation.id) ?? []);
   const [assignmentEvents, setAssignmentEvents] = useState<AssignmentEvent[]>([]);
   const [entryEvents, setEntryEvents] = useState<ConversationEntryEvent[]>([]);
-  const [text, setText] = useState("");
+  const composerRef = useRef<MessageComposerHandle>(null);
   const [loading, setLoading] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
-  const [sending, setSending] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [recording, setRecording] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [openImage, setOpenImage] = useState<{ url: string; alt: string; downloadUrl?: string } | null>(null);
   const [sendError, setSendError] = useState("");
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  useEffect(() => { setReplyTo(null); }, [conversation.id]);
   const [tagData, setTagData] = useState<{ tags: LeadTag[]; history: LeadTagHistory[] }>({ tags: [], history: [] });
   const [tagModal, setTagModal] = useState(false);
   const [tagBusy, setTagBusy] = useState<string | null>(null);
@@ -862,15 +1019,54 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
   const [statusFlowModal, setStatusFlowModal] = useState(false);
   const [statusDraft, setStatusDraft] = useState<ServiceStatus>(conversation.serviceStatus);
   const [leadStageDraft, setLeadStageDraft] = useState<LeadStage | "">(leadStageValue(conversation.stage) ?? "");
-  const [forwardToLegalDraft, setForwardToLegalDraft] = useState(false);
   const [forwardMessageDraft, setForwardMessageDraft] = useState("");
   const [statusFlowError, setStatusFlowError] = useState("");
   const [statusFlowSaving, setStatusFlowSaving] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const loadingOlderRef = useRef(false);
+  // Conversa abre sempre no fim (mensagens mais recentes); só sai de lá quando a pessoa rola para cima.
+  const stickToBottomRef = useRef(true);
+  const scrollSettledRef = useRef(false);
+  const pinToBottom = useCallback(() => { const pane = messagesRef.current; if (pane) pane.scrollTop = pane.scrollHeight; }, []);
+  useLayoutEffect(() => { stickToBottomRef.current = true; scrollSettledRef.current = false; }, [conversation.id]);
+  useLayoutEffect(() => {
+    if (!stickToBottomRef.current || messages.length === 0) return;
+    pinToBottom();
+    // Ignora só o evento de rolagem gerado pelo próprio posicionamento no fim (dois quadros).
+    let second = 0;
+    const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => { scrollSettledRef.current = true; }); });
+    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
+  }, [messages, conversation.id, pinToBottom]);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const [lossModal, setLossModal] = useState(false);
+  const [lossBusy, setLossBusy] = useState(false);
+  const [lossError, setLossError] = useState("");
+  async function confirmLoss(reasonCode: string, reasonText: string) {
+    if (lossBusy) return;
+    setLossBusy(true); setLossError("");
+    try {
+      await api("/api/conversations/" + conversation.id + "/lead-loss", { method: "POST", body: JSON.stringify({ reasonCode, reasonText }) });
+      setLossModal(false);
+      await onRefresh();
+    } catch (reason) { setLossError(reason instanceof Error ? reason.message : "Não foi possível registrar a perda."); }
+    finally { setLossBusy(false); }
+  }
+  async function reopenLoss() {
+    if (lossBusy) return;
+    setLossBusy(true); setLossError("");
+    try {
+      await api("/api/conversations/" + conversation.id + "/lead-loss", { method: "DELETE" });
+      setLossModal(false);
+      await onRefresh();
+    } catch (reason) { setLossError(reason instanceof Error ? reason.message : "Não foi possível reabrir o lead."); }
+    finally { setLossBusy(false); }
+  }
+  const [sharedModal, setSharedModal] = useState<"location" | "contact" | null>(null);
+  const [sharedBusy, setSharedBusy] = useState(false);
+  const [sharedError, setSharedError] = useState("");
   const pendingAttachmentsRef = useRef<PendingAttachment[]>([]);
   const textDedupeKeyRef = useRef<{ key: string; body: string } | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -879,23 +1075,30 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
   const entryAttemptedRef = useRef<Set<string>>(new Set());
 
   const loadMessages = useCallback(async () => {
-    setLoading(true);
-    setMessages([]);
+    const cached = messagesCache.get(conversation.id);
+    if (cached && cached.length > 0) {
+      setMessages(cached);
+      setLoading(false);
+    } else {
+      setMessages([]);
+      setLoading(true);
+    }
     setNextCursor(null);
     setHasMore(false);
     setSendError("");
     try {
       const data = await api<{ messages: Message[]; hasMore: boolean; nextCursor: string | null }>(`/api/conversations/${conversation.id}/messages?limit=40`);
       setMessages(data.messages);
+      messagesCache.set(conversation.id, data.messages);
       setHasMore(data.hasMore);
       setNextCursor(data.nextCursor);
-      requestAnimationFrame(() => endRef.current?.scrollIntoView());
+      if (!cached || cached.length === 0) requestAnimationFrame(() => endRef.current?.scrollIntoView());
     } catch (reason) {
       setSendError(reason instanceof Error ? reason.message : "Não foi possível carregar as mensagens desta conversa.");
     } finally {
       setLoading(false);
     }
-  }, [conversation.id]);
+  }, [conversation.id, messagesCache]);
 
   const loadAssignmentEvents = useCallback(async () => {
     try {
@@ -972,7 +1175,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
     setStatusFlowError("");
     setStatusDraft(conversation.serviceStatus);
     setLeadStageDraft(leadStageValue(conversation.stage) ?? "");
-    setForwardToLegalDraft(false);
+    
   }, [conversation.id, conversation.serviceStatus, conversation.stage]);
   useEffect(() => {
     const refresh = () => void syncRecentMessages().catch(() => undefined);
@@ -1084,6 +1287,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
         method: "PATCH", body: JSON.stringify({ tagId: tag.id, active: !tag.selected }),
       });
       setTagData(data);
+      if ((data as { legalForwardError?: string }).legalForwardError) setTagError(`Etiqueta salva, mas o aviso à Dra. Kariny falhou: ${(data as { legalForwardError?: string }).legalForwardError}`);
       await onRefresh();
     } catch (reason) {
       setTagError(reason instanceof Error ? reason.message : "Não foi possível atualizar a etiqueta.");
@@ -1095,36 +1299,68 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
     setStatusFlowSaving(true);
     setStatusFlowError("");
     try {
-      await onStatusFlow(statusDraft, leadStageDraft || null, leadStageDraft === "contract_signed" && forwardToLegalDraft, forwardMessageDraft);
+      await onStatusFlow(statusDraft, leadStageDraft || null, leadStageDraft === "contract_signed", forwardMessageDraft);
       setStatusFlowModal(false);
     } catch (reason) {
       setStatusFlowError(reason instanceof Error ? reason.message : "Não foi possível atualizar o status e a etapa do lead.");
     } finally { setStatusFlowSaving(false); }
   }
 
-  async function sendMessage(event: FormEvent) {
-    event.preventDefault();
-    const body = text.trim();
-    if (!body || sending) return;
-    setSending(true);
-    setSendError("");
-    const dedupeKey = textDedupeKeyRef.current?.body === body
-      ? textDedupeKeyRef.current.key
-      : (textDedupeKeyRef.current = { key: crypto.randomUUID(), body }).key;
+  async function sendSharedItem(type: "location" | "contact", payload: Record<string, unknown>) {
+    if (sharedBusy) return;
+    setSharedBusy(true); setSharedError("");
     try {
-      const result = await api<{ message: Message }>(`/api/conversations/${conversation.id}/messages`, { method: "POST", body: JSON.stringify({ body, dedupeKey }) });
-      setMessages((current) => current.some((item) => item.id === result.message.id)
-        ? current.map((item) => item.id === result.message.id ? result.message : item)
-        : [...current, result.message]);
-      setText("");
-      textDedupeKeyRef.current = null;
-      await onRefresh();
+      const result = await api<{ message: Message }>("/api/conversations/" + conversation.id + "/" + type, { method: "POST", body: JSON.stringify({ ...payload, dedupeKey: crypto.randomUUID() }) });
+      setMessages((current) => {
+        const next = current.some((item) => item.id === result.message.id) ? current : [...current, result.message];
+        messagesCache.set(conversation.id, next);
+        return next;
+      });
+      setSharedModal(null);
       requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: "smooth" }));
+      void onRefresh().catch(() => undefined);
     } catch (reason) {
-      setSendError(reason instanceof Error ? reason.message : "Não foi possível enviar a mensagem.");
-    } finally {
-      setSending(false);
-    }
+      setSharedError(reason instanceof Error ? reason.message : "Não foi possível enviar.");
+    } finally { setSharedBusy(false); }
+  }
+
+  function sendMessage(body: string) {
+    const trimmed = body.trim();
+    if (!trimmed) return;
+    setSendError("");
+    const sendBody = trimmed;
+    const dedupeKey = crypto.randomUUID();
+    const tempId = "temp-" + dedupeKey;
+    const nowIso = new Date().toISOString();
+    const replyTarget = replyTo && !replyTo.id.startsWith("temp-") ? replyTo : null;
+    const optimistic: Message = { id: tempId, conversationId: conversation.id, direction: "outbound", type: "text", body: sendBody, fileName: null, mediaKey: null, duration: null, status: "sending", createdAt: nowIso,
+      payload: replyTarget ? { quoted: { messageId: replyTarget.id, found: true, fromMe: replyTarget.direction === "outbound", text: replyTarget.body || (replyTarget.type !== "text" ? "Arquivo" : null) } } : null };
+    setReplyTo(null);
+    setMessages((current) => {
+      const next = [...current, optimistic];
+      messagesCache.set(conversation.id, next);
+      return next;
+    });
+    requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: "smooth" }));
+    void (async () => {
+      try {
+        const result = await api<{ message: Message }>(`/api/conversations/${conversation.id}/messages`, { method: "POST", body: JSON.stringify({ body: sendBody, dedupeKey, ...(replyTarget ? { replyToMessageId: replyTarget.id } : {}) }) });
+        setMessages((current) => {
+          const hasReal = current.some((item) => item.id === result.message.id);
+          const next = hasReal ? current.filter((item) => item.id !== tempId) : current.map((item) => item.id === tempId ? result.message : item);
+          messagesCache.set(conversation.id, next);
+          return next;
+        });
+        void onRefresh().catch(() => undefined);
+      } catch (reason) {
+        setMessages((current) => {
+          const next = current.map((item) => item.id === tempId ? { ...item, status: "failed" as const } : item);
+          messagesCache.set(conversation.id, next);
+          return next;
+        });
+        setSendError(reason instanceof Error ? reason.message : "Não foi possível enviar a mensagem.");
+      }
+    })();
   }
 
   async function sendAttachments() {
@@ -1132,7 +1368,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
     setUploadingMedia(true);
     setSendError("");
     const attachments = [...pendingAttachments];
-    const caption = text.trim();
+    const caption = (composerRef.current?.getText() ?? "").trim();
     let captionSent = false;
     let sent = 0;
     try {
@@ -1152,7 +1388,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
         if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
         setPendingAttachments((current) => current.filter((item) => item.id !== attachment.id));
       }
-      if (captionSent) setText("");
+      if (captionSent) composerRef.current?.clearText();
       await onRefresh();
       requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: "smooth" }));
     } catch (reason) {
@@ -1161,7 +1397,7 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
     } finally { setUploadingMedia(false); }
   }
 
-  function stageAttachments(files: File[], kind: "image" | "audio" | "document", duration?: number) {
+  function stageAttachments(files: File[], kind: "image" | "audio" | "document" | "video", duration?: number) {
     if (!files.length) return;
     const remaining = Math.max(0, 10 - pendingAttachments.length);
     const accepted = files.slice(0, remaining);
@@ -1169,12 +1405,24 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
       setSendError("Envie no máximo 10 arquivos por vez.");
       return;
     }
-    const staged = accepted.map((file) => ({
+    // Limites alinhados ao WhatsApp: imagem/áudio 16 MB; documento 95 MB.
+    const MEDIA_LIMITS = { image: 16, audio: 16, document: 95, video: 64 } as const;
+    const limitMb = MEDIA_LIMITS[kind];
+    const limitBytes = limitMb * 1024 * 1024;
+    const oversized = accepted.filter((file) => file.size > limitBytes);
+    const valid = accepted.filter((file) => file.size <= limitBytes);
+    if (oversized.length) {
+      const names = oversized.map((file) => `${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)`).join(", ");
+      const target = kind === "document" ? "documentos" : kind === "video" ? "vídeos" : kind === "image" ? "imagens" : "áudios";
+      setSendError(`Arquivo(s) acima do limite de ${limitMb} MB para ${target}: ${names}. Para arquivos maiores, use o Google Drive e envie o link no chat.`);
+      if (!valid.length) return;
+    }
+    const staged = valid.map((file) => ({
       id: crypto.randomUUID(), file, kind, duration,
-      previewUrl: kind === "image" || kind === "audio" ? URL.createObjectURL(file) : null,
+      previewUrl: kind === "image" || kind === "audio" || kind === "video" ? URL.createObjectURL(file) : null,
     }));
     setPendingAttachments((current) => [...current, ...staged]);
-    setSendError(files.length > remaining ? "Os primeiros 10 arquivos foram adicionados. Envie-os antes de selecionar outros." : "");
+    if (!oversized.length) setSendError(files.length > remaining ? "Os primeiros 10 arquivos foram adicionados. Envie-os antes de selecionar outros." : "");
   }
 
   function removePendingAttachment(id: string) {
@@ -1258,42 +1506,46 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
       <header className="chat-header">
         <button className="mobile-back" aria-label="Voltar às conversas" onClick={onBack}><ArrowLeft size={20} /></button>
         <Avatar name={displayName} imageUrl={conversation.avatarUrl} online={conversation.online} onClick={() => setOpenImage({ url: conversation.avatarUrl, alt: `Foto de ${displayName}`, downloadUrl: undefined })} />
-        <div className="chat-contact"><div className="chat-contact-title"><h2>{displayName}</h2><button type="button" className="tag-button" aria-label="Gerenciar etiquetas" title="Gerenciar etiquetas" onClick={() => setTagModal(true)}><Tag size={15} /></button></div><p>{conversation.online ? <em>Online</em> : conversation.lastSeenAt ? `Visto por último ${new Date(conversation.lastSeenAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "Visto por último indisponível"} <ClassificationBadge value={conversation.classification} /></p>{tagData.tags.some((tag) => tag.selected) && <div className="chat-tag-strip" aria-label="Etiquetas ativas">{tagData.tags.filter((tag) => tag.selected).slice(0, 3).map((tag) => <span className="chat-tag" style={{ backgroundColor: tag.color }} key={tag.id}>{tag.name}</span>)}{tagData.tags.filter((tag) => tag.selected).length > 3 && <span className="chat-tag-more">+{tagData.tags.filter((tag) => tag.selected).length - 3}</span>}</div>}</div>
+        <div className="chat-contact"><div className="chat-contact-title"><h2>{displayName}</h2><button type="button" className="tag-button" aria-label="Gerenciar etiquetas" title="Gerenciar etiquetas" onClick={() => setTagModal(true)}><Tag size={15} /></button></div><p>{!conversation.isGroup && displayName !== formatBrazilianPhone(conversation.phone) && <span className="chat-phone">{formatBrazilianPhone(conversation.phone)}</span>}<PresenceText conversation={conversation} /> <ClassificationBadge value={conversation.classification} /><button type="button" className={`lead-loss-pill${conversation.lostAt ? " lost" : ""}`} onClick={() => { setLossError(""); setLossModal(true); }} title={conversation.lostAt ? "Lead perdido — ver motivo ou reabrir" : "Marcar este lead como perdido"}>{conversation.lostAt ? "Lead perdido ✕" : "Lead perdido"}</button></p>{tagData.tags.some((tag) => tag.selected) && <div className="chat-tag-strip" aria-label="Etiquetas ativas">{tagData.tags.filter((tag) => tag.selected).slice(0, 3).map((tag) => <span className="chat-tag" style={{ backgroundColor: tag.color }} key={tag.id}>{tag.name}</span>)}{tagData.tags.filter((tag) => tag.selected).length > 3 && <span className="chat-tag-more">+{tagData.tags.filter((tag) => tag.selected).length - 3}</span>}</div>}</div>
         <div className={`chat-routing-controls ${canManageLuna ? "with-luna" : "solo"}`}>
           <div className={`compact-select service-status-picker status-flow-trigger ${conversation.serviceStatus} ${statusFlowModal ? "open" : ""}`}>
-            <button type="button" className="compact-select-trigger" aria-label="Status do atendimento" aria-haspopup="dialog" aria-expanded={statusFlowModal} disabled={updatingStatus} onClick={() => { setStatusDraft(conversation.serviceStatus); setLeadStageDraft(leadStageValue(conversation.stage) ?? ""); setForwardToLegalDraft(false); setStatusFlowError(""); setStatusFlowModal(true); }}>
-              <span className="compact-select-copy"><small>Status</small><strong>{updatingStatus ? "Salvando..." : leadStageValue(conversation.stage) ? leadStageLabel(conversation.stage) : serviceStatusLabel[conversation.serviceStatus]}</strong><em>{leadStageValue(conversation.stage) ? serviceStatusLabel[conversation.serviceStatus] : leadStageLabel(conversation.stage)}</em></span>
+            <button type="button" className="compact-select-trigger" title="Status do atendimento e etapa do lead" aria-label="Status do atendimento" aria-haspopup="dialog" aria-expanded={statusFlowModal} disabled={updatingStatus} onClick={() => { setStatusDraft(conversation.serviceStatus); setLeadStageDraft(leadStageValue(conversation.stage) ?? "");  setStatusFlowError(""); setStatusFlowModal(true); }}>
+              <span className="compact-select-icon"><Headset size={20} /></span><span className="compact-select-copy"><small>Status</small><strong>{updatingStatus ? "Salvando..." : leadStageValue(conversation.stage) ? leadStageLabel(conversation.stage) : serviceStatusLabel[conversation.serviceStatus]}</strong><em>{leadStageValue(conversation.stage) ? `Atendimento: ${serviceStatusLabel[conversation.serviceStatus]}` : "Etapa do lead: não definida"}</em></span>
               <ChevronDown className="compact-select-chevron" size={15} />
             </button>
           </div>
-          {canAssign && <CompactSelect className="assignee-picker" label="Direcionar atendimento" value={conversation.assigneeId ?? ""} disabled={assigning} icon={<Users size={15} />} options={[{ value: "", label: "Não atribuído" }, ...attendants.map((attendant) => ({ value: attendant.id, label: attendant.name }))]} onChange={(value) => void onAssign(value)} />}
-          {canManageLuna && <button type="button" className={`luna-control ${conversation.lunaAutonomousEnabled ? "active" : ""}`} aria-pressed={conversation.lunaAutonomousEnabled} aria-label={conversation.lunaAutonomousEnabled ? "Desativar atendimento da Luna" : "Ativar atendimento da Luna"} disabled={updatingLuna || (!conversation.lunaAutonomousEnabled && conversation.serviceStatus === "resolved")} onClick={() => void onToggleLuna()}><Bot size={16} /><span>{updatingLuna ? "Aguarde" : conversation.lunaAutonomousEnabled ? "Luna ativa" : "Ativar Luna"}</span></button>}
+          {canAssign && <CompactSelect className="assignee-picker" label="Direcionar atendimento" value={conversation.assigneeId ?? ""} disabled={assigning} icon={<Users size={20} />} options={[{ value: "", label: "Não atribuído" }, ...attendants.map((attendant) => ({ value: attendant.id, label: attendant.name }))]} onChange={(value) => void onAssign(value)} />}
+          {channels.length > 0 && <CompactSelect className="channel-picker" label="Canal" value={conversation.instanceRef} disabled={transferring} icon={<Share2 size={20} />} options={channels.map((channel) => ({ value: channel.instanceRef, label: channel.label }))} onChange={(value) => void onTransfer(value)} />}
+          {canManageLuna && <button type="button" className={`luna-control ${conversation.lunaAutonomousEnabled ? "active" : ""}`} aria-pressed={conversation.lunaAutonomousEnabled} aria-label={conversation.lunaAutonomousEnabled ? "Desativar atendimento da Luna" : "Ativar atendimento da Luna"} disabled={updatingLuna || (!conversation.lunaAutonomousEnabled && conversation.serviceStatus === "resolved")} onClick={() => void onToggleLuna()}><span className="compact-select-icon"><Bot size={20} /></span><span className="luna-label">{updatingLuna ? "Aguarde" : conversation.lunaAutonomousEnabled ? "Luna ativa" : "Ativar Luna"}</span></button>}
         </div>
-        <button className="primary" onClick={onOpenLead}>Ver ficha do lead</button>
-        <button type="button" className="outline chat-archive-button" onClick={() => void onArchive(!conversation.archived)} title={conversation.archived ? "Retirar dos arquivados" : "Arquivar conversa"}><span>{conversation.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}</span>{conversation.archived ? "Desarquivar" : "Arquivar"}</button>
+        <button className="primary" onClick={onOpenLead}><FileUser size={19} />Ver ficha do lead</button>
+        <button type="button" className="outline chat-archive-button" onClick={() => void onArchive(!conversation.archived)} title={conversation.archived ? "Retirar dos arquivados" : "Arquivar conversa"}><span>{conversation.archived ? <ArchiveRestore size={19} /> : <Archive size={19} />}</span>{conversation.archived ? "Desarquivar" : "Arquivar"}</button>
         {actionError && <div className="chat-action-error" role="alert">{actionError}</div>}
       </header>
-      <div ref={messagesRef} className="messages" onScroll={(event) => { if (event.currentTarget.scrollTop < 120) void loadOlderMessages(); }}>
+      <div ref={messagesRef} className="messages" onLoadCapture={() => { if (stickToBottomRef.current) pinToBottom(); }} onScroll={(event) => { const pane = event.currentTarget; stickToBottomRef.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80; if (pane.scrollTop < 120 && scrollSettledRef.current) void loadOlderMessages(); }}>
         {loading && <div className="loading-messages"><LoaderCircle className="spin" size={15} /> Carregando mensagens...</div>}
         {loadingOlder && <div className="loading-messages"><LoaderCircle className="spin" size={15} /> Carregando mensagens anteriores...</div>}
         <div className="date-pill">Hoje</div>
         {timeline.map((item) => item.message
-          ? <MessageBubble key={item.key} message={item.message} onImageOpen={setOpenImage} onUpdated={(updated) => { setMessages((current) => current.map((entry) => entry.id === updated.id ? updated : entry)); void onRefresh().catch(() => undefined); }} />
+          ? (item.message.kind === "lead_lost" || item.message.kind === "lead_reopened") ? <LeadStatusNotice key={item.key} message={item.message} /> : <MessageBubble key={item.key} message={item.message} isGroup={Boolean(conversation.isGroup)} onImageOpen={setOpenImage} onReply={setReplyTo} onUpdated={(updated) => { setMessages((current) => current.map((entry) => entry.id === updated.id ? updated : entry)); void onRefresh().catch(() => undefined); }} />
           : item.assignment
             ? <AssignmentNotice key={item.key} event={item.assignment} />
             : <ConversationEntryNotice key={item.key} event={item.entry!} />)}
         {sendError && <div className="message-error" role="alert">{sendError}</div>}
-        {!loading && messages.length === 0 && <Empty text="Ainda não há mensagens nesta conversa." dark />}
+        {!loading && messages.length === 0 && <Empty text="Este cliente foi cadastrado no CRM e ainda não trocou mensagens no WhatsApp. Escreva abaixo para iniciar a conversa." dark />}
         <div ref={endRef} />
       </div>
-      <div className="composer-recipient" aria-label="Destinatário do envio"><span>Enviar para</span><strong>{displayName}</strong><span>{formatBrazilianPhone(conversation.phone)}</span></div>
+      {replyTo && <div className="reply-preview" role="region" aria-label="Respondendo a uma mensagem"><CornerUpLeft size={14} /><span><strong>Respondendo a {replyTo.direction === "outbound" ? "Karrer" : "Cliente"}</strong><em>{replyTo.body || (replyTo.type === "image" ? "📷 Imagem" : replyTo.type === "audio" ? "🎤 Áudio" : replyTo.type === "video" ? "🎥 Vídeo" : "📄 Arquivo")}</em></span><button type="button" aria-label="Cancelar resposta" onClick={() => setReplyTo(null)}><X size={14} /></button></div>}
+      <div className="composer-recipient" aria-label="Destinatário do envio"><span className="composer-recipient-label">Enviar para</span><span className="composer-recipient-chip"><i aria-hidden="true">{conversation.isGroup ? <Users size={15} /> : <CircleUserRound size={15} />}</i><strong>{displayName}</strong></span><span className="composer-recipient-channel"><MessageCircle size={17} aria-hidden="true" />{conversation.isGroup ? "Grupo do WhatsApp" : formatBrazilianPhone(conversation.phone)}</span></div>
       {pendingAttachments.length > 0 && <div className="attachment-preview" role="region" aria-label="Prévia dos arquivos">
         <div className="attachment-preview-list">
           {pendingAttachments.map((attachment) => <div className={`attachment-preview-item ${attachment.kind}`} key={attachment.id}>
             <div className="attachment-preview-content">
               {attachment.kind === "image" && attachment.previewUrl && <img src={attachment.previewUrl} alt={`Prévia de ${attachment.file.name}`} />}
               {attachment.kind === "audio" && attachment.previewUrl && <AudioPreview src={attachment.previewUrl} recordedDuration={attachment.duration} />}
-              {attachment.kind === "document" && <><span className="attachment-file-icon"><FileText size={25} /></span><span className="attachment-copy"><strong>{attachment.file.name}</strong><small>Documento selecionado</small></span></>}
+              {attachment.kind === "document" && <><span className="attachment-file-icon"><FileText size={25} /></span><span className="attachment-copy"><strong>{attachment.file.name}</strong><small>{(attachment.file.size / 1024 / 1024).toFixed(1).replace(".", ",")} MB</small></span></>}
+              {attachment.kind === "video" && attachment.previewUrl && <video className="attachment-video" src={attachment.previewUrl} muted preload="metadata" controls />}
+              {attachment.kind === "video" && <span className="attachment-copy"><strong>{attachment.file.name}</strong><small>Vídeo · {(attachment.file.size / 1024 / 1024).toFixed(1).replace(".", ",")} MB</small></span>}
               {attachment.kind === "image" && <span className="attachment-copy"><strong>{attachment.file.name}</strong><small>Imagem selecionada</small></span>}
             </div>
             <button type="button" className="attachment-remove" aria-label={`Remover ${attachment.file.name}`} disabled={uploadingMedia} onClick={() => removePendingAttachment(attachment.id)}><X size={15} /></button>
@@ -1305,25 +1557,138 @@ function ConversationPanel({ conversation, attendants, canAssign, canManageLuna,
           <button type="button" className="primary" disabled={uploadingMedia} onClick={() => void sendAttachments()}>{uploadingMedia ? <LoaderCircle className="spin" size={16} /> : <Send size={16} />} {uploadingMedia ? "Enviando..." : pendingAttachments.length === 1 && pendingAttachments[0].kind === "audio" ? "Enviar áudio" : `Enviar ${pendingAttachments.length} ${pendingAttachments.length === 1 ? "arquivo" : "arquivos"}`}</button>
         </div>
       </div>}
-      <form className="composer" onSubmit={sendMessage}>
-        <input ref={documentInputRef} className="composer-file-input" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" onChange={(event) => { stageAttachments(Array.from(event.target.files ?? []), "document"); event.currentTarget.value = ""; }} />
-        <input ref={imageInputRef} className="composer-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => { stageAttachments(Array.from(event.target.files ?? []), "image"); event.currentTarget.value = ""; }} />
-        <button type="button" title="Anexar documento" aria-label="Anexar documento" disabled={uploadingMedia} onClick={() => documentInputRef.current?.click()}><Paperclip size={20} /></button><button type="button" title="Enviar imagem" aria-label="Enviar imagem" disabled={uploadingMedia} onClick={() => imageInputRef.current?.click()}><Image size={19} /></button>
-        <div className="composer-message-field">
-          <textarea aria-label="Mensagem" aria-describedby="composer-shortcut" value={text} onChange={(event) => setText(event.target.value)} onPaste={pasteImage} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Escreva uma mensagem" rows={1} />
-          <small id="composer-shortcut">Enter envia · Shift + Enter quebra linha · Ctrl + V cola print</small>
-        </div>
-        <button type={text.trim() && !recording ? "submit" : "button"} className={`send-button ${recording ? "recording" : ""}`} disabled={sending} onClick={text.trim() && !recording ? undefined : (event) => { event.preventDefault(); void toggleRecording(); }} aria-label={recording ? "Parar gravação" : text.trim() ? "Enviar" : "Gravar áudio"}>{recording ? <Mic size={19} /> : text.trim() ? <Send size={19} /> : <Mic size={19} />}</button>
-      </form>
+      <MessageComposer ref={composerRef} conversationId={conversation.id} recording={recording} uploadingMedia={uploadingMedia} onSend={sendMessage} onPasteImage={pasteImage} onOpenDocumentPicker={() => documentInputRef.current?.click()} onOpenImagePicker={() => imageInputRef.current?.click()} onToggleRecording={() => void toggleRecording()} onStageDocuments={(files) => stageAttachments(files, "document")} onStageImages={(files) => stageAttachments(files, "image")} onStageVideos={(files) => stageAttachments(files, "video")} onOpenVideoPicker={() => videoInputRef.current?.click()} onOpenLocation={() => { setSharedError(""); setSharedModal("location"); }} onOpenContact={() => { setSharedError(""); setSharedModal("contact"); }} documentInputRef={documentInputRef} imageInputRef={imageInputRef} videoInputRef={videoInputRef} />
+      {lossModal && <LeadLossModal conversation={conversation} busy={lossBusy} error={lossError} onClose={() => setLossModal(false)} onConfirm={(code, text) => void confirmLoss(code, text)} onReopen={() => void reopenLoss()} />}
+      {sharedModal === "location" && <SharedLocationModal busy={sharedBusy} error={sharedError} onClose={() => setSharedModal(null)} onSend={(data) => void sendSharedItem("location", data)} />}
+      {sharedModal === "contact" && <SharedContactModal busy={sharedBusy} error={sharedError} onClose={() => setSharedModal(null)} onSend={(data) => void sendSharedItem("contact", data)} />}
       {openImage && <div className="image-lightbox" role="dialog" aria-modal="true" aria-label="Imagem em tamanho completo" onMouseDown={(event) => event.target === event.currentTarget && setOpenImage(null)}>
         {openImage.downloadUrl && <a className="image-lightbox-download" href={openImage.downloadUrl} download><Download size={18} /> Baixar imagem</a>}
         <button type="button" className="image-lightbox-close" aria-label="Fechar imagem" onClick={() => setOpenImage(null)}><X size={22} /></button>
         <img src={openImage.url} alt={openImage.alt} />
       </div>}
       {tagModal && <Modal title="Etiquetas do lead" subtitle="Organize o atendimento. Toda alteração fica registrada no histórico." onClose={() => setTagModal(false)}><div className="tag-manager"><div className="tag-manager-grid">{tagData.tags.map((tag) => <button type="button" className="tag-choice" aria-pressed={tag.selected} disabled={Boolean(tagBusy)} onClick={() => void toggleTag(tag)} key={tag.id}><i style={{ backgroundColor: tag.color }} />{tag.name}{tag.selected && <Check size={13} />}</button>)}</div>{tagError && <p className="tag-manager-error" role="alert">{tagError}</p>}<h3>Histórico de alterações</h3><div className="tag-history">{tagData.history.map((entry) => <div className="tag-history-item" key={entry.id}><i style={{ backgroundColor: entry.color }} /><span><strong>{entry.name}</strong><small>{entry.action === "added" ? "Adicionada" : "Removida"} por {entry.actorName}</small></span><time>{new Date(entry.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</time></div>)}{!tagData.history.length && <p className="tag-history-empty">Nenhuma alteração registrada.</p>}</div></div></Modal>}
-      {statusFlowModal && <Modal className="status-flow-modal" title="Status do atendimento" subtitle="Atualize o andamento da conversa e a etapa do lead no mesmo lugar. As alterações serão refletidas no Chat e na ficha do lead." onClose={() => { if (!statusFlowSaving) setStatusFlowModal(false); }}><div className="status-flow-manager"><section className="status-flow-group"><header><div><span>Status da conversa</span><small>Indica em que ponto está o atendimento no Chat.</small></div><strong>{serviceStatusLabel[statusDraft]}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Status da conversa">{Object.entries(serviceStatusLabel).map(([value, label]) => <button type="button" key={value} className={statusDraft === value ? "selected" : ""} aria-pressed={statusDraft === value} onClick={() => { setStatusDraft(value as ServiceStatus); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{label}</span>{statusDraft === value && <Check size={16} />}</button>)}</div></section><section className="status-flow-group"><header><div><span>Etapa do lead</span><small>Essa etapa será atualizada no cadastro e exibida junto do status.</small></div><strong>{leadStageLabel(leadStageDraft)}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Etapa do lead"><button type="button" className={!leadStageDraft ? "selected" : ""} aria-pressed={!leadStageDraft} onClick={() => { setLeadStageDraft(""); setForwardToLegalDraft(false); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Não classificado</span>{!leadStageDraft && <Check size={16} />}</button>{leadStageOptions.map((option) => <button type="button" key={option.value} className={leadStageDraft === option.value ? "selected" : ""} aria-pressed={leadStageDraft === option.value} onClick={() => { setLeadStageDraft(option.value); setForwardToLegalDraft(false); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{option.label}</span>{leadStageDraft === option.value && <Check size={16} />}</button>)}</div></section>{leadStageDraft === "contract_signed" && <section className="status-flow-group"><header><div><span>Próximo passo</span><small>Cria a tarefa e avisa a Dra. Kariny pelo WhatsApp institucional.</small></div><strong>{forwardToLegalDraft ? "Encaminhar para Jurídico" : "Não encaminhar"}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Encaminhamento jurídico"><button type="button" className={forwardToLegalDraft ? "selected" : ""} aria-pressed={forwardToLegalDraft} onClick={() => { setForwardToLegalDraft((current) => !current); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Encaminhar para a equipe jurídica dar entrada no processo</span>{forwardToLegalDraft && <Check size={16} />}</button></div>{forwardToLegalDraft && <label className="status-flow-forward-message">Mensagem para a equipe jurídica (opcional)<textarea value={forwardMessageDraft} onChange={(event) => setForwardMessageDraft(event.target.value)} placeholder="Ex.: Cliente pediu urgência, documentos já estão no Drive." rows={3} disabled={statusFlowSaving} /></label>}</section>}{statusFlowError && <p className="tag-manager-error" role="alert">{statusFlowError}</p>}<div className="modal-actions"><button type="button" className="outline" onClick={() => setStatusFlowModal(false)} disabled={statusFlowSaving}>Cancelar</button><button type="button" className="primary" onClick={() => void saveStatusFlow()} disabled={statusFlowSaving}>{statusFlowSaving ? "Salvando..." : "Salvar status"}</button></div></div></Modal>}
+      {statusFlowModal && <Modal className="status-flow-modal" title="Status do atendimento" subtitle="Atualize o andamento da conversa e a etapa do lead no mesmo lugar. As alterações serão refletidas no Chat e na ficha do lead." onClose={() => { if (!statusFlowSaving) setStatusFlowModal(false); }}><div className="status-flow-manager"><section className="status-flow-group"><header><div><span>Status da conversa</span><small>Indica em que ponto está o atendimento no Chat.</small></div><strong>{serviceStatusLabel[statusDraft]}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Status da conversa">{Object.entries(serviceStatusLabel).map(([value, label]) => <button type="button" key={value} className={statusDraft === value ? "selected" : ""} aria-pressed={statusDraft === value} onClick={() => { setStatusDraft(value as ServiceStatus); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{label}</span>{statusDraft === value && <Check size={16} />}</button>)}</div></section><section className="status-flow-group"><header><div><span>Etapa do lead</span><small>Essa etapa será atualizada no cadastro e exibida junto do status.</small></div><strong>{leadStageLabel(leadStageDraft)}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Etapa do lead"><button type="button" className={!leadStageDraft ? "selected" : ""} aria-pressed={!leadStageDraft} onClick={() => { setLeadStageDraft("");  setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Não classificado</span>{!leadStageDraft && <Check size={16} />}</button>{leadStageOptions.map((option) => <button type="button" key={option.value} className={leadStageDraft === option.value ? "selected" : ""} aria-pressed={leadStageDraft === option.value} onClick={() => { setLeadStageDraft(option.value);  setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{option.label}</span>{leadStageDraft === option.value && <Check size={16} />}</button>)}</div></section>{leadStageDraft === "contract_signed" && <section className="status-flow-group"><header><div><span>Próximo passo</span><small>Avisa a Dra. Kariny pelo WhatsApp institucional e cria a tarefa.</small></div><strong>Automático</strong></header><p className="status-flow-auto-note">Ao salvar como <b>Contrato assinado</b>, a Dra. Kariny recebe a mensagem e a tarefa "Dar entrada no processo" é criada. Ela só é enviada uma vez por contrato.</p><label className="status-flow-forward-message">Mensagem para a equipe jurídica (opcional)<textarea value={forwardMessageDraft} onChange={(event) => setForwardMessageDraft(event.target.value)} placeholder="Ex.: Cliente pediu urgência, documentos já estão no Drive." rows={3} disabled={statusFlowSaving} /></label></section>}{statusFlowError && <p className="tag-manager-error" role="alert">{statusFlowError}</p>}<div className="modal-actions"><button type="button" className="outline" onClick={() => setStatusFlowModal(false)} disabled={statusFlowSaving}>Cancelar</button><button type="button" className="primary" onClick={() => void saveStatusFlow()} disabled={statusFlowSaving}>{statusFlowSaving ? "Salvando..." : "Salvar status"}</button></div></div></Modal>}
     </div>
   );
+}
+
+type MessageComposerHandle = { getText: () => string; clearText: () => void };
+
+const MessageComposer = forwardRef<MessageComposerHandle, { conversationId: string; recording: boolean; uploadingMedia: boolean; onSend: (body: string) => void; onPasteImage: (event: ClipboardEvent<HTMLTextAreaElement>) => void; onOpenDocumentPicker: () => void; onOpenImagePicker: () => void; onToggleRecording: () => void; onStageDocuments: (files: File[]) => void; onStageImages: (files: File[]) => void; onStageVideos: (files: File[]) => void; onOpenVideoPicker: () => void; onOpenLocation: () => void; onOpenContact: () => void; documentInputRef: React.RefObject<HTMLInputElement | null>; imageInputRef: React.RefObject<HTMLInputElement | null>; videoInputRef: React.RefObject<HTMLInputElement | null> }>(function MessageComposer({ conversationId, recording, uploadingMedia, onSend, onPasteImage, onOpenDocumentPicker, onOpenImagePicker, onToggleRecording, onStageDocuments, onStageImages, onStageVideos, onOpenVideoPicker, onOpenLocation, onOpenContact, documentInputRef, imageInputRef, videoInputRef }, ref) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [hasText, setHasText] = useState(false);
+  useImperativeHandle(ref, () => ({
+    getText: () => textareaRef.current?.value ?? "",
+    clearText: () => { const node = textareaRef.current; if (!node) return; node.value = ""; node.style.height = "auto"; setHasText(false); },
+  }), []);
+  useEffect(() => {
+    const node = textareaRef.current;
+    if (!node) return;
+    node.value = "";
+    node.style.height = "auto";
+    setHasText(false);
+  }, [conversationId]);
+  function autoResize(node: HTMLTextAreaElement) {
+    node.style.height = "auto";
+    node.style.height = Math.min(node.scrollHeight, 220) + "px";
+  }
+  function submit() {
+    const node = textareaRef.current;
+    if (!node) return;
+    const body = node.value.trim();
+    if (!body) return;
+    node.value = "";
+    node.style.height = "auto";
+    setHasText(false);
+    onSend(body);
+  }
+  return <form className="composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+    <input ref={documentInputRef} className="composer-file-input" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" onChange={(event) => { onStageDocuments(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
+    <input ref={imageInputRef} className="composer-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => { onStageImages(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
+    <button type="button" title="Anexar documento" aria-label="Anexar documento" disabled={uploadingMedia} onClick={onOpenDocumentPicker}><Paperclip size={20} /></button>
+    <input ref={videoInputRef} className="composer-file-input" type="file" multiple accept="video/mp4,video/quicktime,video/3gpp" onChange={(event) => { onStageVideos(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
+    <button type="button" title="Enviar imagem" aria-label="Enviar imagem" disabled={uploadingMedia} onClick={onOpenImagePicker}><Image size={19} /></button>
+    <button type="button" title="Enviar vídeo" aria-label="Enviar vídeo" disabled={uploadingMedia} onClick={onOpenVideoPicker}><Video size={20} /></button>
+    <button type="button" title="Enviar localização" aria-label="Enviar localização" disabled={uploadingMedia} onClick={onOpenLocation}><MapPin size={19} /></button>
+    <button type="button" title="Enviar contato" aria-label="Enviar contato" disabled={uploadingMedia} onClick={onOpenContact}><UserPlus size={19} /></button>
+    <span className="composer-divider" aria-hidden="true" />
+    <div className="composer-message-field">
+      <textarea ref={textareaRef} aria-label="Mensagem" aria-describedby="composer-shortcut" defaultValue="" onInput={(event) => { const node = event.currentTarget; const hasValue = node.value.trim().length > 0; if (hasValue !== hasText) setHasText(hasValue); autoResize(node); }} onPaste={onPasteImage} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} placeholder="Escreva uma mensagem" rows={1} />
+      <small id="composer-shortcut">Enter envia · Shift + Enter quebra linha · Ctrl + V cola print</small>
+    </div>
+    <button type={hasText && !recording ? "submit" : "button"} className={`send-button ${recording ? "recording" : ""}`} onClick={hasText && !recording ? undefined : (event) => { event.preventDefault(); onToggleRecording(); }} aria-label={recording ? "Parar gravação" : hasText ? "Enviar" : "Gravar áudio"}>{recording ? <Mic size={19} /> : hasText ? <Send size={19} /> : <Mic size={19} />}</button>
+  </form>;
+});
+
+const LEAD_LOSS_REASONS: Array<[string, string]> = [
+  ["no_reply", "Não respondeu mais"],
+  ["no_eligible_case", "Não tem caso elegível"],
+  ["prescribed", "Fora do prazo (prescrição)"],
+  ["chose_competitor", "Escolheu outro escritório"],
+  ["gave_up", "Desistiu do processo"],
+  ["not_worth", "Valor não compensa"],
+  ["duplicate_spam", "Duplicado / spam"],
+];
+
+function LeadLossModal({ conversation, busy, error, onClose, onConfirm, onReopen }: { conversation: Conversation; busy: boolean; error: string; onClose: () => void; onConfirm: (reasonCode: string, reasonText: string) => void; onReopen: () => void }) {
+  const [code, setCode] = useState("");
+  const [text, setText] = useState("");
+  const name = conversationDisplayName(conversation).replace(/ · \(\d{2}\).*$/, "");
+  const lost = Boolean(conversation.lostAt);
+  const lostLabel = LEAD_LOSS_REASONS.find(([value]) => value === conversation.lostReasonCode)?.[1];
+  return <Modal title="Lead perdido" subtitle={lost ? "Este lead está marcado como perdido." : "Registra o motivo da perda e tira o lead do funil ativo."} tone="danger" className="lead-loss-modal" onClose={onClose}>
+    <div className="lead-loss">
+      <div className="lead-loss-card"><span className="lead-loss-avatar">{initials(name)}</span><div><strong>{name}</strong><small>{lost ? "Marcado como " : "Será marcado como "}<b>Perdido</b></small></div></div>
+      <p className="lead-loss-note"><ShieldCheck size={16} /> Este evento (LeadPerdido) fica registrado e, quando a integração com a Meta Ads for ativada, será enviado para o algoritmo aprender a não exibir anúncios para perfis semelhantes.</p>
+      {lost ? <div className="lead-loss-current"><span>Motivo registrado</span><strong>{lostLabel ?? "—"}</strong><p>{conversation.lostReasonText}</p></div> : <>
+        <label className="lead-loss-label">Motivo da perda <em>*</em></label>
+        <div className="lead-loss-chips" role="radiogroup" aria-label="Motivo da perda">{LEAD_LOSS_REASONS.map(([value, label]) => <button type="button" role="radio" aria-checked={code === value} className={code === value ? "selected" : ""} key={value} onClick={() => setCode(value)}>{label}</button>)}</div>
+        <textarea className="lead-loss-text" value={text} onChange={(event) => setText(event.target.value)} maxLength={500} rows={3} placeholder="Descreva o motivo (obrigatório)..." aria-label="Descrição do motivo" />
+      </>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions">
+        <button type="button" className="outline" onClick={onClose}>Cancelar</button>
+        {lost ? <button type="button" className="primary" disabled={busy} onClick={onReopen}>{busy ? "Reabrindo…" : "Reabrir lead"}</button>
+          : <button type="button" className="lead-loss-confirm" disabled={busy || !code || !text.trim()} onClick={() => onConfirm(code, text.trim())}><XCircle size={15} /> {busy ? "Registrando…" : "Confirmar Perdido"}</button>}
+      </div>
+    </div>
+  </Modal>;
+}
+
+function SharedLocationModal({ busy, error, onClose, onSend }: { busy: boolean; error: string; onClose: () => void; onSend: (data: Record<string, unknown>) => void }) {
+  const [geoError, setGeoError] = useState("");
+  const form = useRef<HTMLFormElement>(null);
+  function useMyLocation() {
+    setGeoError("");
+    if (!navigator.geolocation) { setGeoError("Este navegador não permite obter a localização."); return; }
+    navigator.geolocation.getCurrentPosition((position) => {
+      const target = form.current;
+      if (!target) return;
+      (target.elements.namedItem("latitude") as HTMLInputElement).value = position.coords.latitude.toFixed(6);
+      (target.elements.namedItem("longitude") as HTMLInputElement).value = position.coords.longitude.toFixed(6);
+    }, () => setGeoError("Não foi possível obter a localização. Digite as coordenadas."), { timeout: 10_000 });
+  }
+  return <Modal title="Enviar localização" subtitle="O cliente recebe o endereço e um link do mapa." onClose={onClose}>
+    <form ref={form} className="shared-form" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); onSend({ title: data.get("title"), address: data.get("address"), latitude: data.get("latitude"), longitude: data.get("longitude") }); }}>
+      <label>Nome do local<input name="title" maxLength={100} placeholder="Escritório Karrer" /></label>
+      <label>Endereço<input name="address" maxLength={300} placeholder="Rua, número, bairro, cidade" /></label>
+      <div className="shared-form-row"><label>Latitude<input name="latitude" inputMode="decimal" required placeholder="-3.119027" /></label><label>Longitude<input name="longitude" inputMode="decimal" required placeholder="-60.021731" /></label></div>
+      <button type="button" className="outline" onClick={useMyLocation}><MapPin size={15} /> Usar minha localização</button>
+      {(geoError || error) && <p className="form-error" role="alert">{geoError || error}</p>}
+      <div className="modal-actions"><button type="button" className="outline" onClick={onClose}>Cancelar</button><button type="submit" className="primary" disabled={busy}>{busy ? "Enviando…" : "Enviar localização"}</button></div>
+    </form>
+  </Modal>;
+}
+
+function SharedContactModal({ busy, error, onClose, onSend }: { busy: boolean; error: string; onClose: () => void; onSend: (data: Record<string, unknown>) => void }) {
+  return <Modal title="Enviar contato" subtitle="O cliente recebe o cartão de contato para salvar na agenda." onClose={onClose}>
+    <form className="shared-form" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); onSend({ name: data.get("name"), phone: data.get("phone") }); }}>
+      <label>Nome<input name="name" maxLength={120} required placeholder="Dra. Ana Karrer" /></label>
+      <label>Telefone com DDD<input name="phone" inputMode="tel" required placeholder="(92) 99999-9999" /></label>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions"><button type="button" className="outline" onClick={onClose}>Cancelar</button><button type="submit" className="primary" disabled={busy}>{busy ? "Enviando…" : "Enviar contato"}</button></div>
+    </form>
+  </Modal>;
 }
 
 function MediaActionLinks({ mediaUrl, downloadUrl, fileName, onPreview }: { mediaUrl: string; downloadUrl: string; fileName: string; onPreview?: () => void }) {
@@ -1338,17 +1703,31 @@ function AssignmentNotice({ event }: { event: AssignmentEvent }) {
   return <div className="assignment-notice"><UserCheck size={12} /><span>{text} · {time}</span></div>;
 }
 
+function LeadStatusNotice({ message }: { message: Message }) {
+  const payload = (message.payload ?? {}) as { reasonLabel?: string; reasonText?: string; byName?: string };
+  const time = new Date(message.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+  if (message.kind === "lead_reopened") return <div className="assignment-notice lead-status-notice reopened"><span>↩️ Lead reaberto por {payload.byName ?? "—"} · {time}</span></div>;
+  return <div className="lead-status-notice lost" role="note">
+    <strong>🚫 Lead perdido — atendimento encerrado</strong>
+    <span>Motivo: {payload.reasonLabel ?? "não informado"}</span>
+    {payload.reasonText && <p>{payload.reasonText}</p>}
+    <small>Registrado por {payload.byName ?? "—"} · {time}</small>
+  </div>;
+}
+
 function ConversationEntryNotice({ event }: { event: ConversationEntryEvent }) {
   const time = new Date(event.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
   return <div className="assignment-notice"><UserCheck size={12} /><span>Atendimento acessado por {event.userName} · {time}</span></div>;
 }
 
-function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; onImageOpen: (image: { url: string; alt: string; downloadUrl: string }) => void; onUpdated: (message: Message) => void }) {
+function MessageBubble({ message, onImageOpen, onUpdated, onReply, isGroup = false }: { isGroup?: boolean; message: Message; onImageOpen: (image: { url: string; alt: string; downloadUrl: string }) => void; onUpdated: (message: Message) => void; onReply?: (message: Message) => void }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.body ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [busy, setBusy] = useState<"edit" | "delete" | null>(null);
+  const [busy, setBusy] = useState<"edit" | "delete" | "done" | null>(null);
   const [actionError, setActionError] = useState("");
+  const canMarkTask = isGroup && !message.kind && !message.deletedAt && !message.id.startsWith("temp-") && message.status !== "sending" && message.status !== "failed";
+  const canReply = Boolean(onReply) && !message.kind && !message.id.startsWith("temp-") && message.status !== "sending" && message.status !== "failed";
   const mediaUrl = message.mediaKey ? `/api/files/${encodeURIComponent(message.mediaKey)}` : null;
   const imageAlt = message.body ?? "Imagem enviada";
   const mediaFileName = message.fileName?.trim() || `${message.type}-${message.id}`;
@@ -1374,6 +1753,19 @@ function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; 
     } finally { setBusy(null); }
   }
 
+  // Só no CRM: marca/desmarca a mensagem de grupo como tarefa concluída (nada é enviado ao WhatsApp).
+  async function toggleTaskDone() {
+    if (busy) return;
+    setBusy("done");
+    setActionError("");
+    try {
+      const result = await api<{ message: Message }>(`/api/conversations/${message.conversationId}/messages/${encodeURIComponent(message.id)}/task-done`, { method: "POST", body: JSON.stringify({ done: !message.taskDoneAt }) });
+      onUpdated(result.message);
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : "Não foi possível atualizar a tarefa.");
+    } finally { setBusy(null); }
+  }
+
   async function deleteMessage() {
     if (!message.canDelete || message.recipientMismatch || busy) return;
     setBusy("delete");
@@ -1389,21 +1781,30 @@ function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; 
 
   return (
     <div className={`message-row ${message.direction}`}>
-      <div className={`bubble ${message.type}`}>
+      <div className={`bubble ${message.type}${message.kind === "sticker" ? " sticker" : ""}${message.kind ? ` kind-${message.kind}` : ""}${message.taskDoneAt ? " task-done" : ""}`}>
+        {message.direction === "inbound" && message.senderParticipant && <div className="message-participant">{message.senderParticipant}</div>}
         {message.deletedAt ? <p className="message-deleted">Mensagem apagada</p> : <>
+          {message.payload?.forwarded === true && <div className="message-forwarded"><CornerUpRight size={11} /> Encaminhada</div>}
+          {quotedOf(message) && <QuotedMessage quoted={quotedOf(message)!} />}
           {message.type === "image" && (mediaUrl ? <button type="button" className="message-image-link" aria-label="Abrir imagem em tamanho completo" title="Abrir imagem" onClick={() => onImageOpen({ url: mediaUrl, alt: imageAlt, downloadUrl: mediaDownloadUrl! })}><img className="message-image" src={mediaUrl} alt={imageAlt} /></button> : <div className="media-placeholder"><Image /></div>)}
           {message.type === "audio" && (mediaUrl ? <audio className="message-audio" controls preload="metadata" src={mediaUrl} /> : <div className="audio-player"><Mic size={18} /><span /><small>{message.duration ? `${message.duration}s` : "Áudio"}</small></div>)}
-          {message.type === "video" && (mediaUrl ? <video className="message-video" controls preload="metadata" src={mediaUrl} /> : <div className="media-placeholder"><FileText /></div>)}
+          {message.type === "video" && (mediaUrl ? <video className="message-video" controls playsInline preload="metadata" src={`${mediaUrl}#t=0.1`} /> : <div className="media-placeholder"><FileText /></div>)}
           {message.type === "document" && <div className="document-message"><FileText /><span><strong>{message.fileName ?? message.body ?? "Documento"}</strong><small>Arquivo recebido</small></span></div>}
           {mediaUrl && mediaDownloadUrl && <MediaActionLinks mediaUrl={mediaUrl} downloadUrl={mediaDownloadUrl} fileName={mediaFileName} onPreview={message.type === "image" ? () => onImageOpen({ url: mediaUrl, alt: imageAlt, downloadUrl: mediaDownloadUrl }) : undefined} />}
           {editing ? <form className="message-edit-form" onSubmit={(event) => void saveEdit(event)}>
             <textarea aria-label="Editar mensagem" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={10_000} rows={3} disabled={Boolean(busy)} autoFocus />
             <div><button type="button" onClick={() => { setEditing(false); setActionError(""); }} disabled={Boolean(busy)}>Cancelar</button><button type="submit" disabled={Boolean(busy) || !draft.trim()}>{busy === "edit" ? "Salvando..." : "Salvar edição"}</button></div>
-          </form> : message.body && message.type === "text" && <MessageText body={message.body} />}
+          </form> : message.body && message.type === "text" && (message.kind === "location" ? <LocationCard message={message} /> : message.kind === "contact" ? <ContactCard message={message} /> : <MessageText body={message.body} />)}
         </>}
+        {!message.deletedAt && message.reactions && message.reactions.length > 0 && <div className="message-reactions" aria-label="Reações">
+          {[...message.reactions.reduce((groups, reaction) => groups.set(reaction.emoji, (groups.get(reaction.emoji) ?? 0) + 1), new Map<string, number>())].map(([emoji, count]) => <span key={emoji} title={`${count} ${count === 1 ? "reação" : "reações"}`}>{emoji}{count > 1 && <b>{count}</b>}</span>)}
+        </div>}
         {message.recipientMismatch && <p className="message-recipient-warning" role="alert">Destinatário informado pela Z-API diverge desta conversa. Verifique no WhatsApp.</p>}
-        <footer>{message.direction === "outbound" && message.senderName && <span className="message-sender"><Avatar name={message.senderName} imageUrl={message.senderAvatarUrl} size="xs" />— {message.senderName}</span>}{message.editedAt && !message.deletedAt && <span className="message-edited">Editada · </span>}{formatTime(message.createdAt)} {message.direction === "outbound" && !message.deletedAt && <span className={`message-status ${message.status}`}>· {message.status === "read" ? "Lido" : message.status === "delivered" ? "Entregue" : message.status === "failed" ? "Não enviado" : message.status === "sending" ? "Enviando" : "Enviado"} <CheckCheck size={12} /></span>}</footer>
-        {!message.deletedAt && !message.recipientMismatch && !editing && (message.canEdit || message.canDelete) && <div className="message-action-bar">
+        {message.taskDoneAt && !message.deletedAt && <div className="message-task-done-badge" title="Marcada como tarefa concluída no CRM"><CheckCircle2 size={12} /> Concluída{message.taskDoneByName ? ` por ${message.taskDoneByName}` : ""} · {new Date(message.taskDoneAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</div>}
+        <footer>{message.payload?.origin === "phone" && <span className="message-origin-phone" title="Enviada pelo WhatsApp do celular, fora do CRM">📱 Enviada pelo celular</span>}{Boolean(message.payload?.revokedAt) && <span className="message-revoked" title="O conteúdo continua salvo no CRM">🗑️ Apagada no WhatsApp</span>}{message.direction === "outbound" && message.senderName && <span className="message-sender"><Avatar name={message.senderName} imageUrl={message.senderAvatarUrl} size="xs" />— {message.senderName}</span>}{message.editedAt && !message.deletedAt && <span className="message-edited">Editada · </span>}{formatTime(message.createdAt)} {message.direction === "outbound" && !message.deletedAt && <span className={`message-status ${message.status}`}>· {message.status === "read" ? "Lido" : message.status === "delivered" ? "Entregue" : message.status === "failed" ? "Não enviado" : message.status === "sending" ? "Enviando" : "Enviado"} <CheckCheck size={12} /></span>}</footer>
+        {!message.deletedAt && !message.recipientMismatch && !editing && (message.canEdit || message.canDelete || canReply || canMarkTask) && <div className="message-action-bar">
+          {canMarkTask && <button type="button" className={message.taskDoneAt ? "task-reopen" : "task-complete"} disabled={busy === "done"} onClick={() => void toggleTaskDone()}>{message.taskDoneAt ? <><RotateCcw size={12} /> Reabrir tarefa</> : <><CheckCircle2 size={12} /> Tarefa concluída</>}</button>}
+          {canReply && <button type="button" onClick={() => onReply!(message)}><CornerUpLeft size={12} /> Responder</button>}
           {message.canEdit && <button type="button" onClick={() => { setDraft(message.body ?? ""); setActionError(""); setEditing(true); }}><Pencil size={12} /> Editar</button>}
           {message.canDelete && <button type="button" onClick={() => { setActionError(""); setConfirmDelete(true); }}><Trash2 size={12} /> Apagar</button>}
         </div>}
@@ -1415,6 +1816,89 @@ function MessageBubble({ message, onImageOpen, onUpdated }: { message: Message; 
       </Modal>}
     </div>
   );
+}
+
+const MAP_ZOOM = 16;
+const MAP_W = 300;
+const MAP_H = 150;
+
+/** Mosaico de tiles do OSM (via proxy do CRM) centrado na coordenada, como a prévia do WhatsApp. */
+function LocationMap({ lat, lng }: { lat: number; lng: number }) {
+  const scale = 2 ** MAP_ZOOM * 256;
+  const px = ((lng + 180) / 360) * scale;
+  const sinLat = Math.sin((lat * Math.PI) / 180);
+  const py = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+  const left = px - MAP_W / 2;
+  const top = py - MAP_H / 2;
+  const tiles: Array<{ x: number; y: number; dx: number; dy: number }> = [];
+  for (let x = Math.floor(left / 256); x <= Math.floor((left + MAP_W) / 256); x += 1) {
+    for (let y = Math.floor(top / 256); y <= Math.floor((top + MAP_H) / 256); y += 1) {
+      tiles.push({ x, y, dx: x * 256 - left, dy: y * 256 - top });
+    }
+  }
+  return <div className="location-map" style={{ height: MAP_H }} aria-hidden="true">
+    {tiles.map((tile) => <img key={`${tile.x}-${tile.y}`} className="location-tile" alt="" loading="lazy" draggable={false}
+      src={`/api/map/tile/${MAP_ZOOM}/${tile.x}/${tile.y}`} style={{ left: tile.dx, top: tile.dy }} />)}
+    <span className="location-pin"><MapPin size={34} fill="currentColor" /></span>
+  </div>;
+}
+
+type QuotedPayload = { messageId: string; found: boolean; fromMe?: boolean; type?: string; text?: string | null };
+function quotedOf(message: Message): QuotedPayload | null {
+  const value = message.payload?.quoted as QuotedPayload | undefined;
+  return value && typeof value.messageId === "string" ? value : null;
+}
+
+function QuotedMessage({ quoted }: { quoted: QuotedPayload }) {
+  const who = quoted.found ? (quoted.fromMe ? "Karrer" : "Cliente") : "Mensagem anterior";
+  return <div className={`message-quote${quoted.fromMe ? " from-us" : ""}`} title="Mensagem que está sendo respondida"><CornerUpLeft size={11} /><span><strong>{who}</strong><em>{quoted.found ? (quoted.text || "Mensagem sem texto") : "Respondeu a uma mensagem que não está neste histórico"}</em></span></div>;
+}
+
+function LocationCard({ message }: { message: Message }) {
+  const payload = (message.payload ?? {}) as { latitude?: number; longitude?: number; address?: string; name?: string };
+  const lat = Number(payload.latitude);
+  const lng = Number(payload.longitude);
+  const hasPoint = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 85 && Math.abs(lng) <= 180;
+  const lines = (message.body ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const title = payload.name ?? (lines[0]?.startsWith("📍") ? lines[0].replace(/^📍\s*/, "") : "Localização");
+  const address = payload.address ?? lines.find((line) => !line.startsWith("📍") && !/^https?:/.test(line)) ?? "";
+  const url = hasPoint ? `https://www.google.com/maps?q=${lat},${lng}` : lines.find((line) => /^https?:/.test(line));
+  return <div className="rich-card location-card">
+    {hasPoint ? <LocationMap lat={lat} lng={lng} /> : <div className="location-map" aria-hidden="true"><span className="location-pin"><MapPin size={34} fill="currentColor" /></span></div>}
+    <div className="rich-card-body"><strong>{title}</strong>{address && <span>{address}</span>}</div>
+    {url && <a className="rich-card-action" href={url} target="_blank" rel="noopener noreferrer"><MapPin size={14} /> Abrir no mapa</a>}
+  </div>;
+}
+
+function ContactCard({ message }: { message: Message }) {
+  const payload = (message.payload ?? {}) as { name?: string; phones?: string[] };
+  const lines = (message.body ?? "").split(/\r?\n/).map((line) => line.trim());
+  const name = payload.name ?? lines.find((line) => line.startsWith("Nome:"))?.replace(/^Nome:\s*/, "") ?? "Contato";
+  const phones = payload.phones?.length ? payload.phones : lines.filter((line) => line.startsWith("Telefone:")).map((line) => line.replace(/^Telefone:\s*/, ""));
+  const phone = phones[0] ?? "";
+  const digits = phone.replace(/\D/g, "");
+  const [busy, setBusy] = useState<"start" | "save" | null>(null);
+  const [saved, setSaved] = useState<"created" | "existing" | null>(null);
+  const [error, setError] = useState("");
+  async function run(mode: "start" | "save") {
+    if (busy || !digits) return;
+    setBusy(mode); setError("");
+    try {
+      const result = await api<{ conversationId: string; created: boolean }>("/api/contacts/quick", { method: "POST", body: JSON.stringify({ name, phone: digits, sourceConversationId: message.conversationId }) });
+      setSaved(result.created ? "created" : "existing");
+      if (mode === "start") window.dispatchEvent(new CustomEvent("karrer:open-conversation", { detail: { conversationId: result.conversationId } }));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível concluir.");
+    } finally { setBusy(null); }
+  }
+  return <div className="rich-card contact-card">
+    <div className="contact-card-head"><span className="contact-card-avatar">{initials(name)}</span><div className="rich-card-body"><strong>{name}</strong>{phones.map((item) => <span key={item}>{item}</span>)}</div></div>
+    <div className="contact-card-actions">
+      <button type="button" className="rich-card-action" disabled={!digits || Boolean(busy)} onClick={() => void run("start")}>{busy === "start" ? "Abrindo…" : "Iniciar conversa"}</button>
+      <button type="button" className="rich-card-action" disabled={!digits || Boolean(busy)} onClick={() => void run("save")}>{busy === "save" ? "Salvando…" : saved === "created" ? "Salvo no CRM" : saved === "existing" ? "Já está no CRM" : "Salvar"}</button>
+    </div>
+    {error && <p className="rich-card-error" role="alert">{error}</p>}
+  </div>;
 }
 
 function splitMessageUrls(body: string): Array<{ text: string; url?: string }> {
@@ -1465,7 +1949,27 @@ function LinkPreview({ url }: { url: string }) {
   </a>;
 }
 
-function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { currentUserId: string; conversations: Conversation[]; onOpen: (id: string) => void; onRefresh: () => Promise<void> }) {
+function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, googleDrive, canManageDrive, canEditContacts, refreshClients, editRequestId = null, onEditRequestHandled }: { currentUserId: string; conversations: Conversation[]; contacts: Contact[]; onOpen: (id: string) => void; onRefresh: () => Promise<void>; googleDrive: boolean; canManageDrive: boolean; canEditContacts: boolean; refreshClients: () => Promise<void>; editRequestId?: string | null; onEditRequestHandled?: () => void }) {
+  const [editorState, setEditorState] = useState<{ contactId: string | null; prefill?: { name?: string; phone?: string; email?: string; conversationId?: string; clientType?: ClientType } } | undefined>(undefined);
+  const [typeChoiceOpen, setTypeChoiceOpen] = useState(false);
+  const [section, setSection] = useState<"list" | "documents" | "drive">("list");
+  const editorOpen = editorState !== undefined;
+  const editorContactId = editorState?.contactId ?? null;
+  const openEditor = (contactId: string | null, prefill?: { name?: string; phone?: string; email?: string; conversationId?: string; clientType?: ClientType }) => {
+    if (!contactId && prefill?.phone) {
+      const target = phoneIdentityBr(prefill.phone);
+      const match = contacts.find((contact) => phoneIdentityBr(contact.phone ?? "") === target && target.length >= 10);
+      if (match) { setEditorState({ contactId: match.id, prefill: undefined }); return; }
+    }
+    setEditorState({ contactId, prefill });
+  };
+  const closeEditor = () => setEditorState(undefined);
+  // Pedido vindo da ficha do lead ("Editar cadastro"): abre o editor embutido nesta página.
+  useEffect(() => {
+    if (!editRequestId || !canEditContacts) return;
+    setEditorState({ contactId: editRequestId, prefill: undefined });
+    onEditRequestHandled?.();
+  }, [editRequestId, canEditContacts]);
   const leadsPerPage = 20;
   const [filter, setFilter] = useState<"all" | Classification>("all");
   const [search, setSearch] = useState("");
@@ -1506,31 +2010,72 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
     const matchesTime = entryTime === "all" || (entryTime === "morning" && hour >= 6 && hour < 12) || (entryTime === "afternoon" && hour >= 12 && hour < 18) || (entryTime === "evening" && (hour >= 18 || hour < 6));
     return (!cutoff || createdAt.getTime() >= cutoff) && matchesTime;
   });
+  // Clientes antigos da Karrer ficam na lista, mas fora das métricas do funil de leads.
+  const isFunnel = (item: Conversation) => item.clientType !== "existing";
   const periodLeads = periodConversations.filter((item) => attendant === "all" || (attendant === "unassigned" ? !item.assigneeId : item.assigneeId === attendant));
-  const answered = periodConversations.filter((item) => typeof item.firstResponseMinutes === "number" && Number.isFinite(item.firstResponseMinutes) && item.firstResponseMinutes >= 0
+  const answered = periodConversations.filter(isFunnel).filter((item) => typeof item.firstResponseMinutes === "number" && Number.isFinite(item.firstResponseMinutes) && item.firstResponseMinutes >= 0
     && (attendant === "all" || (attendant === "unassigned" ? !item.assigneeId : item.firstResponderId === attendant)));
   const averageResponse = answered.length ? answered.reduce((total, item) => total + item.firstResponseMinutes!, 0) / answered.length : null;
   const teamById = new Map(team.map((person) => [person.id, person]));
   const responseByAttendant = attendants.map(([id, name]) => {
-    const replies = periodConversations.filter((item) => item.firstResponderId === id && typeof item.firstResponseMinutes === "number" && Number.isFinite(item.firstResponseMinutes) && item.firstResponseMinutes >= 0);
+    const replies = periodConversations.filter(isFunnel).filter((item) => item.firstResponderId === id && typeof item.firstResponseMinutes === "number" && Number.isFinite(item.firstResponseMinutes) && item.firstResponseMinutes >= 0);
     const average = replies.length ? replies.reduce((total, item) => total + item.firstResponseMinutes!, 0) / replies.length : null;
     const person = teamById.get(id);
     return { id, name, avatarUrl: person?.avatarUrl ?? null, online: id === currentUserId || Boolean(person?.online), activeCount: person?.activeCount ?? 0, waitingCount: person?.waitingCount ?? 0, average, count: replies.length };
   });
-  const leads = periodLeads.filter((item) => (filter === "all" || item.classification === filter) && matchesSearch(`${item.name} ${item.phone} ${item.stage} ${item.assigneeName ?? ""}`, search));
-  const totalPages = Math.max(1, Math.ceil(leads.length / leadsPerPage));
+  const contactsById = new Map(contacts.map((contact) => [contact.id, contact]));
+  const leads = periodLeads.filter((item) => {
+    const contact = item.contactId ? contactsById.get(item.contactId) : undefined;
+    return (filter === "all" || item.classification === filter)
+      && matchesSearch(`${item.name} ${item.phone} ${item.stage} ${item.assigneeName ?? ""} ${contact?.phone2 ?? ""} ${contact?.cpf ?? ""}`, search);
+  });
+  // Uma linha por pessoa: a mesma pessoa pode ter uma conversa por número (Tráfego/Karrer). Mostra a mais recente e junta os canais.
+  const groupByPerson = (list: Conversation[]) => {
+    const groups = new Map<string, { lead: Conversation; channels: Conversation[]; firstAt: string }>();
+    for (const item of list) {
+      const key = item.contactId ?? `conversation-${item.id}`;
+      const group = groups.get(key);
+      if (!group) { groups.set(key, { lead: item, channels: [item], firstAt: item.createdAt }); continue; }
+      group.channels.push(item);
+      if (item.createdAt < group.firstAt) group.firstAt = item.createdAt;
+      if ((item.lastMessageAt ?? item.createdAt) > (group.lead.lastMessageAt ?? group.lead.createdAt)) group.lead = item;
+    }
+    return [...groups.values()];
+  };
+  const leadGroups = groupByPerson(leads);
+  const funnelPeople = groupByPerson(periodLeads.filter(isFunnel));
+  // Lista unificada: conversas (leads tradicionais) + contatos cadastrados sem conversa.
+  // Contatos sem conversa não têm classificação/horário/período/responsável para filtrar, então
+  // aparecem sempre que o filtro de classificação está em "all" — para os demais filtros, eles
+  // continuam visíveis independente (não faz sentido ocultá-los por horário de entrada ou período
+  // de conversa, já que eles nunca tiveram). A busca (search) sempre é aplicada.
+  const conversationContactIds = new Set(conversations.map((item) => item.contactId));
+  const orphanContacts = filter === "all" ? contacts.filter((contact) => !conversationContactIds.has(contact.id) && !contact.isGroup
+    && matchesSearch(`${contact.name ?? ""} ${contact.phone} ${contact.phone2 ?? ""} ${contact.cpf ?? ""}`, search)) : [];
+  type PersonRow = { kind: "lead"; lead: Conversation; channels: Conversation[] } | { kind: "contact"; contact: Contact };
+  const peopleRows: PersonRow[] = [
+    ...leadGroups.map((group) => ({ kind: "lead" as const, lead: group.lead, channels: group.channels })),
+    ...orphanContacts.map((contact) => ({ kind: "contact" as const, contact })),
+  ];
+  const totalPages = Math.max(1, Math.ceil(peopleRows.length / leadsPerPage));
   const currentPage = Math.min(page, totalPages);
   const firstLeadIndex = (currentPage - 1) * leadsPerPage;
-  const visibleLeads = leads.slice(firstLeadIndex, firstLeadIndex + leadsPerPage);
+  const visibleLeads = peopleRows.slice(firstLeadIndex, firstLeadIndex + leadsPerPage);
   useEffect(() => setPage(1), [filter, search, period, attendant, entryTime]);
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
   const metrics = {
-    total: periodLeads.length,
-    hot: periodLeads.filter((item) => item.classification === "hot").length,
-    warm: periodLeads.filter((item) => item.classification === "warm").length,
-    cold: periodLeads.filter((item) => item.classification === "cold").length,
+    total: funnelPeople.length,
+    hot: funnelPeople.filter((group) => group.lead.classification === "hot").length,
+    warm: funnelPeople.filter((group) => group.lead.classification === "warm").length,
+    cold: funnelPeople.filter((group) => group.lead.classification === "cold").length,
+  };
+  const registeredContacts = contacts.filter((contact) => !contact.isGroup);
+  const registration = {
+    complete: registeredContacts.filter((contact) => contact.profileComplete).length,
+    pending: registeredContacts.filter((contact) => !contact.profileComplete).length,
+    bank: registeredContacts.filter((contact) => contact.bank).length,
   };
   const graphDays = period === "7" ? 7 : period === "90" ? 14 : 10;
   const trendData = Array.from({ length: graphDays }, (_, index) => {
@@ -1538,7 +2083,7 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
     date.setHours(0, 0, 0, 0);
     date.setDate(date.getDate() - (graphDays - 1 - index));
     const key = date.toISOString().slice(0, 10);
-    return { key, label: date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }), total: periodLeads.filter((item) => item.createdAt.slice(0, 10) === key).length };
+    return { key, label: date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }), total: funnelPeople.filter((group) => group.firstAt.slice(0, 10) === key).length };
   });
   const trendMax = Math.max(...trendData.map((item) => item.total), 1);
 
@@ -1546,7 +2091,7 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
     const cell = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
     const rows = [
       ["Nome", "Telefone", "Classificação", "Etapa", "Último contato", "Responsável"],
-      ...leads.map((lead) => [lead.name, formatBrazilianPhone(lead.phone), classificationLabel[lead.classification], leadStageLabel(lead.stage), lead.lastMessageAt ? new Date(lead.lastMessageAt).toLocaleString("pt-BR") : "", lead.assigneeName ?? "Não atribuído"]),
+      ...leadGroups.map((group) => group.lead).map((lead) => [lead.name, formatBrazilianPhone(lead.phone), classificationLabel[lead.classification], leadStageLabel(lead.stage), lead.lastMessageAt ? new Date(lead.lastMessageAt).toLocaleString("pt-BR") : "", lead.assigneeName ?? "Não atribuído"]),
     ];
     const blob = new Blob(["\ufeff", rows.map((row) => row.map(cell).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1562,14 +2107,20 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
     await onRefresh();
   }
 
+  if (section === "documents") return <DocumentsPanel contacts={contacts} googleDrive={googleDrive} onBack={() => setSection("list")} />;
+  if (section === "drive" && canManageDrive) return <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => setSection("list")} />;
+
   return (
     <section className="page leads-page">
       <header className="leads-hero">
-        <div><h1>Leads</h1><p>Atualizado agora <span>{metrics.total} contatos</span></p></div>
+        <div><h1>Clientes</h1><p>Leads e cadastros · atualizado agora <span>{metrics.total} contatos</span></p></div>
         <div className="leads-actions">
           <label><span>Período</span><select aria-label="Período dos leads" value={period} onChange={(event) => setPeriod(event.target.value as typeof period)}><option value="7">Últimos 7 dias</option><option value="30">Últimos 30 dias</option><option value="90">Últimos 90 dias</option><option value="all">Todo o período</option></select><ChevronDown size={14} /></label>
           <label><span>Atendente</span><select aria-label="Atendente responsável" value={attendant} onChange={(event) => setAttendant(event.target.value)}><option value="all">Todos os atendentes</option><option value="unassigned">Não atribuído</option>{attendants.map(([id, name]) => <option value={id} key={id}>{name}</option>)}</select><ChevronDown size={14} /></label>
-          <button className="leads-export" onClick={exportReport} disabled={!leads.length} title={leads.length ? `Exportar ${leads.length} lead(s) filtrado(s)` : "Não há leads para exportar"}><Download size={15} /><span>Exportar relatório</span></button>
+          {canEditContacts && <button className="outline leads-extra-action" onClick={() => setSection("documents")}><FileText size={15} /><span>Documentos</span></button>}
+          {canManageDrive && <button className="outline leads-extra-action" onClick={() => setSection("drive")}><FolderOpen size={15} /><span>Drive completo</span></button>}
+          <button className="leads-export" onClick={exportReport} disabled={!leadGroups.length} title={leadGroups.length ? `Exportar ${leadGroups.length} lead(s) filtrado(s)` : "Não há leads para exportar"}><Download size={15} /><span>Exportar relatório</span></button>
+          {canEditContacts && <button className="primary leads-new-contact" onClick={() => setTypeChoiceOpen(true)} title="Cadastrar um novo cliente diretamente"><Plus size={15} /><span>Novo cliente</span></button>}
         </div>
       </header>
       <div className="leads-kpis">
@@ -1578,6 +2129,11 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
         <Kpi label="Mornos" value={metrics.warm} tone="warm" detail="Em acompanhamento" />
         <Kpi label="Frios" value={metrics.cold} tone="cold" detail="Reativação futura" />
       </div>
+      {canEditContacts && <div className="leads-kpis leads-kpis-registration">
+        <Kpi label="Cadastros completos" value={registration.complete} detail="Dados conferidos" />
+        <Kpi label="Cadastros pendentes" value={registration.pending} detail="Aguardam informações" />
+        <Kpi label="Com banco informado" value={registration.bank} detail="Prontos para triagem" />
+      </div>}
       <div className="leads-insights">
         <article className="lead-trend"><header><span>Novos por dia</span><button className="trend-filter" aria-haspopup="dialog" onClick={() => setEntryTimeModal(true)}>{entryTime === "all" ? "Filtrar por hora de entrada" : entryTimeLabel}<ChevronDown size={13} /></button></header><div className="lead-bars">{trendData.map((item) => <div key={item.key} title={`${item.label}: ${item.total} lead(s)`}><span>{item.total || ""}</span><i style={{ height: `${item.total ? Math.max(12, item.total / trendMax * 100) : 2}%` }} /><small>{item.label}</small></div>)}</div></article>
         <article className="lead-distribution"><div className="lead-donut" style={{ background: `conic-gradient(#1f1f1f 0 ${metrics.total ? metrics.hot / metrics.total * 100 : 0}%, #e7ac2d 0 ${metrics.total ? (metrics.hot + metrics.warm) / metrics.total * 100 : 0}%, #f0d277 0 100%)` }}><span>{metrics.total}</span></div><div className="lead-legend"><p><i className="hot" />Quente <strong>{metrics.hot}</strong></p><p><i className="warm" />Morno <strong>{metrics.warm}</strong></p><p><i className="cold" />Frio <strong>{metrics.cold}</strong></p></div><div className="response-time"><span title="Cada lead é medido da primeira mensagem recebida até a primeira resposta enviada pelo CRM. A média por atendente considera quem enviou essa resposta, mesmo após uma transferência.">{attendant !== "all" && attendant !== "unassigned" ? `Primeira resposta por lead de ${attendantNames.get(attendant) ?? "atendente"}` : "Tempo médio da primeira resposta por lead"}</span><strong>{formatResponseDuration(averageResponse)}</strong><small>{answered.length ? `${answered.length} ${answered.length === 1 ? "lead respondido" : "leads respondidos"}` : "Nenhuma resposta no período"}</small></div></article>
@@ -1593,11 +2149,73 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
       </section>
       <div className="leads-table">
         <div className="table-toolbar"><div className="chips"><Chip active={filter === "all"} onClick={() => setFilter("all")}>Todos</Chip>{(["hot", "warm", "cold"] as Classification[]).map((value) => <Chip key={value} active={filter === value} onClick={() => setFilter(value)}>{classificationLabel[value]}s</Chip>)}</div><SearchBox value={search} onChange={setSearch} placeholder="Buscar lead" /></div>
-        <div className="lead-row lead-head"><span>Nome</span><span>Telefone</span><span>Classificação</span><span>Etapa</span><span>Último contato</span><span>Responsável</span><span /></div>
-        {visibleLeads.map((lead) => <div className="lead-row" key={lead.id} onDoubleClick={() => onOpen(lead.id)}><span className="person"><Avatar name={lead.name} size="xs" /><strong>{lead.name}</strong></span><span data-label="Telefone">{formatBrazilianPhone(lead.phone)}</span><span data-label="Classificação"><select aria-label={`Classificação de ${lead.name}`} className={`classification-select ${lead.classification}`} value={lead.classification} onChange={(event) => void updateClassification(lead.id, event.target.value as Classification)}><option value="hot">Quente</option><option value="warm">Morno</option><option value="cold">Frio</option></select></span><span data-label="Etapa">{leadStageLabel(lead.stage)}</span><span data-label="Último contato">{formatTime(lead.lastMessageAt)}</span><span data-label="Responsável">{lead.assigneeName ?? "Não atribuído"}</span><button aria-label={`Abrir ficha de ${lead.name}`} onClick={() => onOpen(lead.id)}>Abrir ficha <span>→</span></button></div>)}
-        {leads.length === 0 && <Empty text={search || filter !== "all" || attendant !== "all" || entryTime !== "all" ? "Nenhum lead corresponde aos filtros." : "Nenhum lead neste período."} />}
-        {leads.length > 0 && <nav className="leads-pagination" aria-label="Paginação de leads">
-          <span>Mostrando {firstLeadIndex + 1}–{Math.min(firstLeadIndex + leadsPerPage, leads.length)} de {leads.length} leads</span>
+        <div className="lead-cards-grid">
+          {visibleLeads.map((row) => {
+            if (row.kind === "lead") {
+              const lead = row.lead;
+              const channelNames = [...new Set(row.channels.map((item) => item.instanceRef === "env-default" ? "Tráfego" : "Karrer"))].join(" + ");
+              const displayName = conversationDisplayName(lead);
+              return <article className={`lead-card lead-card-${lead.classification}`} key={`lead-${lead.id}`} onDoubleClick={() => onOpen(lead.id)}>
+                <header className="lead-card-header">
+                  <Avatar name={displayName} imageUrl={lead.avatarUrl} online={lead.online} size="md" />
+                  <div className="lead-card-identity">
+                    <strong title={displayName}>{displayName}</strong>
+                    <small>{formatBrazilianPhone(lead.phone)}</small>
+                  </div>
+                  {lead.clientType && <span className={`lead-card-chip client-type ${lead.clientType}`}>{lead.clientType === "existing" ? "Cliente Karrer" : "Cliente novo"}</span>}
+                  <span className={`lead-card-chip classification ${lead.classification}`}>{classificationLabel[lead.classification]}</span>
+                </header>
+                <dl className="lead-card-meta">
+                  <div><dt>Etapa</dt><dd>{leadStageLabel(lead.stage)}</dd></div>
+                  <div><dt>Último contato</dt><dd>{formatTime(lead.lastMessageAt)}</dd></div>
+                  <div><dt>Responsável</dt><dd>{lead.assigneeName ?? <span className="lead-card-unassigned">Não atribuído</span>}</dd></div>
+                  <div><dt>Canal</dt><dd>{channelNames}</dd></div>
+                </dl>
+                <footer className="lead-card-footer">
+                  <label className="lead-card-classification-picker" onClick={(event) => event.stopPropagation()}>
+                    <span>Classificar</span>
+                    <select aria-label={`Classificação de ${displayName}`} className={`classification-select ${lead.classification}`} value={lead.classification} onChange={(event) => void updateClassification(lead.id, event.target.value as Classification)}>
+                      <option value="hot">Quente</option>
+                      <option value="warm">Morno</option>
+                      <option value="cold">Frio</option>
+                    </select>
+                  </label>
+                  <div className="lead-card-actions">
+                    {canEditContacts && <button type="button" className="outline lead-card-action" title="Editar cadastro completo do cliente" onClick={() => openEditor(lead.contactId, lead.contactId ? undefined : { name: displayName, phone: lead.phone, conversationId: lead.id })}><Pencil size={13} /> Editar</button>}
+                    <button type="button" className="primary lead-card-action" aria-label={`Abrir ficha de ${displayName}`} onClick={() => onOpen(lead.id)}>Abrir ficha <ChevronRight size={14} /></button>
+                  </div>
+                </footer>
+              </article>;
+            }
+            const contact = row.contact;
+            const displayName = contact.name?.trim() || formatBrazilianPhone(contact.phone);
+            return <article className="lead-card lead-card-contact" key={`contact-${contact.id}`}>
+              <header className="lead-card-header">
+                <Avatar name={displayName} size="md" />
+                <div className="lead-card-identity">
+                  <strong title={displayName}>{displayName}</strong>
+                  <small>{formatBrazilianPhone(contact.phone)}</small>
+                </div>
+                <span className="lead-card-chip no-chat">Sem conversa</span>
+              </header>
+              <dl className="lead-card-meta">
+                <div><dt>Cadastro</dt><dd>{contact.profileComplete ? "Completo" : "Em aberto"}</dd></div>
+                {contact.cpf && <div><dt>CPF</dt><dd>{contact.cpf}</dd></div>}
+                {contact.origin && <div><dt>Origem</dt><dd>{clientOriginLabel[contact.origin]}</dd></div>}
+                {contact.email && <div><dt>E-mail</dt><dd className="truncate" title={contact.email}>{contact.email}</dd></div>}
+              </dl>
+              <footer className="lead-card-footer">
+                <span className="lead-card-hint">Nunca enviou mensagem pelo WhatsApp</span>
+                <div className="lead-card-actions">
+                  {canEditContacts && <button type="button" className="primary lead-card-action" title="Editar cadastro completo" onClick={() => openEditor(contact.id)}><Pencil size={13} /> Editar cadastro</button>}
+                </div>
+              </footer>
+            </article>;
+          })}
+        </div>
+        {peopleRows.length === 0 && <Empty text={search || filter !== "all" || attendant !== "all" || entryTime !== "all" ? "Nenhum lead corresponde aos filtros." : "Nenhum lead neste período."} />}
+        {peopleRows.length > 0 && <nav className="leads-pagination" aria-label="Paginação de leads">
+          <span>Mostrando {firstLeadIndex + 1}–{Math.min(firstLeadIndex + leadsPerPage, peopleRows.length)} de {peopleRows.length} pessoas</span>
           <div>
             <button type="button" aria-label="Página anterior" disabled={currentPage === 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Anterior</button>
             <strong>Página {currentPage} de {totalPages}</strong>
@@ -1605,6 +2223,18 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
           </div>
         </nav>}
       </div>
+      {typeChoiceOpen && <ClientTypeChoiceModal onClose={() => setTypeChoiceOpen(false)} onChoose={(clientType) => { setTypeChoiceOpen(false); setEditorState({ contactId: null, prefill: { clientType } }); }} />}
+      {editorOpen && <div className="lead-client-editor-backdrop" role="dialog" aria-modal="true" aria-label={editorContactId ? "Editar cadastro do cliente" : "Cadastrar novo cliente"} onMouseDown={(event) => { if (event.target === event.currentTarget) closeEditor(); }}>
+        <div className="lead-client-editor-modal">
+          <header className="lead-client-editor-header">
+            <div><span className="eyebrow">Cadastro de cliente</span><strong>{editorContactId ? "Editar dados do cliente" : editorState?.prefill?.name ? `Converter lead em cliente: ${editorState.prefill.name}` : "Novo cliente"}</strong></div>
+            <button type="button" className="lead-client-editor-close" aria-label="Fechar" onClick={() => { closeEditor(); void refreshClients().catch(() => undefined); void onRefresh().catch(() => undefined); }}>×</button>
+          </header>
+          <div className="lead-client-editor-body">
+            <ClientsPage contacts={contacts} googleDrive={googleDrive} canManageDrive={canManageDrive} onRefresh={refreshClients} initialSelectedId={editorContactId} embedded prefill={editorState?.prefill} onSaved={async () => { await refreshClients(); await onRefresh(); closeEditor(); }} />
+          </div>
+        </div>
+      </div>}
       {entryTimeModal && <Modal title="Hora de entrada" subtitle="Filtre os leads pelo horário em que chegaram ao atendimento." onClose={() => setEntryTimeModal(false)}><div className="attendant-picker">{([
         ["all", "Todos os horários", "Exibir leads recebidos durante todo o dia"],
         ["morning", "Manhã", "Das 06h às 12h"],
@@ -1617,6 +2247,27 @@ function LeadsPage({ currentUserId, conversations, onOpen, onRefresh }: { curren
 
 function LeadDetail({ conversation, onBack, onChat, onEdit, canEdit, onRefresh }: { conversation: Conversation | null; onBack: () => void; onChat: () => void; onEdit: () => void; canEdit: boolean; onRefresh: () => Promise<void> }) {
   const [tab, setTab] = useState<"history" | "media" | "notes" | "timeline">("history");
+  const [startModal, setStartModal] = useState(false);
+  const [startChannels, setStartChannels] = useState<ZApiChannel[]>([]);
+  const [startRef, setStartRef] = useState("");
+  const [startBusy, setStartBusy] = useState(false);
+  const [startError, setStartError] = useState("");
+  async function openStartModal() {
+    if (!conversation) return;
+    setStartError(""); setStartRef(conversation.instanceRef); setStartModal(true);
+    try { const data = await api<{ channels?: ZApiChannel[] }>("/api/chat/zapi-channels"); setStartChannels(Array.isArray(data.channels) ? data.channels : []); } catch { setStartChannels([]); }
+  }
+  async function confirmStart() {
+    if (!conversation || startBusy) return;
+    setStartBusy(true); setStartError("");
+    try {
+      if (startRef && startRef !== conversation.instanceRef) await api(`/api/conversations/${conversation.id}/instance`, { method: "PATCH", body: JSON.stringify({ instanceRef: startRef }) });
+      await onRefresh();
+      setStartModal(false);
+      onChat();
+    } catch (reason) { setStartError(reason instanceof Error ? reason.message : "Não foi possível iniciar a conversa."); }
+    finally { setStartBusy(false); }
+  }
   const [messages, setMessages] = useState<Message[]>([]);
   const [notes, setNotes] = useState<ConversationNote[]>([]);
   const [timeline, setTimeline] = useState<ConversationTimelineEntry[]>([]);
@@ -1703,12 +2354,19 @@ function LeadDetail({ conversation, onBack, onChat, onEdit, canEdit, onRefresh }
   function openMessagePreview(message: Message) {
     const url = messageMediaUrl(message);
     if (!url) { setNotice("Esta mensagem não possui um arquivo disponível para visualização."); return; }
+    const fileName = message.fileName?.trim() || `${message.type}-${message.id}`;
+    // O navegador só abre PDF e texto; Word, Excel, ZIP etc. não têm pré-visualização, então baixamos em vez de mostrar uma tela em branco.
+    if (message.type === "document" && !/\.(pdf|txt|csv)$/i.test(fileName)) {
+      downloadFile(`${url}?download=1&filename=${encodeURIComponent(fileName)}`, fileName);
+      setNotice("Este tipo de arquivo não abre no navegador — o download foi iniciado.");
+      return;
+    }
     setPreview({ url, name: message.fileName ?? (message.type === "image" ? "Imagem" : message.type === "audio" ? "Áudio" : message.type === "video" ? "Vídeo" : "Documento"), mime: message.type === "image" ? "image/*" : message.type === "audio" ? "audio/*" : message.type === "video" ? "video/*" : "application/pdf" });
   }
   const timelineLabel: Record<string, string> = { "conversation.assign": "Atendimento atribuído", "conversation.status.update": "Status do atendimento atualizado", "conversation.flow.update": "Status e etapa atualizados", "lead.stage.update": "Etapa do lead atualizada", "lead.classification.update": "Classificação atualizada", "note.create": "Nota interna adicionada", "message.send": "Mensagem enviada", "message.edit": "Mensagem editada", "message.delete_for_everyone": "Mensagem apagada" };
   return (
     <section className="page detail-page">
-      <header className="lead-hero"><button onClick={onBack}><ArrowLeft size={17} /> Leads</button><Avatar name={displayName} /><div><h1>{displayName}</h1><p>{formatBrazilianPhone(conversation.phone)} · <em>{conversation.online ? "Online" : "Offline"}</em> · Origem: WhatsApp</p></div><button className="primary" onClick={onChat}>Abrir chat</button>{canEdit ? <button className="outline" onClick={onEdit}>Editar cadastro</button> : <button className="outline" disabled title="Você não tem permissão para editar o cadastro">Editar cadastro</button>}</header>
+      <header className="lead-hero"><button onClick={onBack}><ArrowLeft size={17} /> Leads</button><Avatar name={displayName} /><div><h1>{displayName}</h1><p>{formatBrazilianPhone(conversation.phone)} · <em>{conversation.online ? "Online" : "Offline"}</em> · Origem: WhatsApp</p></div>{conversation.lastMessageAt ? <button className="primary" onClick={onChat}>Abrir chat</button> : <button className="primary" onClick={() => void openStartModal()}>Iniciar conversa</button>}{canEdit ? <button className="outline" onClick={onEdit}>Editar cadastro</button> : <button className="outline" disabled title="Você não tem permissão para editar o cadastro">Editar cadastro</button>}</header>
       <div className="detail-grid"><div className="card history-card"><div className="tabs" role="tablist" aria-label="Detalhes do lead">
         {([ ["history", "Histórico da conversa"], ["media", "Mídias e documentos"], ["notes", "Anotações"], ["timeline", "Linha do tempo"] ] as const).map(([value, label]) => <button key={value} role="tab" aria-selected={tab === value} className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>)}
       </div>
@@ -1719,6 +2377,11 @@ function LeadDetail({ conversation, onBack, onChat, onEdit, canEdit, onRefresh }
           {tab === "timeline" && <>{timeline.map((item) => <article className="detail-timeline-item" key={item.id}><i /><div><strong>{timelineLabel[item.action] ?? item.action}</strong><small>{item.actorName} · {formatTime(item.createdAt)}</small></div></article>)}{!timeline.length && <Empty text="Nenhum evento registrado nesta conversa." />}</>}
         </div>{notice && <div className="detail-notice" role="status">{notice}</div>}<footer>Dados reais do atendimento · atualiza automaticamente a cada 15 segundos.</footer></div>
         <aside className="detail-aside"><div className="classification-card"><span className="eyebrow">Classificação</span><div className="segmented">{(["hot", "warm", "cold"] as Classification[]).map((value) => <button key={value} className={conversation.classification === value ? value : ""} onClick={() => void classify(value)}>{classificationLabel[value]}</button>)}</div><p><span>Pontuação</span><strong>{conversation.score} / 100</strong></p><progress max="100" value={conversation.score} /><ul><li>Respondeu em menos de 5 min</li><li>Enviou documentação</li><li>Interações recentes</li><li className="pending">Contrato de honorários pendente</li></ul></div><div className="card data-card"><span className="eyebrow">Dados do cliente</span><dl><dt>Telefone</dt><dd>{formatBrazilianPhone(conversation.phone)}</dd><dt>Banco</dt><dd>{conversation.bank ?? "Não informado"}</dd><dt>Etapa</dt><dd><strong>{conversation.stage}</strong></dd><dt>Responsável</dt><dd>{conversation.assigneeName ?? "Não atribuído"}</dd></dl></div><div className="card notes-card"><span className="eyebrow">Anotações internas</span><textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Adicionar nota..." /><button className="primary" onClick={() => void saveNote()}>Salvar nota</button></div></aside></div>
+      {startModal && <Modal title="Iniciar conversa" subtitle="Escolha por qual número do WhatsApp esta conversa será aberta." onClose={() => setStartModal(false)}><div className="start-chat-modal">
+        <div className="start-chat-options" role="radiogroup" aria-label="Número do WhatsApp">{startChannels.map((channel) => <button type="button" role="radio" aria-checked={startRef === channel.instanceRef} className={startRef === channel.instanceRef ? "selected" : ""} key={channel.instanceRef} onClick={() => setStartRef(channel.instanceRef)}><strong>{channel.label}</strong><span>{channel.name}</span></button>)}{startChannels.length === 0 && <p>Carregando números…</p>}</div>
+        {startError && <p className="form-error" role="alert">{startError}</p>}
+        <div className="modal-actions"><button type="button" className="outline" onClick={() => setStartModal(false)}>Cancelar</button><button type="button" className="primary" disabled={startBusy || !startRef} onClick={() => void confirmStart()}>{startBusy ? "Abrindo…" : "Iniciar conversa"}</button></div>
+      </div></Modal>}
       {preview && <Modal title={`Pré-visualização · ${preview.name}`} subtitle="Arquivo protegido do histórico desta conversa." onClose={() => setPreview(null)}><div className="detail-preview-modal">{preview.mime.startsWith("image/") ? <img src={preview.url} alt={preview.name} /> : preview.mime.startsWith("audio/") ? <audio controls autoPlay src={preview.url} /> : <iframe title={`Pré-visualização de ${preview.name}`} src={preview.url} />}</div></Modal>}
     </section>
   );
@@ -1760,10 +2423,11 @@ function CalendarListPage({ contacts, conversations }: { contacts: Contact[]; co
   useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar a agenda.", tone: "error" })); }, [load]);
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setNotice(null);
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     try {
       await api("/api/calendar/events", { method: "POST", body: JSON.stringify({ title: form.get("title"), description: form.get("description"), location: form.get("location"), startsAt: new Date(String(form.get("startsAt"))).toISOString(), endsAt: new Date(String(form.get("endsAt"))).toISOString(), contactId: selectedContactId || null, conversationId: selectedConversationId || null }) });
-      event.currentTarget.reset(); setSelectedContactId(""); setSelectedConversationId(""); setShowForm(false); await load();
+      formElement.reset(); setSelectedContactId(""); setSelectedConversationId(""); setShowForm(false); await load();
       setNotice({ message: "Compromisso salvo na agenda da Karrer.", tone: "success" });
     } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível salvar o compromisso.", tone: "error" }); }
     finally { setBusy(false); }
@@ -2312,6 +2976,52 @@ function TaskProcessFilter({ processes, value, onChange }: { processes: TaskProc
   </div></div>;
 }
 
+// Edita uma tarefa direto de dentro da tela de Processos (sem ir para a página Tarefas).
+function ProcessTaskEditor({ currentUser, taskId, processId, onClose, onChanged }: { currentUser: User; taskId: string; processId: string; onClose: () => void; onChanged: () => void }) {
+  const [task, setTask] = useState<Task | null>(null);
+  const [attendants, setAttendants] = useState<Array<{ id: string; name: string }>>([]);
+  const [processes, setProcesses] = useState<TaskProcessOption[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      api<{ tasks: Task[] }>(`/api/tasks?${new URLSearchParams({ processId, limit: "100" }).toString()}`),
+      api<{ attendants: Array<{ id: string; name: string }> }>(currentUser.permissions.chat ? "/api/chat/attendants" : "/api/leads/attendants").catch(() => ({ attendants: [] })),
+      api<{ processes: TaskProcessOption[] }>("/api/tasks/process-options?limit=50").catch(() => ({ processes: [] })),
+    ]).then(([tasks, people, options]) => {
+      if (!active) return;
+      const found = (Array.isArray(tasks.tasks) ? tasks.tasks : []).find((entry) => entry.id === taskId);
+      if (!found) { setError("Não encontrei essa tarefa — ela pode ter sido excluída."); return; }
+      setTask(found); setAttendants(Array.isArray(people.attendants) ? people.attendants : []); setProcesses(Array.isArray(options.processes) ? options.processes : []);
+    }).catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : "Não foi possível abrir a tarefa."); });
+    return () => { active = false; };
+  }, [taskId, processId, currentUser.permissions.chat]);
+  async function save(changes: Record<string, string | null>) {
+    if (!task) return;
+    setBusy(true); setError("");
+    try {
+      await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "PATCH", body: JSON.stringify(changes) });
+      window.dispatchEvent(new Event("karrer:tasks-updated"));
+      onChanged(); onClose();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível atualizar a tarefa."); setBusy(false); }
+  }
+  async function remove() {
+    if (!task || !window.confirm(`Excluir a tarefa “${task.title}”?`)) return;
+    setBusy(true); setError("");
+    try {
+      await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" });
+      window.dispatchEvent(new Event("karrer:tasks-updated"));
+      onChanged(); onClose();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível excluir a tarefa."); setBusy(false); }
+  }
+  if (!task) return error ? <Modal title="Tarefa" subtitle="Não foi possível abrir." onClose={onClose}><p role="alert">{error}</p><div className="modal-actions"><button type="button" className="outline" onClick={onClose}>Fechar</button></div></Modal> : <div className="calendar-event-modal-backdrop" role="status"><LoaderCircle className="spin" size={26} /></div>;
+  return <>
+    <TaskEditModal task={task} attendants={attendants} processes={processes} busy={busy} onClose={onClose} onSave={(changes) => void save(changes)} onDelete={() => void remove()} />
+    {error && <div className="message-error" role="alert" style={{ position: "fixed", zIndex: 130, bottom: 24, left: "50%", transform: "translateX(-50%)" }}>{error}</div>}
+  </>;
+}
+
 function TaskEditModal({ task, attendants, processes, busy, onClose, onSave, onDelete }: {
   task: Task;
   attendants: Array<{ id: string; name: string }>;
@@ -2822,8 +3532,9 @@ function TasksPageLegacy({ contacts, conversations, currentUser }: { contacts: C
   useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar as tarefas.", tone: "error" })); }, [load]);
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setNotice(null);
-    const form = new FormData(event.currentTarget);
-    try { await api("/api/tasks", { method: "POST", body: JSON.stringify(Object.fromEntries(form.entries())) }); event.currentTarget.reset(); await load(); setNotice({ message: "Demanda encaminhada para a equipe.", tone: "success" }); }
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try { await api("/api/tasks", { method: "POST", body: JSON.stringify(Object.fromEntries(form.entries())) }); formElement.reset(); await load(); setNotice({ message: "Demanda encaminhada para a equipe.", tone: "success" }); }
     catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível criar a tarefa.", tone: "error" }); }
     finally { setBusy(false); }
   }
@@ -3330,8 +4041,8 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
   function closeDrivePreview() { if (preview?.url) URL.revokeObjectURL(preview.url); setPreview(null); }
   function refreshDrive() { setNotice(null); void reloadCurrentPage().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível atualizar o Drive.", tone: "error" })); }
   if (googleDrive) return <DriveBrowserGrid files={files} contacts={contacts} contactId={contactId} onContactChange={setContactId} parentId={parentId} folderTrail={folderTrail} search={search} allFiles={allFiles} sort={sort} typeFilter={typeFilter} pageIndex={pageIndex} hasNextPage={Boolean(nextPageToken)} loading={loading} busy={busy} notice={notice} preview={preview} creatingFolder={creatingFolder} folderBusy={folderBusy} folderError={folderError} folderUploadBusy={folderUploadBusy} folderUploadProgress={folderUploadProgress} folderDragActive={folderDragActive} onBack={onBack} onUpload={upload} onOpenCreateFolder={() => { setFolderError(""); setCreatingFolder(true); }} onCancelCreateFolder={() => { setCreatingFolder(false); setFolderError(""); }} onSubmitCreateFolder={(name) => void createFolder(name)} onFolderDragOver={() => setFolderDragActive(true)} onFolderDragLeave={() => setFolderDragActive(false)} onFolderDrop={(event) => void handleFolderDrop(event)} onSearch={setSearch} onSearchSubmit={(event) => { event.preventDefault(); setAppliedSearch(search.trim()); }} onToggleAll={setAllFiles} onSortChange={setSort} onTypeFilterChange={setTypeFilter} onRefresh={refreshDrive} onGoBack={goBack} onGoToFolder={goToFolder} onOpenFolder={openFolder} onNextPage={goNextPage} onPreviousPage={goPreviousPage} onDownload={(file) => void download(file)} onPreview={(file) => void previewDriveFile(file)} onRename={(file) => void rename(file)} onRemove={(file) => void remove(file)} onClosePreview={closeDrivePreview} />;
-  if (!googleDrive) return <section className="page documents-page"><div className="page-heading"><div><span className="eyebrow">Armazenamento</span><h1>Drive completo</h1><p>O Google Drive ainda aguarda configuração.</p></div><button className="outline" onClick={onBack}>Cadastro de clientes</button></div><div className="card documents-disabled"><FileText size={28} /><h2>Drive aguardando configuração</h2><p>Conecte a conta institucional para acessar os arquivos.</p></div></section>;
-  return <section className="page documents-page drive-browser-page"><header className="documents-hero drive-browser-hero"><div><span className="eyebrow">Google Drive institucional</span><h1>Drive completo</h1><p>{allFiles ? "Pesquisa em todos os arquivos acessíveis pela conta Karrer." : parentId === "root" ? "Arquivos na raiz do Drive." : "Arquivos da pasta selecionada."}</p></div><div className="documents-hero-actions"><button className="outline" onClick={onBack}>Cadastro</button><form className="documents-upload" onSubmit={upload}><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Enviar arquivos"}<input name="files" type="file" multiple disabled={busy} /></label><button className="primary" disabled={busy}>Salvar</button></form></div></header><div className="drive-location"><div className="drive-breadcrumb">{folderTrail.map((folder, index) => <span className="drive-breadcrumb-segment" key={folder.id}>{index > 0 && <span>/</span>}<button type="button" className={index === folderTrail.length - 1 ? "current" : ""} onClick={() => goToFolder(index)}>{index === 0 && <HardDrive size={14} />}{folder.name}</button></span>)}</div>{parentId !== "root" && <button className="outline drive-back" onClick={goBack}><ArrowLeft size={14} /> Voltar à raiz</button>}</div><div className="documents-toolbar drive-browser-toolbar"><form className="search-box" onSubmit={(event) => { event.preventDefault(); setAppliedSearch(search.trim()); setNextPageToken(null); }}><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar no Drive" aria-label="Buscar no Drive" /></form><label className="drive-search-all"><input type="checkbox" checked={allFiles} onChange={(event) => { setAllFiles(event.target.checked); setNextPageToken(null); }} /> Todo o Drive</label></div>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="card documents-table drive-files-table"><div className="documents-table-head drive-files-head"><span>Arquivo</span><span>Tipo</span><span>Atualizado</span><span>Ações</span></div>{loading && !files.length ? <div className="empty"><LoaderCircle className="spin" size={18} /> Carregando Drive...</div> : files.map((file) => <div className={`documents-row drive-file-row ${file.isFolder ? "is-folder" : ""}`} key={file.id}><div className="document-name drive-item-name">{file.isFolder ? <Folder className="drive-folder-icon" size={19} /> : <FileText size={18} />}<span>{file.isFolder ? <button type="button" className="drive-folder-link" onClick={() => openFolder(file)}>{file.name}</button> : <strong>{file.name}</strong>}<small>{file.mimeType} · {formatDocumentSize(file.fileSize)}</small></span></div><span>{file.isFolder ? "Pasta" : "Arquivo"}</span><time>{formatTime(file.modifiedAt)}</time><div className="document-actions">{!file.isFolder && <button className="icon-button" title="Baixar" aria-label={`Baixar ${file.name}`} onClick={() => void download(file)}><Download size={15} /></button>}<button className="icon-button" title="Renomear" aria-label={`Renomear ${file.name}`} onClick={() => void rename(file)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${file.name}`} onClick={() => void remove(file)}><Trash2 size={15} /></button></div></div>)}{!loading && !files.length && <Empty text={appliedSearch ? "Nenhum arquivo corresponde à busca." : "Nenhum arquivo nesta localização."} />}</div>{nextPageToken && <button className="outline load-more" onClick={() => void load(nextPageToken)}>Carregar mais arquivos</button>}</section>;
+  if (!googleDrive) return <section className="page documents-page"><div className="page-heading"><div><span className="eyebrow">Armazenamento</span><h1>Drive completo</h1><p>O Google Drive ainda aguarda configuração.</p></div><button className="outline" onClick={onBack}>Voltar</button></div><div className="card documents-disabled"><FileText size={28} /><h2>Drive aguardando configuração</h2><p>Conecte a conta institucional para acessar os arquivos.</p></div></section>;
+  return <section className="page documents-page drive-browser-page"><header className="documents-hero drive-browser-hero"><div><span className="eyebrow">Google Drive institucional</span><h1>Drive completo</h1><p>{allFiles ? "Pesquisa em todos os arquivos acessíveis pela conta Karrer." : parentId === "root" ? "Arquivos na raiz do Drive." : "Arquivos da pasta selecionada."}</p></div><div className="documents-hero-actions"><button className="outline" onClick={onBack}>Voltar</button><form className="documents-upload" onSubmit={upload}><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Enviar arquivos"}<input name="files" type="file" multiple disabled={busy} /></label><button className="primary" disabled={busy}>Salvar</button></form></div></header><div className="drive-location"><div className="drive-breadcrumb">{folderTrail.map((folder, index) => <span className="drive-breadcrumb-segment" key={folder.id}>{index > 0 && <span>/</span>}<button type="button" className={index === folderTrail.length - 1 ? "current" : ""} onClick={() => goToFolder(index)}>{index === 0 && <HardDrive size={14} />}{folder.name}</button></span>)}</div>{parentId !== "root" && <button className="outline drive-back" onClick={goBack}><ArrowLeft size={14} /> Voltar à raiz</button>}</div><div className="documents-toolbar drive-browser-toolbar"><form className="search-box" onSubmit={(event) => { event.preventDefault(); setAppliedSearch(search.trim()); setNextPageToken(null); }}><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar no Drive" aria-label="Buscar no Drive" /></form><label className="drive-search-all"><input type="checkbox" checked={allFiles} onChange={(event) => { setAllFiles(event.target.checked); setNextPageToken(null); }} /> Todo o Drive</label></div>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="card documents-table drive-files-table"><div className="documents-table-head drive-files-head"><span>Arquivo</span><span>Tipo</span><span>Atualizado</span><span>Ações</span></div>{loading && !files.length ? <div className="empty"><LoaderCircle className="spin" size={18} /> Carregando Drive...</div> : files.map((file) => <div className={`documents-row drive-file-row ${file.isFolder ? "is-folder" : ""}`} key={file.id}><div className="document-name drive-item-name">{file.isFolder ? <Folder className="drive-folder-icon" size={19} /> : <FileText size={18} />}<span>{file.isFolder ? <button type="button" className="drive-folder-link" onClick={() => openFolder(file)}>{file.name}</button> : <strong>{file.name}</strong>}<small>{file.mimeType} · {formatDocumentSize(file.fileSize)}</small></span></div><span>{file.isFolder ? "Pasta" : "Arquivo"}</span><time>{formatTime(file.modifiedAt)}</time><div className="document-actions">{!file.isFolder && <button className="icon-button" title="Baixar" aria-label={`Baixar ${file.name}`} onClick={() => void download(file)}><Download size={15} /></button>}<button className="icon-button" title="Renomear" aria-label={`Renomear ${file.name}`} onClick={() => void rename(file)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${file.name}`} onClick={() => void remove(file)}><Trash2 size={15} /></button></div></div>)}{!loading && !files.length && <Empty text={appliedSearch ? "Nenhum arquivo corresponde à busca." : "Nenhum arquivo nesta localização."} />}</div>{nextPageToken && <button className="outline load-more" onClick={() => void load(nextPageToken)}>Carregar mais arquivos</button>}</section>;
 }
 
 type DrivePreview = { file: DriveBrowserFile; url: string | null; mode: "image" | "audio" | "video" | "pdf" | "thumbnail" | "unsupported" };
@@ -3575,14 +4286,15 @@ function DocumentsPanel({ contacts, googleDrive, onBack }: { contacts: Contact[]
     } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível excluir o documento.", tone: "error" }); }
   }
   const visible = documents.filter((item) => matchesSearch(`${item.fileName} ${item.contactName ?? ""} ${item.contactPhone}`, search));
-  if (!googleDrive) return <section className="page documents-page"><div className="page-heading"><div><span className="eyebrow">Armazenamento</span><h1>Documentos</h1><p>O Google Drive institucional ainda aguarda configuração.</p></div><button className="outline" onClick={onBack}>Cadastro de clientes</button></div><div className="card documents-disabled"><FileText size={28} /><h2>Drive aguardando o administrador</h2><p>Quando os três secrets institucionais estiverem configurados, os documentos poderão ser enviados para a pasta controlada pela Karrer.</p></div></section>;
-  return <section className="page documents-page"><header className="documents-hero"><div><span className="eyebrow">Google Drive institucional</span><h1>Documentos</h1><p>Arquivos vinculados aos clientes, com catálogo no CRM.</p></div><div className="documents-hero-actions"><button className="outline" onClick={onBack}>Cadastro</button><form className="documents-upload" onSubmit={upload}><select value={selectedContactId} onChange={(event) => setSelectedContactId(event.target.value)} disabled={!contacts.length || busy} aria-label="Cliente do documento"><option value="">Selecione o cliente</option>{contacts.map((contact) => <option value={contact.id} key={contact.id}>{contact.name ?? contact.phone}</option>)}</select><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Enviar documentos"}<input name="documents" type="file" multiple disabled={!selectedContactId || busy} /></label><button className="primary" disabled={!selectedContactId || busy}>Salvar</button></form></div></header><div className="documents-toolbar"><div><strong>{documents.length}</strong> arquivos sincronizados</div><div className="search-box"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar arquivo ou cliente" /></div></div>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="card documents-table"><div className="documents-table-head"><span>Arquivo</span><span>Cliente</span><span>Atualizado</span><span>Ações</span></div>{loading ? <div className="empty"><LoaderCircle className="spin" size={18} /> Carregando documentos...</div> : visible.map((item) => <div className="documents-row" key={item.id}><div className="document-name"><FileText size={18} /><span><strong>{item.fileName}</strong><small>{item.mimeType} · {formatDocumentSize(item.fileSize)}</small></span></div><span>{item.contactName ?? item.contactPhone}</span><time>{formatTime(item.updatedAt || item.createdAt)}</time><div className="document-actions"><button className="icon-button" title="Baixar" aria-label={`Baixar ${item.fileName}`} onClick={() => void download(item)}><Download size={15} /></button><button className="icon-button" title="Renomear" aria-label={`Renomear ${item.fileName}`} onClick={() => void rename(item)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${item.fileName}`} onClick={() => void remove(item)}><Trash2 size={15} /></button></div></div>)}{!loading && !visible.length && <Empty text={search ? "Nenhum documento corresponde à busca." : "Nenhum documento enviado ao Drive."} />}</div></section>;
+  if (!googleDrive) return <section className="page documents-page"><div className="page-heading"><div><span className="eyebrow">Armazenamento</span><h1>Documentos</h1><p>O Google Drive institucional ainda aguarda configuração.</p></div><button className="outline" onClick={onBack}>Voltar</button></div><div className="card documents-disabled"><FileText size={28} /><h2>Drive aguardando o administrador</h2><p>Quando os três secrets institucionais estiverem configurados, os documentos poderão ser enviados para a pasta controlada pela Karrer.</p></div></section>;
+  return <section className="page documents-page"><header className="documents-hero"><div><span className="eyebrow">Google Drive institucional</span><h1>Documentos</h1><p>Arquivos vinculados aos clientes, com catálogo no CRM.</p></div><div className="documents-hero-actions"><button className="outline" onClick={onBack}>Voltar</button><form className="documents-upload" onSubmit={upload}><select value={selectedContactId} onChange={(event) => setSelectedContactId(event.target.value)} disabled={!contacts.length || busy} aria-label="Cliente do documento"><option value="">Selecione o cliente</option>{contacts.map((contact) => <option value={contact.id} key={contact.id}>{contact.name ?? contact.phone}</option>)}</select><label className="primary"><Paperclip size={15} />{busy ? "Enviando..." : "Enviar documentos"}<input name="documents" type="file" multiple disabled={!selectedContactId || busy} /></label><button className="primary" disabled={!selectedContactId || busy}>Salvar</button></form></div></header><div className="documents-toolbar"><div><strong>{documents.length}</strong> arquivos sincronizados</div><div className="search-box"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar arquivo ou cliente" /></div></div>{notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}<div className="card documents-table"><div className="documents-table-head"><span>Arquivo</span><span>Cliente</span><span>Atualizado</span><span>Ações</span></div>{loading ? <div className="empty"><LoaderCircle className="spin" size={18} /> Carregando documentos...</div> : visible.map((item) => <div className="documents-row" key={item.id}><div className="document-name"><FileText size={18} /><span><strong>{item.fileName}</strong><small>{item.mimeType} · {formatDocumentSize(item.fileSize)}</small></span></div><span>{item.contactName ?? item.contactPhone}</span><time>{formatTime(item.updatedAt || item.createdAt)}</time><div className="document-actions"><button className="icon-button" title="Baixar" aria-label={`Baixar ${item.fileName}`} onClick={() => void download(item)}><Download size={15} /></button><button className="icon-button" title="Renomear" aria-label={`Renomear ${item.fileName}`} onClick={() => void rename(item)}><Pencil size={15} /></button><button className="icon-button danger" title="Excluir" aria-label={`Excluir ${item.fileName}`} onClick={() => void remove(item)}><Trash2 size={15} /></button></div></div>)}{!loading && !visible.length && <Empty text={search ? "Nenhum documento corresponde à busca." : "Nenhum documento enviado ao Drive."} />}</div></section>;
 }
 
-function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId = null, onRefresh }: { contacts: Contact[]; googleDrive: boolean; canManageDrive: boolean; initialSelectedId?: string | null; onRefresh: () => Promise<void> }) {
+function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId = null, onRefresh, embedded = false, onSaved, prefill }: { contacts: Contact[]; googleDrive: boolean; canManageDrive: boolean; initialSelectedId?: string | null; onRefresh: () => Promise<void>; embedded?: boolean; onSaved?: () => void; prefill?: { name?: string; phone?: string; email?: string; conversationId?: string; clientType?: ClientType } }) {
   const [section, setSection] = useState<"clients" | "documents" | "drive">("clients");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
+  const [remoteSelected, setRemoteSelected] = useState<Contact | null>(null);
   const [busy, setBusy] = useState(false);
   const [cepStatus, setCepStatus] = useState("");
   const [clientNotice, setClientNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
@@ -3592,12 +4304,20 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
   const lastCepLookup = useRef("");
   const lastStreetLookup = useRef("");
   const streetLookupTimer = useRef<number | null>(null);
-  const selected = contacts.find((contact) => contact.id === selectedId) ?? null;
+  const selected = contacts.find((contact) => contact.id === selectedId) ?? (remoteSelected && remoteSelected.id === selectedId ? remoteSelected : null);
   const visible = contacts.filter((contact) => matchesSearch(`${contact.name} ${contact.phone} ${contact.phone2 ?? ""} ${contact.cpf ?? ""} ${serviceAreaLabel(contact.serviceArea)} ${contact.origin ? clientOriginLabel[contact.origin] : ""} ${contact.referrerName ?? ""}`, search));
   const completeContacts = contacts.filter((contact) => contact.profileComplete).length;
   const pendingContacts = contacts.length - completeContacts;
   const bankContacts = contacts.filter((contact) => Boolean(contact.bank)).length;
   useEffect(() => { if (initialSelectedId) setSelectedId(initialSelectedId); }, [initialSelectedId]);
+  useEffect(() => {
+    if (!selectedId) { setRemoteSelected(null); return; }
+    if (contacts.some((c) => c.id === selectedId)) { setRemoteSelected(null); return; }
+    if (remoteSelected && remoteSelected.id === selectedId) return;
+    let active = true;
+    void api<{ contact: Contact }>(`/api/contacts/${selectedId}`).then((data) => { if (active) setRemoteSelected(data.contact); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [selectedId, contacts, remoteSelected]);
   function edit(contact: Contact) {
     setSelectedId(contact.id); setClientNotice(null); setCepStatus(""); setDocumentCount(0);
     requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -3700,16 +4420,19 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
       const message = selected ? "Dados do cliente atualizados no banco." : "Cliente salvo no banco.";
       const linkNotice = contact.linkedProcesses ? ` ${contact.linkedProcesses} ${contact.linkedProcesses === 1 ? "processo vinculado" : "processos vinculados"} automaticamente.` : "";
       setClientNotice({ message: `${message}${linkNotice}${warnings.length ? ` ${warnings.join(" ")}` : documents.length ? " Documentos enviados." : ""}`, tone: warnings.length ? "error" : "success" });
+      if (embedded && onSaved && !warnings.length) onSaved();
     } catch (reason) { setClientNotice({ message: reason instanceof Error ? reason.message : "Não foi possível salvar o cliente.", tone: "error" }); }
     finally { setBusy(false); }
   }
   if (section === "documents") return <DocumentsPanel contacts={contacts} googleDrive={googleDrive} onBack={() => setSection("clients")} />;
   if (section === "drive" && canManageDrive) return <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => setSection("clients")} />;
   return (
-    <section className="page clients-page"><header className="clients-hero"><div><h1>Cadastro de clientes</h1><p>WhatsApp vinculado às conversas <span>{contacts.length} contatos</span></p></div><div className="clients-hero-actions"><button className="outline" onClick={() => setSection("documents")}><FileText size={15} /> Documentos</button>{canManageDrive && <button className="outline" onClick={() => setSection("drive")}><FileText size={15} /> Drive completo</button>}<SearchBox value={search} onChange={setSearch} placeholder="Buscar cliente" /></div></header><div className="clients-kpis"><Kpi label="Total de clientes" value={contacts.length} detail="Base consolidada" /><Kpi label="Cadastros completos" value={completeContacts} detail="Dados conferidos" /><Kpi label="Pendentes" value={pendingContacts} detail="Aguardam informações" /><Kpi label="Com banco informado" value={bankContacts} detail="Prontos para triagem" /></div><div className="clients-grid"><form key={`${selected?.id ?? "new"}-${formResetKey}`} ref={formRef} className="card client-form" onSubmit={submit}>
+    <section className={`page clients-page${embedded ? " clients-page-embedded" : ""}`}>{!embedded && <><header className="clients-hero"><div><h1>Cadastro de clientes</h1><p>WhatsApp vinculado às conversas <span>{contacts.length} contatos</span></p></div><div className="clients-hero-actions"><button className="outline" onClick={() => setSection("documents")}><FileText size={15} /> Documentos</button>{canManageDrive && <button className="outline" onClick={() => setSection("drive")}><FileText size={15} /> Drive completo</button>}<SearchBox value={search} onChange={setSearch} placeholder="Buscar cliente" /></div></header><div className="clients-kpis"><Kpi label="Total de clientes" value={contacts.length} detail="Base consolidada" /><Kpi label="Cadastros completos" value={completeContacts} detail="Dados conferidos" /><Kpi label="Pendentes" value={pendingContacts} detail="Aguardam informações" /><Kpi label="Com banco informado" value={bankContacts} detail="Prontos para triagem" /></div></>}<div className="clients-grid"><form key={`${selected?.id ?? "new"}-${formResetKey}`} ref={formRef} className="card client-form" onSubmit={submit}>
       <div className="form-title"><CircleUserRound size={32} /><div><h2>{selected ? "Editar cliente" : "Novo cliente"}</h2><p>{selected ? `Alterando cadastro de ${selected.name ?? selected.phone}` : "Campos com * são obrigatórios"}</p></div></div>
       <FormSection icon={<Users size={17} />} title="Dados pessoais" subtitle="Identificação e contatos do cliente.">
-        <div className="form-grid"><Field label={selected ? "Nome completo" : "Nome completo *"} name="name" defaultValue={selected?.name ?? ""} autoComplete="name" required={!selected} /><Field label="WhatsApp *" name="phone" defaultValue={selected?.phone ?? ""} inputMode="tel" autoComplete="tel" placeholder="5592999999999" required /><Field label="Celular (alternativo)" name="phone2" defaultValue={selected?.phone2 ?? ""} inputMode="tel" autoComplete="tel" placeholder="5592999999999" /><Field label={selected ? "CPF" : "CPF *"} name="cpf" defaultValue={selected?.cpf ?? ""} inputMode="numeric" placeholder="000.000.000-00" required={!selected} /><Field label="RG" name="rg" defaultValue={selected?.rg ?? ""} /><Field label="Órgão emissor" name="rgIssuer" defaultValue={selected?.rgIssuer ?? ""} /><Field label="Data de nascimento" name="birthDate" defaultValue={selected?.birthDate ?? ""} type="date" /><Field label="E-mail" name="email" defaultValue={selected?.email ?? ""} type="email" autoComplete="email" /><Field label="E-mail (alternativo)" name="email2" defaultValue={selected?.email2 ?? ""} type="email" autoComplete="email" /></div>
+        <div className="form-grid"><Field label={selected ? "Nome completo" : "Nome completo *"} name="name" defaultValue={selected?.name ?? prefill?.name ?? ""} autoComplete="name" required={!selected} /><Field label="WhatsApp *" name="phone" defaultValue={maskBrazilianPhone(selected?.phone ?? prefill?.phone ?? "")} inputMode="tel" autoComplete="tel" placeholder="(92) 99999-9999" required onInput={(event) => { event.currentTarget.value = maskBrazilianPhone(event.currentTarget.value); }} /><Field label="Celular (alternativo)" name="phone2" defaultValue={maskBrazilianPhone(selected?.phone2 ?? "")} inputMode="tel" autoComplete="tel" placeholder="(92) 99999-9999" onInput={(event) => { event.currentTarget.value = maskBrazilianPhone(event.currentTarget.value); }} /><Field label={selected ? "CPF" : "CPF *"} name="cpf" defaultValue={maskCpf(selected?.cpf ?? "")} inputMode="numeric" placeholder="000.000.000-00" required={!selected} onInput={(event) => { event.currentTarget.value = maskCpf(event.currentTarget.value); }} /><Field label="RG" name="rg" defaultValue={selected?.rg ?? ""} /><Field label="Órgão emissor" name="rgIssuer" defaultValue={selected?.rgIssuer ?? ""} /><Field label="Data de nascimento" name="birthDate" defaultValue={selected?.birthDate ?? ""} type="date" /><Field label="E-mail" name="email" defaultValue={selected?.email ?? prefill?.email ?? ""} type="email" autoComplete="email" /><Field label="E-mail (alternativo)" name="email2" defaultValue={selected?.email2 ?? ""} type="email" autoComplete="email" /></div>
+        <label className="client-type-field">Tipo de cadastro{selected ? "" : " *"}<select name="clientType" defaultValue={selected?.clientType ?? prefill?.clientType ?? ""} required={!selected}><option value="" disabled={!selected}>{selected ? "Não informado" : "Selecione..."}</option><option value="new">Cliente novo (fechando / veio do tráfego)</option><option value="existing">Cliente antigo da Karrer</option></select></label>
+        {!selected && prefill?.name && <p className="client-prefill-note">Dados pré-preenchidos do lead "<strong>{prefill.name}</strong>". Confira antes de salvar. Se este lead já estiver cadastrado (mesmo telefone/CPF), o sistema vai alertar em vez de duplicar.</p>}
       </FormSection>
       <FormSection icon={<Share2 size={17} />} title="Origem do cliente" subtitle="Registre como este contato chegou até a Karrer.">
         <ClientOriginField defaultOrigin={selected?.origin ?? ""} defaultReferrerName={selected?.referrerName ?? ""} />
@@ -3728,19 +4451,30 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
       {googleDrive ? <label className="dropzone"><Paperclip /> <span>{documentCount ? `${documentCount} documento(s) selecionado(s)` : "Selecionar documentos para salvar no Google Drive"}</span><input name="documents" type="file" multiple onChange={(event) => setDocumentCount(event.target.files?.length ?? 0)} /></label> : <div className="dropzone drive-pending"><Paperclip /> <span>Google Drive aguardando configuração do administrador</span></div>}
       {clientNotice && <div className={`client-notice ${clientNotice.tone}`} role="status">{clientNotice.message}</div>}
       <div className="form-actions">{selected ? <button type="button" className="outline" disabled={busy} onClick={newClient}>Novo cliente</button> : <button type="reset" className="outline" onClick={() => { setFormResetKey((value) => value + 1); setCepStatus(""); setClientNotice(null); setDocumentCount(0); }}>Limpar formulário</button>}<button className="primary" disabled={busy}>{busy ? "Salvando..." : selected ? "Salvar alterações" : "Salvar cliente"}</button></div>
-    </form><aside className="card recent-card"><header><div><span>Base de clientes</span><h2>Clientes</h2></div><strong>{visible.length}</strong></header><p className="recent-hint">Selecione um cliente para editar seus dados.</p><div className="recent-list">{visible.map((contact) => <button type="button" className={`recent-person ${selectedId === contact.id ? "selected" : ""}`} aria-label={`Editar ${contact.name ?? contact.phone}`} aria-pressed={selectedId === contact.id} key={contact.id} onClick={() => edit(contact)}><Avatar name={contact.name} size="xs" /><span><strong>{contact.name ?? contact.phone}</strong><small>{formatBrazilianPhone(contact.phone)}{contact.cpf ? ` · CPF ${contact.cpf}` : " · CPF não informado"}</small><small>{contact.origin ? clientOriginLabel[contact.origin] : "Origem não informada"} · {contact.origin === "referral" && contact.referrerName ? `Indicado por ${contact.referrerName}` : contact.bank ?? "Sem banco informado"} · {leadStageLabel(contact.leadStage)}</small></span><i title={contact.profileComplete ? "Cadastro completo" : "Cadastro pendente"} className={contact.profileComplete ? "complete" : ""} /></button>)}{visible.length === 0 && <Empty text={search ? "Nenhum cliente corresponde à busca." : "Nenhum cliente cadastrado."} />}</div><div className="pending-box"><strong>{pendingContacts} contatos pendentes de cadastro</strong><span>Chegaram pelo WhatsApp sem ficha completa.</span></div></aside></div></section>
+    </form>{!embedded && <aside className="card recent-card"><header><div><span>Base de clientes</span><h2>Clientes</h2></div><strong>{visible.length}</strong></header><p className="recent-hint">Selecione um cliente para editar seus dados.</p><div className="recent-list">{visible.map((contact) => <button type="button" className={`recent-person ${selectedId === contact.id ? "selected" : ""}`} aria-label={`Editar ${contact.name ?? contact.phone}`} aria-pressed={selectedId === contact.id} key={contact.id} onClick={() => edit(contact)}><Avatar name={contact.name} size="xs" /><span><strong>{contact.name ?? contact.phone}</strong><small>{formatBrazilianPhone(contact.phone)}{contact.cpf ? ` · CPF ${maskCpf(contact.cpf)}` : " · CPF não informado"}</small><small>{contact.origin ? clientOriginLabel[contact.origin] : "Origem não informada"} · {contact.origin === "referral" && contact.referrerName ? `Indicado por ${contact.referrerName}` : contact.bank ?? "Sem banco informado"} · {leadStageLabel(contact.leadStage)}</small></span><i title={contact.profileComplete ? "Cadastro completo" : "Cadastro pendente"} className={contact.profileComplete ? "complete" : ""} /></button>)}{visible.length === 0 && <Empty text={search ? "Nenhum cliente corresponde à busca." : "Nenhum cliente cadastrado."} />}</div><div className="pending-box"><strong>{pendingContacts} contatos pendentes de cadastro</strong><span>Chegaram pelo WhatsApp sem ficha completa.</span></div></aside>}</div></section>
   );
 }
 
 type SettingsModal = { kind: "password" | "delete" | "email" | "profile"; user?: ManagedUser } | null;
-const permissionCatalog: Array<{ key: keyof Permissions; label: string; description: string; protected?: boolean }> = [
-  { key: "chat", label: "Chat de atendimento", description: "Atendimento ao cliente e chat interno." },
-  { key: "leads", label: "Leads", description: "Leads, agenda, tarefas e encaminhamentos." },
-  { key: "clients", label: "Clientes", description: "Cadastro de clientes, processos e documentos." },
-  { key: "publications", label: "Intimações", description: "Central de intimações e providências jurídicas." },
-  { key: "settings", label: "Configurações", description: "Gestão de equipe e dados administrativos.", protected: true },
+const permissionCatalog: Array<{ key: keyof Permissions; label: string; description: string; protected?: boolean; group?: "operacao" | "juridico" | "administrativo" }> = [
+  { key: "chat", label: "Chat de atendimento", description: "Atendimento ao cliente e chat interno.", group: "operacao" },
+  { key: "leads", label: "Leads", description: "Pipeline de leads e encaminhamentos.", group: "operacao" },
+  { key: "clients", label: "Clientes", description: "Cadastro completo de clientes e documentos.", group: "operacao" },
+  { key: "agenda", label: "Agenda", description: "Calendário com prazos, eventos e compromissos.", group: "operacao" },
+  { key: "tasks", label: "Tarefas", description: "Tarefas atribuídas e providências.", group: "operacao" },
+  { key: "drive", label: "Google Drive", description: "Pastas e documentos sincronizados com o Drive.", group: "operacao" },
+  { key: "processes", label: "Processos", description: "Ficha completa de processos judiciais e administrativos.", group: "juridico" },
+  { key: "publications", label: "Intimações", description: "Central de intimações e providências jurídicas.", group: "juridico" },
+  { key: "legal", label: "Jurídico", description: "Fila jurídica, encaminhamentos e histórico de peças.", group: "juridico" },
+  { key: "accessory", label: "Assessoria", description: "Entrada de documentos via assessorias parceiras.", group: "juridico" },
+  { key: "settings", label: "Configurações", description: "Gestão de equipe e dados administrativos.", protected: true, group: "administrativo" },
 ];
-const accessLabels = permissionCatalog.filter(({ key }) => key !== "settings");
+const permissionGroupLabel: Record<"operacao" | "juridico" | "administrativo", string> = {
+  operacao: "Operação do dia a dia",
+  juridico: "Área jurídica",
+  administrativo: "Administrativo",
+};
+const accessLabels = permissionCatalog.filter(({ key }) => ["chat", "leads", "clients", "publications"].includes(key));
 
 const activityPageColumns: Array<{ key: ActivityPageKey; label: string }> = [
   { key: "chat", label: "Chat" }, { key: "leads", label: "Leads" }, { key: "lead", label: "Ficha" },
@@ -3913,7 +4647,7 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
     setModal(next);
   }
   async function updateAccess(user: ManagedUser, patch: { active?: boolean; permission?: keyof Permissions; role?: "manager" | "attendant" }) {
-    if (!canManageUsers || user.role === "admin" || user.id === currentUser.id) return;
+    if (!canManageUsers || user.id === currentUser.id) return;
     const next = { ...user, active: patch.active ?? user.active, role: patch.role ?? user.role, permissions: { ...user.permissions } };
     if (patch.permission) next.permissions[patch.permission] = !next.permissions[patch.permission];
     setUsers((current) => current.map((item) => item.id === user.id ? next : item));
@@ -3924,7 +4658,7 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
   }
 
   async function saveProfilePermissions() {
-    if (!modal?.user || !permissionDraft || !canManageUsers || modal.user.role === "admin" || modal.user.id === currentUser.id) return;
+    if (!modal?.user || !permissionDraft || !canManageUsers || modal.user.id === currentUser.id) return;
     setBusy(true); setError("");
     try {
       await api(`/api/settings/users/${modal.user.id}/access`, {
@@ -4005,14 +4739,14 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
     <div className="card online-team"><header><div><span className="eyebrow">Presença agora</span><h2>Equipe online</h2></div><strong>{users.filter((user) => user.online).length}</strong></header><div className="online-team-list">{users.filter((user) => user.online).map((user) => <button type="button" key={user.id} onClick={() => open({ kind: "profile", user })}><Avatar name={user.name} imageUrl={user.avatarUrl} size="sm" online /><span><strong>{user.name}</strong><small>{user.professionalRole ?? "Equipe Karrer"}{user.instagram ? ` · ${user.instagram}` : ""}</small></span></button>)}{!users.some((user) => user.online) && <p>Nenhum usuário online neste momento.</p>}</div></div>
     <div className="card users-card"><div className="users-card-head"><div><h2>Usuários e permissões</h2><p>{canManageUsers ? "Somente você, como administrador mestre, pode alterar funções e acessos. As mudanças são validadas pela API." : "Você está em modo de consulta. Somente o administrador mestre pode alterar funções e acessos."}</p></div></div>
       <div className="users-table users-table-head"><span>Usuário</span><span>Status</span><span>Função</span>{accessLabels.map(({ key, label }) => <span key={key}>{label}</span>)}<span>Ações</span></div>
-      {users.map((user) => <div className={`users-table ${user.active ? "" : "disabled-user"}`} key={user.id}><button type="button" className="managed-person" onClick={() => open({ kind: "profile", user })} aria-label={`Ver informações de ${user.name}`}><Avatar name={user.name} imageUrl={user.avatarUrl} size="sm" /><span><strong>{user.name}{user.id === currentUser.id && <em>Você</em>}{!user.emailVerified && <em className="pending-verification">E-mail pendente</em>}</strong><small>{user.email}</small><small>{user.professionalRole ?? "Equipe Karrer"}{user.instagram ? ` · ${user.instagram}` : ""}</small></span></button><div className="presence-control"><span className={`presence-badge ${user.online ? "online" : ""}`}><i />{user.online ? "Online" : "Offline"}</span><Toggle checked={user.active} disabled={!canManageUsers || user.role === "admin"} label="Usuário ativo" onChange={(checked) => void updateAccess(user, { active: checked })} /></div><div className="role-control">{user.role === "admin" ? <span className="role-pill">Mestre</span> : <select aria-label={`Função de ${user.name}`} value={user.role} disabled={!canManageUsers || user.id === currentUser.id} onChange={(event) => void updateAccess(user, { role: event.target.value as "manager" | "attendant" })}><option value="attendant">Equipe</option><option value="manager">Subadministrador</option></select>}</div>{accessLabels.map(({ key }) => <div key={key}><Toggle checked={user.permissions[key]} disabled={!canManageUsers || user.role === "admin" || !user.active} label={`Acesso a ${key}`} onChange={() => void updateAccess(user, { permission: key })} /></div>)}<div className="user-actions"><button title="Enviar redefinição de senha" disabled={!canManageUsers || !user.emailVerified} onClick={() => open({ kind: "email", user })}><Mail size={16} /></button><button className="danger-icon" title="Excluir usuário" disabled={!canManageUsers || user.role === "admin" || user.id === currentUser.id} onClick={() => open({ kind: "delete", user })}><Trash2 size={16} /></button></div></div>)}
+      {users.map((user) => <div className={`users-table ${user.active ? "" : "disabled-user"}`} key={user.id}><button type="button" className="managed-person" onClick={() => open({ kind: "profile", user })} aria-label={`Ver informações de ${user.name}`}><Avatar name={user.name} imageUrl={user.avatarUrl} size="sm" /><span><strong>{user.name}{user.id === currentUser.id && <em>Você</em>}{!user.emailVerified && <em className="pending-verification">E-mail pendente</em>}</strong><small>{user.email}</small><small>{user.professionalRole ?? "Equipe Karrer"}{user.instagram ? ` · ${user.instagram}` : ""}</small></span></button><div className="presence-control"><span className={`presence-badge ${user.online ? "online" : ""}`}><i />{user.online ? "Online" : "Offline"}</span><Toggle checked={user.active} disabled={!canManageUsers || user.id === currentUser.id} label="Usuário ativo" onChange={(checked) => void updateAccess(user, { active: checked })} /></div><div className="role-control">{user.role === "admin" ? <span className="role-pill">Mestre</span> : <select aria-label={`Função de ${user.name}`} value={user.role} disabled={!canManageUsers || user.id === currentUser.id} onChange={(event) => void updateAccess(user, { role: event.target.value as "manager" | "attendant" })}><option value="attendant">Equipe</option><option value="manager">Subadministrador</option></select>}</div>{accessLabels.map(({ key }) => <div key={key}><Toggle checked={user.permissions[key]} disabled={!canManageUsers || user.id === currentUser.id || !user.active} label={`Acesso a ${key}`} onChange={() => void updateAccess(user, { permission: key })} /></div>)}<div className="user-actions"><button title="Enviar redefinição de senha" disabled={!canManageUsers || !user.emailVerified} onClick={() => open({ kind: "email", user })}><Mail size={16} /></button><button className="danger-icon" title="Excluir usuário" disabled={!canManageUsers || user.id === currentUser.id} onClick={() => open({ kind: "delete", user })}><Trash2 size={16} /></button></div></div>)}
       {!users.length && <Empty text="Nenhum usuário cadastrado." />}
     </div>
 
     {modal?.kind === "password" && <Modal title="Alterar minha senha" subtitle="As outras sessões abertas serão encerradas." onClose={() => setModal(null)}><form className="modal-form" onSubmit={changeOwnPassword}><Field label="Senha atual" name="currentPassword" type="password" required /><Field label="Nova senha" name="newPassword" type="password" minLength={10} required /><Field label="Confirmar nova senha" name="confirmation" type="password" minLength={10} required />{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button type="button" className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Salvando..." : "Alterar senha"}</button></div></form></Modal>}
     {modal?.kind === "delete" && modal.user && <Modal title="Excluir usuário?" subtitle={`O acesso de ${modal.user.name} será removido permanentemente.`} tone="danger" onClose={() => setModal(null)}>{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="danger-button" disabled={busy} onClick={() => void removeUser()}>{busy ? "Excluindo..." : "Excluir usuário"}</button></div></Modal>}
     {modal?.kind === "email" && modal.user && <Modal title="Enviar redefinição?" subtitle={`Enviaremos um link seguro para ${modal.user.email}. O link expira em 30 minutos.`} onClose={() => setModal(null)}>{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="primary" disabled={busy} onClick={() => void emailReset()}>{busy ? "Enviando..." : "Enviar e-mail"}</button></div></Modal>}
-    {modal?.kind === "profile" && modal.user && <Modal className="user-permissions-modal" title="Informações do usuário" subtitle="Perfil, presença e permissões do sistema." onClose={() => { setModal(null); setPermissionDraft(null); setProfileImage(null); }}><div className="user-profile-modal"><div className="user-profile-hero"><div className="user-profile-photo"><Avatar name={modal.user.name} imageUrl={modal.user.avatarUrl} online={modal.user.online} onClick={modal.user.avatarUrl ? () => setProfileImage({ url: modal.user!.avatarUrl!, alt: `Foto de ${modal.user!.name}` }) : undefined} />{modal.user.avatarUrl && <small>Clique para ampliar</small>}</div><div><h3>{modal.user.name}</h3><p>{modal.user.professionalRole ?? accessRoleLabel(modal.user.role)}</p><span className={`profile-state ${modal.user.online ? "online" : ""}`}><i />{modal.user.online ? "Online agora" : modal.user.lastSeenAt ? `Visto por último ${new Date(modal.user.lastSeenAt).toLocaleString("pt-BR")}` : "Offline"}</span></div></div><dl className="user-profile-details"><div><dt>E-mail</dt><dd>{modal.user.email}</dd></div><div><dt>Instagram</dt><dd>{modal.user.instagram || "Não informado"}</dd></div><div><dt>Tipo de acesso</dt><dd>{accessRoleLabel(modal.user.role)}</dd></div><div><dt>Conta</dt><dd>{modal.user.active ? "Ativa" : "Desativada"} · {modal.user.emailVerified ? "E-mail confirmado" : "E-mail pendente"}</dd></div><div><dt>Cadastrado em</dt><dd>{new Date(modal.user.createdAt).toLocaleString("pt-BR")}</dd></div></dl><div className="user-permissions-editor"><header><div><strong>Permissões do sistema</strong><small>Ative ou desative cada acesso para este usuário.</small></div><span className={`permission-mode ${canManageUsers && modal.user.role !== "admin" && modal.user.id !== currentUser.id ? "editable" : "locked"}`}>{canManageUsers && modal.user.role !== "admin" && modal.user.id !== currentUser.id ? "Edição protegida" : "Somente leitura"}</span></header><div className="user-permissions-list">{permissionCatalog.map(({ key, label, description, protected: isProtected }) => { const draft = permissionDraft ?? modal.user!.permissions; const locked = !canManageUsers || modal.user!.role === "admin" || modal.user!.id === currentUser.id || Boolean(isProtected); return <div className={`user-permission-item${draft[key] ? " enabled" : ""}${locked ? " locked" : ""}`} key={key}><div><strong>{label}</strong><small>{description}</small>{isProtected && <em>Exclusivo do administrador mestre</em>}</div><Toggle checked={draft[key]} disabled={locked || busy} label={`Acesso a ${label}`} ariaLabel={`Permissão ${label} de ${modal.user!.name}`} onChange={(checked) => setPermissionDraft((current) => ({ ...(current ?? draft), [key]: checked }))} /></div>; })}</div><p className="user-permissions-note">Processos, Agenda, Tarefas, Jurídico e Google Drive seguem as permissões das áreas relacionadas. Toda alteração é validada pela API e registrada no histórico.</p><small className="user-permissions-owner-note">{modal.user.role === "admin" ? "O administrador mestre possui acesso completo e protegido." : "As permissões só podem ser alteradas por você, administrador mestre."}</small>{error && <p className="form-error">{error}</p>}{canManageUsers && modal.user.role !== "admin" && modal.user.id !== currentUser.id && <div className="modal-actions"><button type="button" className="outline" onClick={() => setModal(null)}>Cancelar</button><button type="button" className="primary" disabled={busy} onClick={() => void saveProfilePermissions()}>{busy ? "Salvando..." : "Salvar permissões"}</button></div>}</div></div></Modal>}
+    {modal?.kind === "profile" && modal.user && <Modal className="user-permissions-modal" title="Informações do usuário" subtitle="Perfil, presença e permissões do sistema." onClose={() => { setModal(null); setPermissionDraft(null); setProfileImage(null); }}><div className="user-profile-modal"><div className="user-profile-hero"><div className="user-profile-photo"><Avatar name={modal.user.name} imageUrl={modal.user.avatarUrl} online={modal.user.online} onClick={modal.user.avatarUrl ? () => setProfileImage({ url: modal.user!.avatarUrl!, alt: `Foto de ${modal.user!.name}` }) : undefined} />{modal.user.avatarUrl && <small>Clique para ampliar</small>}</div><div><h3>{modal.user.name}</h3><p>{modal.user.professionalRole ?? accessRoleLabel(modal.user.role)}</p><span className={`profile-state ${modal.user.online ? "online" : ""}`}><i />{modal.user.online ? "Online agora" : modal.user.lastSeenAt ? `Visto por último ${new Date(modal.user.lastSeenAt).toLocaleString("pt-BR")}` : "Offline"}</span></div></div><dl className="user-profile-details"><div><dt>E-mail</dt><dd>{modal.user.email}</dd></div><div><dt>Instagram</dt><dd>{modal.user.instagram || "Não informado"}</dd></div><div><dt>Tipo de acesso</dt><dd>{accessRoleLabel(modal.user.role)}</dd></div><div><dt>Conta</dt><dd>{modal.user.active ? "Ativa" : "Desativada"} · {modal.user.emailVerified ? "E-mail confirmado" : "E-mail pendente"}</dd></div><div><dt>Cadastrado em</dt><dd>{new Date(modal.user.createdAt).toLocaleString("pt-BR")}</dd></div></dl><div className="user-permissions-editor"><header><div><strong>Permissões do sistema</strong><small>Ative ou desative cada acesso para este usuário.</small></div><span className={`permission-mode ${canManageUsers && modal.user.id !== currentUser.id ? "editable" : "locked"}`}>{canManageUsers && modal.user.id !== currentUser.id ? "Edição protegida" : "Somente leitura"}</span></header><div className="user-permissions-list">{(["operacao", "juridico", "administrativo"] as const).map((group) => { const entries = permissionCatalog.filter((entry) => entry.group === group); if (!entries.length) return null; return <div className="user-permissions-group" key={group}><h4>{permissionGroupLabel[group]}</h4><div className="user-permissions-group-items">{entries.map(({ key, label, description, protected: isProtected }) => { const draft = permissionDraft ?? modal.user!.permissions; const locked = !canManageUsers || modal.user!.id === currentUser.id || Boolean(isProtected); return <div className={`user-permission-item${draft[key] ? " enabled" : ""}${locked ? " locked" : ""}`} key={key}><div><strong>{label}</strong><small>{description}</small>{isProtected && <em>Exclusivo do administrador mestre</em>}</div><Toggle checked={draft[key]} disabled={locked || busy} label={`Acesso a ${label}`} ariaLabel={`Permissão ${label} de ${modal.user!.name}`} onChange={(checked) => setPermissionDraft((current) => ({ ...(current ?? draft), [key]: checked }))} /></div>; })}</div></div>; })}</div><p className="user-permissions-note">Cada permissão libera uma área específica do sistema. Toda alteração é validada pela API e registrada no histórico.</p><small className="user-permissions-owner-note">{modal.user.role === "admin" ? "O administrador mestre possui acesso completo e protegido." : "As permissões só podem ser alteradas por você, administrador mestre."}</small>{error && <p className="form-error">{error}</p>}{canManageUsers && modal.user.id !== currentUser.id && <div className="modal-actions"><button type="button" className="outline" onClick={() => setModal(null)}>Cancelar</button><button type="button" className="primary" disabled={busy} onClick={() => void saveProfilePermissions()}>{busy ? "Salvando..." : "Salvar permissões"}</button></div>}</div></div></Modal>}
     {profileImage && <div className="image-lightbox" role="dialog" aria-modal="true" aria-label="Foto do usuário em tamanho completo" onMouseDown={(event) => event.target === event.currentTarget && setProfileImage(null)}><button type="button" className="image-lightbox-close" aria-label="Fechar foto" onClick={() => setProfileImage(null)}><X size={22} /></button><img src={profileImage.url} alt={profileImage.alt} /></div>}
   </section>;
 }
@@ -4068,13 +4802,40 @@ function formatWaitingTime(waitingSince: string, now: number): string {
   return rest ? `${hours}h ${rest}min` : `${hours}h`;
 }
 
-function ConversationRow({ conversation, active, now, onClick }: { conversation: Conversation; active: boolean; now: number; onClick: () => void }) {
+const lastMessageTypeLabel: Record<string, string> = { audio: "🎤 Áudio", image: "📷 Imagem", video: "🎬 Vídeo", document: "📎 Documento" };
+
+/** Linha de prévia da conversa: texto da última mensagem; mídia sem legenda mostra o tipo; sem mensagens, avisa. */
+function conversationPreview(conversation: Conversation): string {
+  if (conversation.lastMessage) return conversation.lastMessage;
+  if (conversation.lastMessageType && lastMessageTypeLabel[conversation.lastMessageType]) return lastMessageTypeLabel[conversation.lastMessageType];
+  return "Cadastrado · ainda sem conversa no WhatsApp";
+}
+
+function ConversationRow({ conversation, channelLabel, active, now, onClick }: { conversation: Conversation; channelLabel: string; active: boolean; now: number; onClick: () => void }) {
   const displayName = conversationDisplayName(conversation);
   const stage = leadStageValue(conversation.stage);
-  return <button className={`conversation-row ${active ? "active" : ""}`} onClick={onClick}><Avatar name={displayName} imageUrl={conversation.avatarUrl} online={conversation.online} size="sm" /><span><strong>{displayName}</strong><small>{conversation.lastMessageType === "audio" ? "Áudio" : conversation.lastMessage ?? leadStageLabel(conversation.stage)}</small><span className="conversation-meta">{conversation.archived && <em className="conversation-archived"><Archive size={11} />Arquivada</em>}<em className={`conversation-service-status ${conversation.serviceStatus}`}>{serviceStatusLabel[conversation.serviceStatus]}</em>{stage && <em className="conversation-lead-stage">{leadStageLabel(stage)}</em>}{conversation.lunaAutonomousEnabled && <em className="conversation-luna"><Bot size={11} />Luna ativa</em>}{conversation.waitingSince && <em className="conversation-waiting"><Clock3 size={11} />Aguardando há {formatWaitingTime(conversation.waitingSince, now)}</em>}{conversation.assigneeName && <em className="conversation-assignee"><i />{conversation.assigneeName} atendendo</em>}</span></span><time>{formatTime(conversation.lastMessageAt)}{conversation.unreadCount > 0 && <b aria-label={`${conversation.unreadCount} ${conversation.unreadCount === 1 ? "mensagem não lida" : "mensagens não lidas"}`}>{conversation.unreadCount}</b>}</time></button>;
+  const channelClass = conversation.instanceRef === "env-default" ? "channel-trafego" : "channel-managed";
+  return <button className={`conversation-row ${active ? "active" : ""}`} onClick={onClick}><Avatar name={displayName} imageUrl={conversation.avatarUrl} online={conversation.online} size="sm" /><span><strong>{displayName.replace(/ · \(\d{2}\).*$/, "")}</strong>{!conversation.isGroup && !/@lid$/i.test(conversation.phone) && <span className="conversation-phone">{formatBrazilianPhone(conversation.phone)}</span>}<small>{conversationPreview(conversation)}</small><span className="conversation-meta">{conversation.isGroup && <em className="conversation-channel channel-group"><Users size={11} /> Grupo</em>}<em className={`conversation-channel ${channelClass}`}>{channelLabel}</em>{conversation.archived && <em className="conversation-archived"><Archive size={11} />Arquivada</em>}<em className={`conversation-service-status ${conversation.serviceStatus}`}>{serviceStatusLabel[conversation.serviceStatus]}</em>{stage && <em className="conversation-lead-stage">{leadStageLabel(stage)}</em>}{conversation.lunaAutonomousEnabled && <em className="conversation-luna"><Bot size={11} />Luna ativa</em>}{conversation.waitingSince && <em className="conversation-waiting"><Clock3 size={11} />Aguardando há {formatWaitingTime(conversation.waitingSince, now)}</em>}{conversation.assigneeName && <em className="conversation-assignee"><i />{conversation.assigneeName} atendendo</em>}</span></span><time>{formatTime(conversation.lastMessageAt)}{conversation.unreadCount > 0 && <b aria-label={`${conversation.unreadCount} ${conversation.unreadCount === 1 ? "mensagem não lida" : "mensagens não lidas"}`}>{conversation.unreadCount}</b>}</time></button>;
 }
 function Brand() { return <div className="brand"><img src="/karrer-logo.png" alt="Karrer & Advogados" /></div>; }
 function Avatar({ name, imageUrl, online, size = "md", onClick }: { name: string | null; imageUrl?: string | null; online?: boolean; size?: "xs" | "sm" | "md"; onClick?: () => void }) { const [failed, setFailed] = useState(false); useEffect(() => setFailed(false), [imageUrl]); const content = <>{imageUrl && !failed ? <img src={imageUrl} alt={`Foto de ${name ?? "usuário"}`} loading="lazy" onError={() => setFailed(true)} /> : initials(name)}{online && <i />}</>; return onClick ? <button type="button" className={`avatar avatar-button ${size}`} aria-label={`Abrir foto de ${name ?? "usuário"}`} onClick={onClick}>{content}</button> : <div className={`avatar ${size}`}>{content}</div>; }
+function formatLastSeen(value: string): string {
+  const date = new Date(value);
+  const time = date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((startOfDay(new Date()) - startOfDay(date)) / 86_400_000);
+  if (days <= 0) return `hoje às ${time}`;
+  if (days === 1) return `ontem às ${time}`;
+  return `${date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} às ${time}`;
+}
+/** Presença em tempo real: digitando/gravando > online agora > visto por último. */
+function PresenceText({ conversation }: { conversation: Conversation }) {
+  if (conversation.isGroup) return null;
+  if (conversation.presenceStatus === "composing") return <em className="presence-live">digitando…</em>;
+  if (conversation.presenceStatus === "recording") return <em className="presence-live">gravando áudio…</em>;
+  if (conversation.online) return <em className="presence-online">Online agora</em>;
+  return <span>{conversation.lastSeenAt ? `Visto por último ${formatLastSeen(conversation.lastSeenAt)}` : "Visto por último indisponível"}</span>;
+}
 function ClassificationBadge({ value }: { value: Classification }) { return <span className={`badge ${value}`}>Lead {classificationLabel[value].toLowerCase()}</span>; }
 function CompactSelect({ className, label, value, options, disabled, icon, onChange }: { className: string; label: string; value: string; options: Array<{ value: string; label: string }>; disabled?: boolean; icon?: React.ReactNode; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -4091,7 +4852,7 @@ function CompactSelect({ className, label, value, options, disabled, icon, onCha
   return <div ref={rootRef} className={`compact-select ${className} ${open ? "open" : ""}`}>
     <button type="button" className="compact-select-trigger" aria-label={label} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} onClick={() => setOpen((current) => !current)}>
       {icon && <span className="compact-select-icon">{icon}</span>}
-      <span className="compact-select-copy"><small>{label === "Direcionar atendimento" ? "Atendente" : "Status"}</small><strong>{selected?.label ?? "Selecione"}</strong></span>
+      <span className="compact-select-copy"><small>{label === "Direcionar atendimento" ? "Atendente" : label === "Canal" ? "Canal" : "Status"}</small><strong>{selected?.label ?? "Selecione"}</strong></span>
       <ChevronDown className="compact-select-chevron" size={15} />
     </button>
     {open && <div className="compact-select-menu" role="listbox" aria-label={`${label} — opções`}>{options.map((option) => <button type="button" role="option" aria-selected={option.value === value} className={option.value === value ? "selected" : ""} key={option.value || "empty"} onClick={() => { onChange(option.value); setOpen(false); }}><span>{option.label}</span><Check size={15} /></button>)}</div>}
@@ -4100,6 +4861,15 @@ function CompactSelect({ className, label, value, options, disabled, icon, onCha
 function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) { return <label className="search-box"><Search size={16} /><input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} /></label>; }
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) { return <button className={`chip ${active ? "active" : ""}`} onClick={onClick}>{children}</button>; }
 function Kpi({ label, value, detail, dark, tone }: { label: string; value: string | number; detail: string; dark?: boolean; tone?: Classification }) { return <div className={`kpi ${dark ? "dark" : ""} ${tone ?? ""}`}><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>; }
+function ClientTypeChoiceModal({ onClose, onChoose }: { onClose: () => void; onChoose: (type: ClientType) => void }) {
+  return <Modal title="Novo cadastro" subtitle="Antes de preencher, informe de onde vem este cliente. Isso fica gravado no banco." onClose={onClose}>
+    <div className="client-type-choice" role="group" aria-label="Tipo de cliente">
+      <button type="button" className="client-type-option new" onClick={() => onChoose("new")}><Sparkles size={22} /><strong>Cliente novo</strong><span>Está fechando conosco agora, normalmente chegou pelo tráfego. Continua contando no funil de leads.</span></button>
+      <button type="button" className="client-type-option existing" onClick={() => onChoose("existing")}><ShieldCheck size={22} /><strong>Cliente antigo da Karrer</strong><span>Já é cliente da casa. Fica identificado como cliente Karrer e não entra nas métricas de novos leads.</span></button>
+    </div>
+  </Modal>;
+}
+
 function Field(props: React.InputHTMLAttributes<HTMLInputElement> & { label: string }) { const { label, ...input } = props; return <label>{label}<input {...input} /></label>; }
 
 function ServiceAreaSection({ defaultArea, defaultDetails, defaultBank, defaultCcb, defaultClassification, defaultLeadStage }: { defaultArea: string; defaultDetails: Record<string, string>; defaultBank: string; defaultCcb: string; defaultClassification: Classification | null; defaultLeadStage: string }) {

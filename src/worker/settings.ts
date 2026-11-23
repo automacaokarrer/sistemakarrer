@@ -15,6 +15,12 @@ interface ManagedUserRow {
   canClients: number;
   canPublications: number;
   canSettings: number;
+  canAgenda: number;
+  canTasks: number;
+  canProcesses: number;
+  canLegal: number;
+  canAccessory: number;
+  canDrive: number;
   emailVerified: number;
   avatarKey: string | null;
   instagram: string | null;
@@ -25,7 +31,9 @@ interface ManagedUserRow {
 }
 
 const userSelect = `SELECT id, name, email, role, active, can_chat AS canChat, can_leads AS canLeads,
-  can_clients AS canClients, can_publications AS canPublications, can_settings AS canSettings, email_verified AS emailVerified, avatar_key AS avatarKey,
+  can_clients AS canClients, can_publications AS canPublications, can_settings AS canSettings,
+  can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive,
+  email_verified AS emailVerified, avatar_key AS avatarKey,
   instagram, professional_role AS professionalRole, created_at AS createdAt FROM users`;
 
 function managedUser(row: ManagedUserRow) {
@@ -49,6 +57,12 @@ function managedUser(row: ManagedUserRow) {
       clients: elevated || Boolean(row.canClients),
       publications: elevated || Boolean(row.canPublications),
       settings: elevated,
+      agenda: elevated || Boolean(row.canAgenda),
+      tasks: elevated || Boolean(row.canTasks),
+      processes: elevated || Boolean(row.canProcesses),
+      legal: elevated || Boolean(row.canLegal),
+      accessory: elevated || Boolean(row.canAccessory),
+      drive: elevated || Boolean(row.canDrive),
     },
   };
 }
@@ -61,6 +75,12 @@ function permissions(value: unknown): Permissions {
     clients: input.clients === true,
     publications: input.publications === true,
     settings: false,
+    agenda: input.agenda === true,
+    tasks: input.tasks === true,
+    processes: input.processes === true,
+    legal: input.legal === true,
+    accessory: input.accessory === true,
+    drive: input.drive === true,
   };
 }
 
@@ -74,6 +94,7 @@ export async function listUsers(env: AppEnv): Promise<Response> {
   const onlineSince = new Date(Date.now() - 6 * 60 * 1000).toISOString();
   const result = await env.DB.prepare(`SELECT u.id, u.name, u.email, u.role, u.active, u.can_chat AS canChat,
     u.can_leads AS canLeads, u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
+    u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive,
     u.email_verified AS emailVerified, u.avatar_key AS avatarKey, u.instagram, u.professional_role AS professionalRole, u.created_at AS createdAt,
     MAX(s.last_seen_at) AS lastSeenAt,
     MAX(CASE WHEN s.last_seen_at > ?1 AND s.expires_at > ?2 THEN 1 ELSE 0 END) AS online
@@ -190,12 +211,15 @@ export async function createUser(request: Request, env: AppEnv, actor: SessionUs
   const temporarySecret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
   const password = await passwordRecord(temporarySecret);
   const access = permissions(input.permissions);
-  if (!access.chat && !access.leads && !access.clients && !access.publications && !access.settings) throw new HttpError("Selecione pelo menos um acesso.", 422);
+  const anyAccess = access.chat || access.leads || access.clients || access.publications || access.settings || access.agenda || access.tasks || access.processes || access.legal || access.accessory || access.drive;
+  if (!anyAccess) throw new HttpError("Selecione pelo menos um acesso.", 422);
   const id = crypto.randomUUID();
   await env.DB.prepare(`INSERT INTO users
-    (id, name, email, password_hash, password_salt, password_iterations, role, can_chat, can_leads, can_clients, can_publications, can_settings, email_verified)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'attendant', ?7, ?8, ?9, ?10, ?11, 0)`)
-    .bind(id, name, email, password.hash, password.salt, password.iterations, Number(access.chat), Number(access.leads), Number(access.clients), Number(access.publications), Number(access.settings)).run();
+    (id, name, email, password_hash, password_salt, password_iterations, role, can_chat, can_leads, can_clients, can_publications, can_settings,
+      can_agenda, can_tasks, can_processes, can_legal, can_accessory, can_drive, email_verified)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'attendant', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0)`)
+    .bind(id, name, email, password.hash, password.salt, password.iterations, Number(access.chat), Number(access.leads), Number(access.clients), Number(access.publications), Number(access.settings),
+      Number(access.agenda), Number(access.tasks), Number(access.processes), Number(access.legal), Number(access.accessory), Number(access.drive)).run();
   try {
     await sendAccessCode(request, env, id, name, email, true);
   } catch (reason) {
@@ -209,19 +233,36 @@ export async function createUser(request: Request, env: AppEnv, actor: SessionUs
 }
 
 export async function updateUserAccess(request: Request, env: AppEnv, actor: SessionUser, userId: string): Promise<Response> {
-  const target = await env.DB.prepare("SELECT role FROM users WHERE id = ?1").bind(userId).first<{ role: SessionUser["role"] }>();
+  const target = await env.DB.prepare("SELECT role, active, can_chat AS canChat, can_leads AS canLeads, can_clients AS canClients, can_publications AS canPublications, can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive FROM users WHERE id = ?1").bind(userId).first<{ role: SessionUser["role"]; active: number; canChat: number; canLeads: number; canClients: number; canPublications: number; canAgenda: number; canTasks: number; canProcesses: number; canLegal: number; canAccessory: number; canDrive: number }>();
   if (!target) throw new HttpError("Usuário não encontrado.", 404);
   if (target.role === "admin") throw new HttpError("O administrador mestre sempre possui acesso total.", 422);
   const input = await readJson<{ active?: unknown; permissions?: unknown; role?: unknown }>(request);
   const role = managedRole(input.role, target.role);
   const access = permissions(input.permissions);
   const active = input.active === true;
-  if (active && role === "attendant" && !access.chat && !access.leads && !access.clients && !access.publications) throw new HttpError("Selecione pelo menos um acesso.", 422);
+  const anyAccess = access.chat || access.leads || access.clients || access.publications || access.agenda || access.tasks || access.processes || access.legal || access.accessory || access.drive;
+  if (active && role === "attendant" && !anyAccess) throw new HttpError("Selecione pelo menos um acesso.", 422);
+  const permissionChanged = Boolean(target.canChat) !== access.chat
+    || Boolean(target.canLeads) !== access.leads
+    || Boolean(target.canClients) !== access.clients
+    || Boolean(target.canPublications) !== access.publications
+    || Boolean(target.canAgenda) !== access.agenda
+    || Boolean(target.canTasks) !== access.tasks
+    || Boolean(target.canProcesses) !== access.processes
+    || Boolean(target.canLegal) !== access.legal
+    || Boolean(target.canAccessory) !== access.accessory
+    || Boolean(target.canDrive) !== access.drive;
+  const roleChanged = target.role !== role;
+  const activeChanged = Boolean(target.active) !== active;
+  const shouldClearSessions = !active || permissionChanged || roleChanged || activeChanged;
   await env.DB.batch([
     env.DB.prepare(`UPDATE users SET role = ?1, active = ?2, can_chat = ?3, can_leads = ?4, can_clients = ?5, can_publications = ?6,
-      can_settings = 0, updated_at = ?7 WHERE id = ?8`)
-      .bind(role, Number(active), Number(access.chat), Number(access.leads), Number(access.clients), Number(access.publications), new Date().toISOString(), userId),
-    ...(active ? [] : [env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(userId)]),
+      can_agenda = ?7, can_tasks = ?8, can_processes = ?9, can_legal = ?10, can_accessory = ?11, can_drive = ?12,
+      can_settings = 0, updated_at = ?13 WHERE id = ?14`)
+      .bind(role, Number(active), Number(access.chat), Number(access.leads), Number(access.clients), Number(access.publications),
+        Number(access.agenda), Number(access.tasks), Number(access.processes), Number(access.legal), Number(access.accessory), Number(access.drive),
+        new Date().toISOString(), userId),
+    ...(shouldClearSessions ? [env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(userId)] : []),
   ]);
   await audit(env, actor, "user.access.update", "user", userId, { active, role, permissions: access });
   return json({ ok: true });

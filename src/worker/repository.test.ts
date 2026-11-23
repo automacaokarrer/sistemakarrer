@@ -77,6 +77,19 @@ describe("download de mídia privada", () => {
     expect(response.headers.get("Content-Type")).toBe("image/webp");
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
+
+  it("deixa o PDF abrir no leitor do navegador e mantém os outros tipos isolados", async () => {
+    const serve = (type: string) => getMedia({ MEDIA: { get: async () => ({
+      body: new Uint8Array([1]), httpEtag: '"e"', writeHttpMetadata: (headers: Headers) => headers.set("Content-Type", type),
+    }) } } as never, "media-key");
+
+    const pdf = await serve("application/pdf");
+    expect(pdf.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self'");
+    expect(pdf.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    for (const type of ["text/html", "image/svg+xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]) {
+      expect((await serve(type)).headers.get("Content-Security-Policy")).toBe("default-src 'none'; sandbox");
+    }
+  });
 });
 
 describe("controle individual da Luna", () => {
@@ -85,11 +98,13 @@ describe("controle individual da Luna", () => {
     try {
       db.exec(`
         CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, role TEXT, active INTEGER, can_chat INTEGER);
-        CREATE TABLE conversations (id TEXT PRIMARY KEY, assignee_id TEXT, service_status TEXT, luna_autonomous_enabled INTEGER DEFAULT 0, luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT);
+        CREATE TABLE conversations (id TEXT PRIMARY KEY, contact_id TEXT, assignee_id TEXT, service_status TEXT, luna_autonomous_enabled INTEGER DEFAULT 0, luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT);
+        CREATE TABLE conversation_channels (id TEXT PRIMARY KEY, conversation_id TEXT, contact_id TEXT, instance_ref TEXT DEFAULT 'env-default', assignee_id TEXT, service_status TEXT, unread_count INTEGER DEFAULT 0, waiting_since TEXT, luna_autonomous_enabled INTEGER DEFAULT 0, luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT);
         CREATE TABLE audit_logs (id TEXT, actor_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, metadata_json TEXT);
         CREATE TABLE conversation_assignment_events (id TEXT PRIMARY KEY, conversation_id TEXT, from_user_id TEXT, from_user_name TEXT, to_user_id TEXT, to_user_name TEXT, created_at TEXT);
         INSERT INTO users VALUES ('human-1', 'Atendente', 'attendant', 1, 1);
-        INSERT INTO conversations VALUES ('conversation-1', 'human-1', 'in_progress', 0, NULL, NULL, NULL);
+        INSERT INTO conversations VALUES ('conversation-1', 'contact-1', 'human-1', 'in_progress', 0, NULL, NULL, NULL);
+        INSERT INTO conversation_channels (id, conversation_id, contact_id, assignee_id, service_status, unread_count) VALUES ('conversation-1', 'conversation-1', 'contact-1', 'human-1', 'in_progress', 0);
       `);
       const env = {
         DB: { prepare: (sql: string) => ({ bind: (...values: SQLInputValue[]) => {
@@ -105,11 +120,11 @@ describe("controle individual da Luna", () => {
       const request = (body: unknown) => new Request("https://crm.test", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
       await updateConversationLuna(request({ enabled: true }), env, admin, "conversation-1");
-      expect(db.prepare("SELECT assignee_id, luna_autonomous_enabled, luna_enabled_by FROM conversations").get())
+      expect(db.prepare("SELECT assignee_id, luna_autonomous_enabled, luna_enabled_by FROM conversation_channels").get())
         .toMatchObject({ assignee_id: null, luna_autonomous_enabled: 1, luna_enabled_by: "admin-1" });
 
       await updateConversationAssignee(request({ userId: "human-1" }), env, admin, "conversation-1");
-      expect(db.prepare("SELECT assignee_id, luna_autonomous_enabled, luna_enabled_by FROM conversations").get())
+      expect(db.prepare("SELECT assignee_id, luna_autonomous_enabled, luna_enabled_by FROM conversation_channels").get())
         .toMatchObject({ assignee_id: "human-1", luna_autonomous_enabled: 0, luna_enabled_by: null });
     } finally {
       db.close();
@@ -122,13 +137,15 @@ describe("eventos de atendimento no chat", () => {
     const db = new DatabaseSync(":memory:");
     db.exec(`
       CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, role TEXT, active INTEGER, can_chat INTEGER);
-      CREATE TABLE conversations (id TEXT PRIMARY KEY, assignee_id TEXT, unread_count INTEGER DEFAULT 0, waiting_since TEXT, service_status TEXT, luna_autonomous_enabled INTEGER DEFAULT 0, luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT);
+      CREATE TABLE conversations (id TEXT PRIMARY KEY, contact_id TEXT, assignee_id TEXT, unread_count INTEGER DEFAULT 0, waiting_since TEXT, service_status TEXT, luna_autonomous_enabled INTEGER DEFAULT 0, luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT);
+      CREATE TABLE conversation_channels (id TEXT PRIMARY KEY, conversation_id TEXT, contact_id TEXT, instance_ref TEXT DEFAULT 'env-default', assignee_id TEXT, unread_count INTEGER DEFAULT 0, waiting_since TEXT, service_status TEXT, luna_autonomous_enabled INTEGER DEFAULT 0, luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT);
       CREATE TABLE audit_logs (id TEXT, actor_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, metadata_json TEXT);
       CREATE TABLE conversation_assignment_events (id TEXT PRIMARY KEY, conversation_id TEXT, from_user_id TEXT, from_user_name TEXT, to_user_id TEXT, to_user_name TEXT, created_at TEXT);
       CREATE TABLE conversation_entry_events (id TEXT PRIMARY KEY, conversation_id TEXT, user_id TEXT, user_name TEXT, created_at TEXT);
       INSERT INTO users VALUES ('ana', 'Ana', 'attendant', 1, 1);
       INSERT INTO users VALUES ('joao', 'João', 'attendant', 1, 1);
-      INSERT INTO conversations VALUES ('conversation-1', NULL, 2, '2026-10-20T10:00:00.000Z', 'new', 0, NULL, NULL, NULL);
+      INSERT INTO conversations VALUES ('conversation-1', 'contact-1', NULL, 2, '2026-10-20T10:00:00.000Z', 'new', 0, NULL, NULL, NULL);
+      INSERT INTO conversation_channels (id, conversation_id, contact_id, assignee_id, unread_count, waiting_since, service_status) VALUES ('conversation-1', 'conversation-1', 'contact-1', NULL, 2, '2026-10-20T10:00:00.000Z', 'new');
     `);
     const broadcasts: unknown[] = [];
     const env = {
@@ -188,17 +205,24 @@ describe("histórico de mensagens do chat", () => {
     try {
       db.exec(`
         CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT, avatar_key TEXT, created_at TEXT);
-        CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, sender_user_id TEXT, direction TEXT, type TEXT, body TEXT,
+        CREATE TABLE conversation_channels (id TEXT PRIMARY KEY, conversation_id TEXT, contact_id TEXT, instance_ref TEXT DEFAULT 'env-default');
+        INSERT INTO conversation_channels VALUES ('conversation-1', 'conversation-1', 'contact-1', 'env-default');
+        CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, channel_id TEXT, sender_user_id TEXT, direction TEXT, type TEXT, body TEXT,
           media_key TEXT, file_name TEXT, duration INTEGER, status TEXT, zapi_message_id TEXT, recipient_phone TEXT,
-          edited_at TEXT, deleted_at TEXT, recipient_mismatch_at TEXT, created_at TEXT);
+          edited_at TEXT, deleted_at TEXT, recipient_mismatch_at TEXT, sender_participant TEXT, created_at TEXT);
         INSERT INTO users VALUES ('ana', 'Ana', 'avatar/ana', '2026-10-01T00:00:00.000Z');
-        INSERT INTO messages VALUES ('message-1', 'conversation-1', 'ana', 'outbound', 'text', 'Olá', NULL, NULL, NULL, 'sent', NULL, NULL, NULL, NULL, NULL, '2026-10-22T10:00:00.000Z');
-        INSERT INTO messages VALUES ('message-2', 'conversation-1', NULL, 'inbound', 'text', 'Oi, tudo bem?', NULL, NULL, NULL, 'received', NULL, NULL, NULL, NULL, NULL, '2026-10-22T10:01:00.000Z');
+        INSERT INTO messages VALUES ('message-1', 'conversation-1', 'conversation-1', 'ana', 'outbound', 'text', 'Olá', NULL, NULL, NULL, 'sent', NULL, NULL, NULL, NULL, NULL, NULL, '2026-10-22T10:00:00.000Z');
+        INSERT INTO messages VALUES ('message-2', 'conversation-1', 'conversation-1', NULL, 'inbound', 'text', 'Oi, tudo bem?', NULL, NULL, NULL, 'received', NULL, NULL, NULL, NULL, NULL, NULL, '2026-10-22T10:01:00.000Z');
+        ALTER TABLE messages ADD COLUMN kind TEXT;
+        ALTER TABLE messages ADD COLUMN payload_json TEXT;
+        ALTER TABLE messages ADD COLUMN task_done_at TEXT;
+        ALTER TABLE messages ADD COLUMN task_done_by TEXT;
+        CREATE TABLE message_reactions (channel_id TEXT, target_zapi_message_id TEXT, reactor TEXT, emoji TEXT, from_me INTEGER, reacted_at TEXT);
       `);
       const env = {
         DB: { prepare: (sql: string) => ({ bind: (...values: SQLInputValue[]) => {
           const statement = db.prepare(sql);
-          return { all: async () => ({ results: statement.all(...values) }) };
+          return { first: async () => statement.get(...values) ?? null, all: async () => ({ results: statement.all(...values) }) };
         } }) },
       } as never;
       const response = await listMessages(env, "conversation-1", new URL("https://crm.test/api/conversations/conversation-1/messages?limit=40"));

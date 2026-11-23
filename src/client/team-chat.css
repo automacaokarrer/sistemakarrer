@@ -72,3 +72,16 @@
   .team-chat-backdrop { background: rgb(20 18 16 / 35%); }
   .team-chat-panel { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0; }
 }
+
+/* Áudio no chat interno */
+.team-chat-audio { display: block; width: min(100%, 260px); height: 38px; margin-top: 6px; }
+.team-chat-recording { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border: 1px solid rgb(179 54 47 / 40%); border-radius: 10px; background: rgb(179 54 47 / 10%); color: #8c2a24; font-size: 12px; }
+.team-chat-recording i { width: 9px; height: 9px; border-radius: 50%; background: #c0392b; animation: team-rec-pulse 1.1s ease-in-out infinite; }
+.team-chat-recording strong { flex: 1; font-weight: 700; }
+.team-chat-recording time { font-variant-numeric: tabular-nums; font-weight: 700; }
+.team-chat-recording button { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 50%; background: rgb(0 0 0 / 8%); color: inherit; cursor: pointer; }
+.team-chat-recording button.ok { background: #2f6a3d; color: #fff; }
+@keyframes team-rec-pulse { 50% { opacity: .35; transform: scale(.8); } }
+:root[data-theme="dark"] .team-chat-recording { color: #ffb4ab; background: rgb(240 120 120 / 14%); border-color: rgb(240 120 120 / 40%); }
+:root[data-theme="dark"] .team-chat-recording button { background: rgb(255 255 255 / 12%); }
+:root[data-theme="dark"] .team-chat-audio { color-scheme: dark; }

@@ -251,7 +251,7 @@ function generatedCode(): string {
   return `KRR-${new Date().getUTCFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 }
 
-export async function processAlerts(env: AppEnv, user: SessionUser): Promise<Response> {
+export async function processAlerts(env: AppEnv, user: SessionUser, teamScope = false): Promise<Response> {
   const rows = await env.DB.prepare(`SELECT p.id AS publicationId, p.cnj_number AS cnjNumber, p.court_body AS courtBody, p.procedural_class AS proceduralClass,
       p.communication_type AS communicationType, p.classification, p.published_on AS publishedOn,
       lp.id AS processId, lp.internal_code AS processInternalCode, lp.title AS processTitle,
@@ -261,11 +261,11 @@ export async function processAlerts(env: AppEnv, user: SessionUser): Promise<Res
     FROM judicial_publications p
     JOIN legal_processes lp ON lp.id = p.process_id
     WHERE p.operational_status != 'completed'
-      AND (lp.responsible_user_id = ?1 OR EXISTS (
+      AND (?2 = 1 OR lp.responsible_user_id = ?1 OR EXISTS (
         SELECT 1 FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id
         WHERE pl.process_id = lp.id AND pl.relation_type = 'primary' AND ml.user_id = ?1
       ))
-    ORDER BY COALESCE(p.published_on, p.created_at) DESC LIMIT 100`).bind(user.id).all<{
+    ORDER BY COALESCE(p.published_on, p.created_at) DESC LIMIT 100`).bind(user.id, teamScope && user.role === "admin" ? 1 : 0).all<{
       publicationId: string; cnjNumber: string | null; courtBody: string | null; proceduralClass: string | null;
       communicationType: string | null; classification: string | null; publishedOn: string | null;
       processId: string; processInternalCode: string; processTitle: string;
@@ -604,6 +604,10 @@ async function writeProcess(request: Request, env: AppEnv, user: SessionUser, pr
   if (!processId) {
     try { await clearProcessDraft(env, user.id); } catch { /* o processo já foi salvo; a limpeza pode ser repetida pela interface */ }
   }
+  if (!processId && typeof input.legalReferralId === "string" && input.legalReferralId.trim()) {
+    const { onProcessRegisteredFromReferral } = await import("./legal-referrals");
+    await onProcessRegisteredFromReferral(env, user, input.legalReferralId.trim().slice(0, 100), { id, internalCode, cnj: normalizedCnj });
+  }
   return json({ ok: true, processId: id, internalCode, initialTaskCreated: Boolean(initialTaskId), linkedContactId: linkedClient?.id ?? null, linkedContactName: linkedClient?.name ?? null });
 }
 
@@ -621,4 +625,219 @@ export async function deleteProcess(env: AppEnv, user: SessionUser, processId: s
   await audit(env, user, "process.delete", "legal_process", processId, { internalCode: existing.internalCode });
   await env.DB.prepare("DELETE FROM legal_processes WHERE id = ?1").bind(processId).run();
   return json({ ok: true });
+}
+
+type ImportProcessPayload = {
+  title: string;
+  cnjNumber?: string | null;
+  legalArea?: string | null;
+  actionType?: string | null;
+  subject?: string | null;
+  situation?: string | null;
+  comarca?: string | null;
+  courtDivision?: string | null;
+  instance?: string | null;
+  distributionDate?: string | null;
+  notes?: string | null;
+  internalNotes?: string | null;
+  tags?: Array<{ kind: string; value: string }> | null;
+  financial?: Record<string, string> | null;
+  parties?: Array<{ name: string; role: string; label?: string; polo?: string }> | null;
+  status?: "active" | "closed" | "archived" | null;
+  importSource?: string | null;
+};
+
+function normalizeCnjDigits(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const digits = String(value).replace(/\D/g, "");
+  return digits.length === 20 ? digits : null;
+}
+
+function formatCnjFromDigits(digits: string | null): string | null {
+  if (!digits || digits.length !== 20) return null;
+  return `${digits.slice(0, 7)}-${digits.slice(7, 9)}.${digits.slice(9, 13)}.${digits.slice(13, 14)}.${digits.slice(14, 16)}.${digits.slice(16, 20)}`;
+}
+
+function cleanImportField(value: unknown, max: number): string | null {
+  if (value === null || value === undefined) return null;
+  const s = String(value).trim();
+  if (!s) return null;
+  return s.length > max ? s.slice(0, max) : s;
+}
+
+const COURT_BY_CNJ_SEGMENT: Record<string, string> = {
+  "8.01": "TJAC", "8.02": "TJAL", "8.03": "TJAP", "8.04": "TJAM", "8.05": "TJBA",
+  "8.06": "TJCE", "8.07": "TJDF", "8.08": "TJES", "8.09": "TJGO", "8.10": "TJMA",
+  "8.11": "TJMT", "8.12": "TJMS", "8.13": "TJMG", "8.14": "TJPA", "8.15": "TJPB",
+  "8.16": "TJPR", "8.17": "TJPE", "8.18": "TJPI", "8.19": "TJRJ", "8.20": "TJRN",
+  "8.21": "TJRS", "8.22": "TJRO", "8.23": "TJRR", "8.24": "TJSC", "8.25": "TJSE",
+  "8.26": "TJSP", "8.27": "TJTO",
+};
+
+export function inferCourtFromCnj(digits: string | null): string | null {
+  if (!digits || digits.length !== 20) return null;
+  const j = digits.slice(13, 14);
+  const tr = digits.slice(14, 16);
+  const key = `${j}.${tr}`;
+  if (COURT_BY_CNJ_SEGMENT[key]) return COURT_BY_CNJ_SEGMENT[key];
+  if (j === "5") return `TRT${parseInt(tr, 10)}`;
+  if (j === "4") return `TRF${parseInt(tr, 10)}`;
+  if (j === "1") return "STF";
+  if (j === "2") return "CNJ";
+  if (j === "3") return "STJ";
+  if (j === "6") return "STM";
+  if (j === "7") return "Justiça Eleitoral";
+  if (j === "9") return "Justiça Militar Estadual";
+  return null;
+}
+
+export function inferLegalArea(actionType: string | null, courtDivision: string | null): string | null {
+  const text = `${actionType ?? ""} ${courtDivision ?? ""}`.toLowerCase();
+  if (/criminal|penal|habeas corpus|j[úu]ri|viol[êe]ncia dom[ée]stica/.test(text)) return "Criminal";
+  if (/trabalh/.test(text)) return "Trabalhista";
+  if (/fam[íi]lia|infan|idoso|uni[ãa]o est[áa]vel|div[óo]rcio|al[ii]mentos|guarda/.test(text)) return "Família e Sucessões";
+  if (/tribut[áa]ri|fiscal|iss |icms|ipva|iptu/.test(text)) return "Tributária";
+  if (/fazend|administrat/.test(text)) return "Fazenda Pública";
+  if (/previd[êe]nci|inss/.test(text)) return "Previdenciária";
+  if (/consumidor/.test(text)) return "Consumidor";
+  if (/empresarial|falimentar|recupera[çc][ãa]o judicial/.test(text)) return "Empresarial";
+  if (/c[íi]vel|cumprimento|execu[çc][ãa]o|apela[çc][ãa]o|despacho|procedimento comum|juizado especial/.test(text)) return "Cível";
+  return null;
+}
+
+const PARTY_ROLE_MAP: Record<string, "client" | "active" | "passive" | "third_party" | "representative" | "other"> = {
+  client: "client",
+  opponent: "passive",
+  passive: "passive",
+  active: "active",
+  lawyer_other: "representative",
+  judge: "other",
+  third_party: "third_party",
+  representative: "representative",
+  other: "other",
+};
+
+function mapPartyRole(value: unknown): "client" | "active" | "passive" | "third_party" | "representative" | "other" {
+  if (typeof value !== "string") return "other";
+  return PARTY_ROLE_MAP[value.toLowerCase()] ?? "other";
+}
+
+export async function importProcesses(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
+  const payload = await readJson<{ processes?: unknown; source?: unknown }>(request);
+  if (!payload.processes || !Array.isArray(payload.processes)) throw new HttpError("Envie um array 'processes' no corpo da requisição.", 422);
+  const sourceTag = cleanImportField(payload.source, 50) ?? "import";
+  const raw = payload.processes as unknown[];
+  if (raw.length > 5000) throw new HttpError("Importação máxima: 5000 processos por chamada.", 422);
+  const now = new Date().toISOString();
+  const seenCnj = new Set<string>();
+  const statements = [];
+  const previewSample: Array<{ title: string; cnj: string | null }> = [];
+  let imported = 0;
+  let skippedNoTitle = 0;
+  let skippedDupPayload = 0;
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as ImportProcessPayload;
+    const title = cleanImportField(row.title, 500);
+    if (!title) { skippedNoTitle++; continue; }
+    const cnjDigits = normalizeCnjDigits(row.cnjNumber ?? null);
+    if (cnjDigits && seenCnj.has(cnjDigits)) { skippedDupPayload++; continue; }
+    if (cnjDigits) seenCnj.add(cnjDigits);
+    const id = crypto.randomUUID();
+    const seqOut = String(imported + 1).padStart(5, "0");
+    const internalCode = `${sourceTag.toUpperCase().slice(0, 6)}-${seqOut}`;
+    const status: "active" | "closed" | "archived" = row.status === "closed" ? "closed" : row.status === "archived" ? "archived" : "active";
+    const parties = row.parties && Array.isArray(row.parties) ? row.parties.filter((p) => p && typeof p === "object" && typeof p.name === "string").slice(0, 50) : null;
+    const tags = row.tags && Array.isArray(row.tags) ? row.tags.filter((t) => t && typeof t === "object").slice(0, 50) : null;
+    const internalNotesParts = [cleanImportField(row.internalNotes, 4000), `Importado via ${sourceTag} em ${now.slice(0, 10)}`].filter(Boolean);
+    const actionTypeClean = cleanImportField(row.actionType, 180);
+    const courtDivisionClean = cleanImportField(row.courtDivision, 300);
+    const inferredCourt = inferCourtFromCnj(cnjDigits);
+    const inferredLegalArea = cleanImportField(row.legalArea, 120) ?? inferLegalArea(actionTypeClean, courtDivisionClean);
+    statements.push(env.DB.prepare(`INSERT OR IGNORE INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, title, nature, legal_area, action_type, subject, situation, court, comarca, court_division, instance, distribution_date, notes, internal_notes, tags_json, financial_json, status, parties_json, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 'judicial', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)`)
+      .bind(id, internalCode, cnjDigits, cnjDigits ? formatCnjFromDigits(cnjDigits) : cleanImportField(row.cnjNumber, 40),
+        title,
+        inferredLegalArea,
+        actionTypeClean,
+        cleanImportField(row.subject, 2000),
+        cleanImportField(row.situation, 500),
+        inferredCourt,
+        cleanImportField(row.comarca, 180),
+        courtDivisionClean,
+        cleanImportField(row.instance, 20),
+        cleanImportField(row.distributionDate, 12),
+        cleanImportField(row.notes, 10000),
+        internalNotesParts.join("\n"),
+        tags && tags.length ? JSON.stringify(tags) : null,
+        row.financial && typeof row.financial === "object" ? JSON.stringify(row.financial) : null,
+        status,
+        parties && parties.length ? JSON.stringify(parties) : null,
+        user.id,
+        now,
+        now));
+    if (parties && parties.length) {
+      for (const party of parties.slice(0, 50)) {
+        const pname = cleanImportField(party.name, 250);
+        if (!pname) continue;
+        statements.push(env.DB.prepare(`INSERT INTO process_parties (id, process_id, name, role, notes, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)`)
+          .bind(crypto.randomUUID(), id, pname, mapPartyRole(party.role), party.label ? `Função Astrea: ${party.label}` : null, now));
+      }
+    }
+    imported++;
+    if (previewSample.length < 5) previewSample.push({ title, cnj: cnjDigits });
+  }
+  const BATCH_SIZE = 60;
+  let actualImported = 0;
+  for (let i = 0; i < statements.length; i += BATCH_SIZE) {
+    const batch = statements.slice(i, i + BATCH_SIZE);
+    const results = await env.DB.batch(batch);
+    for (const r of results) actualImported += Number(r.meta?.changes ?? 0);
+  }
+  await audit(env, user, "process.import", "legal_process", null, { source: sourceTag, candidatos: raw.length, pularamSemTitulo: skippedNoTitle, duplicadosNoPayload: skippedDupPayload, inseridos: actualImported });
+  let linkedPublications = 0;
+  if (actualImported > 0) {
+    const linkResult = await env.DB.prepare(`UPDATE judicial_publications SET process_id = (SELECT lp.id FROM legal_processes lp WHERE lp.normalized_cnj = REPLACE(REPLACE(REPLACE(judicial_publications.cnj_number, '.', ''), '-', ''), '/', '')) WHERE process_id IS NULL AND cnj_number IS NOT NULL AND EXISTS (SELECT 1 FROM legal_processes lp2 WHERE lp2.normalized_cnj = REPLACE(REPLACE(REPLACE(judicial_publications.cnj_number, '.', ''), '-', ''), '/', ''))`).run();
+    linkedPublications = Number(linkResult.meta?.changes ?? 0);
+  }
+  return json({ ok: true, candidatos: raw.length, inseridos: actualImported, pularamSemTitulo: skippedNoTitle, duplicadosNoPayload: skippedDupPayload, intimacoesVinculadas: linkedPublications, preview: previewSample });
+}
+
+export async function backfillImportedProcesses(env: AppEnv, user: SessionUser): Promise<Response> {
+  if (user.role !== "admin") throw new HttpError("Apenas o administrador pode rodar o backfill.", 403);
+  const rows = await env.DB.prepare(`
+    SELECT lp.id, lp.normalized_cnj AS cnj, lp.parties_json AS partiesJson, lp.action_type AS actionType, lp.court_division AS courtDivision, lp.court AS court, lp.legal_area AS legalArea
+    FROM legal_processes lp
+    LEFT JOIN process_parties pp ON pp.process_id = lp.id
+    WHERE lp.internal_code LIKE 'ASTR-%' AND lp.parties_json IS NOT NULL AND pp.id IS NULL
+    GROUP BY lp.id
+    LIMIT 600
+  `).all<{ id: string; cnj: string | null; partiesJson: string | null; actionType: string | null; courtDivision: string | null; court: string | null; legalArea: string | null }>();
+  const now = new Date().toISOString();
+  let partiesInserted = 0;
+  let processesTouched = 0;
+  const statements: Array<ReturnType<typeof env.DB.prepare>> = [];
+  for (const row of rows.results ?? []) {
+    let parsed: Array<{ name: string; role: string; label?: string }> = [];
+    try { const p = JSON.parse(row.partiesJson ?? "[]"); if (Array.isArray(p)) parsed = p; } catch { continue; }
+    const courtTarget = row.court ?? inferCourtFromCnj(row.cnj);
+    const legalAreaTarget = row.legalArea ?? inferLegalArea(row.actionType, row.courtDivision);
+    if ((courtTarget && !row.court) || (legalAreaTarget && !row.legalArea)) {
+      statements.push(env.DB.prepare("UPDATE legal_processes SET court = COALESCE(court, ?1), legal_area = COALESCE(legal_area, ?2), updated_at = ?3 WHERE id = ?4").bind(courtTarget, legalAreaTarget, now, row.id));
+    }
+    for (const party of parsed.slice(0, 50)) {
+      const pname = cleanImportField(party.name, 250);
+      if (!pname) continue;
+      statements.push(env.DB.prepare("INSERT INTO process_parties (id, process_id, name, role, notes, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)")
+        .bind(crypto.randomUUID(), row.id, pname, mapPartyRole(party.role), party.label ? `Função Astrea: ${party.label}` : null, now));
+      partiesInserted++;
+    }
+    processesTouched++;
+  }
+  const BATCH = 60;
+  for (let i = 0; i < statements.length; i += BATCH) {
+    await env.DB.batch(statements.slice(i, i + BATCH));
+  }
+  const pendingCheck = await env.DB.prepare(`SELECT COUNT(DISTINCT lp.id) AS pending FROM legal_processes lp LEFT JOIN process_parties pp ON pp.process_id = lp.id WHERE lp.internal_code LIKE 'ASTR-%' AND lp.parties_json IS NOT NULL AND pp.id IS NULL`).first<{ pending: number }>();
+  await audit(env, user, "process.import.backfill", "legal_process", null, { processesTouched, partiesInserted, aindaPendentes: Number(pendingCheck?.pending ?? 0) });
+  return json({ ok: true, processesTouched, partiesInserted, aindaPendentes: Number(pendingCheck?.pending ?? 0), batchedStatements: statements.length });
 }

@@ -413,6 +413,37 @@ async function uploadFile(env: AppEnv, folderId: string | undefined, contactId: 
   return result as DriveFile & { id: string };
 }
 
+/** Pasta raiz configurada para o CRM (GOOGLE_DRIVE_FOLDER_ID); undefined = raiz do Drive. */
+export async function driveRootFolderId(env: AppEnv): Promise<string | undefined> {
+  return (await requireDriveConfiguration(env)).folderId || undefined;
+}
+
+/** Procura uma pasta pelo nome dentro do pai; cria se não existir. Usado pelo arquivamento da Assessoria. */
+export async function findOrCreateDriveFolder(env: AppEnv, parentId: string | undefined, name: string): Promise<string> {
+  const folderName = safeFileName(name);
+  const clauses = [`mimeType = 'application/vnd.google-apps.folder'`, "trashed = false", `name = '${escapeDriveQuery(folderName)}'`];
+  if (parentId) clauses.push(`'${escapeDriveQuery(parentId)}' in parents`);
+  const params = new URLSearchParams({ q: clauses.join(" and "), pageSize: "1", spaces: "drive", supportsAllDrives: "true", includeItemsFromAllDrives: "true", fields: "files(id)" });
+  const found = await driveFetch(env, `${DRIVE_API}/files?${params}`);
+  await assertDriveResponse(found, "Não foi possível consultar as pastas do Google Drive.");
+  const existing = await found.json().catch(() => null) as { files?: Array<{ id?: string }> } | null;
+  if (existing?.files?.[0]?.id) return existing.files[0].id;
+  const metadata: Record<string, unknown> = { name: folderName, mimeType: "application/vnd.google-apps.folder" };
+  if (parentId) metadata.parents = [parentId];
+  const created = await driveFetch(env, `${DRIVE_API}/files?supportsAllDrives=true&fields=id`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(metadata),
+  });
+  await assertDriveResponse(created, "Não foi possível criar a pasta no Google Drive.");
+  const result = await created.json().catch(() => null) as { id?: string } | null;
+  if (!result?.id) throw new HttpError("O Google Drive não retornou a pasta criada.", 502);
+  return result.id;
+}
+
+export async function uploadBytesToDriveFolder(env: AppEnv, folderId: string | undefined, file: File): Promise<{ id: string; webViewLink: string | null }> {
+  const uploaded = await uploadFile(env, folderId, null, file);
+  return { id: uploaded.id, webViewLink: uploaded.webViewLink ?? null };
+}
+
 export async function createDriveFolder(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
   const input = await readJson<{ name?: unknown; parentId?: unknown }>(request);
   const name = safeFileName(input.name);

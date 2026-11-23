@@ -1,11 +1,15 @@
 import { HttpError, cleanText, readJson } from "./http";
 import { getApiHubSecret } from "./api-hub-secrets";
 import { getMaintenanceState, isMaintenanceActive } from "./maintenance";
+import { assertNotLimited, clearHits, clientIp, recordFailure } from "./rate-limit";
 import type { AppEnv, Permissions, SessionUser } from "./types";
 
 const encoder = new TextEncoder();
 const SESSION_COOKIE = "karrer_session";
 const ITERATIONS = 100_000;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_FAILURES_PER_EMAIL = 5;
+const LOGIN_FAILURES_PER_IP = 40;
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -50,6 +54,12 @@ type UserRow = Omit<SessionUser, "permissions" | "avatarUrl"> & {
   canClients: number;
   canPublications: number;
   canSettings: number;
+  canAgenda: number;
+  canTasks: number;
+  canProcesses: number;
+  canLegal: number;
+  canAccessory: number;
+  canDrive: number;
 };
 
 function sessionUser(row: UserRow): SessionUser {
@@ -67,6 +77,12 @@ function sessionUser(row: UserRow): SessionUser {
       clients: elevated || Boolean(row.canClients),
       publications: elevated || Boolean(row.canPublications),
       settings: elevated,
+      agenda: elevated || Boolean(row.canAgenda),
+      tasks: elevated || Boolean(row.canTasks),
+      processes: elevated || Boolean(row.canProcesses),
+      legal: elevated || Boolean(row.canLegal),
+      accessory: elevated || Boolean(row.canAccessory),
+      drive: elevated || Boolean(row.canDrive),
     },
   };
 }
@@ -93,10 +109,22 @@ export async function currentUser(request: Request, env: AppEnv): Promise<Sessio
   const tokenHash = await digest(token);
   const row = await env.DB.prepare(`
     SELECT u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole, u.can_chat AS canChat, u.can_leads AS canLeads,
-      u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings
+      u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
+      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.active = 1 AND u.email_verified = 1
   `).bind(tokenHash, new Date().toISOString()).first<UserRow>();
+  return row ? sessionUser(row) : null;
+}
+
+/** Carrega o usuário ativo pelo id (usado pelo MCP: o token identifica a pessoa, as permissões são sempre as atuais). */
+export async function loadSessionUserById(env: AppEnv, userId: string): Promise<SessionUser | null> {
+  const row = await env.DB.prepare(`
+    SELECT u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole, u.can_chat AS canChat, u.can_leads AS canLeads,
+      u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
+      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive
+    FROM users u WHERE u.id = ?1 AND u.active = 1 AND u.email_verified = 1
+  `).bind(userId).first<UserRow>();
   return row ? sessionUser(row) : null;
 }
 
@@ -146,7 +174,8 @@ export async function authStatus(request: Request, env: AppEnv) {
   const row = await env.DB.prepare(`
     SELECT account.userCount,
       u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole,
-      u.can_chat AS canChat, u.can_leads AS canLeads, u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings
+      u.can_chat AS canChat, u.can_leads AS canLeads, u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
+      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive
     FROM (SELECT COUNT(*) AS userCount FROM users) account
     LEFT JOIN sessions s ON s.token_hash = ?1 AND s.expires_at > ?2
     LEFT JOIN users u ON u.id = s.user_id AND u.active = 1 AND u.email_verified = 1
@@ -163,6 +192,12 @@ export async function authStatus(request: Request, env: AppEnv) {
     canClients: number | null;
     canPublications: number | null;
     canSettings: number | null;
+    canAgenda: number | null;
+    canTasks: number | null;
+    canProcesses: number | null;
+    canLegal: number | null;
+    canAccessory: number | null;
+    canDrive: number | null;
   }>();
   const current = row?.id ? sessionUser({
     id: row.id,
@@ -176,6 +211,12 @@ export async function authStatus(request: Request, env: AppEnv) {
     canClients: row.canClients ?? 0,
     canPublications: row.canPublications ?? 0,
     canSettings: row.canSettings ?? 0,
+    canAgenda: row.canAgenda ?? 0,
+    canTasks: row.canTasks ?? 0,
+    canProcesses: row.canProcesses ?? 0,
+    canLegal: row.canLegal ?? 0,
+    canAccessory: row.canAccessory ?? 0,
+    canDrive: row.canDrive ?? 0,
   }) : null;
   const [maintenance, googleClientId, googleClientSecret, googleRefreshToken, googleServiceEmail, googlePrivateKey, googleFolderId] = await Promise.all([
     getMaintenanceState(env),
@@ -208,10 +249,10 @@ export async function bootstrap(request: Request, env: AppEnv): Promise<{ user: 
   const name = cleanText(input.name, 120, true)!;
   const email = cleanText(input.email, 180, true)!.toLowerCase();
   const password = await passwordRecord(input.password);
-  const user: SessionUser = { id: crypto.randomUUID(), name, email, role: "admin", avatarUrl: null, professionalRole: "Administrador", permissions: { chat: true, leads: true, clients: true, publications: true, settings: true } };
+  const user: SessionUser = { id: crypto.randomUUID(), name, email, role: "admin", avatarUrl: null, professionalRole: "Administrador", permissions: { chat: true, leads: true, clients: true, publications: true, settings: true, agenda: true, tasks: true, processes: true, legal: true, accessory: true, drive: true } };
   await env.DB.prepare(`INSERT INTO users
-    (id, name, email, password_hash, password_salt, password_iterations, role, can_chat, can_leads, can_clients, can_publications, can_settings, email_verified)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'admin', 1, 1, 1, 1, 1, 1)`)
+    (id, name, email, password_hash, password_salt, password_iterations, role, can_chat, can_leads, can_clients, can_publications, can_settings, can_agenda, can_tasks, can_processes, can_legal, can_accessory, can_drive, email_verified)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'admin', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)`)
     .bind(user.id, user.name, user.email, password.hash, password.salt, password.iterations).run();
   const session = await createSession(user.id, env);
   return { user, cookie: session.cookie };
@@ -221,13 +262,29 @@ export async function login(request: Request, env: AppEnv): Promise<{ user: Sess
   const input = await readJson<{ email?: unknown; password?: unknown }>(request);
   const email = cleanText(input.email, 180, true)!.toLowerCase();
   const password = cleanText(input.password, 256, true)!;
+  // Anti força bruta: 5 erros por e-mail e 40 por IP em 15 minutos bloqueiam novas tentativas até a janela vencer.
+  const emailKey = `login:${email}`;
+  const ipKey = `login-ip:${clientIp(request)}`;
+  await assertNotLimited(env, emailKey, LOGIN_FAILURES_PER_EMAIL, LOGIN_WINDOW_MS);
+  await assertNotLimited(env, ipKey, LOGIN_FAILURES_PER_IP, LOGIN_WINDOW_MS);
+  const rejectLogin = async (): Promise<never> => {
+    await recordFailure(env, emailKey, LOGIN_WINDOW_MS);
+    await recordFailure(env, ipKey, LOGIN_WINDOW_MS);
+    throw new HttpError("E-mail ou senha inválidos.", 401);
+  };
   const row = await env.DB.prepare(`SELECT id, name, email, role, avatar_key AS avatarKey, professional_role AS professionalRole, password_hash, password_salt, password_iterations,
-    can_chat AS canChat, can_leads AS canLeads, can_clients AS canClients, can_publications AS canPublications, can_settings AS canSettings
+    can_chat AS canChat, can_leads AS canLeads, can_clients AS canClients, can_publications AS canPublications, can_settings AS canSettings,
+    can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive
     FROM users WHERE email = ?1 AND active = 1 AND email_verified = 1`)
     .bind(email).first<UserRow & { password_hash: string; password_salt: string; password_iterations: number }>();
-  if (!row) throw new HttpError("E-mail ou senha inválidos.", 401);
+  if (!row) {
+    // Gasta o mesmo tempo de uma conferência real, para o tempo de resposta não revelar se o e-mail existe.
+    await passwordHash(password, new Uint8Array(16), ITERATIONS);
+    return rejectLogin();
+  }
   const computed = await passwordHash(password, base64ToBytes(row.password_salt), row.password_iterations);
-  if (!(await safeEqual(computed, row.password_hash))) throw new HttpError("E-mail ou senha inválidos.", 401);
+  if (!(await safeEqual(computed, row.password_hash))) return rejectLogin();
+  await clearHits(env, emailKey);
   const user = sessionUser(row);
   if (await isMaintenanceActive(env) && user.role !== "admin") {
     throw new HttpError("O sistema está em manutenção. Apenas o administrador mestre pode acessar.", 503);
@@ -270,6 +327,8 @@ export async function changePassword(request: Request, env: AppEnv, user: Sessio
   if (currentToken) {
     statements.push(env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2").bind(user.id, await digest(currentToken)));
   }
+  // Conexões do Claude/Codex (MCP) também caem: quem trocou a senha por suspeita não pode ficar com acesso por esse caminho.
+  statements.push(env.DB.prepare("UPDATE mcp_grants SET revoked_at = ?1 WHERE user_id = ?2 AND revoked_at IS NULL").bind(new Date().toISOString(), user.id));
   await env.DB.batch(statements);
 }
 
@@ -287,6 +346,7 @@ export async function resetPassword(request: Request, env: AppEnv): Promise<void
       .bind(password.hash, password.salt, password.iterations, now, row.userId),
     env.DB.prepare("UPDATE password_reset_tokens SET used_at = ?1 WHERE id = ?2").bind(now, row.id),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(row.userId),
+    env.DB.prepare("UPDATE mcp_grants SET revoked_at = ?1 WHERE user_id = ?2 AND revoked_at IS NULL").bind(now, row.userId),
   ]);
 }
 

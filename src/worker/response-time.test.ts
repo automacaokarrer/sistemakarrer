@@ -8,12 +8,22 @@ describe("tempo da primeira resposta", () => {
     try {
       db.exec(`
         CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT);
-        CREATE TABLE contacts (id TEXT PRIMARY KEY, name TEXT, phone TEXT, bank TEXT);
+        CREATE TABLE contacts (id TEXT PRIMARY KEY, name TEXT, phone TEXT, bank TEXT, is_group INTEGER DEFAULT 0, client_type TEXT);
         CREATE TABLE conversations (id TEXT PRIMARY KEY, contact_id TEXT, assignee_id TEXT, created_at TEXT,
           last_message_at TEXT, unread_count INTEGER, online INTEGER, last_seen_at TEXT, waiting_since TEXT,
-          service_status TEXT, stage TEXT, classification TEXT, score INTEGER, luna_autonomous_enabled INTEGER NOT NULL DEFAULT 0);
+          service_status TEXT, stage TEXT, classification TEXT, score INTEGER, luna_autonomous_enabled INTEGER NOT NULL DEFAULT 0,
+          zapi_instance_ref TEXT NOT NULL DEFAULT 'env-default');
+        CREATE TABLE conversation_channels (id TEXT PRIMARY KEY, conversation_id TEXT, contact_id TEXT, instance_ref TEXT, assignee_id TEXT,
+          created_at TEXT, last_message_at TEXT, unread_count INTEGER, online INTEGER, last_seen_at TEXT, waiting_since TEXT,
+          service_status TEXT, stage TEXT, classification TEXT, score INTEGER, luna_autonomous_enabled INTEGER DEFAULT 0,
+          luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT);
         CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, sender_user_id TEXT, direction TEXT,
-          type TEXT, body TEXT, status TEXT, created_at TEXT, deleted_at TEXT);
+          type TEXT, body TEXT, status TEXT, created_at TEXT, deleted_at TEXT, sender_participant TEXT);
+        ALTER TABLE messages ADD COLUMN channel_id TEXT;
+        ALTER TABLE messages ADD COLUMN kind TEXT;
+        ALTER TABLE conversation_channels ADD COLUMN lost_at TEXT;
+        ALTER TABLE conversation_channels ADD COLUMN lost_reason_code TEXT;
+        ALTER TABLE conversation_channels ADD COLUMN lost_reason_text TEXT;
       `);
       const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
       const insertConversation = db.prepare(`INSERT INTO conversations
@@ -26,6 +36,8 @@ describe("tempo da primeira resposta", () => {
       insertConversation.run("one", "one", "user-1", at(120));
       insertConversation.run("two", "two", "user-1", at(180));
       insertConversation.run("three", "three", null, at(100));
+      db.exec(`INSERT INTO conversation_channels (id, conversation_id, contact_id, instance_ref, assignee_id, created_at, last_message_at, unread_count, online, last_seen_at, waiting_since, service_status, stage, classification, score)
+        SELECT id, id, contact_id, 'env-default', assignee_id, created_at, last_message_at, unread_count, online, last_seen_at, waiting_since, service_status, stage, classification, score FROM conversations`);
       insertMessage.run("one-in", "one", null, "inbound", "received", at(120));
       insertMessage.run("one-failed", "one", "user-1", "outbound", "failed", at(118));
       insertMessage.run("one-reply", "one", "user-1", "outbound", "sent", at(115));
@@ -33,6 +45,7 @@ describe("tempo da primeira resposta", () => {
       insertMessage.run("two-reply", "two", "user-2", "outbound", "sent", at(165));
       insertMessage.run("three-before", "three", "user-1", "outbound", "sent", at(100));
       insertMessage.run("three-in", "three", null, "inbound", "received", at(90));
+      db.exec("UPDATE messages SET channel_id = conversation_id");
 
       const env = { DB: { prepare: (sql: string) => {
         const statement = db.prepare(sql);

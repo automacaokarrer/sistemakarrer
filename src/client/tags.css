@@ -26,3 +26,162 @@
 .status-flow-forward-message { display: grid; gap: 6px; font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #745a3c; }
 .status-flow-forward-message textarea { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 12px; font-weight: 400; text-transform: none; letter-spacing: normal; color: var(--graphite); resize: vertical; }
 .status-flow-forward-message textarea:focus { outline: 0; border-color: #a87925; box-shadow: 0 0 0 3px rgb(168 121 37 / 14%); }
+
+/* Cabecalho do chat em duas linhas (desktop): identidade e acoes em cima, seletores embaixo, sem cortes. */
+@media (min-width: 768px) {
+  .conversation-panel .chat-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: auto auto; align-items: center; column-gap: 14px; row-gap: 12px; height: auto; min-height: 0; padding: 14px 28px 16px; }
+  .conversation-panel .chat-header > .mobile-back { display: none; }
+  .conversation-panel .chat-header > .avatar { grid-column: 1; grid-row: 1; }
+  .conversation-panel .chat-header .chat-contact { grid-column: 2; grid-row: 1; min-width: 0; max-width: none; }
+  .conversation-panel .chat-header .chat-contact-title h2 { font-size: 22px; }
+  .conversation-panel .chat-header .chat-contact p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 5px; }
+  .conversation-panel .chat-header .chat-contact p .badge { margin-left: 0; }
+  .conversation-panel .chat-header .chat-tag-strip { max-width: none; flex-wrap: wrap; overflow: visible; }
+  .conversation-panel .chat-header > .primary { grid-column: 3; grid-row: 1; margin: 0; white-space: nowrap; }
+  .conversation-panel .chat-header > .chat-archive-button { grid-column: 4; grid-row: 1; }
+  .conversation-panel .chat-header .chat-routing-controls { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; }
+  .conversation-panel .chat-header .chat-routing-controls > * { margin-left: 0; margin-right: 0; }
+  .conversation-panel .chat-header .compact-select { height: 52px; min-width: 190px; flex: 0 1 230px; }
+  .conversation-panel .chat-header .assignee-picker { flex: 1 1 280px; max-width: 360px; }
+  .conversation-panel .chat-header .compact-select-copy { line-height: 1.2; }
+  .conversation-panel .chat-header .status-flow-trigger .compact-select-copy em { max-width: none; font-size: 10px; }
+  .conversation-panel .chat-header .luna-control { height: 52px; min-width: 120px; }
+}
+
+/* Reacoes e figurinhas nas mensagens do chat */
+.message-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.message-reactions span { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border: 1px solid rgb(0 0 0 / 14%); border-radius: 999px; background: rgb(255 255 255 / 70%); font-size: 13px; line-height: 1.3; }
+.message-reactions b { font-size: 10px; font-weight: 700; color: #5b5145; }
+.bubble.sticker { background: transparent; padding: 0; box-shadow: none; }
+.bubble.sticker .message-image { max-width: 160px; max-height: 160px; background: transparent; }
+.bubble.kind-unsupported, .bubble.kind-media_unavailable { border: 1px dashed #b89968; }
+:root[data-theme="dark"] .message-reactions span { background: rgb(255 255 255 / 10%); border-color: rgb(255 255 255 / 18%); }
+:root[data-theme="dark"] .message-reactions b { color: #ddd4c7; }
+/* Iniciar conversa a partir do lead (escolha da instância). */
+.start-chat-modal { display: grid; gap: 14px; }
+.start-chat-options { display: grid; gap: 8px; }
+.start-chat-options button { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--graphite); text-align: left; }
+.start-chat-options button span { font-size: 11px; opacity: .75; }
+.start-chat-options button:hover, .start-chat-options button.selected { border-color: #a87925; background: #fff8e8; color: #6b4e21; }
+.start-chat-options button.selected { box-shadow: inset 0 0 0 1px #a87925; }
+.start-chat-modal .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+:root[data-theme="dark"] .start-chat-options button { background: #2c2824; border-color: #5d4e41; color: #eadfd4; }
+:root[data-theme="dark"] .start-chat-options button:hover, :root[data-theme="dark"] .start-chat-options button.selected { background: #49391f; border-color: #e0b45b; color: #f5ca70; }
+
+/* Presença em tempo real no cabeçalho do chat: pílula verde com ponto pulsante. */
+.conversation-panel .chat-header .chat-contact p .presence-online,
+.conversation-panel .chat-header .chat-contact p .presence-live { display: inline-flex; align-items: center; gap: 7px; padding: 3px 12px 3px 10px; border: 1px solid rgb(111 208 140 / 55%); border-radius: 999px; background: rgb(63 191 104 / 20%); color: #c4f5d3 !important; font-size: 12px; font-style: normal; font-weight: 800; letter-spacing: .01em; }
+.presence-online::before, .presence-live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 3px rgb(74 222 128 / 28%); animation: presence-dot 1.8s ease-in-out infinite; }
+.presence-live { animation: presence-pulse 1.2s ease-in-out infinite; }
+@keyframes presence-pulse { 50% { opacity: .65; } }
+@keyframes presence-dot { 50% { box-shadow: 0 0 0 5px rgb(74 222 128 / 8%); } }
+
+/* Origem/estado da mensagem: enviada pelo celular e apagada no WhatsApp (conteúdo preservado). */
+.message-origin-phone, .message-revoked { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; padding: 1px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+.message-origin-phone { background: rgb(88 117 142 / 18%); color: #35566f; }
+.message-revoked { background: rgb(168 61 61 / 15%); color: #9b2f2f; }
+:root[data-theme="dark"] .message-origin-phone { background: rgb(143 183 214 / 18%); color: #bcd9ee; }
+:root[data-theme="dark"] .message-revoked { background: rgb(240 120 120 / 18%); color: #ffb4b4; }
+
+/* Compartilhar vídeo, localização e contato no composer. */
+.attachment-video { max-width: 220px; max-height: 130px; border-radius: 10px; background: #000; }
+.shared-form { display: grid; gap: 12px; }
+.shared-form label { display: grid; gap: 5px; font-size: 12px; font-weight: 700; color: #6b5b49; }
+.shared-form input { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-weight: 400; color: var(--graphite); background: #fff; }
+.shared-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.shared-form .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+:root[data-theme="dark"] .shared-form label { color: #c9bcae; }
+:root[data-theme="dark"] .shared-form input { background: #2c2824; border-color: #5d4e41; color: #eadfd4; }
+
+/* Telefone sempre visível no cabeçalho do chat (nome pode ser só emoji). */
+.chat-phone { font-weight: 700; color: #fff7ed; letter-spacing: .01em; }
+
+/* Cartões ricos de localização e contato (como no WhatsApp). */
+.rich-card { display: grid; gap: 8px; min-width: 240px; width: 300px; max-width: 100%; border-radius: 12px; overflow: hidden; background: rgb(255 255 255 / 55%); border: 1px solid rgb(0 0 0 / 8%); }
+.rich-card-body { display: grid; gap: 2px; padding: 0 12px; min-width: 0; }
+.rich-card-body strong { font-size: 14px; overflow-wrap: anywhere; }
+.rich-card-body span, .rich-card-body small { font-size: 12px; opacity: .8; overflow-wrap: anywhere; }
+.rich-card-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 12px; border: 0; border-top: 1px solid rgb(0 0 0 / 10%); background: transparent; color: #1d6f99; font: inherit; font-size: 12px; font-weight: 800; text-decoration: none; cursor: pointer; }
+.location-map { position: relative; overflow: hidden; width: 100%; background: #dfe7d5; }
+.location-tile { position: absolute; width: 256px; height: 256px; max-width: none; user-select: none; pointer-events: none; }
+.location-pin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%); color: #d64545; filter: drop-shadow(0 2px 2px rgb(0 0 0 / 35%)); }
+.rich-card-error { margin: 0; padding: 6px 12px 10px; color: #b63a3a; font-size: 11px; }
+.location-card { padding-bottom: 0; }
+.contact-card { padding-top: 10px; }
+.contact-card-head { display: flex; align-items: center; gap: 10px; padding: 0 12px; }
+.contact-card-head .rich-card-body { padding: 0; }
+.contact-card-avatar { display: grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px; border-radius: 50%; background: #a87925; color: #fff; font-weight: 800; }
+.contact-card-actions { display: grid; grid-template-columns: 1fr 1fr; }
+.contact-card-actions .rich-card-action + .rich-card-action { border-left: 1px solid rgb(0 0 0 / 10%); }
+:root[data-theme="dark"] .rich-card { background: rgb(0 0 0 / 22%); border-color: rgb(255 255 255 / 10%); }
+:root[data-theme="dark"] .rich-card-action { color: #8cc9ea; border-top-color: rgb(255 255 255 / 12%); }
+:root[data-theme="dark"] .location-map { filter: brightness(.82) saturate(.9); }
+/* Contraste das ações dos cartões: balão enviado é bege (texto escuro); recebido no escuro usa azul claro. */
+.message-row.outbound .rich-card-action { color: #6b4e21 !important; }
+.message-row.outbound .rich-card { background: rgb(255 255 255 / 45%); border-color: rgb(107 78 33 / 25%); }
+.message-row.outbound .rich-card-action { border-top-color: rgb(107 78 33 / 25%); }
+.message-row.outbound .contact-card-actions .rich-card-action + .rich-card-action { border-left-color: rgb(107 78 33 / 25%); }
+.rich-card-action:disabled { opacity: .6; cursor: wait; }
+
+/* Botão "Lead perdido" no hero (mesmo tamanho da etiqueta de classificação) e modal de perda. */
+.conversation-panel .chat-header .chat-contact p .lead-loss-pill { display: inline-flex; align-items: center; padding: 3px 13px; border: 1px solid rgb(224 180 91 / 70%); border-radius: 999px; background: rgb(224 180 91 / 8%); color: #f5ca70; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.conversation-panel .chat-header .chat-contact p .lead-loss-pill:hover { background: rgb(224 180 91 / 18%); border-color: #e0b45b; }
+.conversation-panel .chat-header .chat-contact p .lead-loss-pill.lost { border-color: rgb(214 92 88 / 80%); background: rgb(179 35 40 / 22%); color: #ffb8b2; }
+.lead-loss { display: grid; gap: 14px; }
+.lead-loss-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid rgb(214 92 88 / 45%); border-radius: 14px; background: rgb(179 35 40 / 10%); }
+.lead-loss-card strong { display: block; font-size: 14px; }
+.lead-loss-card small { color: #8c6f6a; font-size: 12px; }
+.lead-loss-card small b { color: #c0392b; }
+.lead-loss-avatar { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 2px solid #a87925; font-weight: 800; }
+.lead-loss-note { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 12px 14px; border: 1px solid rgb(224 180 91 / 40%); border-radius: 14px; background: rgb(224 180 91 / 8%); color: #7a5413; font-size: 12px; line-height: 1.45; }
+.lead-loss-note svg { flex: 0 0 auto; margin-top: 1px; color: #a87925; }
+.lead-loss-label { font-size: 12px; font-weight: 800; }
+.lead-loss-label em { color: #c0392b; font-style: normal; }
+.lead-loss-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.lead-loss-chips button { padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--graphite); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.lead-loss-chips button:hover { border-color: #a87925; }
+.lead-loss-chips button.selected { border-color: #a87925; background: #fff8e8; color: #6b4e21; box-shadow: inset 0 0 0 1px #a87925; }
+.lead-loss-text { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; font: inherit; font-size: 13px; color: var(--graphite); background: #fff; resize: vertical; }
+.lead-loss-current { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; }
+.lead-loss-current span { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; opacity: .7; }
+.lead-loss-current p { margin: 0; font-size: 13px; white-space: pre-wrap; }
+.lead-loss .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.lead-loss-confirm { display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; border: 0; border-radius: 12px; background: #8e2f2a; color: #fff; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+.lead-loss-confirm:disabled { opacity: .45; cursor: not-allowed; }
+:root[data-theme="dark"] .lead-loss-card { background: rgb(179 35 40 / 14%); }
+:root[data-theme="dark"] .lead-loss-card small { color: #d2a6a0; }
+:root[data-theme="dark"] .lead-loss-card small b { color: #ff8f8a; }
+:root[data-theme="dark"] .lead-loss-note { color: #f0d9a4; }
+:root[data-theme="dark"] .lead-loss-note svg { color: #e0b45b; }
+:root[data-theme="dark"] .lead-loss-label em { color: #ff8f8a; }
+:root[data-theme="dark"] .lead-loss-chips button { background: #2c2824; border-color: #5d4e41; color: #eadfd4; }
+:root[data-theme="dark"] .lead-loss-chips button.selected { background: #49391f; border-color: #e0b45b; color: #f5ca70; }
+:root[data-theme="dark"] .lead-loss-text { background: #2c2824; border-color: #5d4e41; color: #eadfd4; }
+:root[data-theme="dark"] .lead-loss-current { border-color: #443a32; }
+:root[data-theme="dark"] .lead-loss-confirm { background: #b3322d; }
+
+/* Aviso de lead perdido/reaberto dentro da conversa (não é enviado ao cliente). */
+.lead-status-notice.lost { display: grid; gap: 3px; width: min(100%, 420px); margin: 10px auto; padding: 12px 16px; border: 1px solid rgb(214 92 88 / 55%); border-left: 4px solid #c62f33; border-radius: 14px; background: rgb(179 35 40 / 14%); color: #5a1d1c; text-align: left; }
+.lead-status-notice.lost strong { font-size: 13px; }
+.lead-status-notice.lost span { font-size: 12px; font-weight: 700; }
+.lead-status-notice.lost p { margin: 2px 0 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lead-status-notice.lost small { margin-top: 4px; font-size: 10px; opacity: .75; }
+:root[data-theme="dark"] .lead-status-notice.lost { color: #ffd9d6; background: rgb(179 35 40 / 20%); border-color: rgb(214 92 88 / 60%); }
+
+/* Tipo de cadastro: cliente novo x cliente antigo da Karrer */
+.client-type-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.client-type-option { display: grid; gap: 8px; justify-items: start; padding: 18px; border: 1px solid var(--theme-border-strong, #d4c7b6); border-radius: 16px; background: var(--theme-control, #fff); color: var(--theme-text, #2b2b2b); text-align: left; cursor: pointer; transition: border-color .15s ease, transform .15s ease, box-shadow .15s ease; }
+.client-type-option svg { color: var(--theme-accent, #b98a2c); }
+.client-type-option strong { font-size: 15px; color: var(--theme-text-strong, #1f1f1f); }
+.client-type-option span { font-size: 12.5px; line-height: 1.45; color: var(--theme-text-muted, #6b5b49); }
+.client-type-option:hover, .client-type-option:focus-visible { border-color: var(--theme-accent, #b98a2c); transform: translateY(-2px); box-shadow: 0 10px 26px rgb(185 138 44 / 18%); outline: none; }
+.client-type-field { display: grid; gap: 6px; grid-column: 1 / -1; }
+.lead-card-chip.client-type { background: rgb(185 138 44 / 16%); color: #8a6420; }
+.lead-card-chip.client-type.existing { background: rgb(62 124 74 / 16%); color: #2f6a3d; }
+:root[data-theme="dark"] .lead-card-chip.client-type { background: rgb(224 180 91 / 20%); color: #f0cf86; }
+:root[data-theme="dark"] .lead-card-chip.client-type.existing { background: rgb(96 190 120 / 20%); color: #8fdca6; }
+@media (max-width: 640px) { .client-type-choice { grid-template-columns: 1fr; } }
+
+/* O balão enviado é claro (creme) nos dois temas: os selos dentro dele precisam de texto escuro. */
+:root[data-theme="dark"] .message-row.outbound .message-origin-phone { background: rgb(53 86 111 / 16%); color: #1f3d54; box-shadow: inset 0 0 0 1px rgb(53 86 111 / 30%); }
+:root[data-theme="dark"] .message-row.outbound .message-revoked { background: rgb(168 61 61 / 14%); color: #7d1f1f; box-shadow: inset 0 0 0 1px rgb(168 61 61 / 30%); }

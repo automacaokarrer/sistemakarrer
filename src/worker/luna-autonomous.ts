@@ -10,10 +10,12 @@ import { INBOX_ROOM } from "./realtime";
 import type { AppEnv } from "./types";
 import { sendTextDetailed } from "./zapi";
 import { getApiHubSecret } from "./api-hub-secrets";
+import { resolveConversationChannel } from "./conversation-channels";
 
 interface AutonomousConversationRow {
   contactId: string;
   phone: string;
+  instanceRef: string;
   assigneeId: string | null;
   serviceStatus: string;
   lunaAutonomousEnabled: number;
@@ -77,24 +79,25 @@ export async function processAutonomousReply(env: AppEnv, message: PassiveMessag
   let claimed = false;
   let runRecorded = false;
   try {
-    const conversation = await env.DB.prepare(`SELECT c.contact_id AS contactId, ct.phone, c.assignee_id AS assigneeId,
-      c.service_status AS serviceStatus, c.luna_autonomous_enabled AS lunaAutonomousEnabled
-      FROM conversations c JOIN contacts ct ON ct.id = c.contact_id WHERE c.id = ?1`)
-      .bind(message.conversationId).first<AutonomousConversationRow>();
+    const channel = await resolveConversationChannel(env, message.conversationId);
+    const conversation = await env.DB.prepare(`SELECT ch.contact_id AS contactId, ct.phone, ch.instance_ref AS instanceRef,
+      ch.assignee_id AS assigneeId, ch.service_status AS serviceStatus, ch.luna_autonomous_enabled AS lunaAutonomousEnabled
+      FROM conversation_channels ch JOIN contacts ct ON ct.id = ch.contact_id WHERE ch.id = ?1`)
+      .bind(channel.channelId).first<AutonomousConversationRow>();
     if (!conversation || !shouldReplyAutonomously(message, conversation)) return;
 
     const claim = await env.DB.prepare(`INSERT INTO luna_autonomous_replies
       (inbound_message_id, conversation_id, status) VALUES (?1, ?2, 'processing') ON CONFLICT(inbound_message_id) DO NOTHING`)
-      .bind(message.id, message.conversationId).run();
+      .bind(message.id, channel.conversationId).run();
     if (!claim.meta.changes) return;
     claimed = true;
 
     const [recent, previousReplies] = await Promise.all([
       env.DB.prepare(`SELECT direction, type, body, file_name AS fileName, created_at AS createdAt
-        FROM messages WHERE conversation_id = ?1 AND created_at <= ?2 ORDER BY created_at DESC, id DESC LIMIT 8`)
-        .bind(message.conversationId, message.createdAt).all<RecentMessageRow>(),
+        FROM messages WHERE channel_id = ?1 AND created_at <= ?2 AND COALESCE(kind, '') NOT IN ('notification', 'unsupported', 'media_unavailable', 'lead_lost', 'lead_reopened') ORDER BY created_at DESC, id DESC LIMIT 8`)
+        .bind(channel.channelId, message.createdAt).all<RecentMessageRow>(),
       env.DB.prepare(`SELECT COUNT(*) AS count FROM luna_autonomous_replies
-        WHERE conversation_id = ?1 AND status = 'sent'`).bind(message.conversationId).first<{ count: number }>(),
+        WHERE conversation_id = ?1 AND status = 'sent'`).bind(channel.conversationId).first<{ count: number }>(),
     ]);
     input = buildAutonomousLunaInput(message, conversation.contactId, [...recent.results].reverse(), Number(previousReplies?.count ?? 0) === 0);
     const result = await runLunaAgent(env, { id: null }, input, requestId);
@@ -106,7 +109,7 @@ export async function processAutonomousReply(env: AppEnv, message: PassiveMessag
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       WHERE luna_conversation_summaries.through_message_at IS NULL
         OR excluded.through_message_at >= luna_conversation_summaries.through_message_at`)
-      .bind(message.conversationId, conversation.contactId, result.analysis.summary, message.createdAt).run();
+      .bind(channel.conversationId, conversation.contactId, result.analysis.summary, message.createdAt).run();
     await recordLunaRun(env, { id: crypto.randomUUID(), requestId, input, userId: null, status: "completed", model: result.model,
       durationMs: Date.now() - startedAt, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens,
       cachedInputTokens: result.usage.cachedInputTokens, totalTokens: result.usage.totalTokens, toolCalls: result.toolCalls });
@@ -116,10 +119,10 @@ export async function processAutonomousReply(env: AppEnv, message: PassiveMessag
       await setReplyStatus(env, message.id, "skipped", "AI_HUMAN_REVIEW_REQUIRED");
       return;
     }
-    const current = await env.DB.prepare(`SELECT c.assignee_id AS assigneeId, c.service_status AS serviceStatus,
-      c.luna_autonomous_enabled AS lunaAutonomousEnabled,
-      (SELECT id FROM messages WHERE conversation_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1) AS latestMessageId
-      FROM conversations c WHERE c.id = ?1`).bind(message.conversationId)
+    const current = await env.DB.prepare(`SELECT ch.assignee_id AS assigneeId, ch.service_status AS serviceStatus,
+      ch.luna_autonomous_enabled AS lunaAutonomousEnabled,
+      (SELECT id FROM messages WHERE channel_id = ch.id ORDER BY created_at DESC, id DESC LIMIT 1) AS latestMessageId
+      FROM conversation_channels ch WHERE ch.id = ?1`).bind(channel.channelId)
       .first<{ assigneeId: string | null; serviceStatus: string; lunaAutonomousEnabled: number; latestMessageId: string | null }>();
     if (!current || !current.lunaAutonomousEnabled || current.assigneeId || current.serviceStatus === "resolved" || current.latestMessageId !== message.id) {
       await setReplyStatus(env, message.id, "skipped", "AI_REPLY_SUPERSEDED");
@@ -127,16 +130,19 @@ export async function processAutonomousReply(env: AppEnv, message: PassiveMessag
     }
 
     const body = cleanText(result.analysis.replyToClient, 2_000, true)!;
-    const sent = await sendTextDetailed(env, conversation.phone, body);
+    const instanceRef = conversation.instanceRef ?? "env-default";
+    const sent = instanceRef === "env-default"
+      ? await sendTextDetailed(env, conversation.phone, body)
+      : await sendTextDetailed(env, conversation.phone, body, instanceRef);
     const outboundId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO messages
-        (id, conversation_id, sender_user_id, direction, type, body, status, zapi_message_id, recipient_phone, created_at)
-        VALUES (?1, ?2, NULL, 'outbound', 'text', ?3, 'sent', ?4, ?5, ?6)`)
-        .bind(outboundId, message.conversationId, body, sent.messageId, sent.recipientPhone, createdAt),
-      env.DB.prepare("UPDATE conversations SET last_message_at = ?1, updated_at = ?1 WHERE id = ?2")
-        .bind(createdAt, message.conversationId),
+        (id, conversation_id, channel_id, sender_user_id, direction, type, body, status, zapi_message_id, recipient_phone, zapi_instance_ref, created_at)
+        VALUES (?1, ?2, ?3, NULL, 'outbound', 'text', ?4, 'sent', ?5, ?6, ?7, ?8)`)
+        .bind(outboundId, channel.conversationId, channel.channelId, body, sent.messageId, sent.recipientPhone, instanceRef, createdAt),
+      env.DB.prepare("UPDATE conversation_channels SET last_message_at = ?1, updated_at = ?1 WHERE id = ?2")
+        .bind(createdAt, channel.channelId),
       env.DB.prepare(`UPDATE luna_autonomous_replies SET outbound_message_id = ?1, status = 'sent', error_code = NULL,
         updated_at = ?2 WHERE inbound_message_id = ?3`).bind(outboundId, createdAt, message.id),
     ]);

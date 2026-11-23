@@ -11,8 +11,11 @@ import "./legal.css";
 import "./modal-theme.css";
 import "./welcome.css";
 import "./theme.css";
+import "./publication-cards-v2.css";
 import "./api-hub.css";
 import "./api-hub-dark.css";
+import "./task-status-colors.css";
+import "./message-task-done.css";
 import { ThemeProvider } from "./theme";
 
 createRoot(document.getElementById("root")!).render(

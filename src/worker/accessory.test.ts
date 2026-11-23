@@ -48,7 +48,7 @@ function loadSchema(sqlite: DatabaseSync): void {
 
 const admin: SessionUser = {
   id: "admin-1", name: "Administrador", email: "admin@example.test", role: "admin", avatarUrl: null,
-  professionalRole: "Administrador", permissions: { chat: true, leads: true, clients: true, publications: true, settings: true },
+  professionalRole: "Administrador", permissions: { chat: true, leads: true, clients: true, publications: true, settings: true, agenda: true, tasks: true, processes: true, legal: true, accessory: true, drive: true },
 };
 
 describe("fundação da Assessoria", () => {
@@ -145,7 +145,7 @@ describe("fundação da Assessoria", () => {
       expect(await (await getAccessoryAccess(env)).json()).toMatchObject({ active: true, access: { contactId: "contact-1" } });
       expect(await getAccessoryIntake(new Request("https://assessoria.test/api/accessory/intake"), env, "")).toMatchObject({ status: 200 });
 
-      const revokeResponse = await revokeAccessoryAccess(env, admin);
+      const revokeResponse = await revokeAccessoryAccess(new Request("https://crm.test/api/accessory/access/revoke", { method: "POST", body: JSON.stringify({}), headers: { "content-type": "application/json" } }), env, admin);
       expect(revokeResponse.status).toBe(200);
       await expect(getAccessoryIntake(new Request("https://assessoria.test/api/accessory/intake"), env, "")).rejects.toMatchObject({ status: 404 });
     } finally { sqlite.close(); }

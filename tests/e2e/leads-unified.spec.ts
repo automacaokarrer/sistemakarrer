@@ -1,0 +1,30 @@
+import { expect, test } from "@playwright/test";
+test("Leads: uma linha por pessoa, busca por CPF e atalhos de Documentos/Drive", async ({ page }, info) => {
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, drive: true } };
+  const now = new Date().toISOString();
+  const older = new Date(Date.now() - 86_400_000).toISOString();
+  const conv = (id: string, contactId: string, name: string, instanceRef: string, last: string) => ({ id, contactId, createdAt: older, name, phone: "5592999990001", isGroup: false, classification: "hot", stage: "x", score: 1, lastMessage: "oi", lastMessageType: "text", lastMessageAt: last, unreadCount: 0, online: false, lastSeenAt: now, serviceStatus: "new", assigneeId: "a", assigneeName: "Ana", avatarUrl: null, lunaAutonomousEnabled: false, instanceRef, clientType: null });
+  const contact = { id: "k1", name: "Maria Souza", phone: "5592999990001", phone2: null, cpf: "12345678909", isGroup: false, profileComplete: true, bank: "Banco X", origin: null, email: null };
+  await page.route("**/api/**", async (route) => {
+    const p = new URL(route.request().url()).pathname; let body: unknown = { ok: true };
+    if (p === "/api/auth/status") body = { setupRequired: false, user, features: { googleDrive: true } };
+    else if (p === "/api/conversations") body = { conversations: [conv("c1", "k1", "Maria Souza", "env-default", now), conv("c2", "k1", "Maria Souza", "karrer", older), conv("c3", "k2", "João Lima", "karrer", now)], hasMore: false, nextCursor: null };
+    else if (p === "/api/contacts") body = { contacts: [contact, { ...contact, id: "k2", name: "João Lima", cpf: "98765432100", profileComplete: false, bank: null }] };
+    else if (p === "/api/leads/attendants") body = { attendants: [] };
+    else if (p === "/api/contacts/documents" || p === "/api/documents") body = { documents: [] };
+    else if (p === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=leads");
+  await expect(page.locator(".lead-card")).toHaveCount(2);
+  await expect(page.locator(".lead-card", { hasText: "Maria Souza" }).getByText("Tráfego + Karrer")).toBeVisible();
+  await expect(page.getByText("Cadastros pendentes")).toBeVisible();
+  await page.getByPlaceholder("Buscar lead").fill("98765432100");
+  await expect(page.locator(".lead-card")).toHaveCount(1);
+  await expect(page.locator(".lead-card")).toContainText("João Lima");
+  await page.getByPlaceholder("Buscar lead").fill("");
+  await page.screenshot({ path: `tmp/leads-${info.project.name}.png` });
+  await page.getByRole("button", { name: "Documentos" }).click();
+  await expect(page.getByRole("button", { name: /Voltar/ }).first()).toBeVisible();
+});

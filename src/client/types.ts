@@ -36,6 +36,12 @@ export interface Permissions {
   clients: boolean;
   publications: boolean;
   settings: boolean;
+  agenda: boolean;
+  tasks: boolean;
+  processes: boolean;
+  legal: boolean;
+  accessory: boolean;
+  drive: boolean;
 }
 
 export interface ManagedUser extends User {
@@ -130,6 +136,8 @@ export interface ApiHubSecretStatus {
   maskedValue: string | null;
   databaseVerified: boolean;
   verifiedAt: string | null;
+  whereToGet?: string;
+  usedFor?: string;
 }
 
 export interface ApiHubSummary {
@@ -141,7 +149,10 @@ export interface ApiHubSummary {
 
 export interface Conversation {
   id: string;
+  clientType?: ClientType | null;
   contactId: string;
+  instanceRef: string;
+  isGroup: boolean;
   createdAt: string;
   name: string;
   phone: string;
@@ -154,6 +165,10 @@ export interface Conversation {
   lastMessageAt: string | null;
   unreadCount: number;
   online: boolean;
+  presenceStatus?: "composing" | "recording" | null;
+  lostAt?: string | null;
+  lostReasonCode?: string | null;
+  lostReasonText?: string | null;
   lastSeenAt: string | null;
   assigneeName: string | null;
   assigneeId: string | null;
@@ -165,6 +180,12 @@ export interface Conversation {
   firstResponderName: string | null;
   lunaAutonomousEnabled: boolean;
   archived: boolean;
+}
+
+export interface ZApiChannel {
+  instanceRef: string;
+  label: string;
+  name: string;
 }
 
 export interface Message {
@@ -183,9 +204,15 @@ export interface Message {
   canEdit?: boolean;
   canDelete?: boolean;
   recipientMismatch?: boolean;
+  taskDoneAt?: string | null;
+  taskDoneByName?: string | null;
   senderUserId?: string | null;
   senderName?: string | null;
   senderAvatarUrl?: string | null;
+  senderParticipant?: string | null;
+  kind?: string | null;
+  payload?: Record<string, unknown> | null;
+  reactions?: Array<{ emoji: string; by: string; fromMe: boolean }>;
 }
 
 export interface AssignmentEvent {
@@ -244,11 +271,15 @@ export interface LeadTagHistory {
   createdAt: string;
 }
 
+export type ClientType = "new" | "existing";
+
 export interface Contact {
   id: string;
+  clientType?: ClientType | null;
   phone: string;
   phone2: string | null;
   name: string | null;
+  isGroup?: boolean;
   origin: "instagram" | "traffic" | "referral" | null;
   referrerName: string | null;
   cpf: string | null;
@@ -660,3 +691,6 @@ export interface ActivityDailySummary {
   seconds: number;
   active: boolean;
 }
+
+/** Dados do cliente levados do Jurídico para o cadastro de processo (encaminhamento que acabou de ser protocolado). */
+export interface ProcessPrefill { contactId: string; contactName: string; contactCpf: string | null; referralId: string }

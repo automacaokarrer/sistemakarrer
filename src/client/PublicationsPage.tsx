@@ -8,13 +8,20 @@ import {
   FileText,
   Gavel,
   History,
+  Info,
+  Landmark,
+  Layers,
   Link2,
   ListTodo,
   Plus,
   Printer,
+  MessageSquare,
   RefreshCw,
+  Scale,
   Search,
   ShieldAlert,
+  ShieldCheck,
+  User as UserIcon,
   Users,
   X,
 } from "lucide-react";
@@ -28,7 +35,7 @@ import { ModalShell } from "./ui";
 
 type Notice = { message: string; tone: "success" | "error" };
 type Tab = "all" | "new" | "pending" | "in_progress" | "critical" | "completed" | "report";
-type MetricFilter = "received_today" | "pending_reading" | "read" | "pending_action" | "upcoming_deadlines" | "critical" | "completed";
+type MetricFilter = "received_today" | "pending_reading" | "read" | "pending_action" | "upcoming_deadlines" | "critical" | "completed" | "unlinked";
 type DetailPublication = JudicialPublication & {
   originalText: string;
   deadlines: PublicationDeadline[];
@@ -191,6 +198,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
   const [detailTab, setDetailTab] = useState<"summary" | "original" | "tasks" | "history" | "deadlines">("summary");
   const [action, setAction] = useState<"read" | "complete" | "manual" | "task" | "process" | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [processSuggestions, setProcessSuggestions] = useState<Array<{ id: string; title: string; cnj: string | null; reason: string }>>([]);
   const [criminalOnly, setCriminalOnly] = useState(false);
   const [metricFilter, setMetricFilter] = useState<MetricFilter | null>(null);
   const taskSubmissionKeys = useRef(new Map<string, string>());
@@ -399,6 +407,36 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     setBusy(false);
   }
 
+  useEffect(() => {
+    setProcessSuggestions([]);
+    if (action !== "process" || !selected || selected.processId) return;
+    let cancelled = false;
+    void api<{ suggestions: Array<{ id: string; title: string; cnj: string | null; reason: string }> }>("/api/publications/" + encodeURIComponent(selected.id) + "/process-suggestions")
+      .then((result) => { if (!cancelled) setProcessSuggestions(Array.isArray(result.suggestions) ? result.suggestions : []); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [action, selected?.id, selected?.processId]);
+
+  async function linkSuggestedProcess(processId: string) {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      const url = "/api/publications/" + encodeURIComponent(selected.id) + "/process";
+      try {
+        await api(url, { method: "POST", body: JSON.stringify({ processId }) });
+      } catch (reason) {
+        if (!(reason instanceof ApiError) || reason.status !== 409) throw reason;
+        if (!window.confirm(reason.message + "\n\nDeseja continuar mesmo assim?")) { setNotice({ message: "Vínculo cancelado. Nenhuma alteração foi feita.", tone: "error" }); return; }
+        await api(url, { method: "POST", body: JSON.stringify({ processId, confirmDifferentCnj: true }) });
+      }
+      setAction(null);
+      setNotice({ message: "Processo vinculado à intimação.", tone: "success" });
+      await load().catch(() => undefined);
+      await openPublication(selected).catch(() => undefined);
+    } catch (reason) {
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível vincular o processo.", tone: "error" });
+    } finally { setBusy(false); }
+  }
+
   async function submitProcess(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
@@ -458,6 +496,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     ["upcomingDeadlines", "Prazos próximos", CalendarDays, "upcoming_deadlines"],
     ["critical", "Críticas", AlertTriangle, "critical"],
     ["completed", "Finalizadas", CheckCircle2, "completed"],
+    ["unlinked", "Sem processo", Link2, "unlinked"],
   ] as const, []);
   const activeMetricLabel = statCards.find(([, , , focus]) => focus === metricFilter)?.[1];
   const serviceState = syncBusy
@@ -497,7 +536,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
       {action === "read" && selected && <ActionModal title="Registrar ciência" subtitle="Ler a publicação não encerra automaticamente a demanda." onClose={() => setAction(null)}><form className="modal-form" onSubmit={(event) => void submitRead(event)}><label>Situação<select name="situation" defaultValue="in_analysis">{situationOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Observação obrigatória<textarea name="observation" required minLength={3} placeholder="Explique a ciência ou a providência iniciada." /></label><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Registrar ciência</button></div></form></ActionModal>}
       {action === "complete" && selected && <ActionModal className="complete-action-modal" title="Registrar providência" subtitle="Documente a atuação realizada para manter o histórico completo e encerrar a demanda com segurança." context={<div className="action-modal-context"><div><span>Sobre o quê?</span><strong>{publicationSubject(selected)}</strong></div><div><span>Processo</span><strong>{selected.cnjNumber ?? "Não identificado"}</strong></div></div>} onClose={() => setAction(null)}><CompleteActionForm busy={busy} onClose={() => setAction(null)} onSubmit={submitComplete} /></ActionModal>}
       {action === "task" && selected && <DirectTaskModal publication={selected} teamUsers={teamUsers} busy={busy} onClose={() => setAction(null)} onSubmit={submitTask} />}
-      {action === "process" && selected && <ActionModal className="process-link-modal" title="Vincular processo à intimação" subtitle="Associe esta intimação a um processo existente ou crie o vínculo usando o número CNJ." context={<div className="action-modal-context process-link-context"><div><span>Intimação</span><strong>{publicationSubject(selected)}</strong></div><div><span>Responsável</span><strong>{selected.assignedUserName ?? (selected.lawyers.join(", ") || "A definir")}</strong></div></div>} onClose={() => setAction(null)}><form className="modal-form process-link-form" onSubmit={(event) => void submitProcess(event)}><section className="process-link-section process-link-existing"><header><div><strong>Processo já cadastrado</strong><small>Use o ID interno quando o processo já estiver no CRM.</small></div><Link2 size={18} /></header><label><span>Buscar processo</span><small>Opcional — busque por código interno, CNJ ou título, ou preencha os dados abaixo para criar um novo vínculo.</small><ProcessLinkSearchField processes={processes} /></label></section><div className="process-link-divider"><span>ou informe os dados do processo</span></div><section className="process-link-section"><header><div><strong>Novo vínculo pelo CNJ</strong><small>Preencha o número CNJ e complemente os dados para facilitar a identificação.</small></div><FileText size={18} /></header><div className="form-grid process-link-fields"><label className="process-link-cnj"><span>Número CNJ</span><input name="cnjNumber" defaultValue={selected.cnjNumber ?? ""} placeholder="0000000-00.0000.0.00.0000" /></label><label><span>Título do processo</span><input name="title" placeholder="Ex.: Ação penal — Cliente" /></label><label><span>Tribunal</span><input name="court" defaultValue={selected.tribunal ?? ""} placeholder="Ex.: TJAM" /></label></div></section><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Vincular processo</button></div></form></ActionModal>}
+      {action === "process" && selected && <ActionModal className="process-link-modal" title="Vincular processo à intimação" subtitle="Associe esta intimação a um processo existente ou crie o vínculo usando o número CNJ." context={<div className="action-modal-context process-link-context"><div><span>Intimação</span><strong>{publicationSubject(selected)}</strong></div><div><span>Responsável</span><strong>{selected.assignedUserName ?? (selected.lawyers.join(", ") || "A definir")}</strong></div></div>} onClose={() => setAction(null)}><form className="modal-form process-link-form" onSubmit={(event) => void submitProcess(event)}>{processSuggestions.length > 0 && <section className="process-link-section process-link-suggestions"><header><div><strong>Sugestões do sistema</strong><small>Encontradas pelo nome das partes. Confirme antes de vincular.</small></div><Link2 size={18} /></header><ul>{processSuggestions.map((item) => <li key={item.id}><span><strong>{item.cnj ?? "CNJ não informado"}</strong><small>{item.title} · {item.reason}</small></span><button type="button" disabled={busy} onClick={() => void linkSuggestedProcess(item.id)}>Vincular</button></li>)}</ul></section>}<section className="process-link-section process-link-existing"><header><div><strong>Processo já cadastrado</strong><small>Use o ID interno quando o processo já estiver no CRM.</small></div><Link2 size={18} /></header><label><span>Buscar processo</span><small>Opcional — busque por código interno, CNJ ou título, ou preencha os dados abaixo para criar um novo vínculo.</small><ProcessLinkSearchField processes={processes} /></label></section><div className="process-link-divider"><span>ou informe os dados do processo</span></div><section className="process-link-section"><header><div><strong>Novo vínculo pelo CNJ</strong><small>Preencha o número CNJ e complemente os dados para facilitar a identificação.</small></div><FileText size={18} /></header><div className="form-grid process-link-fields"><label className="process-link-cnj"><span>Número CNJ</span><input name="cnjNumber" defaultValue={selected.cnjNumber ?? ""} placeholder="0000000-00.0000.0.00.0000" /></label><label><span>Título do processo</span><input name="title" placeholder="Ex.: Ação penal — Cliente" /></label><label><span>Tribunal</span><input name="court" defaultValue={selected.tribunal ?? ""} placeholder="Ex.: TJAM" /></label></div></section><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Vincular processo</button></div></form></ActionModal>}
       {action === "manual" && <ManualPublicationModal busy={busy} lawyers={lawyers} onClose={() => setAction(null)} onSaved={async () => { setAction(null); setNotice({ message: "Intimação manual registrada para revisão.", tone: "success" }); await load(); }} />}
       {reportModalOpen && <PublicationReportModal lawyers={lawyers} teamUsers={teamUsers} canSeeLawyerFilter={currentUser.role === "admin"} onClose={() => setReportModalOpen(false)} />}
     </section>
@@ -507,20 +546,20 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
 function PublicationCard({ publication, onOpen, onRead, onComplete, onTask, onProcess }: { publication: JudicialPublication; onOpen: () => void; onRead: () => void; onComplete: () => void; onTask: () => void; onProcess: () => void }) {
   const subject = publicationSubject(publication);
   const isRead = publication.operationalStatus !== "new";
-  const insightBlocks = [
-    ["Determinação do DJEN", publication.summary?.determination],
-    ["Providência sugerida", publication.summary?.suggestedAction ?? publication.suggestedAction],
-    ["Ponto de atenção", publication.summary?.risk],
-  ].filter((item): item is [string, string] => Boolean(item[1]?.trim()));
-  return <article className={"publication-card card " + (publication.needsReview ? "needs-review " : "") + (publication.isCriminal ? "criminal" : "")}><button className="publication-card-main" onClick={onOpen}>
-    <div className="publication-card-heading"><div className="publication-card-heading-left"><span className={statusClass(publication)}>{statusLabel(publication)}</span><span className={`publication-read-badge ${isRead ? "read" : "unread"}`}>{isRead ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />} {isRead ? "Lida" : "Não lida"}</span>{publication.isCriminal && <span className="publication-criminal-badge"><AlertTriangle size={11} /> Criminal</span>}<span className="publication-source-label">{publication.source === "manual" ? "Registro manual" : "DJEN / CNJ"}</span></div><time className="publication-received"><Clock3 size={13} /> Recebida no CRM <b>{receivedAtLabel(publication.createdAt)}</b></time></div>
+  const needsProcessLink = !publication.processId && publication.operationalStatus !== "completed";
+  const insightBlocks: Array<[string, string, typeof Gavel]> = ([
+    ["Determinação do DJEN", publication.summary?.determination, Gavel],
+    ["Providência sugerida", publication.summary?.suggestedAction ?? publication.suggestedAction, ShieldCheck],
+    ["Ponto de atenção", publication.summary?.risk, Info],
+  ] as Array<[string, string | null | undefined, typeof Gavel]>).filter((item): item is [string, string, typeof Gavel] => Boolean(item[1]?.trim()));
+  return <article className={"publication-card publication-card-v2 card " + (publication.needsReview ? "needs-review " : "") + (publication.isCriminal ? "criminal" : "")}><button className="publication-card-main" onClick={onOpen}>
+    <div className="publication-card-heading"><div className="publication-card-heading-left"><span className={statusClass(publication)}>{statusLabel(publication)}</span><span className={`publication-read-badge ${isRead ? "read" : "unread"}`}>{isRead ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />} {isRead ? "Lida" : "Não lida"}</span>{publication.isCriminal && <span className="publication-criminal-badge"><AlertTriangle size={11} /> Criminal</span>}{needsProcessLink && <span className="publication-unlinked-badge"><Link2 size={11} /> Sem processo</span>}<span className="publication-source-label">{publication.source === "manual" ? "Registro manual" : "DJEN / CNJ"}</span></div><time className="publication-received"><Clock3 size={13} /> Recebida no CRM <b>{receivedAtLabel(publication.createdAt)}</b></time></div>
     <div className="publication-card-title-row"><div><span className="publication-card-title-label">Sobre o quê?</span><h2>{subject}</h2></div><div className="publication-card-process"><small>Processo</small><strong>{publication.cnjNumber ?? "Não identificado"}</strong></div></div>
-    <div className="publication-card-grid"><div><small>Advogado responsável</small><strong>{publication.lawyers.join(", ") || publication.assignedUserName || "A definir"}</strong></div><div><small>Tribunal / órgão</small><strong>{[publication.tribunal, publication.courtBody].filter(Boolean).join(" · ") || "Não informado"}</strong></div><div><small>Classe processual</small><strong>{publication.proceduralClass ?? "Não informada"}</strong></div><div><small>Tipo de comunicação</small><strong>{publication.communicationType ?? publication.documentType ?? "Não informado"}</strong></div></div>
-    <p>{repairMojibake(publication.summary?.whatHappened ?? publication.suggestedAction ?? "Teor disponível para conferência.")}</p>
-    {insightBlocks.length > 0 && <div className="publication-card-insights">{insightBlocks.map(([label, value]) => <span key={label}><small>{label}</small><strong>{repairMojibake(value)}</strong></span>)}</div>}
-    <div className="publication-date-row"><span><small>Disponibilização</small><b>{dateLabel(publication.availableOn)}</b></span><span><small>Publicação</small><b>{dateLabel(publication.publishedOn)}</b></span></div>
-    <div className="publication-deadline-row"><span>Ideal <b>{dateLabel(publication.deadlines.ideal)}</b></span><span>Crítico <b>{dateLabel(publication.deadlines.critical)}</b></span><span>Legal <b>{publication.deadlines.legal ? dateLabel(publication.deadlines.legal) : "Aguardando validação"}</b></span></div>
-  </button><footer className="publication-card-actions"><button onClick={onOpen}><FileText size={14} /> Detalhes</button>{publication.officialUrl && <a href={publication.officialUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}><ExternalLink size={14} /> Fonte oficial</a>}<button onClick={onRead}><ClipboardCheck size={14} /> Registrar ciência</button><button onClick={onComplete}><CheckCircle2 size={14} /> Providência</button><button onClick={onTask}><ListTodo size={14} /> Direcionar prazo</button><button onClick={onProcess}><Link2 size={14} /> Processo</button></footer></article>;
+    <div className="publication-card-grid"><div><UserIcon size={19} /><span><small>Advogado responsável</small><strong>{publication.lawyers.join(", ") || publication.assignedUserName || "A definir"}</strong></span></div><div><Landmark size={19} /><span><small>Tribunal / órgão</small><strong>{[publication.tribunal, publication.courtBody].filter(Boolean).join(" · ") || "Não informado"}</strong></span></div><div><Layers size={19} /><span><small>Classe processual</small><strong>{publication.proceduralClass ?? "Não informada"}</strong></span></div><div><MessageSquare size={19} /><span><small>Tipo de comunicação</small><strong>{publication.communicationType ?? publication.documentType ?? "Não informado"}</strong></span></div></div>
+    <p className="publication-card-summary"><FileText size={17} /><span>{repairMojibake(publication.summary?.whatHappened ?? publication.suggestedAction ?? "Teor disponível para conferência.")}</span></p>
+    {insightBlocks.length > 0 && <div className="publication-card-insights">{insightBlocks.map(([label, value, Icon]) => <span key={label}><Icon size={22} /><em><small>{label}</small><strong>{repairMojibake(value)}</strong></em></span>)}</div>}
+    <div className="publication-dates-line"><div className="publication-date-row"><span><CalendarDays size={18} /><em><small>Disponibilização</small><b>{dateLabel(publication.availableOn)}</b></em></span><span><CalendarDays size={18} /><em><small>Publicação</small><b>{dateLabel(publication.publishedOn)}</b></em></span></div><div className="publication-deadline-row"><span><CheckCircle2 size={15} />Ideal <b>{dateLabel(publication.deadlines.ideal)}</b></span><span><AlertTriangle size={15} />Crítico <b>{dateLabel(publication.deadlines.critical)}</b></span><span><Scale size={15} />Legal <b>{publication.deadlines.legal ? dateLabel(publication.deadlines.legal) : "Aguardando validação"}</b></span></div></div>
+  </button>{needsProcessLink && <div className="publication-link-alert" role="alert"><Link2 size={16} /><span><strong>Nenhum processo cadastrado foi vinculado com segurança.</strong> Confira as sugestões e vincule manualmente para o histórico e as tarefas ficarem no processo certo.</span><button type="button" onClick={onProcess}>Vincular processo</button></div>}<footer className="publication-card-actions"><button className="primary-action" onClick={onOpen}><FileText size={14} /> Detalhes</button>{publication.officialUrl && <a href={publication.officialUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}><ExternalLink size={14} /> Fonte oficial</a>}<button onClick={onRead}><ClipboardCheck size={14} /> Registrar ciência</button><button onClick={onComplete}><CheckCircle2 size={14} /> Providência</button><button onClick={onTask}><ListTodo size={14} /> Direcionar prazo</button><button onClick={onProcess}><Link2 size={14} /> Processo</button></footer></article>;
 }
 
 function PublicationModal({ publication, tab, onTab, onClose, onRead, onComplete, onTask, onProcess, onCalendar, onConfirmDeadline, busy }: { publication: DetailPublication; tab: "summary" | "original" | "tasks" | "history" | "deadlines"; onTab: (value: "summary" | "original" | "tasks" | "history" | "deadlines") => void; onClose: () => void; onRead: () => void; onComplete: () => void; onTask: () => void; onProcess: () => void; onCalendar: (deadlineId?: string) => void; onConfirmDeadline: (deadlineId: string, dueOn: string, notes: string, createEvent: boolean) => void; busy: boolean }) {
@@ -549,7 +588,17 @@ function ProcessLinkSearchField({ processes }: { processes: ProcessSummary[] }) 
     return () => document.removeEventListener("pointerdown", closeOutside);
   }, [open]);
   const trimmed = query.trim();
-  const suggestions = (trimmed ? processes.filter((process) => matchesSearch(`${process.internalCode} ${process.cnjNumber ?? ""} ${process.title}`, trimmed)) : processes).slice(0, 8);
+  const [remote, setRemote] = useState<ProcessSummary[] | null>(null);
+  // A lista inicial traz só uma amostra; com a base importada do Astrea a busca precisa ir ao servidor.
+  useEffect(() => {
+    if (trimmed.length < 2 || selectedId) { setRemote(null); return; }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void api<{ processes: ProcessSummary[] }>("/api/processes?limit=8&q=" + encodeURIComponent(trimmed)).then((result) => { if (!cancelled) setRemote(result.processes); }).catch(() => { if (!cancelled) setRemote(null); });
+    }, 250);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [trimmed, selectedId]);
+  const suggestions = (remote ?? (trimmed ? processes.filter((process) => matchesSearch(`${process.internalCode} ${process.cnjNumber ?? ""} ${process.title}`, trimmed)) : processes)).slice(0, 8);
   function select(process: ProcessSummary) {
     setSelectedId(process.id);
     setQuery(`${process.internalCode} · ${process.title}`);

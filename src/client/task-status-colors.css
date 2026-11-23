@@ -1,0 +1,67 @@
+/* Cores por situação — SOMENTE nos cards de tarefa (página Tarefas) e nas linhas de tarefa dentro do processo.
+   A fazer = vermelho · Em andamento = laranja · Concluída = verde. Carregado por último para vencer os temas. */
+
+.task-card.task-status-todo { --ts-bg: #fdeceb; --ts-border: #e0867d; --ts-bar: #c0392f; --ts-title: #5c1a14; --ts-text: #7a3b34; --ts-foot: #efc3be; }
+.task-card.task-status-in_progress { --ts-bg: #fff1de; --ts-border: #e8a355; --ts-bar: #d97706; --ts-title: #5a3407; --ts-text: #7d5320; --ts-foot: #f2d3a6; }
+.task-card.task-status-done { --ts-bg: #e7f5ea; --ts-border: #7fbf8f; --ts-bar: #2f8a4a; --ts-title: #1f4f2d; --ts-text: #3f6b4b; --ts-foot: #bfe0c7; }
+.task-card.task-status-todo, .task-card.task-status-in_progress, .task-card.task-status-done {
+  border-color: var(--ts-border); border-left: 5px solid var(--ts-bar); background: var(--ts-bg); box-shadow: 0 1px 4px color-mix(in srgb, var(--ts-bar) 18%, transparent);
+}
+.task-card.task-status-todo > strong, .task-card.task-status-in_progress > strong, .task-card.task-status-done > strong { color: var(--ts-title); }
+.task-card.task-status-todo > p, .task-card.task-status-in_progress > p, .task-card.task-status-done > p,
+.task-card.task-status-todo > small, .task-card.task-status-in_progress > small, .task-card.task-status-done > small { color: var(--ts-text); }
+.task-card.task-status-todo footer, .task-card.task-status-in_progress footer, .task-card.task-status-done footer { border-top-color: var(--ts-foot); }
+.task-card.task-status-todo .task-progress span { background: linear-gradient(90deg, #e57368, #c0392f); }
+.task-card.task-status-in_progress .task-progress span { background: linear-gradient(90deg, #f2b25c, #d97706); }
+.task-card.task-status-done > strong { text-decoration-color: color-mix(in srgb, var(--ts-bar) 45%, transparent); }
+
+:root[data-theme="dark"] .task-card.task-card.task-card.task-status-todo { --ts-bg: #3a1816; --ts-border: #b5483e; --ts-bar: #e0584d; --ts-title: #ffe3df; --ts-text: #f0c9c4; --ts-foot: rgb(224 88 77 / 35%); }
+:root[data-theme="dark"] .task-card.task-card.task-card.task-status-in_progress { --ts-bg: #3a2612; --ts-border: #c9822c; --ts-bar: #f08c1d; --ts-title: #ffeed8; --ts-text: #f0d6b2; --ts-foot: rgb(240 140 29 / 35%); }
+:root[data-theme="dark"] .task-card.task-card.task-card.task-status-done { --ts-bg: #16301f; --ts-border: #3f9a5c; --ts-bar: #4fb36f; --ts-title: #def5e5; --ts-text: #b9e2c5; --ts-foot: rgb(79 179 111 / 35%); }
+:root[data-theme="dark"] .task-card.task-card.task-card.task-status-todo, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-in_progress, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-done {
+  border-color: var(--ts-border) !important; border-left: 5px solid var(--ts-bar) !important; background: var(--ts-bg) !important; box-shadow: 0 6px 18px rgb(0 0 0 / 35%) !important;
+}
+:root[data-theme="dark"] .task-card.task-card.task-card.task-status-todo > strong, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-in_progress > strong, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-done > strong { color: var(--ts-title) !important; }
+:root[data-theme="dark"] .task-card.task-card.task-card.task-status-todo > p, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-in_progress > p, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-done > p,
+:root[data-theme="dark"] .task-card.task-card.task-card.task-status-todo > small, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-in_progress > small, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-done > small,
+:root[data-theme="dark"] .task-card.task-card.task-card.task-status-todo footer, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-in_progress footer, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-done footer,
+:root[data-theme="dark"] .task-card.task-card.task-card.task-status-todo .task-card-assignee, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-in_progress .task-card-assignee, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-done .task-card-assignee { color: var(--ts-text) !important; }
+:root[data-theme="dark"] .task-card.task-card.task-card.task-status-todo footer, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-in_progress footer, :root[data-theme="dark"] .task-card.task-card.task-card.task-status-done footer { border-color: var(--ts-foot) !important; }
+
+/* Linhas de tarefa dentro do processo */
+.process-linked-row.task-row-todo { --ts-bg: #fdeceb; --ts-bar: #c0392f; --ts-text: #5c1a14; }
+.process-linked-row.task-row-in_progress { --ts-bg: #fff1de; --ts-bar: #d97706; --ts-text: #5a3407; }
+.process-linked-row.task-row-done { --ts-bg: #e7f5ea; --ts-bar: #2f8a4a; --ts-text: #1f4f2d; }
+:root[data-theme="dark"] .process-linked-row.task-row-todo { --ts-bg: #3a1816; --ts-bar: #e0584d; --ts-text: #ffe3df; }
+:root[data-theme="dark"] .process-linked-row.task-row-in_progress { --ts-bg: #3a2612; --ts-bar: #f08c1d; --ts-text: #ffeed8; }
+:root[data-theme="dark"] .process-linked-row.task-row-done { --ts-bg: #16301f; --ts-bar: #4fb36f; --ts-text: #def5e5; }
+.process-linked-row.task-row-todo, .process-linked-row.task-row-in_progress, .process-linked-row.task-row-done { margin: 4px 0; border-left: 5px solid var(--ts-bar); background: var(--ts-bg); }
+:root[data-theme="dark"] .process-linked-row.task-row-todo, :root[data-theme="dark"] .process-linked-row.task-row-in_progress, :root[data-theme="dark"] .process-linked-row.task-row-done { background: var(--ts-bg) !important; border-left: 5px solid var(--ts-bar) !important; }
+.process-linked-row.task-row-todo > span, .process-linked-row.task-row-in_progress > span, .process-linked-row.task-row-done > span,
+.process-linked-row.task-row-todo > svg, .process-linked-row.task-row-in_progress > svg, .process-linked-row.task-row-done > svg { color: var(--ts-text); }
+:root[data-theme="dark"] .process-linked-row.task-row-todo > span, :root[data-theme="dark"] .process-linked-row.task-row-in_progress > span, :root[data-theme="dark"] .process-linked-row.task-row-done > span { color: var(--ts-text) !important; }
+:root[data-theme="dark"] .process-linked-row.task-row-todo small, :root[data-theme="dark"] .process-linked-row.task-row-in_progress small, :root[data-theme="dark"] .process-linked-row.task-row-done small { color: var(--ts-text) !important; opacity: .85; }
+.process-linked-row.task-row-todo > b, .process-linked-row.task-row-in_progress > b, .process-linked-row.task-row-done > b { padding: 3px 9px; border-radius: 999px; background: var(--ts-bar); color: #fff; font-size: 10px; }
+
+/* Pop-ups de tarefas pendentes do usuário (somente os itens de TAREFA; intimações ficam como estavam) */
+.task-alert-item.task-alert-task-todo { --ts-bg: #fdeceb; --ts-bar: #c0392f; --ts-border: #e0867d; --ts-title: #5c1a14; --ts-text: #7a3b34; }
+.task-alert-item.task-alert-task-in_progress { --ts-bg: #fff1de; --ts-bar: #d97706; --ts-border: #e8a355; --ts-title: #5a3407; --ts-text: #7d5320; }
+.task-alert-item.task-alert-task-done { --ts-bg: #e7f5ea; --ts-bar: #2f8a4a; --ts-border: #7fbf8f; --ts-title: #1f4f2d; --ts-text: #3f6b4b; }
+:root[data-theme="dark"] .task-alert-item.task-alert-task-todo { --ts-bg: #3a1816; --ts-bar: #e0584d; --ts-border: #b5483e; --ts-title: #ffe3df; --ts-text: #f0c9c4; }
+:root[data-theme="dark"] .task-alert-item.task-alert-task-in_progress { --ts-bg: #3a2612; --ts-bar: #f08c1d; --ts-border: #c9822c; --ts-title: #ffeed8; --ts-text: #f0d6b2; }
+:root[data-theme="dark"] .task-alert-item.task-alert-task-done { --ts-bg: #16301f; --ts-bar: #4fb36f; --ts-border: #3f9a5c; --ts-title: #def5e5; --ts-text: #b9e2c5; }
+.task-alert-item.task-alert-task-todo, .task-alert-item.task-alert-task-in_progress, .task-alert-item.task-alert-task-done,
+:root[data-theme="dark"] .task-alert-item.task-alert-task-todo, :root[data-theme="dark"] .task-alert-item.task-alert-task-in_progress, :root[data-theme="dark"] .task-alert-item.task-alert-task-done {
+  border-color: var(--ts-border); border-left: 5px solid var(--ts-bar); background: var(--ts-bg);
+}
+.task-alert-item.task-alert-task-todo:hover, .task-alert-item.task-alert-task-in_progress:hover, .task-alert-item.task-alert-task-done:hover,
+:root[data-theme="dark"] .task-alert-item.task-alert-task-todo:hover, :root[data-theme="dark"] .task-alert-item.task-alert-task-in_progress:hover, :root[data-theme="dark"] .task-alert-item.task-alert-task-done:hover { filter: brightness(1.06); border-color: var(--ts-bar); background: var(--ts-bg); }
+.task-alert-item.task-alert-task-todo .task-alert-item-copy strong, .task-alert-item.task-alert-task-in_progress .task-alert-item-copy strong, .task-alert-item.task-alert-task-done .task-alert-item-copy strong,
+:root[data-theme="dark"] .task-alert-item.task-alert-task-todo .task-alert-item-copy strong, :root[data-theme="dark"] .task-alert-item.task-alert-task-in_progress .task-alert-item-copy strong, :root[data-theme="dark"] .task-alert-item.task-alert-task-done .task-alert-item-copy strong { color: var(--ts-title); }
+.task-alert-item.task-alert-task-todo .task-alert-item-copy small, .task-alert-item.task-alert-task-in_progress .task-alert-item-copy small, .task-alert-item.task-alert-task-done .task-alert-item-copy small,
+:root[data-theme="dark"] .task-alert-item.task-alert-task-todo .task-alert-item-copy small, :root[data-theme="dark"] .task-alert-item.task-alert-task-in_progress .task-alert-item-copy small, :root[data-theme="dark"] .task-alert-item.task-alert-task-done .task-alert-item-copy small { color: var(--ts-text); }
+.task-alert-item.task-alert-task-todo .task-alert-item-icon, .task-alert-item.task-alert-task-in_progress .task-alert-item-icon, .task-alert-item.task-alert-task-done .task-alert-item-icon,
+:root[data-theme="dark"] .task-alert-item.task-alert-task-todo .task-alert-item-icon, :root[data-theme="dark"] .task-alert-item.task-alert-task-in_progress .task-alert-item-icon, :root[data-theme="dark"] .task-alert-item.task-alert-task-done .task-alert-item-icon { background: var(--ts-bar); color: #fff; }
+.task-alert-item.task-alert-task-todo > svg, .task-alert-item.task-alert-task-in_progress > svg, .task-alert-item.task-alert-task-done > svg { color: var(--ts-text); }
+.task-alert-item.task-alert-task-todo .task-alert-badge, .task-alert-item.task-alert-task-in_progress .task-alert-badge, .task-alert-item.task-alert-task-done .task-alert-badge,
+:root[data-theme="dark"] .task-alert-item.task-alert-task-todo .task-alert-badge, :root[data-theme="dark"] .task-alert-item.task-alert-task-in_progress .task-alert-badge, :root[data-theme="dark"] .task-alert-item.task-alert-task-done .task-alert-badge { background: var(--ts-bar); border-color: var(--ts-bar); color: #fff; }

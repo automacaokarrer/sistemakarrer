@@ -6,9 +6,9 @@ import type { AppEnv, SessionUser } from "./types";
 const DEFAULT_LINK_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_LINK_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 const MANUAL_ACCESS_EXPIRY = "2099-12-31T23:59:59.999Z";
-const MAX_ACCESSORY_FILE_BYTES = 10 * 1024 * 1024;
-const MAX_ACCESSORY_FILES = 10;
-const MAX_ACCESSORY_TOTAL_BYTES = 50 * 1024 * 1024;
+const MAX_ACCESSORY_FILE_BYTES = 95 * 1024 * 1024;
+const MAX_ACCESSORY_FILES = 20;
+const MAX_ACCESSORY_TOTAL_BYTES = 200 * 1024 * 1024;
 const ACCESSORY_FILE_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
 
 type AccessoryLinkRow = {
@@ -175,7 +175,7 @@ export async function createAccessoryClientLink(request: Request, env: AppEnv, u
 }
 
 export async function getAccessoryAccess(env: AppEnv): Promise<Response> {
-  const row = await env.DB.prepare(`SELECT link.id, link.contact_id AS contactId, link.company_id AS companyId,
+  const result = await env.DB.prepare(`SELECT link.id, link.contact_id AS contactId, link.company_id AS companyId,
       COALESCE(company.trade_name, company.legal_name, contact.name) AS contactName,
       company.legal_name AS companyLegalName, company.trade_name AS companyTradeName, company.cnpj AS companyCnpj,
       company.phone AS companyPhone, company.email AS companyEmail,
@@ -184,8 +184,12 @@ export async function getAccessoryAccess(env: AppEnv): Promise<Response> {
     LEFT JOIN contacts contact ON contact.id = link.contact_id
     LEFT JOIN accessory_companies company ON company.id = link.company_id
     WHERE link.status = 'active'
-    ORDER BY link.created_at DESC LIMIT 1`).bind().first<Record<string, unknown>>();
-  return json({ active: Boolean(row), access: row ?? null });
+    ORDER BY link.created_at DESC`).all<Record<string, unknown>>();
+  const links = result.results;
+  const latest = links[0] ?? null;
+  // Mantém o campo "access" para compatibilidade com a UI atual que lida com "um só" link.
+  // "links" é a lista completa dos ativos em paralelo (Assessorias e clientes diferentes).
+  return json({ active: links.length > 0, access: latest, links });
 }
 
 export async function releaseAccessoryAccess(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
@@ -208,14 +212,25 @@ export async function releaseAccessoryAccess(request: Request, env: AppEnv, user
   const rawToken = tokenValue();
   const linkId = crypto.randomUUID();
   const now = new Date().toISOString();
+  // Múltiplos links ativos em paralelo: só revoga o link prévio da MESMA empresa/contato (evita
+  // duplicatas), mas mantém ativos os links de outras empresas/clientes.
+  const revokeCondition = selectedCompanyId
+    ? "status = 'active' AND company_id = ?1"
+    : contactId ? "status = 'active' AND contact_id = ?1 AND company_id IS NULL"
+    : "0";
+  const revokeBinding = selectedCompanyId ?? contactId ?? "";
   await env.DB.batch([
-    env.DB.prepare("UPDATE accessory_client_links SET status = 'revoked', updated_at = ?1 WHERE status = 'active'").bind(now),
+    env.DB.prepare(`UPDATE accessory_client_links SET status = 'revoked', updated_at = '${now}' WHERE ${revokeCondition}`).bind(revokeBinding),
     env.DB.prepare(`INSERT INTO accessory_client_links
       (id, contact_id, company_id, token_hash, status, expires_at, created_by, created_at, updated_at)
       VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7, ?7)`)
       .bind(linkId, contactId, selectedCompanyId, await digest(rawToken), expiresAt, user.id, now),
   ]);
   await audit(env, user, "accessory.access.release", "accessory_client_link", linkId, { companyId: selectedCompanyId, contactId, expiresAt });
+  // O token raw só é retornado UMA VEZ, aqui, pois só o hash é persistido. Se perdido,
+  // precisa revogar o link e gerar outro — a UI deve mostrar e permitir copiar imediatamente.
+  const publicOrigin = env.ACCESSORY_PUBLIC_ORIGIN?.replace(/\/$/, "") ?? "";
+  const intakeUrl = publicOrigin ? `${publicOrigin}/intake/${rawToken}` : null;
   return json({ active: true, access: {
     id: linkId,
     contactId,
@@ -226,14 +241,22 @@ export async function releaseAccessoryAccess(request: Request, env: AppEnv, user
     companyCnpj: company?.cnpj ?? null,
     expiresAt,
     createdAt: now,
+    token: rawToken,
+    intakeUrl,
   } }, { status: 201 });
 }
 
-export async function revokeAccessoryAccess(env: AppEnv, user: SessionUser): Promise<Response> {
+export async function revokeAccessoryAccess(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
+  const body = await readJson<{ linkId?: unknown }>(request).catch(() => ({} as { linkId?: unknown }));
+  const linkId = cleanText(body.linkId, 160);
   const now = new Date().toISOString();
-  const result = await env.DB.prepare("UPDATE accessory_client_links SET status = 'revoked', updated_at = ?1 WHERE status = 'active'").bind(now).run();
-  await audit(env, user, "accessory.access.revoke", "accessory_client_link", "active", { count: Number(result.meta?.changes ?? 0) });
-  return json({ active: false });
+  const query = linkId
+    ? "UPDATE accessory_client_links SET status = 'revoked', updated_at = ?1 WHERE status = 'active' AND id = ?2"
+    : "UPDATE accessory_client_links SET status = 'revoked', updated_at = ?1 WHERE status = 'active'";
+  const stmt = linkId ? env.DB.prepare(query).bind(now, linkId) : env.DB.prepare(query).bind(now);
+  const result = await stmt.run();
+  await audit(env, user, "accessory.access.revoke", "accessory_client_link", linkId ?? "all-active", { count: Number(result.meta?.changes ?? 0) });
+  return json({ active: false, revokedCount: Number(result.meta?.changes ?? 0) });
 }
 
 export async function getAccessoryIntake(request: Request, env: AppEnv, rawToken: string): Promise<Response> {
@@ -282,22 +305,22 @@ export async function createAccessorySubmission(request: Request, env: AppEnv, r
   }, { status: 201 });
 }
 
-export async function uploadAccessoryFile(request: Request, env: AppEnv, rawToken: string): Promise<Response> {
+export async function uploadAccessoryFile(request: Request, env: AppEnv, rawToken: string, ctx?: ExecutionContext): Promise<Response> {
   const link = await activeLink(env, rawToken);
   const form = await request.formData();
   const submissionId = cleanText(form.get("submissionId"), 160, true)!;
   const file = form.get("file");
   if (!(file instanceof File) || !file.size) throw new HttpError("Selecione um arquivo vÃ¡lido.", 422);
   if (!ACCESSORY_FILE_TYPES.has(file.type.toLowerCase())) throw new HttpError("Envie somente PDF, JPG, PNG, WebP ou imagem HEIC.", 422);
-  if (file.size > MAX_ACCESSORY_FILE_BYTES) throw new HttpError("Cada arquivo deve ter no mÃ¡ximo 10 MB.", 413);
+  if (file.size > MAX_ACCESSORY_FILE_BYTES) throw new HttpError(`Cada arquivo deve ter no máximo ${MAX_ACCESSORY_FILE_BYTES / 1024 / 1024} MB.`, 413);
 
   const submission = await env.DB.prepare("SELECT id FROM accessory_submissions WHERE id = ?1 AND link_id = ?2")
     .bind(submissionId, link.id).first<{ id: string }>();
-  if (!submission) throw new HttpError("Envio nÃ£o encontrado para este link.", 404);
+  if (!submission) throw new HttpError("Envio não encontrado para este link.", 404);
   const totals = await env.DB.prepare("SELECT COUNT(*) AS fileCount, COALESCE(SUM(file_size), 0) AS totalBytes FROM accessory_submission_files WHERE submission_id = ?1 AND status <> 'failed'")
     .bind(submissionId).first<{ fileCount: number; totalBytes: number }>();
-  if ((totals?.fileCount ?? 0) >= MAX_ACCESSORY_FILES) throw new HttpError("Este envio jÃ¡ atingiu o limite de 10 arquivos.", 413);
-  if ((totals?.totalBytes ?? 0) + file.size > MAX_ACCESSORY_TOTAL_BYTES) throw new HttpError("O envio nÃ£o pode ultrapassar 50 MB no total.", 413);
+  if ((totals?.fileCount ?? 0) >= MAX_ACCESSORY_FILES) throw new HttpError(`Este envio já atingiu o limite de ${MAX_ACCESSORY_FILES} arquivos.`, 413);
+  if ((totals?.totalBytes ?? 0) + file.size > MAX_ACCESSORY_TOTAL_BYTES) throw new HttpError(`O envio não pode ultrapassar ${MAX_ACCESSORY_TOTAL_BYTES / 1024 / 1024} MB no total.`, 413);
 
   const buffer = await file.arrayBuffer();
   const sha256 = await bufferHash(buffer);
@@ -336,10 +359,49 @@ export async function uploadAccessoryFile(request: Request, env: AppEnv, rawToke
     throw reason;
   }
   await audit(env, null, "accessory.file.received", "accessory_submission_file", fileId, { submissionId, mimeType: file.type, fileSize: file.size });
+  // Dispara extração em background. Fica isolada para falha não derrubar o upload.
+  if (ctx) {
+    ctx.waitUntil((async () => {
+      try {
+        const { extractSubmission } = await import("./accessory-extract");
+        await extractSubmission(env, submissionId);
+      } catch (reason) {
+        try {
+          await env.DB.prepare(`INSERT INTO api_hub_events (id, source, event_type, instance_ref, status, detail)
+            VALUES (?1, 'accessory', 'accessory.extract', ?2, 'error', ?3)`)
+            .bind(crypto.randomUUID(), submissionId, reason instanceof Error ? reason.message.slice(0, 500) : "Falha desconhecida na extração.").run();
+        } catch {
+          // Monitor opcional.
+        }
+      }
+      // Arquiva no Drive (Assessoria / mês / cliente). Roda mesmo se a extração falhou: o documento não pode ficar só no R2.
+      try {
+        const { syncAccessoryFilesToDrive } = await import("./accessory-drive");
+        await syncAccessoryFilesToDrive(env, submissionId);
+      } catch {
+        // syncAccessoryFilesToDrive já registra o erro por arquivo; o agendador tenta de novo.
+      }
+    })());
+  }
   return publicJson(request, env, {
     file: { id: fileId, submissionId, originalName, mimeType: file.type, fileSize: file.size, status: "stored" },
     deduplicated: false,
   }, { status: 201 });
+}
+
+// Endpoint interno para reprocessar manualmente um submission (admin).
+export async function reextractAccessorySubmission(env: AppEnv, submissionId: string, ctx?: ExecutionContext): Promise<Response> {
+  const submission = await env.DB.prepare("SELECT id FROM accessory_submissions WHERE id = ?1").bind(submissionId).first<{ id: string }>();
+  if (!submission) throw new HttpError("Submission não encontrada.", 404);
+  const run = async () => {
+    const { extractSubmission } = await import("./accessory-extract");
+    await extractSubmission(env, submissionId);
+    const { syncAccessoryFilesToDrive } = await import("./accessory-drive");
+    await syncAccessoryFilesToDrive(env, submissionId);
+  };
+  if (ctx) ctx.waitUntil(run().catch(() => undefined));
+  else await run();
+  return json({ ok: true, submissionId, status: "processing" }, { status: 202 });
 }
 
 export async function listAccessoryProcessCards(env: AppEnv, url: URL): Promise<Response> {
@@ -402,4 +464,59 @@ export async function registerAccessoryProcessCard(request: Request, env: AppEnv
   ]);
   await audit(env, user, "accessory.card.registered", "accessory_process_card", cardId, { processId });
   return json({ ok: true, cardId, processId, alreadyRegistered: false });
+}
+
+async function purgeAccessorySubmission(env: AppEnv, submissionId: string): Promise<number> {
+  const files = await env.DB.prepare("SELECT storage_key AS storageKey FROM accessory_submission_files WHERE submission_id = ?1").bind(submissionId).all<{ storageKey: string }>();
+  let filesRemoved = 0;
+  for (const file of files.results ?? []) {
+    if (file.storageKey) {
+      await env.MEDIA.delete(file.storageKey).catch(() => undefined);
+      filesRemoved++;
+    }
+  }
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM accessory_submission_files WHERE submission_id = ?1").bind(submissionId),
+    env.DB.prepare("DELETE FROM accessory_process_drafts WHERE submission_id = ?1").bind(submissionId),
+    env.DB.prepare("DELETE FROM accessory_submissions WHERE id = ?1").bind(submissionId),
+  ]);
+  return filesRemoved;
+}
+
+export async function sweepAccessoryOrphans(env: AppEnv): Promise<{ submissionsRemoved: number; filesRemoved: number }> {
+  const orphans = await env.DB.prepare(`
+    SELECT s.id AS id FROM accessory_submissions s
+    WHERE NOT EXISTS (SELECT 1 FROM accessory_process_cards c WHERE c.submission_id = s.id)
+  `).bind().all<{ id: string }>();
+  let filesRemoved = 0;
+  const rows = orphans.results ?? [];
+  for (const row of rows) {
+    filesRemoved += await purgeAccessorySubmission(env, row.id);
+  }
+  return { submissionsRemoved: rows.length, filesRemoved };
+}
+
+export async function deleteAccessoryProcessCard(env: AppEnv, user: SessionUser, cardId: string): Promise<Response> {
+  const card = await env.DB.prepare("SELECT id, submission_id AS submissionId FROM accessory_process_cards WHERE id = ?1").bind(cardId).first<{ id: string; submissionId: string }>();
+  if (!card) throw new HttpError("Card de Assessoria não encontrado.", 404);
+  const submissionId = card.submissionId;
+  const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM accessory_process_cards WHERE submission_id = ?1").bind(submissionId).first<{ n: number }>();
+  const isLast = before ? Number(before.n) <= 1 : true;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM accessory_extracted_fields WHERE card_id = ?1").bind(cardId),
+    env.DB.prepare("DELETE FROM accessory_card_files WHERE card_id = ?1").bind(cardId),
+    env.DB.prepare("DELETE FROM accessory_process_cards WHERE id = ?1").bind(cardId),
+  ]);
+  let filesRemoved = 0;
+  if (isLast) filesRemoved = await purgeAccessorySubmission(env, submissionId);
+  const sweep = await sweepAccessoryOrphans(env);
+  const totalFiles = filesRemoved + sweep.filesRemoved;
+  await audit(env, user, "accessory.card.deleted", "accessory_process_card", cardId, { submissionId, filesRemoved: totalFiles, orphansRemoved: sweep.submissionsRemoved });
+  return json({ ok: true, cardId, submissionId, filesRemoved: totalFiles, submissionRemoved: isLast, orphansRemoved: sweep.submissionsRemoved });
+}
+
+export async function cleanupAccessoryOrphans(env: AppEnv, user: SessionUser): Promise<Response> {
+  const result = await sweepAccessoryOrphans(env);
+  await audit(env, user, "accessory.orphans.cleanup", "accessory", "sweep", result);
+  return json({ ok: true, ...result });
 }

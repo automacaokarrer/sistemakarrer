@@ -37,7 +37,13 @@ describe("classificação automática de leads", () => {
   it("atualiza o banco e nunca sobrescreve uma classificação manual", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
-      sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0001_initial.sql"), "utf8"));
+      for (const migration of ["0001_initial.sql", "0006_conversation_waiting.sql", "0011_luna_conversation_control.sql", "0064_zapi_channel_threads.sql", "0068_message_kinds.sql"]) {
+        sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
+      }
+      sqlite.exec(`CREATE TRIGGER test_conversation_channel AFTER INSERT ON conversations
+        BEGIN INSERT OR IGNORE INTO conversation_channels (id, conversation_id, contact_id, instance_ref, classification, classification_source, score) VALUES (NEW.id, NEW.id, NEW.contact_id, 'env-default', NEW.classification, NEW.classification_source, NEW.score); END;
+        CREATE TRIGGER test_message_channel AFTER INSERT ON messages WHEN NEW.channel_id IS NULL
+        BEGIN UPDATE messages SET channel_id = NEW.conversation_id WHERE id = NEW.id; END;`);
       sqlite.prepare("INSERT INTO contacts (id, phone) VALUES (?, ?), (?, ?)")
         .run("contact-auto", "5592000000001", "contact-manual", "5592000000002");
       sqlite.prepare("INSERT INTO conversations (id, contact_id) VALUES (?, ?)").run("auto", "contact-auto");
@@ -49,6 +55,7 @@ describe("classificação automática de leads", () => {
       let broadcasts = 0;
       const prepare = (query: string) => ({
         bind: (...values: unknown[]) => ({
+          first: async () => sqlite.prepare(query).get(...values as []) ?? null,
           all: async () => ({ results: sqlite.prepare(query).all(...values as []) }),
           run: async () => {
             const result = sqlite.prepare(query).run(...values as []);
@@ -61,9 +68,9 @@ describe("classificação automática de leads", () => {
       await refreshAutomaticLeadClassification(env, "auto");
       await refreshAutomaticLeadClassification(env, "manual");
 
-      expect(sqlite.prepare("SELECT classification, classification_source, score FROM conversations WHERE id = ?").get("auto"))
+      expect(sqlite.prepare("SELECT classification, classification_source, score FROM conversation_channels WHERE id = ?").get("auto"))
         .toMatchObject({ classification: "hot", classification_source: "automatic" });
-      expect(sqlite.prepare("SELECT classification, classification_source, score FROM conversations WHERE id = ?").get("manual"))
+      expect(sqlite.prepare("SELECT classification, classification_source, score FROM conversation_channels WHERE id = ?").get("manual"))
         .toEqual({ classification: "cold", classification_source: "manual", score: 25 });
       expect(broadcasts).toBe(1);
     } finally { sqlite.close(); }

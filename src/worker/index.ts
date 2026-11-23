@@ -1,3 +1,4 @@
+import { getMapTile } from "./map-tiles";
 import { activateUser, authStatus, bootstrap, changePassword, login, logout, recordActivity, requireAdmin, requireAnyPermission, requirePermission, requireSettings, requireUser, resetPassword, touchPresence } from "./auth";
 export { ChatRoom } from "./chat-room";
 import { HttpError, error, json, readJson, routeMatch } from "./http";
@@ -5,14 +6,17 @@ import {
   addNote,
   createContact,
   updateContact,
+  getContact,
   getContactAvatar,
   getMedia,
+  getSignedMedia,
   leadSummary,
   listConversationNotes,
   listConversationTimeline,
   listContacts,
   listConversations,
   updateConversationArchive,
+  updateConversationInstance,
   listMessages,
   listConversationAssignmentEvents,
   listConversationEntryEvents,
@@ -23,6 +27,10 @@ import {
   updateConversationStatus,
   sendMessage,
   sendMediaMessage,
+  sendSharedItem,
+  markLeadLost,
+  reopenLead,
+  quickStartContact,
   updateClassification,
   updateLeadStage,
   uploadMedia,
@@ -35,21 +43,25 @@ import { DRIVE_ROOM, INBOX_ROOM, TEAM_ROOM } from "./realtime";
 import { handleLunaRequest } from "./luna";
 import { listConversationTags, updateConversationTag } from "./tags";
 import { getLinkPreview } from "./link-preview";
-import { deleteMessage, editMessage } from "./message-actions";
-import { getTeamImage, listTeamMessages, markTeamRead, postTeamMessage, teamChatSummary } from "./team-chat";
+import { deleteMessage, editMessage, setMessageTaskDone } from "./message-actions";
+import { getTeamAudio, getTeamImage, listTeamMessages, markTeamRead, postTeamMessage, teamChatSummary } from "./team-chat";
 import { listActivity } from "./activity";
 import { getZApiHealth } from "./zapi";
 import { calendarReport, confirmCalendarSuggestion, createCalendarEvent, deleteCalendarEvent, listCalendarEvents, rejectCalendarSuggestion, updateCalendarEvent, updateCalendarSuggestion } from "./calendar";
 import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
-import { backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
-import { createProcess, deleteProcess, getProcess, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, updateProcess } from "./processes";
+import { backfillCriminalAlerts, backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
+import { backfillImportedProcesses, createProcess, deleteProcess, getProcess, importProcesses, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, updateProcess } from "./processes";
 import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process-drafts";
 import { legalReferralHistory, listLegalReferrals, updateLegalReferral } from "./legal-referrals";
 import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
-import { createApiHubInstance, deleteApiHubSecret, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubEnvSecrets, listApiHubInstances, saveApiHubSecret } from "./api-hub";
+import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
+import { listZApiChannels } from "./zapi-channels";
+import { handleMcpRoute } from "./mcp";
+import { clientIp, consumeHit } from "./rate-limit";
+import { appOrigin, listMcpConnections, revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
-import { accessoryCorsOptions, accessoryPublicError, createAccessoryCompany, createAccessorySubmission, getAccessoryAccess, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
+import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
   return json(payload, { status, headers: { "Set-Cookie": cookie } });
@@ -85,6 +97,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   }
   if (method === "POST" && pathname === "/api/auth/register") {
     if (await isMaintenanceActive(env)) throw new HttpError("O cadastro de novos acessos está suspenso durante a manutenção.", 503);
+    // Cadastro público: no máximo 5 pedidos por hora por IP (evita e-mail bombing e lixo no armazenamento).
+    await consumeHit(env, `register:${clientIp(request)}`, 5, 3_600_000);
     return registerUser(request, env);
   }
 
@@ -97,6 +111,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/drive/oauth-callback") {
     return completeDriveOAuth(request, env);
   }
+  // Mídia assinada pública: Z-API baixa documentos grandes do R2 via HMAC + expiração curta.
+  const signedMedia = routeMatch(pathname, /^\/api\/media\/signed\/(.+)$/);
+  if (method === "GET" && signedMedia) {
+    return getSignedMedia(env, decodeURIComponent(signedMedia[1]), url);
+  }
 
   const accessoryIntake = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?$/);
   const accessorySubmission = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?\/submissions$/);
@@ -104,9 +123,25 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "OPTIONS" && (accessoryIntake || accessorySubmission || accessoryFileUpload)) return accessoryCorsOptions(request, env);
   if (method === "GET" && accessoryIntake) return getAccessoryIntake(request, env, accessoryIntake[1] ? decodeURIComponent(accessoryIntake[1]) : "");
   if (method === "POST" && accessorySubmission) return createAccessorySubmission(request, env, accessorySubmission[1] ? decodeURIComponent(accessorySubmission[1]) : "");
-  if (method === "POST" && accessoryFileUpload) return uploadAccessoryFile(request, env, accessoryFileUpload[1] ? decodeURIComponent(accessoryFileUpload[1]) : "");
+  if (method === "POST" && accessoryFileUpload) return uploadAccessoryFile(request, env, accessoryFileUpload[1] ? decodeURIComponent(accessoryFileUpload[1]) : "", ctx);
 
   const user = await requireUser(request, env);
+  if (method === "GET" && pathname === "/api/mcp/connections") {
+    const origin = appOrigin(env, request);
+    return json({ serverUrl: `${origin}/mcp`, connections: await listMcpConnections(env, user), isAdmin: user.role === "admin" });
+  }
+  const mcpActions = routeMatch(pathname, /^\/api\/mcp\/connections\/([^/]+)\/actions$/);
+  if (method === "POST" && mcpActions) {
+    const input = await readJson<{ allow?: unknown }>(request);
+    if (typeof input.allow !== "boolean") throw new HttpError("Informe allow: true ou false.", 422);
+    await setMcpConnectionActions(env, user, decodeURIComponent(mcpActions[1]), input.allow);
+    return json({ ok: true, allowActions: input.allow });
+  }
+  const mcpRevoke = routeMatch(pathname, /^\/api\/mcp\/connections\/([^/]+)\/revoke$/);
+  if (method === "POST" && mcpRevoke) {
+    await revokeMcpConnection(env, user, decodeURIComponent(mcpRevoke[1]));
+    return json({ ok: true });
+  }
   if (pathname.startsWith("/api/api-hub/")) requireAdmin(user);
   if (method === "GET" && pathname === "/api/api-hub/summary") return getApiHubSummary(env);
   if (method === "GET" && pathname === "/api/api-hub/events") return getApiHubEvents(env, url);
@@ -114,6 +149,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && pathname === "/api/api-hub/zapi/instances") return createApiHubInstance(request, env, user);
   if (method === "POST" && pathname === "/api/api-hub/secrets") return saveApiHubSecret(request, env, user);
   if (method === "POST" && pathname === "/api/api-hub/secrets/import-env") return importApiHubEnvSecrets(env, user);
+  const apiHubSecretReveal = routeMatch(pathname, /^\/api\/api-hub\/secrets\/([^/]+)\/reveal$/);
+  if (method === "POST" && apiHubSecretReveal) return revealApiHubSecret(env, user, decodeURIComponent(apiHubSecretReveal[1]));
   const apiHubSecret = routeMatch(pathname, /^\/api\/api-hub\/secrets\/([^/]+)$/);
   if (method === "DELETE" && apiHubSecret) return deleteApiHubSecret(env, decodeURIComponent(apiHubSecret[1]));
   const apiHubInstance = routeMatch(pathname, /^\/api\/api-hub\/zapi\/instances\/([^/]+)\/(qr|status)$/);
@@ -121,6 +158,14 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     const instanceRef = decodeURIComponent(apiHubInstance[1]);
     return apiHubInstance[2] === "qr" ? getApiHubQrCode(env, instanceRef) : getApiHubInstanceStatus(env, instanceRef);
   }
+  const apiHubManagedInstance = routeMatch(pathname, /^\/api\/api-hub\/zapi\/instances\/([^/]+)$/);
+  if (method === "PUT" && apiHubManagedInstance) return updateApiHubInstance(request, env, user, decodeURIComponent(apiHubManagedInstance[1]));
+  const apiHubDisconnect = routeMatch(pathname, /^\/api\/api-hub\/zapi\/instances\/([^/]+)\/disconnect$/);
+  if (method === "POST" && apiHubDisconnect) { requireAdmin(user); return disconnectApiHubInstance(env, decodeURIComponent(apiHubDisconnect[1])); }
+  const apiHubImport = routeMatch(pathname, /^\/api\/api-hub\/zapi\/instances\/([^/]+)\/import-chats$/);
+  if (method === "POST" && apiHubImport) { requireAdmin(user); return importApiHubChats(env, decodeURIComponent(apiHubImport[1]), ctx); }
+  const apiHubBackfill = routeMatch(pathname, /^\/api\/api-hub\/zapi\/instances\/([^/]+)\/backfill-names$/);
+  if (method === "POST" && apiHubBackfill) { requireAdmin(user); return backfillApiHubContactNames(env, decodeURIComponent(apiHubBackfill[1]), ctx); }
   if (method === "POST" && pathname === "/api/auth/presence") {
     await touchPresence(request, env, user);
     return json({ ok: true });
@@ -137,6 +182,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/team-chat/ws") return env.CHAT_ROOMS.getByName(TEAM_ROOM).fetch(request);
   const teamImage = routeMatch(pathname, /^\/api\/team-chat\/messages\/([^/]+)\/image$/);
   if (method === "GET" && teamImage) return getTeamImage(env, teamImage[1]);
+  const teamAudio = routeMatch(pathname, /^\/api\/team-chat\/messages\/([^/]+)\/audio$/);
+  if (method === "GET" && teamAudio) return getTeamAudio(request, env, teamAudio[1]);
   const chatUserAvatar = routeMatch(pathname, /^\/api\/chat\/users\/([^/]+)\/avatar$/);
   if (method === "GET" && chatUserAvatar) {
     requireAnyPermission(user, ["chat", "leads"]);
@@ -163,35 +210,45 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return updateMaintenanceSettings(request, env, user);
   }
   if (method === "GET" && pathname === "/api/accessory/access") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["accessory", "settings"]);
     return getAccessoryAccess(env);
   }
   if (method === "POST" && pathname === "/api/accessory/access") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["accessory", "settings"]);
     return releaseAccessoryAccess(request, env, user);
   }
   if (method === "POST" && pathname === "/api/accessory/access/revoke") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
-    return revokeAccessoryAccess(env, user);
+    requireAnyPermission(user, ["accessory", "settings"]);
+    return revokeAccessoryAccess(request, env, user);
   }
   if (method === "GET" && pathname === "/api/accessory/companies") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["accessory", "settings"]);
     return listAccessoryCompanies(env);
   }
   if (method === "POST" && pathname === "/api/accessory/companies") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["accessory", "settings"]);
     return createAccessoryCompany(request, env, user);
   }
   if (method === "GET" && pathname === "/api/accessory/process-cards") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["accessory", "settings"]);
     return listAccessoryProcessCards(env, url);
+  }
+  if (method === "POST" && pathname === "/api/accessory/cleanup-orphans") {
+    requireAnyPermission(user, ["accessory", "settings"]);
+    return cleanupAccessoryOrphans(env, user);
   }
   const accessoryCard = routeMatch(pathname, /^\/api\/accessory\/process-cards\/([^/]+)$/);
   if (accessoryCard) {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["accessory", "settings"]);
     const cardId = decodeURIComponent(accessoryCard[1]);
     if (method === "GET") return getAccessoryProcessCard(env, cardId);
     if (method === "POST") return registerAccessoryProcessCard(request, env, user, cardId);
+    if (method === "DELETE") return deleteAccessoryProcessCard(env, user, cardId);
+  }
+  const accessoryExtract = routeMatch(pathname, /^\/api\/accessory\/submissions\/([^/]+)\/extract$/);
+  if (method === "POST" && accessoryExtract) {
+    requireAnyPermission(user, ["accessory", "settings"]);
+    return reextractAccessorySubmission(env, decodeURIComponent(accessoryExtract[1]), ctx);
   }
   if (method === "GET" && pathname === "/api/settings/activity") {
     requireAdmin(user);
@@ -205,6 +262,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requirePermission(user, "chat");
     return listChatAttendants(env);
   }
+  if (method === "GET" && pathname === "/api/chat/zapi-channels") {
+    requirePermission(user, "chat");
+    return json({ channels: await listZApiChannels(env) });
+  }
   if (method === "POST" && pathname === "/api/settings/users") {
     requireAdmin(user);
     return createUser(request, env, user);
@@ -212,6 +273,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/conversations") {
     requireAnyPermission(user, ["chat", "leads"]);
     return listConversations(env, url, user);
+  }
+  const conversationInstance = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/instance$/);
+  if (method === "PATCH" && conversationInstance) {
+    requirePermission(user, "chat");
+    return updateConversationInstance(request, env, user, decodeURIComponent(conversationInstance[1]));
   }
   if (method === "GET" && pathname === "/api/leads/summary") {
     requirePermission(user, "leads");
@@ -222,25 +288,25 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return listLeadAttendants(env);
   }
   if (method === "GET" && pathname === "/api/calendar/events") {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["agenda", "settings"]);
     return listCalendarEvents(env, url, ctx);
   }
   if (method === "GET" && pathname === "/api/calendar/report") {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["agenda", "settings"]);
     return calendarReport(env, url);
   }
   if (method === "POST" && pathname === "/api/calendar/events") {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["agenda", "settings"]);
     return createCalendarEvent(request, env, user);
   }
   const calendarSuggestionEdit = routeMatch(pathname, /^\/api\/calendar\/suggestions\/([^/]+)$/);
   if (method === "PATCH" && calendarSuggestionEdit) {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["agenda", "settings"]);
     return updateCalendarSuggestion(request, env, user, decodeURIComponent(calendarSuggestionEdit[1]));
   }
   const calendarSuggestion = routeMatch(pathname, /^\/api\/calendar\/suggestions\/([^/]+)\/(confirm|reject)$/);
   if (method === "POST" && calendarSuggestion) {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["agenda", "settings"]);
     const suggestionId = decodeURIComponent(calendarSuggestion[1]);
     return calendarSuggestion[2] === "confirm"
       ? confirmCalendarSuggestion(env, user, suggestionId)
@@ -248,82 +314,90 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   }
   const calendarEvent = routeMatch(pathname, /^\/api\/calendar\/events\/([^/]+)$/);
   if (method === "PATCH" && calendarEvent) {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["agenda", "settings"]);
     return updateCalendarEvent(request, env, user, calendarEvent[1]);
   }
   if (method === "DELETE" && calendarEvent) {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["agenda", "settings"]);
     return deleteCalendarEvent(env, user, calendarEvent[1]);
   }
   if (method === "GET" && pathname === "/api/tasks") {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["tasks", "settings"]);
     return listTasks(env, url, user);
   }
   if (method === "POST" && pathname === "/api/tasks") {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["tasks", "settings"]);
     return createTask(request, env, user);
   }
   const processTask = routeMatch(pathname, /^\/api\/processes\/([^/]+)\/tasks$/);
   if (method === "POST" && processTask) {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["tasks", "processes", "settings"]);
     return createTask(request, env, user, decodeURIComponent(processTask[1]));
   }
   const task = routeMatch(pathname, /^\/api\/tasks\/([^/]+)$/);
   if (method === "PATCH" && task) {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["tasks", "settings"]);
     return updateTask(request, env, user, task[1]);
   }
   if (method === "DELETE" && task) {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["tasks", "settings"]);
     return deleteTask(env, user, task[1]);
   }
   if (method === "GET" && pathname === "/api/processes/options") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["processes", "settings"]);
     return listProcessOptions(env, url);
   }
   if (method === "GET" && pathname === "/api/tasks/process-options") {
-    requireAnyPermission(user, ["chat", "leads"]);
+    requireAnyPermission(user, ["tasks", "processes", "settings"]);
     return listTaskProcessOptions(env, url);
   }
   if (method === "GET" && pathname === "/api/processes/alerts") {
-    requireAnyPermission(user, ["clients", "leads", "publications", "settings"]);
-    return processAlerts(env, user);
+    requireAnyPermission(user, ["processes", "publications", "settings"]);
+    return processAlerts(env, user, url.searchParams.get("team") === "1");
   }
   if (method === "GET" && pathname === "/api/processes/report") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["processes", "settings"]);
     return processesReport(env, url);
   }
   if (method === "GET" && pathname === "/api/processes/draft") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["processes", "settings"]);
     return getProcessDraft(env, user);
   }
   if (method === "PUT" && pathname === "/api/processes/draft") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["processes", "settings"]);
     return saveProcessDraft(request, env, user);
   }
   if (method === "DELETE" && pathname === "/api/processes/draft") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["processes", "settings"]);
     return deleteProcessDraft(env, user);
   }
   if (method === "GET" && pathname === "/api/processes") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["processes", "settings"]);
     return listProcesses(env, url);
   }
   if (method === "POST" && pathname === "/api/processes") {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["processes", "settings"]);
     return createProcess(request, env, user);
+  }
+  if (method === "POST" && pathname === "/api/processes/import") {
+    requireAdmin(user);
+    return importProcesses(request, env, user);
+  }
+  if (method === "POST" && pathname === "/api/processes/import/backfill") {
+    requireAdmin(user);
+    return backfillImportedProcesses(env, user);
   }
   const process = routeMatch(pathname, /^\/api\/processes\/([^/]+)$/);
   if (method === "GET" && process) {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["processes", "settings"]);
     return getProcess(env, decodeURIComponent(process[1]));
   }
   if (method === "PATCH" && process) {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["processes", "settings"]);
     return updateProcess(request, env, user, decodeURIComponent(process[1]));
   }
   if (method === "DELETE" && process) {
-    requireAnyPermission(user, ["clients", "leads", "settings"]);
+    requireAnyPermission(user, ["processes", "settings"]);
     return deleteProcess(env, user, decodeURIComponent(process[1]));
   }
   if (method === "GET" && pathname === "/api/publications/summary") {
@@ -352,13 +426,17 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAdmin(user);
     return backfillPublicationDeadlines(env, user);
   }
+  if (method === "POST" && pathname === "/api/publications/criminal-alerts/backfill") {
+    requireAdmin(user);
+    return backfillCriminalAlerts(env, user);
+  }
   if (method === "POST" && pathname === "/api/publications") {
     requireAdmin(user);
     return createManualPublication(request, env, user);
   }
   if (method === "GET" && pathname === "/api/publications") {
     requireAnyPermission(user, ["publications", "settings"]);
-    return listPublications(env, user, url);
+    return listPublications(env, user, url, ctx);
   }
   if (method === "GET" && pathname === "/api/publications/report") {
     requireAnyPermission(user, ["publications", "settings"]);
@@ -384,6 +462,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAnyPermission(user, ["publications", "settings"]);
     return createPublicationTask(request, env, user, decodeURIComponent(publicationTask[1]));
   }
+  const publicationSuggestions = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/process-suggestions$/);
+  if (method === "GET" && publicationSuggestions) {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return publicationProcessSuggestions(env, user, decodeURIComponent(publicationSuggestions[1]));
+  }
   const publicationProcess = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/process$/);
   if (method === "POST" && publicationProcess) {
     requireAnyPermission(user, ["publications", "settings"]);
@@ -407,9 +490,18 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAnyPermission(user, ["chat", "leads", "clients"]);
     return handleLunaRequest(request, env, user);
   }
+  if (method === "POST" && pathname === "/api/contacts/quick") {
+    requirePermission(user, "chat");
+    return quickStartContact(request, env, user);
+  }
+  const mapTile = routeMatch(pathname, /^\/api\/map\/tile\/(\d+)\/(\d+)\/(\d+)$/);
+  if (method === "GET" && mapTile) {
+    requirePermission(user, "chat");
+    return getMapTile(Number(mapTile[1]), Number(mapTile[2]), Number(mapTile[3]));
+  }
   if (method === "GET" && pathname === "/api/contacts") {
-    requirePermission(user, "clients");
-    return listContacts(env);
+    requireAnyPermission(user, ["clients", "leads"]);
+    return listContacts(env, Boolean(user.permissions.clients));
   }
   if (method === "POST" && pathname === "/api/contacts") {
     requirePermission(user, "clients");
@@ -420,10 +512,12 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return listContactDocuments(env);
   }
   if (method === "GET" && pathname === "/api/drive/files") {
+    requireAnyPermission(user, ["drive", "settings"]);
     ctx.waitUntil(ensureDriveWatch(env).catch((reason) => console.error(JSON.stringify({ event: "drive.watch.ensure_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
     return listDriveFiles(env, url);
   }
   if (method === "GET" && pathname === "/api/drive/ws") {
+    requireAnyPermission(user, ["drive", "settings"]);
     return env.CHAT_ROOMS.getByName(DRIVE_ROOM).fetch(request);
   }
   if (method === "GET" && pathname === "/api/drive/connect") {
@@ -431,24 +525,30 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return startDriveOAuth(env, user);
   }
   if (method === "POST" && pathname === "/api/drive/files") {
+    requireAnyPermission(user, ["drive", "settings"]);
     return uploadDriveFiles(request, env, user, url);
   }
   if (method === "POST" && pathname === "/api/drive/folders") {
+    requireAnyPermission(user, ["drive", "settings"]);
     return createDriveFolder(request, env, user);
   }
   const driveFile = routeMatch(pathname, /^\/api\/drive\/files\/([^/]+)$/);
   if (method === "PATCH" && driveFile) {
+    requireAnyPermission(user, ["drive", "settings"]);
     return renameDriveFile(request, env, user, driveFile[1]);
   }
   if (method === "DELETE" && driveFile) {
+    requireAnyPermission(user, ["drive", "settings"]);
     return deleteDriveFile(env, user, driveFile[1]);
   }
   const driveFileDownload = routeMatch(pathname, /^\/api\/drive\/files\/([^/]+)\/download$/);
   if (method === "GET" && driveFileDownload) {
+    requireAnyPermission(user, ["drive", "settings"]);
     return downloadDriveFile(env, driveFileDownload[1], url.searchParams.get("filename"), url.searchParams.get("inline") === "1");
   }
   const driveFileThumbnail = routeMatch(pathname, /^\/api\/drive\/files\/([^/]+)\/thumbnail$/);
   if (method === "GET" && driveFileThumbnail) {
+    requireAnyPermission(user, ["drive", "settings"]);
     return thumbnailDriveFile(env, driveFileThumbnail[1]);
   }
   const documentDownload = routeMatch(pathname, /^\/api\/documents\/([^/]+)\/download$/);
@@ -466,6 +566,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return deleteContactDocument(env, user, documentAction[1]);
   }
   const contactEdit = routeMatch(pathname, /^\/api\/contacts\/([^/]+)$/);
+  if (method === "GET" && contactEdit) {
+    requirePermission(user, "clients");
+    return getContact(env, contactEdit[1]);
+  }
   if (method === "PATCH" && contactEdit) {
     requirePermission(user, "clients");
     return updateContact(request, env, user, contactEdit[1]);
@@ -507,6 +611,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return sendMessage(request, env, user, messages[1], ctx);
   }
 
+  const messageTaskDone = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/messages\/([^/]+)\/task-done$/);
+  if (messageTaskDone && method === "POST") {
+    requirePermission(user, "chat");
+    return setMessageTaskDone(request, env, user, messageTaskDone[1], messageTaskDone[2]);
+  }
   const messageAction = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/messages\/([^/]+)$/);
   if (messageAction && method === "PATCH") {
     requirePermission(user, "chat");
@@ -523,7 +632,23 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return sendMediaMessage(request, env, user, conversationMedia[1], ctx);
   }
 
-  const conversationRead = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/read$/);
+  const conversationShared = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/(location|contact)$/);
+  if (conversationShared && method === "POST") {
+    requirePermission(user, "chat");
+    return sendSharedItem(request, env, user, conversationShared[1], conversationShared[2] as "location" | "contact", ctx);
+  }
+
+  const conversationLoss = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/lead-loss$/);
+  if (conversationLoss && method === "POST") {
+    requirePermission(user, "leads");
+    return markLeadLost(request, env, user, conversationLoss[1]);
+  }
+  if (conversationLoss && method === "DELETE") {
+    requirePermission(user, "leads");
+    return reopenLead(env, user, conversationLoss[1]);
+  }
+
+  const conversationRead = routeMatch(pathname,/^\/api\/conversations\/([^/]+)\/read$/);
   if (conversationRead && method === "POST") {
     requirePermission(user, "chat");
     return markConversationRead(env, user, conversationRead[1]);
@@ -577,17 +702,17 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   }
 
   if (method === "GET" && pathname === "/api/legal-referrals") {
-    requireAnyPermission(user, ["leads", "publications", "settings"]);
+    requireAnyPermission(user, ["legal", "publications", "settings"]);
     return listLegalReferrals(env);
   }
   const legalReferral = routeMatch(pathname, /^\/api\/legal-referrals\/([^/]+)$/);
   if (legalReferral && method === "PATCH") {
-    requireAnyPermission(user, ["leads", "publications", "settings"]);
+    requireAnyPermission(user, ["legal", "publications", "settings"]);
     return updateLegalReferral(request, env, user, decodeURIComponent(legalReferral[1]));
   }
   const legalReferralHistoryRoute = routeMatch(pathname, /^\/api\/legal-referrals\/([^/]+)\/history$/);
   if (legalReferralHistoryRoute && method === "GET") {
-    requireAnyPermission(user, ["leads", "publications", "settings"]);
+    requireAnyPermission(user, ["legal", "publications", "settings"]);
     return legalReferralHistory(env, decodeURIComponent(legalReferralHistoryRoute[1]));
   }
 
@@ -665,6 +790,12 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     try {
+      const pathname = new URL(request.url).pathname;
+      const mcpResponse = await handleMcpRoute(request, env);
+      if (mcpResponse) return mcpResponse;
+      if ((request.method === "GET" || request.method === "HEAD") && !pathname.startsWith("/api/")) {
+        return await env.ASSETS.fetch(request);
+      }
       return await routeApi(request, env, ctx);
     } catch (reason) {
       if (reason instanceof HttpError) {
@@ -688,5 +819,7 @@ export default {
       ctx.waitUntil(sync);
     }
     ctx.waitUntil(ensureDriveWatch(env).catch((reason) => console.error(JSON.stringify({ event: "drive.watch.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
+    // Repete o arquivamento da Assessoria no Drive para arquivos que falharam ou ficaram sem extração.
+    ctx.waitUntil(import("./accessory-drive").then((module) => module.syncAccessoryFilesToDrive(env)).catch((reason) => console.error(JSON.stringify({ event: "accessory.drive.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
   },
 } satisfies ExportedHandler<AppEnv>;

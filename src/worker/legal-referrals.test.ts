@@ -19,9 +19,11 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  for (const migration of ["0001_initial.sql", "0004_user_profiles.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0034_conversation_assignment_events.sql", "0039_legal_referrals.sql"]) {
+  for (const migration of ["0001_initial.sql", "0004_user_profiles.sql", "0006_conversation_waiting.sql", "0011_luna_conversation_control.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0034_conversation_assignment_events.sql", "0039_legal_referrals.sql", "0064_zapi_channel_threads.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
   }
+  sqlite.exec(`CREATE TRIGGER test_conversation_channel AFTER INSERT ON conversations
+    BEGIN INSERT OR IGNORE INTO conversation_channels (id, conversation_id, contact_id, instance_ref) VALUES (NEW.id, NEW.id, NEW.contact_id, 'env-default'); END;`);
 }
 
 function insertUser(sqlite: DatabaseSync, id: string): void {

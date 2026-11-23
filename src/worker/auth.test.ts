@@ -10,7 +10,7 @@ const user: SessionUser = {
   role: "attendant",
   avatarUrl: null,
   professionalRole: "Administrador",
-  permissions: { chat: true, leads: false, clients: false, publications: false, settings: false },
+  permissions: { chat: true, leads: false, clients: false, publications: false, settings: false, agenda: false, tasks: false, processes: false, legal: false, accessory: false, drive: false },
 };
 
 describe("autorização por módulo", () => {
