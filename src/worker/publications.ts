@@ -351,7 +351,7 @@ export function classifyPublicationText(text: string): string {
   return "Intimação";
 }
 
-function heuristicAnalysis(text: string, lawyerName: string, cnj: string | null = null): PublicationAnalysis {
+export function heuristicAnalysis(text: string, lawyerName: string, cnj: string | null = null): PublicationAnalysis {
   const deadline = extractDeadline(text);
   const classification = classifyPublicationText(text);
   const act = summarizeAct(text, cnj);
@@ -612,6 +612,50 @@ async function matchingLawyers(env: AppEnv, text: string, current: LawyerRow): P
   return matched.length ? matched : [current];
 }
 
+function cancellationReasonOf(item: DjenItem): unknown {
+  return item.motivoCancelamento ?? item.motivo_cancelamento ?? null;
+}
+
+function compactText(value: string): string {
+  return value.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** Procura uma intimação já gravada com o mesmo CNJ, data de disponibilização e teor. */
+async function findTextTwin(env: AppEnv, cnj: string, availableOn: string, text: string): Promise<string | null> {
+  const candidates = await env.DB.prepare("SELECT id, original_text AS text FROM judicial_publications WHERE cnj_number = ?1 AND available_on = ?2 AND cancelled_at IS NULL LIMIT 20").bind(cnj, availableOn).all<{ id: string; text: string | null }>();
+  const target = compactText(text);
+  return (candidates.results ?? []).find((row) => row.text && compactText(row.text) === target)?.id ?? null;
+}
+
+export interface DeadlineRule { id: string; days: number; method: CountingMethod; notes: string | null }
+
+/** Regra de prazo configurada (ativa) para o tipo do ato; vence a mais específica (com classe/órgão). Tabela vazia = nenhuma sugestão. */
+export async function findDeadlineRule(env: AppEnv, actType: string, proceduralClass: string | null, courtBody: string | null): Promise<DeadlineRule | null> {
+  try {
+    const rows = await env.DB.prepare("SELECT id, days, method, notes, class_like AS classLike, court_like AS courtLike FROM publication_deadline_rules WHERE active = 1 AND act_type = ?1").bind(actType).all<{ id: string; days: number; method: CountingMethod; notes: string | null; classLike: string | null; courtLike: string | null }>();
+    const likeMatch = (pattern: string | null, value: string | null): boolean => {
+      if (!pattern) return true;
+      if (!value) return false;
+      // LIKE simples: "%" = qualquer trecho; o resto é literal (sem regex, para não interpretar caracteres especiais).
+      const parts = pattern.toLowerCase().split("%");
+      const target = value.toLowerCase();
+      let position = 0;
+      for (const [index, part] of parts.entries()) {
+        if (!part) continue;
+        const found = target.indexOf(part, position);
+        if (found < 0 || (index === 0 && found !== 0)) return false;
+        position = found + part.length;
+      }
+      return parts[parts.length - 1] === "" || target.endsWith(parts[parts.length - 1]);
+    };
+    const matches = (rows.results ?? []).filter((row) => likeMatch(row.classLike, proceduralClass) && likeMatch(row.courtLike, courtBody));
+    matches.sort((a, b) => Number(Boolean(b.classLike)) + Number(Boolean(b.courtLike)) - Number(Boolean(a.classLike)) - Number(Boolean(a.courtLike)));
+    return matches[0] ? { id: matches[0].id, days: matches[0].days, method: matches[0].method, notes: matches[0].notes } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: LawyerRow, actor: SessionUser | null): Promise<"imported" | "updated"> {
   const text = itemText(item);
   if (!text) throw new Error("A comunicação não contém teor textual utilizável.");
@@ -627,11 +671,32 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
   const courtBody = itemString(item, ["nomeOrgao", "nome_orgao", "orgaoJulgador"]);
   const lawyers = await matchingLawyers(env, (item.nomeAdvogado ?? item.nome_advogado ?? "") + " " + text, currentLawyer);
   const analysis = heuristicAnalysis(text, lawyers[0]?.fullName ?? currentLawyer.fullName, cnj);
+  // Sem prazo no teor: usa regra configurada e ATIVA (sempre sugestão, nunca confirmada).
+  if (!analysis.deadline) {
+    const rule = await findDeadlineRule(env, detectActType(text), itemString(item, ["classeProcessual", "nomeClasse", "classe"]), courtBody);
+    if (rule) analysis.deadline = { days: rule.days, method: rule.method, sourceText: `Regra de prazo ${rule.id}${rule.notes ? ` (${rule.notes})` : ""} — NÃO validada pela advogada` };
+  }
+  // Mesma intimação chegando de novo (outro id, mesmo CNJ, data e teor): soma a ocorrência e vincula o advogado, sem duplicar a linha.
+  if (!existing && cnj && availableOn && !cancellationReasonOf(item)) {
+    const twin = await findTextTwin(env, cnj, availableOn, text);
+    if (twin) {
+      // Idempotente: a mesma comunicação repetida em novas sincronizações só conta uma vez.
+      const alreadyMerged = sourcePublicationId
+        ? await env.DB.prepare("SELECT 1 AS found FROM publication_audit_logs WHERE publication_id = ?1 AND action = 'publication.duplicate_merged' AND metadata_json LIKE ?2 LIMIT 1").bind(twin, `%"sourcePublicationId":${JSON.stringify(sourcePublicationId)}%`).first()
+        : null;
+      if (!alreadyMerged) await env.DB.prepare("UPDATE judicial_publications SET occurrences = occurrences + 1 WHERE id = ?1").bind(twin).run();
+      for (const lawyer of lawyers) await env.DB.prepare("INSERT OR IGNORE INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?1, ?2, ?3)").bind(twin, lawyer.id, lawyer.id === currentLawyer.id ? "recipient" : "mentioned").run();
+      if (!alreadyMerged) await env.DB.prepare("INSERT INTO publication_audit_logs (id, publication_id, actor_id, action, metadata_json) VALUES (?1, ?2, ?3, 'publication.duplicate_merged', ?4)").bind(crypto.randomUUID(), twin, actor?.id ?? null, JSON.stringify({ sourcePublicationId })).run();
+      return "updated";
+    }
+  }
   const publicationId = existing?.id ?? crypto.randomUUID();
   const stamp = now();
   const cancellationReason = item.motivoCancelamento ?? item.motivo_cancelamento ?? null;
   const processingStatus = cancellationReason ? "cancelled" : "needs_review";
-  const partiesJson = item.partes === undefined ? null : JSON.stringify(item.partes);
+  // O DJEN costuma mandar as partes em `destinatarios`; guardamos o que vier.
+  const partiesSource = item.partes !== undefined ? item.partes : item.destinatarios;
+  const partiesJson = partiesSource === undefined ? null : JSON.stringify(partiesSource);
   const certificate = sourcePublicationId ? DJEN_API + "/comunicacao/" + encodeURIComponent(String(item.hash ?? sourcePublicationId)) + "/certidao" : null;
   if (existing && existing.contentHash === contentHash && existing.processingStatus === processingStatus) {
     await env.DB.prepare("INSERT OR IGNORE INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?1, ?2, ?3)").bind(existing.id, currentLawyer.id, "recipient").run();

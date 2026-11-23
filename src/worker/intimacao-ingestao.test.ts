@@ -1,0 +1,83 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, vi } from "vitest";
+import { syncPublications } from "./publications";
+import { ATA_DE_SESSAO, ATO_ORDINATORIO_TRF1, CNJ_ATA, SENTENCA_COM_AUDIENCIA } from "./intimacao-fixtures";
+import type { AppEnv } from "./types";
+
+const djen = vi.hoisted(() => ({ items: [] as Array<Record<string, unknown>> }));
+vi.mock("./socks-fetch-cf", () => ({ socksFetch: vi.fn(async () => ({ status: 200, body: JSON.stringify({ items: djen.items }) })) }));
+
+function setup() {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const file of readdirSync(join(process.cwd(), "migrations")).filter((name) => name.endsWith(".sql")).sort()) sqlite.exec(readFileSync(join(process.cwd(), "migrations", file), "utf8"));
+  sqlite.exec("PRAGMA foreign_keys = OFF");
+  sqlite.prepare("INSERT INTO monitored_lawyers (id, full_name, oab_number, oab_state, normalized_identifier) VALUES ('l1', 'Advogado Exemplo', '1111', 'AM', 'am1111')").run();
+  sqlite.prepare("INSERT INTO monitored_lawyers (id, full_name, oab_number, oab_state, normalized_identifier) VALUES ('l2', 'Advogada Dois', '2222', 'AM', 'am2222')").run();
+  const wrap = (sql: string, values: unknown[]) => ({
+    first: async () => sqlite.prepare(sql).get(...values as []) ?? null,
+    all: async () => ({ results: sqlite.prepare(sql).all(...values as []) }),
+    run: async () => ({ meta: { changes: Number(sqlite.prepare(sql).run(...values as []).changes) } }),
+  });
+  const env = {
+    DB: { prepare: (sql: string) => ({ ...wrap(sql, []), bind: (...values: unknown[]) => wrap(sql, values) }), batch: async (list: Array<{ run: () => Promise<unknown> }>) => Promise.all(list.map((item) => item.run())) },
+    CHAT_ROOMS: { getByName: () => ({ broadcast: async () => undefined }) },
+  } as unknown as AppEnv;
+  return { sqlite, env };
+}
+
+const item = (id: number, cnj: string, text: string, extra: Record<string, unknown> = {}) => ({
+  id, numeroProcesso: cnj.replace(/\D/g, ""), siglaTribunal: "TJAM", nomeOrgao: "Vara Única", nomeClasse: "PROCEDIMENTO COMUM", tipoComunicacao: "Intimação",
+  dataDisponibilizacao: "2026-11-20", texto: text, ...extra,
+});
+
+describe("ingestão do DJEN: duplicidade, regra de prazo e partes", () => {
+  it("o mesmo teor (CNJ + data + texto) com outro id não cria linha nova: soma a ocorrência", async () => {
+    const { sqlite, env } = setup();
+    djen.items = [
+      item(1, "1000669-10.2019.4.01.3200", ATO_ORDINATORIO_TRF1),
+      item(2, "1000669-10.2019.4.01.3200", ATO_ORDINATORIO_TRF1),
+      item(3, "1000669-10.2019.4.01.3200", ATO_ORDINATORIO_TRF1 + " Complemento diferente."),
+    ];
+    await syncPublications(env, null, { from: "2026-11-20", to: "2026-11-20" });
+    const rows = sqlite.prepare("SELECT source_publication_id AS id, occurrences FROM judicial_publications ORDER BY source_publication_id").all();
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.id === "1")).toMatchObject({ occurrences: expect.any(Number) });
+    expect(sqlite.prepare("SELECT SUM(occurrences) AS total FROM judicial_publications").get()).toEqual({ total: 3 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM publication_audit_logs WHERE action = 'publication.duplicate_merged'").get()).toEqual({ n: 1 });
+  });
+
+  it("guarda destinatarios quando o DJEN não manda 'partes' e classifica pelo tipo do ato", async () => {
+    const { sqlite, env } = setup();
+    djen.items = [item(10, "0600109-36.2025.8.04.2900", SENTENCA_COM_AUDIENCIA, { destinatarios: [{ nome: "Cliente Teste da Silva", polo: "A" }] }), item(11, CNJ_ATA, ATA_DE_SESSAO)];
+    await syncPublications(env, null, { from: "2026-11-20", to: "2026-11-20" });
+    const sentence = sqlite.prepare("SELECT classification, parties_json AS parties, summary_json AS summary FROM judicial_publications WHERE source_publication_id = '10'").get() as { classification: string; parties: string; summary: string };
+    expect(sentence.classification).toBe("Sentença / decisão");
+    expect(JSON.parse(sentence.parties)[0].nome).toBe("Cliente Teste da Silva");
+    expect(JSON.parse(sentence.summary).determination).toContain("julgo parcialmente procedentes");
+    const ata = sqlite.prepare("SELECT classification, summary_json AS summary FROM judicial_publications WHERE source_publication_id = '11'").get() as { classification: string; summary: string };
+    expect(ata.classification).toBe("Ata de sessão");
+    expect(JSON.parse(ata.summary).whatHappened).toContain("Improcedência");
+  });
+
+  it("regra de prazo ativa gera SUGESTÃO quando o texto não informa prazo; regra inativa ou tabela vazia não gera nada", async () => {
+    const { sqlite, env } = setup();
+    const text = "SENTENÇA Julgo procedente o pedido. Ante o exposto, condeno a ré. Publique-se.";
+    djen.items = [item(20, "0700000-00.2026.8.04.0001", text, { nomeOrgao: "Juizado Especial Cível" })];
+    await syncPublications(env, null, { from: "2026-11-20", to: "2026-11-20" });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM publication_deadlines WHERE kind = 'legal'").get()).toEqual({ n: 0 });
+
+    sqlite.prepare("DELETE FROM judicial_publications").run();
+    sqlite.prepare("INSERT INTO publication_deadline_rules (id, act_type, court_like, days, method, active, validated, notes) VALUES ('r0', 'sentenca', '%juizado%', 10, 'business', 0, 0, 'inativa')").run();
+    await syncPublications(env, null, { from: "2026-11-20", to: "2026-11-20" });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM publication_deadlines WHERE kind = 'legal'").get()).toEqual({ n: 0 });
+
+    sqlite.prepare("DELETE FROM judicial_publications").run();
+    sqlite.prepare("UPDATE publication_deadline_rules SET active = 1 WHERE id = 'r0'").run();
+    await syncPublications(env, null, { from: "2026-11-20", to: "2026-11-20" });
+    const legal = sqlite.prepare("SELECT status, days_count AS days, source_text AS source FROM publication_deadlines WHERE kind = 'legal'").get() as { status: string; days: number; source: string };
+    expect(legal).toMatchObject({ status: "suggested", days: 10 });
+    expect(legal.source).toContain("NÃO validada");
+  });
+});
