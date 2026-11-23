@@ -5,7 +5,7 @@ import { socksFetch } from "./socks-fetch-cf";
 import { holidaysFromDate } from "./holidays";
 import { logProcessTimeline, propagateProcessToTasks } from "./process-timeline";
 import { repairMojibake, repairMojibakeJson } from "./text-normalization";
-import { detectActType, summarizeAct } from "./intimacao-analysis";
+import { cutSignature, detectActType, summarizeAct } from "./intimacao-analysis";
 import { safeDispatchCriminalAlert } from "./criminal-alert";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -379,7 +379,7 @@ export function heuristicAnalysis(text: string, lawyerName: string, cnj: string 
     summary: {
       subject: classification,
       whatHappened: act.whatHappened || firstSentence(text, "A fonte oficial não forneceu um resumo estruturado."),
-      determination: act.determination ?? (act.tipo === "ata_de_sessao" || act.sigiloso ? "Não identificado com segurança no texto." : /julgo|determina|intima|deverá|deve|fica|condeno|defiro|indefiro|declaro|ordeno|manifeste|apresente/i.test(text) ? determinationSentence(text, "Há referência a uma determinação no teor original.") : "Não identificado com segurança no texto."),
+      determination: act.determination ?? (act.tipo === "ata_de_sessao" || act.sigiloso ? "Não identificado com segurança no texto." : /julgo|determina|intima|deverá|deve|fica|condeno|defiro|indefiro|declaro|ordeno|manifeste|apresente/i.test(text) ? determinationSentence(cutSignature(text), "Há referência a uma determinação no teor original.") : "Não identificado com segurança no texto."),
       suggestedAction,
       identifiedDeadline,
       risk: "Não utilizar esta classificação para encerrar a demanda ou confirmar prazo legal sem conferência.",

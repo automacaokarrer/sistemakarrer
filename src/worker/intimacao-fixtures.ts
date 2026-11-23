@@ -37,3 +37,28 @@ Eventuais custas e despesas processuais pendentes serão cobradas na forma da le
 
 export const CNJ_ATA_IMPEDIMENTO = "0699999-99.2025.8.04.1000";
 export const ATA_COM_IMPEDIMENTO = `Ata da 15ª Sessão Ordinária de Julgamento das Turmas Recursais. 10. 0166790-11.2026.8.04.1000 - Recurso Inominado Cível - 1ª Turma Recursal. Relator: Juiz Fulano de Tal. Recorrente: A. Recorrido: B. Decisão principal: 242 - Improcedência - Unânime. 11. 0166791-26.2026.8.04.1000 - Recurso Inominado Cível - 1ª Turma Recursal. Relator: Juiz Fulano de Tal. Recorrente: C. Recorrido: D. Decisão principal: 242 - Improcedência - Unânime. 12. ${CNJ_ATA_IMPEDIMENTO} - Recurso Inominado Cível - 1ª Turma Recursal. Relator: Juiz Fulano de Tal. Impedimentos: 1. Juíza Beltrana Exemplo.). Recorrente: APA Móveis. Recorrido: José Exemplo. Decisão principal: 239 - Não-Provimento, atribuído à(s) parte(s) APA Móveis - Unânime. Magistrado(s) que votaram: Fulano de Tal. 13. 0166793-56.2026.8.04.1000 - Recurso Inominado Cível - 1ª Turma Recursal. Relator: Juiz Fulano de Tal. Recorrente: E. Recorrido: F. Decisão principal: 242 - Improcedência - Unânime.`;
+
+// Casos da conferência em produção (24/11), anonimizados.
+export const SENTENCA_LONGA_COM_DEFIRO = `Trata-se de ação de indenização proposta pela autora contra a concessionária. A autora afirma que o fornecimento de energia foi interrompido por períodos prolongados.
+
+Quanto à gratuidade, a autora comprovou a hipossuficiência. Defiro, portanto, o benefício, nos termos do art. 98 do Código de Processo Civil.
+
+A inversão do ônus da prova já foi deferida como regra de instrução, em razão da hipossuficiência reconhecida.
+
+Ante o exposto, julgo parcialmente procedentes os pedidos para condenar a ré ao pagamento de R$ 3.000,00 a título de danos morais, com correção monetária e juros.
+
+Publique-se. Intimem-se.`;
+
+export const DECISAO_RECURSO_CURTA = `Pelas razões acima destacadas, com fulcro na Súmula 568 do STJ, CONHEÇO E NEGO PROVIMENTO ao presente recurso, mantendo-se a sentença em sua íntegra.
+
+Majoro a condenação em honorários advocatícios para 15% sobre o valor da causa, restando suspensa a exigibilidade, na forma do art. 98, §3º, do CPC.`;
+
+export const DECISAO_CUMPRIMENTO_SEM_TITULO = `Ante o exposto:
+
+a) HOMOLOGO os cálculos da Contadoria de mov. 208.1 e fixo o débito em R$ 62.991,81, atualizado até 30/04/2026;
+
+b) DEFIRO a penhora de ativos financeiros das executadas pelo SISBAJUD, até o limite do débito, com atualização (arts. 835, I, e 854 do CPC). Havendo bloqueio, intimem-se as executadas, na pessoa de seus advogados, para manifestação em 5 (cinco) dias (art. 854, §3º, do CPC).`;
+
+export const ATO_ORDINATORIO_VISTA = `Nesta data, nos termos do art. 203, § 4º, do CPC, e item 1, alínea q, da Portaria SEI n. 2/2025 3ª Vara/SJAM, dou vista obrigatória às partes para manifestação sobre o retorno dos autos da instância superior e para requerer o que entender de direito, pelo prazo de 05 (cinco) dias, remetendo os autos ao arquivo após o decurso. Ato ordinatório praticado por servidor.
+
+Manaus, data da assinatura eletrônica. assinado eletronicamente Servidor (a) OBSERVAÇÃO: Quando da resposta a este expediente, deve ser selecionada a intimação a que ela se refere, sob pena de o sistema não vincular a petição de resposta à intimação, com o consequente lançamento de decurso de prazo.`;

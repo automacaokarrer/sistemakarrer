@@ -50,6 +50,8 @@ export function detectActType(text: string): ActType {
   // Sentença sem o título "SENTENÇA" no começo (comum nos Juizados): relatório dispensado/dispositivo com "julgo extinta/procedente...".
   if (/dispensado (o )?relatorio/.test(normalized) && /\bjulgo\b|extingo|homologo/.test(normalized) && /ante o exposto|diante do exposto|pelo exposto|isto posto/.test(normalized)) return "sentenca";
   if (/\bjulgo\s+(extint|procedente|improcedente|parcialmente)/.test(normalized) && /ante o exposto|diante do exposto|pelo exposto|isto posto/.test(normalized) && distinctCnjCount(text) < 3) return "sentenca";
+  // Decisão sem título (interlocutória ou em recurso): marcador de dispositivo + verbo de decisão, em texto curto e sem lista de processos.
+  if (normalized.length < 12_000 && distinctCnjCount(text) < 3 && /ante o exposto|diante do exposto|pelo exposto|isto posto|pelas razoes/.test(normalized) && /\b(homologo|defiro|indefiro|determino|rejeito|acolho|nego provimento|dou provimento|nao conheco|conheco e (nego|dou))\b/.test(normalized)) return /acordao|por unanimidade|\bturma\b|\bcamara\b/.test(normalized) ? "acordao" : "decisao_monocratica";
   if (/\bacordao\b|\bementa\b/.test(head) && /nego provimento|dou provimento|conheco d[oe]|negaram provimento|deram provimento|por unanimidade/.test(normalized)) return "acordao";
   if (/\bdecisao monocratica\b/.test(head) || (/\bdecisao\b/.test(head) && /\b(defiro|indefiro|decido|determino|nego seguimento|nao conheco)\b/.test(normalized))) return "decisao_monocratica";
   if (/\bdespacho\b/.test(head)) return "despacho";
@@ -76,7 +78,9 @@ export function cutSignature(text: string): string {
 const HEADER_SENTENCE = /^(poder judici[aá]rio|tribunal\b|ju[ií]zo\b|vara\b|comarca\b|turma recursal|estado d[oa]\b|processo\s*(n[ºo°.]|:)|autos n|n[ºo°.]\s*do processo|advogad[oa]s?\s*(\(s\))?:|oab\b|requerente:|requerid[oa]:|autor:|r[eé]u:|recorrente:|recorrid[oa]:|exequente:|executad[oa]:|partes?:|classe:|assunto:|intimad[oa]s?:|destinat[aá]rios?:)/i;
 
 function sentences(text: string): string[] {
-  return text.split(/(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ0-9“"(])/u).map((part) => part.trim()).filter(Boolean);
+  // Abreviações ("art.", "inc.", "fls.", "mov.") não terminam frase: protege o ponto antes de dividir.
+  const protectedText = text.replace(/\b(arts?|inc|al|par|fls?|mov|cf|dr|dra|sr|sra|proc|ref|obs|esp|n|p|pp|v|vs)\.(?=\s)/gi, "$1\u0001");
+  return protectedText.split(/(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÀÂÊÔÃÕÇ0-9“"(])/u).map((part) => part.replace(/\u0001/g, ".").trim()).filter(Boolean);
 }
 
 /** Primeira frase com conteúdo: pula cabeçalho do tribunal, lista de advogados e identificação das partes. */
@@ -99,12 +103,18 @@ export function firstContentSentence(text: string, fallback = ""): string {
   return (fallback || body).slice(0, 500);
 }
 
+const STRONG_MARKER = /(dispositivo\s*[:\-–]?|ante o exposto|diante do exposto|pelo exposto|isto posto|pelas raz[oõ]es)/;
+
 const DISPOSITIVE = /(dispositivo\s*[:\-–]?|ante o exposto|diante do exposto|pelo exposto|isto posto|pelas raz[oõ]es|julgo\s|conhe[cç]o d[oe]|nego provimento|dou provimento|nego seguimento|defiro|indefiro|homologo|declaro extint[ao]|extingo|julgo extint[ao]|determino\s)/i;
 
 /** Trecho do dispositivo/decisão (o que foi efetivamente decidido), sem cabeçalho nem assinatura. */
 export function extractDispositivo(text: string): string | null {
   const body = cutSignature(text);
-  const match = DISPOSITIVE.exec(body);
+  // O dispositivo fica no FIM da decisão: entre os marcadores fortes vale o ÚLTIMO ("defiro" solto na fundamentação não conta).
+  const strong = new RegExp(STRONG_MARKER.source, "gi");
+  let match: RegExpExecArray | null = null;
+  for (let found = strong.exec(body); found; found = strong.exec(body)) match = found;
+  match ??= DISPOSITIVE.exec(body);
   if (!match) return null;
   let start = match.index;
   if (/^dispositivo/i.test(match[0])) start = match.index + match[0].length;
@@ -112,7 +122,7 @@ export function extractDispositivo(text: string): string | null {
   return excerpt ? excerpt.slice(0, 700) : null;
 }
 
-const ORDER_SENTENCE = /(ato ordinat[oó]rio|intime-se|intimem-se|fica[m]?\s+.{0,80}(intimad|ciente|cientificad)|d[eê]-se vista|manifeste-se|manifestem-se|no prazo de|apresente|cumpra-se|aguarde-se)/i;
+const ORDER_SENTENCE = /(ato ordinat[oó]rio|intime-se|intimem-se|fica[m]?\s+.{0,80}(intimad|ciente|cientificad)|d[eê]-se vista|manifeste-se|manifestem-se|no prazo de|pelo prazo de|dou vista|vista obrigat[oó]ria|apresente|cumpra-se|aguarde-se)/i;
 
 /** O que a intimação determina: dispositivo (sentença/acórdão/decisão) ou o comando do ato ordinatório/despacho. */
 export function extractDetermination(text: string, type: ActType): string | null {

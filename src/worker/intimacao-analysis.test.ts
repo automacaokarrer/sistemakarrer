@@ -123,3 +123,41 @@ describe("achados na conferência em produção (23/11)", () => {
     expect(detectActType("Intime-se a parte autora para, no prazo de 5 dias, informar se julgo antecipado interessa.")).toBe("intimacao");
   });
 });
+
+import { ATO_ORDINATORIO_VISTA, DECISAO_CUMPRIMENTO_SEM_TITULO, DECISAO_RECURSO_CURTA, SENTENCA_LONGA_COM_DEFIRO } from "./intimacao-fixtures";
+
+describe("achados da 2ª conferência em produção (24/11)", () => {
+  it("sentença longa: o dispositivo é o FIM (ante o exposto), não o 'defiro' solto da fundamentação", () => {
+    const summary = summarizeAct(SENTENCA_LONGA_COM_DEFIRO);
+    expect(summary.tipo).toBe("sentenca");
+    expect(summary.determination?.startsWith("Ante o exposto, julgo parcialmente procedentes")).toBe(true);
+    expect(summary.whatHappened).toContain("R$ 3.000,00");
+    expect(summary.determination).not.toContain("gratuidade");
+  });
+
+  it("decisão curta em recurso (conheço e nego provimento) deixa de ser 'Recurso' genérico e traz a decisão", () => {
+    expect(detectActType(DECISAO_RECURSO_CURTA)).toBe("decisao_monocratica");
+    expect(classifyPublicationText(DECISAO_RECURSO_CURTA)).toBe("Sentença / decisão");
+    expect(summarizeAct(DECISAO_RECURSO_CURTA).determination?.startsWith("Pelas razões acima destacadas")).toBe(true);
+  });
+
+  it("decisão sem título (homologo cálculos / defiro penhora) é decisão e o resumo não corta em 'art.'", () => {
+    expect(detectActType(DECISAO_CUMPRIMENTO_SEM_TITULO)).toBe("decisao_monocratica");
+    const summary = summarizeAct(DECISAO_CUMPRIMENTO_SEM_TITULO);
+    expect(summary.determination).toContain("HOMOLOGO os cálculos");
+    expect(summary.determination).toContain("SISBAJUD");
+  });
+
+  it("ato ordinatório: a frase do comando vai inteira (abreviação 'art.' não corta) e a assinatura fica de fora", () => {
+    expect(detectActType(ATO_ORDINATORIO_VISTA)).toBe("ato_ordinatorio");
+    const summary = summarizeAct(ATO_ORDINATORIO_VISTA);
+    expect(summary.determination).toContain("dou vista obrigatória");
+    expect(summary.determination).toContain("pelo prazo de 05 (cinco) dias");
+    expect(summary.determination).not.toContain("OBSERVAÇÃO");
+    expect(summary.whatHappened.startsWith("Nesta data, nos termos do art. 203, § 4º, do CPC")).toBe(true);
+  });
+
+  it("firstContentSentence não divide frase em 'art.' nem em 'mov.'", () => {
+    expect(firstContentSentence("Conforme o art. 98 do CPC e a mov. 12, fica deferida a gratuidade da justiça à parte autora.")).toContain("fica deferida a gratuidade");
+  });
+});

@@ -426,6 +426,14 @@ describe("MCP do CRM: OAuth por usuário", () => {
       expect((await callTool(env, token, "ler_intimacoes", { ids: [] })).isError).toBe(true);
     });
 
+    it("classe gravada como 'AçãO' (UPPER do SQL só em ASCII) sai em maiúsculas corretas; texto misto não é alterado", async () => {
+      const { sqlite, env, token } = await session();
+      addPublication(sqlite, "c-1", "0001211-81.2026.8.04.3200", "Intime-se.", { procedural_class: "AçãO PENAL DE COMPETêNCIA DO JúRI", court_body: "Vara Única da Comarca de Borba - Criminal" });
+      const item = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent.intimacoes[0];
+      expect(item.classe).toBe("AÇÃO PENAL DE COMPETÊNCIA DO JÚRI");
+      expect(item.orgao).toBe("Vara Única da Comarca de Borba - Criminal");
+    });
+
     it("sugestão por regra de prazo só aparece com regra ATIVA e nunca vem confirmada", async () => {
       const { sqlite, env, token } = await session();
       addPublication(sqlite, "r-1", "0777777-77.2026.8.04.0001", "SENTENÇA Julgo procedente o pedido. Ante o exposto, condeno a ré. Publique-se.", { court_body: "Juizado Especial Cível" });

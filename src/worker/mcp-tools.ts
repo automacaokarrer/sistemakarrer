@@ -282,6 +282,13 @@ function clientPole(context: ProcessContext | undefined): { cliente: string | nu
   return { cliente: client.name, polo: null };
 }
 
+/** Textos gravados em MAIÚSCULAS por SQL (UPPER só trata ASCII) ficam como "AçãO": normaliza só para exibição. */
+function fixUpperCase(value: string | null): string | null {
+  if (!value) return value;
+  const ascii = value.replace(/[^A-Za-z]/g, "");
+  return ascii.length >= 3 && ascii === ascii.toUpperCase() && /[a-zà-ú]/.test(value) ? value.toLocaleUpperCase("pt-BR") : value;
+}
+
 interface ItemOptions { today: string; mode: "compact" | "list_full" | "full"; offset?: number; chars?: number }
 
 function dedupeKey(row: PublicationRow): string {
@@ -349,8 +356,8 @@ async function buildItem(env: AppEnv, row: PublicationRow, context: Map<string, 
     cliente: pole.cliente,
     cliente_polo: pole.polo,
     tribunal: row.tribunal,
-    orgao: row.courtBody,
-    classe: row.proceduralClass,
+    orgao: fixUpperCase(row.courtBody),
+    classe: fixUpperCase(row.proceduralClass),
     tipo_comunicacao: row.communicationType ?? row.documentType,
     tipo_do_ato: act,
     tipo_do_ato_rotulo: actTypeLabel(act),
