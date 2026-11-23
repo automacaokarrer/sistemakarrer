@@ -18,7 +18,7 @@ const DAILY_PROMPT = `Todos os dias, às 18h (horário de Manaus), faça a leitu
 
 Passo a passo:
 1. Chame intimacoes_do_dia (sem argumentos = hoje) e percorra TODAS as páginas (campo total_de_paginas).
-2. Para cada intimação, entenda o que ela é e o que aconteceu. Quando o resumo não bastar, use ler_intimacao para ler o teor completo.
+2. Para cada intimação, entenda o que ela é e o que aconteceu usando os campos já prontos: tipo_do_ato, resumo (determinação), trecho_do_processo (em atas de sessão), cliente e cliente_polo, prazo e urgência. Só quando isso não bastar, use ler_intimacao (ou ler_intimacoes, em lote) para ler o teor; textos longos vêm em partes (texto_proximo_offset).
 3. Redija o relatório em português, no formato do WhatsApp (*negrito*, sem tabelas). Comece com o título, a data e os totais (total, prioritárias, urgentes, criminais, sem processo vinculado). Depois, nesta ordem: PRIORITÁRIAS (prazo vencido ou em até 1 dia), CRIMINAIS, URGENTES (até 5 dias) e DEMAIS.
 4. Para cada intimação informe: número do processo (CNJ), tribunal/órgão, tipo da comunicação, o que aconteceu (1 a 3 frases), a determinação do juízo, o prazo (data e dias restantes; se o texto citar prazo, informe-o), a urgência e a providência sugerida. Destaque as que estão sem processo vinculado.
 5. Avise que os prazos são sugestões até a validação jurídica ("prazo_legal_confirmado") e que devem ser conferidos no processo. Nunca invente datas, números ou determinações que não estejam nos dados.

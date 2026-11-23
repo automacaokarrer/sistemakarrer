@@ -505,8 +505,13 @@ export async function publicationProcessSuggestions(env: AppEnv, user: SessionUs
   const publication = await env.DB.prepare("SELECT p.id, p.process_id AS processId, p.parties_json AS partiesJson, p.original_text AS text FROM judicial_publications p WHERE p.id = ?" + (values.length + 1) + " AND " + scope).bind(...values, publicationId).first<{ id: string; processId: string | null; partiesJson: string | null; text: string | null }>();
   if (!publication) throw new HttpError("Intimação não encontrada.", 404);
   if (publication.processId) return json({ suggestions: [] });
-  const names = partyNamesFromJson(publication.partiesJson);
-  const referente = publication.text?.match(/(?:advogados?(?:\/curador)?(?:\/defensor)?\s+de|em face de|contra)\s+([^,.;]{6,80})/i)?.[1]?.trim();
+  return json({ suggestions: await processSuggestionsFor(env, publication.partiesJson, publication.text) });
+}
+
+/** Sugestões (nunca vínculo automático) de processo cadastrado pelo nome das partes da intimação. */
+export async function processSuggestionsFor(env: AppEnv, partiesJson: string | null, text: string | null): Promise<Array<{ id: string; title: string; cnj: string | null; reason: string }>> {
+  const names = partyNamesFromJson(partiesJson);
+  const referente = text?.match(/(?:advogados?(?:\/curador)?(?:\/defensor)?\s+de|em face de|contra)\s+([^,.;]{6,80})/i)?.[1]?.trim();
   if (referente) names.push(referente);
   const suggestions = new Map<string, { id: string; title: string; cnj: string | null; reason: string }>();
   for (const name of names.slice(0, 6)) {
@@ -516,7 +521,7 @@ export async function publicationProcessSuggestions(env: AppEnv, user: SessionUs
       WHERE LOWER(lp.title) LIKE ?1 OR LOWER(COALESCE(pp.name, '')) LIKE ?1 LIMIT 3`).bind(like).all<{ id: string; title: string; cnj: string | null }>();
     for (const row of rows.results ?? []) if (!suggestions.has(row.id)) suggestions.set(row.id, { ...row, reason: `Parte "${name}" consta neste processo` });
   }
-  return json({ suggestions: [...suggestions.values()].slice(0, 5) });
+  return [...suggestions.values()].slice(0, 5);
 }
 
 async function upsertDeadline(env: AppEnv, publicationId: string, input: DeadlineInput): Promise<string> {

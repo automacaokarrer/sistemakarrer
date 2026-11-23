@@ -4,10 +4,11 @@
 import { getApiHubSecret } from "./api-hub-secrets";
 import { HttpError } from "./http";
 import {
-  computeDeadlineDates, createPublicationTask, criminalConditionSql, djenQueryByCnj, extractDeadline, manausDate, suggestDeadlineFromAnalysis, mapPublication, normalizeCnj, publicationColumns, scopeWhere, type PublicationRow,
+  computeDeadlineDates, createPublicationTask, criminalConditionSql, djenQueryByCnj, extractDeadline, findDeadlineRule, heuristicAnalysis, manausDate, processSuggestionsFor, publicationUrgencyLevel, suggestDeadlineFromAnalysis, mapPublication, normalizeCnj, publicationColumns, scopeWhere, type PublicationRow,
 } from "./publications";
 import { audit } from "./repository";
 import { postTeamNotice } from "./team-chat";
+import { actTypeLabel, bodyAfterHeader, cutSignature, decodeHtmlEntities, detectActType, extractProcessSection, isSigiloso } from "./intimacao-analysis";
 import { sha256Hex, type McpPrincipal } from "./mcp-oauth";
 import type { AppEnv, SessionUser } from "./types";
 import { sendTextDetailed } from "./zapi";
@@ -15,6 +16,8 @@ import { sendTextDetailed } from "./zapi";
 const MAX_FETCH = 300;
 const MAX_TEXT_IN_LIST = 2_500;
 const MAX_TEXT_FULL = 20_000;
+const COMPACT_TEXT_CHARS = 300;
+const MAX_READ_MANY = 10;
 const MAX_REPORT_CHARS = 12_000;
 const REPORT_PART_CHARS = 3_400;
 const MAX_REPORTS_PER_USER_PER_DAY = 5;
@@ -33,7 +36,7 @@ export const mcpTools: McpToolDefinition[] = [
   {
     name: "intimacoes_do_dia",
     title: "Intimações do dia",
-    description: "Lista as intimações recebidas numa data (padrão: hoje, fuso de Manaus), já ordenadas da mais urgente para a menos urgente, com resumo, prazos, urgência e texto. Retorna também os totais do dia. Use 'pagina' para ver as demais quando houver mais de uma página.",
+    description: "Lista as intimações recebidas numa data (padrão: hoje, fuso de Manaus), ordenadas da mais urgente para a menos urgente, em formato COMPACTO: resumo, prazos, urgência e um trecho curto do texto (o teor completo está em ler_intimacao; passe incluir_texto=true para trazer mais texto na lista). Retorna também os totais do dia. Use 'pagina' quando houver mais de uma página. Campos úteis de cada item: tipo_do_ato (ata_de_sessao, sentenca, acordao, decisao_monocratica, despacho, ato_ordinatorio, sigilo, intimacao); resumo (o_que_aconteceu e determinacao já pulam o cabeçalho do tribunal e vão ao dispositivo); trecho_do_processo (em atas de sessão: relator, partes, decisão e votação SÓ do processo da intimação); cliente e cliente_polo (ativo/passivo só quando o cadastro permite afirmar; senão null); processo_titulo e processo_codigo; prazo.sugestao_por_regra (sugestão por regra configurada, NÃO validada); sigiloso (teor indisponível); ocorrencias e ids_duplicados (mesma intimação repetida agrupada); sugestao_de_vinculo (processos possíveis quando não há vínculo).",
     inputSchema: {
       type: "object",
       properties: {
@@ -42,6 +45,7 @@ export const mcpTools: McpToolDefinition[] = [
         somente_criminais: { type: "boolean" },
         limite: { type: "integer", minimum: 1, maximum: 30, description: "Itens por página (padrão 15)." },
         pagina: { type: "integer", minimum: 1, description: "Página (padrão 1)." },
+        incluir_texto: { type: "boolean", description: "true = traz mais texto de cada item na lista (padrão false: só um trecho curto)." },
       },
       additionalProperties: false,
     },
@@ -50,7 +54,7 @@ export const mcpTools: McpToolDefinition[] = [
   {
     name: "buscar_intimacoes",
     title: "Buscar intimações",
-    description: "Busca intimações por número CNJ, trecho do texto/nome da parte e/ou período. Ordena por urgência.",
+    description: "Busca intimações por número CNJ, trecho do texto/nome da parte e/ou período. Ordena por urgência. Mesmo formato compacto de intimacoes_do_dia (incluir_texto=true para mais texto). Campos úteis de cada item: tipo_do_ato (ata_de_sessao, sentenca, acordao, decisao_monocratica, despacho, ato_ordinatorio, sigilo, intimacao); resumo (o_que_aconteceu e determinacao já pulam o cabeçalho do tribunal e vão ao dispositivo); trecho_do_processo (em atas de sessão: relator, partes, decisão e votação SÓ do processo da intimação); cliente e cliente_polo (ativo/passivo só quando o cadastro permite afirmar; senão null); processo_titulo e processo_codigo; prazo.sugestao_por_regra (sugestão por regra configurada, NÃO validada); sigiloso (teor indisponível); ocorrencias e ids_duplicados (mesma intimação repetida agrupada); sugestao_de_vinculo (processos possíveis quando não há vínculo).",
     inputSchema: {
       type: "object",
       properties: {
@@ -63,6 +67,7 @@ export const mcpTools: McpToolDefinition[] = [
         sem_processo_vinculado: { type: "boolean", description: "Só as que ainda não foram ligadas a um processo cadastrado." },
         limite: { type: "integer", minimum: 1, maximum: 30 },
         pagina: { type: "integer", minimum: 1 },
+        incluir_texto: { type: "boolean" },
       },
       additionalProperties: false,
     },
@@ -71,8 +76,15 @@ export const mcpTools: McpToolDefinition[] = [
   {
     name: "ler_intimacao",
     title: "Ler intimação completa",
-    description: "Devolve uma intimação com o teor integral, resumo, todos os prazos e o processo vinculado.",
-    inputSchema: { type: "object", properties: { id: { type: "string", description: "ID da intimação (campo 'id' das listas)." } }, required: ["id"], additionalProperties: false },
+    description: "Devolve uma intimação com o teor, resumo, todos os prazos e o processo vinculado. Textos longos (atas) vêm em partes: use texto_proximo_offset como 'offset' na chamada seguinte até ele vir null; texto_tamanho_total mostra o tamanho todo." + " Campos úteis de cada item: tipo_do_ato (ata_de_sessao, sentenca, acordao, decisao_monocratica, despacho, ato_ordinatorio, sigilo, intimacao); resumo (o_que_aconteceu e determinacao já pulam o cabeçalho do tribunal e vão ao dispositivo); trecho_do_processo (em atas de sessão: relator, partes, decisão e votação SÓ do processo da intimação); cliente e cliente_polo (ativo/passivo só quando o cadastro permite afirmar; senão null); processo_titulo e processo_codigo; prazo.sugestao_por_regra (sugestão por regra configurada, NÃO validada); sigiloso (teor indisponível); ocorrencias e ids_duplicados (mesma intimação repetida agrupada); sugestao_de_vinculo (processos possíveis quando não há vínculo).",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "ID da intimação (campo 'id' das listas)." }, offset: { type: "integer", minimum: 0, description: "Posição inicial do texto (padrão 0)." }, limite_de_caracteres: { type: "integer", minimum: 500, maximum: 60000, description: "Tamanho do trecho (padrão 20000)." } }, required: ["id"], additionalProperties: false },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "ler_intimacoes",
+    title: "Ler várias intimações",
+    description: "Igual a ler_intimacao, para uma lista de ids (até 10 por chamada; cada texto vem limitado a 8.000 caracteres por padrão — use ler_intimacao com offset para ler o restante de uma específica).",
+    inputSchema: { type: "object", properties: { ids: { type: "array", minItems: 1, maxItems: 10, items: { type: "string" } }, limite_de_caracteres: { type: "integer", minimum: 500, maximum: 20000 } }, required: ["ids"], additionalProperties: false },
     annotations: READ_ONLY,
   },
   {
@@ -238,49 +250,146 @@ async function fetchPublications(env: AppEnv, user: SessionUser, filters: Filter
   return result.results ?? [];
 }
 
-function presentPublication(row: PublicationRow, today: string, textLimit: number): Record<string, unknown> {
-  const mapped = mapPublication(row) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+interface ProcessContext { codigo: string; titulo: string; parties: Array<{ name: string; role: string; contactId: string | null }> }
+
+function nameKey(value: string): string {
+  return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** Título, código e partes dos processos vinculados, numa consulta só (sem N+1). */
+async function loadProcessContext(env: AppEnv, ids: string[]): Promise<Map<string, ProcessContext>> {
+  const map = new Map<string, ProcessContext>();
+  const unique = [...new Set(ids)].slice(0, 200);
+  if (!unique.length) return map;
+  const placeholders = unique.map((_, index) => `?${index + 1}`).join(", ");
+  const processes = await env.DB.prepare(`SELECT id, internal_code AS codigo, title AS titulo FROM legal_processes WHERE id IN (${placeholders})`).bind(...unique).all<{ id: string; codigo: string; titulo: string }>();
+  for (const row of processes.results ?? []) map.set(row.id, { codigo: row.codigo, titulo: row.titulo, parties: [] });
+  const parties = await env.DB.prepare(`SELECT process_id AS processId, name, role, contact_id AS contactId FROM process_parties WHERE process_id IN (${placeholders})`).bind(...unique).all<{ processId: string; name: string; role: string; contactId: string | null }>();
+  for (const row of parties.results ?? []) map.get(row.processId)?.parties.push({ name: row.name, role: row.role, contactId: row.contactId });
+  return map;
+}
+
+/**
+ * Polo do cliente SOMENTE quando o cadastro permite afirmar: o cliente (parte "client") é a mesma pessoa (mesmo contato ou mesmo nome)
+ * de uma parte "ativa" ou "passiva". Nunca deduz pelo título do processo; sem base, devolve null.
+ */
+function clientPole(context: ProcessContext | undefined): { cliente: string | null; polo: "ativo" | "passivo" | null } {
+  const client = context?.parties.find((party) => party.role === "client");
+  if (!context || !client) return { cliente: null, polo: null };
+  const same = (party: { name: string; contactId: string | null }) => Boolean((client.contactId && party.contactId === client.contactId) || nameKey(party.name) === nameKey(client.name));
+  if (context.parties.some((party) => party.role === "active" && same(party))) return { cliente: client.name, polo: "ativo" };
+  if (context.parties.some((party) => party.role === "passive" && same(party))) return { cliente: client.name, polo: "passivo" };
+  return { cliente: client.name, polo: null };
+}
+
+interface ItemOptions { today: string; mode: "compact" | "list_full" | "full"; offset?: number; chars?: number }
+
+function dedupeKey(row: PublicationRow): string {
   const text = typeof row.originalText === "string" ? row.originalText : "";
-  const due = mapped.deadlines?.critical ?? mapped.deadlines?.legal ?? null;
+  return `${row.cnjNumber ?? ""}|${row.availableOn ?? ""}|${text.replace(/\s+/g, " ").trim().toLowerCase()}`;
+}
+
+/** Monta o item da intimação. Tudo o que é "derivado" (resumo, tipo do ato, trecho da ata, entidades) sai do texto original sem alterá-lo. */
+async function buildItem(env: AppEnv, row: PublicationRow, context: Map<string, ProcessContext>, options: ItemOptions): Promise<Record<string, unknown>> {
+  const mapped = mapPublication(row) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const rawText = typeof row.originalText === "string" ? row.originalText : "";
+  const text = decodeHtmlEntities(rawText);
   const textDeadline = extractDeadline(text);
-  const summary = mapped.summary as Record<string, unknown> | null;
+  const due = mapped.deadlines?.critical ?? mapped.deadlines?.legal ?? null;
+  const days = daysUntil(due, options.today);
+  const act = detectActType(text);
+  const sigiloso = isSigiloso(text);
+  const section = act === "ata_de_sessao" ? extractProcessSection(text, row.cnjNumber) : null;
+  // Análise heurística guardada tem confiança baixa e é a que erra o cabeçalho/dispositivo: recalcula na leitura, sem tocar no banco.
+  const stored = mapped.summary as Record<string, unknown> | null;
+  const recompute = !row.classificationConfidence || row.classificationConfidence <= 0.5;
+  const fresh = recompute ? heuristicAnalysis(text, "", row.cnjNumber) : null;
+  const summary = fresh ? fresh.summary : stored;
+  const status = row.operationalStatus;
+  let urgency = (mapped.urgencyLevel as string | null | undefined) ?? null;
+  if (!urgency && status !== "completed") urgency = publicationUrgencyLevel(mapped.deadlines?.critical ?? mapped.deadlines?.legal ?? null, options.today);
+
+  const observacoes: string[] = [];
+  const floor = row.publishedOn ?? row.availableOn;
+  let ideal = mapped.deadlines?.ideal ?? null;
+  if (ideal && floor && ideal < floor) { observacoes.push("Meta ideal descartada: o cálculo caía antes da data de publicação."); ideal = null; }
+  let sugestaoPorRegra: Record<string, unknown> | null = null;
+  if (!mapped.deadlines?.legal && !textDeadline && floor && status !== "completed") {
+    const rule = await findDeadlineRule(env, act, row.proceduralClass, row.courtBody);
+    if (rule) sugestaoPorRegra = { regra_id: rule.id, dias: rule.days, modalidade: rule.method === "business" ? "uteis" : "corridos", prazo_legal_sugerido: computeDeadlineDates(floor, rule.days, rule.method).legal, prazo_legal_confirmado: false, observacao: "Regra configurada pelo escritório e NÃO validada pela advogada: sugestão." };
+  }
+
+  const processContext = row.processId ? context.get(row.processId) : undefined;
+  const pole = clientPole(processContext);
+  const djenParties = Array.isArray(mapped.parties) ? mapped.parties : [];
+  const partes = djenParties.length ? djenParties : (processContext?.parties ?? []).map((party) => ({ nome: party.name, papel: party.role }));
+
+  let texto: string;
+  let truncated: boolean;
+  let nextOffset: number | null = null;
+  if (options.mode === "compact") {
+    const base = section ? section.texto : bodyAfterHeader(cutSignature(text));
+    texto = base.length > COMPACT_TEXT_CHARS ? `${base.slice(0, COMPACT_TEXT_CHARS)}…` : base;
+    truncated = text.length > texto.length;
+  } else {
+    const start = Math.min(Math.max(options.offset ?? 0, 0), text.length);
+    const size = options.chars ?? (options.mode === "full" ? MAX_TEXT_FULL : MAX_TEXT_IN_LIST);
+    texto = text.slice(start, start + size);
+    nextOffset = start + size < text.length ? start + size : null;
+    truncated = nextOffset !== null;
+    if (options.mode === "list_full" && truncated) texto += "…";
+  }
+
   return {
     id: row.id,
     processo_cnj: mapped.cnjNumber ?? null,
     processo_vinculado: row.processId ?? null,
+    processo_codigo: processContext?.codigo ?? null,
+    processo_titulo: processContext?.titulo ?? null,
+    cliente: pole.cliente,
+    cliente_polo: pole.polo,
     tribunal: row.tribunal,
     orgao: row.courtBody,
     classe: row.proceduralClass,
     tipo_comunicacao: row.communicationType ?? row.documentType,
-    classificacao: row.classification,
+    tipo_do_ato: act,
+    tipo_do_ato_rotulo: actTypeLabel(act),
+    classificacao: fresh ? fresh.classification : row.classification,
     disponibilizada_em: row.availableOn,
     publicada_em: row.publishedOn,
-    lida_no_crm: row.operationalStatus !== "new",
-    situacao: row.operationalStatus,
+    lida_no_crm: status !== "new",
+    situacao: status,
     criminal: Boolean(mapped.isCriminal),
-    urgencia: mapped.urgencyLevel ?? null,
+    sigiloso,
+    urgencia: urgency,
     prazo: {
-      ideal: mapped.deadlines?.ideal ?? null,
+      ideal,
       critico: mapped.deadlines?.critical ?? null,
       legal: mapped.deadlines?.legal ?? null,
       prazo_legal_confirmado: mapped.deadlines?.legalStatus === "confirmed",
-      dias_ate_o_prazo: daysUntil(due, today),
-      vencido: (daysUntil(due, today) ?? 1) < 0,
+      dias_ate_o_prazo: days,
+      vencido: (days ?? 1) < 0,
       no_texto: textDeadline ? `${textDeadline.days} dias ${textDeadline.method === "business" ? "úteis" : "corridos"}` : null,
       trecho_do_texto: textDeadline?.sourceText ?? null,
+      sugestao_por_regra: sugestaoPorRegra,
+      observacoes,
     },
     advogados: mapped.lawyers ?? [],
-    partes: mapped.parties ?? [],
+    partes,
+    partes_origem: djenParties.length ? "djen" : partes.length ? "cadastro" : null,
     resumo: summary ? {
-      o_que_aconteceu: summary.whatHappened ?? null,
-      determinacao: summary.determination ?? null,
+      o_que_aconteceu: decodeHtmlEntities(String(summary.whatHappened ?? "")) || null,
+      determinacao: summary.determination ? decodeHtmlEntities(String(summary.determination)) : null,
       providencia_sugerida: summary.suggestedAction ?? row.suggestedAction ?? null,
       risco: summary.risk ?? null,
     } : null,
+    trecho_do_processo: section ? { texto: section.texto, classe: section.classe, relator: section.relator, recorrente: section.recorrente, recorrido: section.recorrido, decisao: section.decisao, votacao: section.votacao, magistrados: section.magistrados, situacao: section.situacao } : null,
     revisao_juridica_necessaria: Boolean(mapped.needsReview),
-    link_oficial: row.officialUrl,
-    texto: text.length > textLimit ? `${text.slice(0, textLimit)}…` : text,
-    texto_truncado: text.length > textLimit,
+    link_oficial: row.officialUrl ?? row.certificateUrl ?? null,
+    texto,
+    texto_truncado: truncated,
+    texto_tamanho_total: text.length,
+    texto_proximo_offset: nextOffset,
   };
 }
 
@@ -306,10 +415,34 @@ async function listTool(env: AppEnv, user: SessionUser, args: Args, mode: "day" 
     if (!cnj && !text && !from && !to && !filters.unread && !filters.criminal && !filters.unlinked) throw new HttpError("Informe ao menos um filtro (cnj, texto, período ou flags).", 422);
   }
   const rows = await fetchPublications(env, user, filters);
-  const items = rows.map((row) => presentPublication(row, today, MAX_TEXT_IN_LIST)).sort((a, b) => rank(a) - rank(b));
+  // Duplicadas (mesmo CNJ + data + teor, ids diferentes) viram um item só, com a contagem de ocorrências.
+  const occurrenceRows = rows.length
+    ? (await env.DB.prepare(`SELECT id, occurrences FROM judicial_publications WHERE id IN (${rows.map((_, index) => `?${index + 1}`).join(", ")})`).bind(...rows.map((row) => row.id)).all<{ id: string; occurrences: number }>()).results ?? []
+    : [];
+  const occurrences = new Map(occurrenceRows.map((row) => [row.id, Number(row.occurrences ?? 1)]));
+  const groups = new Map<string, PublicationRow[]>();
+  for (const row of rows) { const key = dedupeKey(row); groups.set(key, [...(groups.get(key) ?? []), row]); }
+  const context = await loadProcessContext(env, rows.map((row) => row.processId).filter((id): id is string => Boolean(id)));
+  const includeText = args.incluir_texto === true;
+  const built: Array<Record<string, unknown>> = [];
+  for (const group of groups.values()) {
+    const item = await buildItem(env, group[0], context, { today, mode: includeText ? "list_full" : "compact" });
+    const total = group.reduce((sum, row) => sum + (occurrences.get(row.id) ?? 1), 0);
+    built.push({ ...item, ocorrencias: total, ids_duplicados: group.slice(1).map((row) => row.id) });
+  }
+  const items = built.sort((a, b) => rank(a) - rank(b));
   const limit = intArg(args.limite, 15, 1, 30);
   const page = intArg(args.pagina, 1, 1, 100);
   const slice = items.slice((page - 1) * limit, page * limit);
+  // Sugestão de vínculo só para as não vinculadas da página (no máximo 5 consultas por chamada).
+  let suggestionsLeft = 5;
+  for (const item of slice) {
+    if (item.processo_vinculado || suggestionsLeft <= 0) continue;
+    const source = rows.find((row) => row.id === item.id);
+    if (!source) continue;
+    suggestionsLeft -= 1;
+    item.sugestao_de_vinculo = (await processSuggestionsFor(env, source.partiesJson ?? null, typeof source.originalText === "string" ? source.originalText : null)).map((entry) => ({ id: entry.id, titulo: entry.title, cnj: entry.cnj, motivo: entry.reason }));
+  }
   const count = (predicate: (item: Record<string, unknown>) => boolean) => items.filter(predicate).length;
   return {
     data: mode === "day" ? filters.from : undefined,
@@ -321,6 +454,7 @@ async function listTool(env: AppEnv, user: SessionUser, args: Args, mode: "day" 
       criminais: count((item) => item.criminal === true),
       nao_lidas: count((item) => item.lida_no_crm === false),
       sem_processo_vinculado: count((item) => !item.processo_vinculado),
+      duplicadas_agrupadas: rows.length - items.length,
       limite_de_busca_atingido: rows.length >= MAX_FETCH,
     },
     pagina: page,
@@ -329,9 +463,7 @@ async function listTool(env: AppEnv, user: SessionUser, args: Args, mode: "day" 
   };
 }
 
-async function readTool(env: AppEnv, user: SessionUser, args: Args): Promise<Record<string, unknown>> {
-  const id = str(args.id, 100);
-  if (!id) throw new HttpError("Informe o 'id' da intimação.", 422);
+async function loadOne(env: AppEnv, user: SessionUser, id: string): Promise<PublicationRow> {
   const values: Array<string | number> = [];
   const scope = scopeWhere(user, values);
   values.push(id);
@@ -341,12 +473,39 @@ async function readTool(env: AppEnv, user: SessionUser, args: Args): Promise<Rec
     LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id
     WHERE ${scope} AND p.id = ?${values.length} GROUP BY p.id`).bind(...values).first<PublicationRow>();
   if (!row) throw new HttpError("Intimação não encontrada ou sem acesso.", 404);
+  return row;
+}
+
+async function readOne(env: AppEnv, user: SessionUser, id: string, offset: number, chars: number): Promise<Record<string, unknown>> {
+  const row = await loadOne(env, user, id);
   const deadlines = await env.DB.prepare("SELECT kind, due_on AS dueOn, days_count AS days, counting_method AS method, status, source_text AS sourceText, notes FROM publication_deadlines WHERE publication_id = ?1 ORDER BY due_on")
     .bind(id).all();
   const process = row.processId
     ? await env.DB.prepare("SELECT id, internal_code AS codigo, cnj_number AS cnj, title AS titulo, status, court AS tribunal FROM legal_processes WHERE id = ?1").bind(row.processId).first()
     : null;
-  return { ...presentPublication(row, manausDate(), MAX_TEXT_FULL), prazos_detalhados: deadlines.results ?? [], processo: process };
+  const context = await loadProcessContext(env, row.processId ? [row.processId] : []);
+  const occurrence = await env.DB.prepare("SELECT occurrences FROM judicial_publications WHERE id = ?1").bind(id).first<{ occurrences: number }>();
+  const item = await buildItem(env, row, context, { today: manausDate(), mode: "full", offset, chars });
+  return { ...item, ocorrencias: Number(occurrence?.occurrences ?? 1), prazos_detalhados: deadlines.results ?? [], processo: process };
+}
+
+async function readTool(env: AppEnv, user: SessionUser, args: Args): Promise<Record<string, unknown>> {
+  const id = str(args.id, 100);
+  if (!id) throw new HttpError("Informe o 'id' da intimação.", 422);
+  return readOne(env, user, id, intArg(args.offset, 0, 0, 10_000_000), intArg(args.limite_de_caracteres, MAX_TEXT_FULL, 500, 60_000));
+}
+
+async function readManyTool(env: AppEnv, user: SessionUser, args: Args): Promise<Record<string, unknown>> {
+  const ids = Array.isArray(args.ids) ? [...new Set(args.ids.filter((value): value is string => typeof value === "string" && value.trim().length > 0).map((value) => value.trim().slice(0, 100)))] : [];
+  if (!ids.length || ids.length > MAX_READ_MANY) throw new HttpError(`Informe de 1 a ${MAX_READ_MANY} ids em 'ids'.`, 422);
+  const chars = intArg(args.limite_de_caracteres, 8_000, 500, 20_000);
+  const intimacoes: Array<Record<string, unknown>> = [];
+  const nao_encontradas: string[] = [];
+  for (const id of ids) {
+    try { intimacoes.push(await readOne(env, user, id, 0, chars)); }
+    catch (reason) { if (reason instanceof HttpError && reason.status === 404) nao_encontradas.push(id); else throw reason; }
+  }
+  return { intimacoes, nao_encontradas };
 }
 
 async function processTool(env: AppEnv, user: SessionUser, args: Args): Promise<Record<string, unknown>> {
@@ -574,6 +733,7 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "intimacoes_do_dia": return listTool(env, user, args, "day");
     case "buscar_intimacoes": return listTool(env, user, args, "search");
     case "ler_intimacao": return readTool(env, user, args);
+    case "ler_intimacoes": return readManyTool(env, user, args);
     case "consultar_processo": return processTool(env, user, args);
     case "calcular_prazo": return calculateTool(args);
     case "consultar_djen_processo": return djenTool(env, user, args);

@@ -7,6 +7,7 @@ import { handleMcpRoute } from "./mcp";
 import { revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { computeDeadlineDates, manausDate } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
+import { ATA_DE_SESSAO, ATO_ORDINATORIO_TRF1, AVISO_SIGILO, CNJ_ATA, SENTENCA_COM_AUDIENCIA, TEXTO_COM_ENTIDADES } from "./intimacao-fixtures";
 
 vi.mock("./socks-fetch-cf", () => ({ socksFetch: vi.fn(async () => ({ status: 200, body: JSON.stringify({ items: [{ id: 99, siglaTribunal: "TJAM", nomeOrgao: "Vara Única", nomeClasse: "AÇÃO PENAL", tipoComunicacao: "Intimação", dataDisponibilizacao: "2026-11-20", texto: "<p>Intime-se para alegações finais no prazo de 5 dias.</p>" }] }) })) }));
 
@@ -101,7 +102,7 @@ describe("MCP do CRM: OAuth por usuário", () => {
     expect(init.result).toMatchObject({ protocolVersion: "2025-06-18", serverInfo: { name: "karrer-atendimento" } });
     expect((await rpc(env, tokens.access_token, "notifications/initialized", {}, undefined))!.status).toBe(202);
     const listed = await json(await rpc(env, tokens.access_token, "tools/list"));
-    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["intimacoes_do_dia", "buscar_intimacoes", "ler_intimacao", "consultar_processo", "calcular_prazo", "consultar_djen_processo", "listar_equipe", "sugerir_prazo", "propor_distribuicao_de_tarefas", "executar_distribuicao_de_tarefas", "enviar_relatorio_whatsapp"]);
+    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["intimacoes_do_dia", "buscar_intimacoes", "ler_intimacao", "ler_intimacoes", "consultar_processo", "calcular_prazo", "consultar_djen_processo", "listar_equipe", "sugerir_prazo", "propor_distribuicao_de_tarefas", "executar_distribuicao_de_tarefas", "enviar_relatorio_whatsapp"]);
 
     // renovação rotativa: o refresh antigo, se reaproveitado, derruba a conexão inteira
     const refreshed = await json(await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: registered.client_id }));
@@ -291,6 +292,148 @@ describe("MCP do CRM: OAuth por usuário", () => {
       expect(result.comunicacoes[0].texto).toContain("alegações finais");
       expect(sqlite.prepare("SELECT COUNT(*) AS n FROM judicial_publications").get()).toEqual({ n: 0 });
       expect((await callTool(env, tokens.access_token, "consultar_djen_processo", { cnj: "123" })).isError).toBe(true);
+    });
+  });
+
+  describe("melhorias das informações de intimação (compatibilidade + campos novos)", () => {
+    const callTool = async (env: AppEnv, token: string, name: string, args: Record<string, unknown>) => (await json(await rpc(env, token, "tools/call", { name, arguments: args }))).result;
+    const today = manausDate();
+
+    function addPublication(sqlite: DatabaseSync, id: string, cnj: string, text: string, extra: Record<string, unknown> = {}) {
+      const row = { process_id: null, published_on: today, available_on: today, parties_json: null, certificate_url: null, court_body: "Vara Única", procedural_class: "PROCEDIMENTO COMUM", ...extra };
+      sqlite.prepare("INSERT INTO judicial_publications (id, content_hash, cnj_number, process_id, tribunal, court_body, procedural_class, published_on, available_on, operational_status, original_text, parties_json, certificate_url) VALUES (?, ?, ?, ?, 'TJAM', ?, ?, ?, ?, 'new', ?, ?, ?)")
+        .run(id, id, cnj.replace(/\D/g, ""), row.process_id as string | null, row.court_body as string, row.procedural_class as string, row.published_on as string, row.available_on as string, text, row.parties_json as string | null, row.certificate_url as string | null);
+    }
+
+    async function session(withDeadlines = false) {
+      const { sqlite, env, addUser } = environment();
+      addUser("ana", "admin", 1);
+      sqlite.prepare("INSERT INTO legal_processes (id, internal_code, normalized_cnj, cnj_number, title) VALUES ('proc-1', 'KRR-1', '00014219620258042900', '0001421-96.2025.8.04.2900', 'Cliente Teste x Banco Gama')").run();
+      sqlite.prepare("INSERT INTO process_parties (id, process_id, name, role) VALUES ('p1', 'proc-1', 'Cliente Teste da Silva', 'client'), ('p2', 'proc-1', 'CLIENTE TESTE DA SILVA', 'active'), ('p3', 'proc-1', 'Banco Gama S.A.', 'passive')").run();
+      void withDeadlines;
+      const { tokens } = await connect(env, sqlite, "ana");
+      return { sqlite, env, token: tokens.access_token as string };
+    }
+
+    it("a resposta antiga continua contida na nova: todos os campos e tipos de antes seguem lá", async () => {
+      const { sqlite, env, token } = await session();
+      addPublication(sqlite, "a", "0700000-00.2026.8.04.0001", ATO_ORDINATORIO_TRF1);
+      const item = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent.intimacoes[0];
+      const legacy: Record<string, string> = { id: "string", processo_cnj: "string", tribunal: "string", orgao: "string", classe: "string", tipo_comunicacao: "object", classificacao: "string", disponibilizada_em: "string", publicada_em: "string", lida_no_crm: "boolean", situacao: "string", criminal: "boolean", urgencia: "string", prazo: "object", advogados: "object", partes: "object", resumo: "object", revisao_juridica_necessaria: "boolean", link_oficial: "object", texto: "string", texto_truncado: "boolean" };
+      for (const [key, type] of Object.entries(legacy)) expect(typeof item[key], key).toBe(type);
+      for (const key of ["ideal", "critico", "legal", "prazo_legal_confirmado", "dias_ate_o_prazo", "vencido", "no_texto", "trecho_do_texto"]) expect(item.prazo, key).toHaveProperty(key);
+      for (const key of ["o_que_aconteceu", "determinacao", "providencia_sugerida", "risco"]) expect(item.resumo, key).toHaveProperty(key);
+      const totais = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent.totais;
+      for (const key of ["total", "prioritarias", "urgentes", "medias", "criminais", "nao_lidas", "sem_processo_vinculado", "limite_de_busca_atingido"]) expect(totais, key).toHaveProperty(key);
+    });
+
+    it("ata de sessão: trecho do processo, resumo do item, lista compacta e leitura do teor em partes", async () => {
+      const { sqlite, env, token } = await session();
+      addPublication(sqlite, "ata-1", CNJ_ATA, ATA_DE_SESSAO, { process_id: "proc-1" });
+      const listed = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent.intimacoes[0];
+      expect(listed.tipo_do_ato).toBe("ata_de_sessao");
+      expect(listed.trecho_do_processo).toMatchObject({ relator: "Juíza Sicrana Modelo", recorrente: "Cliente Teste da Silva", recorrido: "Banco Gama S.A.", votacao: "por maioria" });
+      expect(listed.trecho_do_processo.decisao).toContain("Improcedência");
+      expect(listed.resumo.o_que_aconteceu).toContain("Improcedência");
+      expect(listed.classificacao).toBe("Ata de sessão");
+      expect(listed.texto.length).toBeLessThanOrEqual(310);
+      expect(listed.texto).toContain(CNJ_ATA);
+      const verbose = (await callTool(env, token, "intimacoes_do_dia", { incluir_texto: true })).structuredContent.intimacoes[0];
+      expect(verbose.texto.length).toBeGreaterThan(listed.texto.length);
+
+      // teor integral em partes
+      let offset = 0; let assembled = ""; let guard = 0;
+      for (;;) {
+        const part = (await callTool(env, token, "ler_intimacao", { id: "ata-1", offset, limite_de_caracteres: 600 })).structuredContent;
+        assembled += part.texto;
+        expect(part.texto_tamanho_total).toBe(ATA_DE_SESSAO.length);
+        if (part.texto_proximo_offset === null) break;
+        offset = part.texto_proximo_offset; guard += 1; expect(guard).toBeLessThan(40);
+      }
+      expect(assembled).toBe(ATA_DE_SESSAO);
+      const whole = (await callTool(env, token, "ler_intimacao", { id: "ata-1" })).structuredContent;
+      expect(whole.texto_truncado).toBe(false);
+      expect(whole.texto).toBe(ATA_DE_SESSAO);
+    });
+
+    it("sentença que cita audiência é Sentença/decisão, com determinação do dispositivo (sem cabeçalho nem assinatura)", async () => {
+      const { sqlite, env, token } = await session();
+      addPublication(sqlite, "s-1", "0600109-36.2025.8.04.2900", SENTENCA_COM_AUDIENCIA);
+      const item = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent.intimacoes[0];
+      expect(item).toMatchObject({ tipo_do_ato: "sentenca", classificacao: "Sentença / decisão" });
+      expect(item.resumo.determinacao).toContain("julgo parcialmente procedentes");
+      expect(item.resumo.determinacao).not.toContain("assinado");
+      expect(item.resumo.providencia_sugerida).not.toContain("audiência");
+    });
+
+    it("cliente e polo só quando o cadastro permite; título e código do processo vêm junto; partes do cadastro quando o DJEN não manda", async () => {
+      const { sqlite, env, token } = await session();
+      addPublication(sqlite, "v-1", CNJ_ATA, "Intime-se para manifestação em 5 dias.", { process_id: "proc-1" });
+      let item = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent.intimacoes[0];
+      expect(item).toMatchObject({ processo_codigo: "KRR-1", processo_titulo: "Cliente Teste x Banco Gama", cliente: "Cliente Teste da Silva", cliente_polo: "ativo", partes_origem: "cadastro" });
+      expect(item.partes.map((party: { nome: string }) => party.nome)).toContain("Banco Gama S.A.");
+      sqlite.prepare("UPDATE process_parties SET name = 'Outra Pessoa Qualquer' WHERE id = 'p2'").run();
+      item = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent.intimacoes[0];
+      expect(item.cliente).toBe("Cliente Teste da Silva");
+      expect(item.cliente_polo).toBeNull();
+      addPublication(sqlite, "v-2", "0700000-00.2026.8.04.0001", "Intime-se.", { parties_json: JSON.stringify([{ nome: "Parte Do DJEN", polo: "P" }]) });
+      const other = (await callTool(env, token, "buscar_intimacoes", { cnj: "0700000-00.2026.8.04.0001" })).structuredContent.intimacoes[0];
+      expect(other).toMatchObject({ partes_origem: "djen", cliente: null, cliente_polo: null });
+    });
+
+    it("urgência derivada do prazo e meta ideal nunca anterior à publicação", async () => {
+      const { sqlite, env, token } = await session();
+      addPublication(sqlite, "u-1", "0700000-00.2026.8.04.0001", "Intime-se para manifestação.", { published_on: today, available_on: today });
+      const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+      const before = new Date(Date.now() - 5 * 86_400_000).toISOString().slice(0, 10);
+      sqlite.prepare("INSERT INTO publication_deadlines (id, publication_id, kind, due_on, status) VALUES ('d1', 'u-1', 'critical', ?, 'suggested'), ('d2', 'u-1', 'ideal', ?, 'suggested')").run(soon, before);
+      const result = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent;
+      const item = result.intimacoes[0];
+      expect(item.urgencia).toBe("urgente");
+      expect(result.totais.urgentes).toBe(1);
+      expect(item.prazo.ideal).toBeNull();
+      expect(item.prazo.observacoes.join(" ")).toContain("Meta ideal descartada");
+      expect(item.prazo.dias_ate_o_prazo).toBe(3);
+    });
+
+    it("duplicadas viram um item com a contagem; entidades HTML, sigilo e link oficial", async () => {
+      const { sqlite, env, token } = await session();
+      addPublication(sqlite, "x-1", "1000669-10.2019.4.01.3200", ATO_ORDINATORIO_TRF1, { court_body: "TRF1", certificate_url: "https://comunicaapi.pje.jus.br/api/v1/comunicacao/abc/certidao" });
+      addPublication(sqlite, "x-2", "1000669-10.2019.4.01.3200", ATO_ORDINATORIO_TRF1, { court_body: "TRF1" });
+      addPublication(sqlite, "y-1", "0800000-00.2026.8.04.0001", TEXTO_COM_ENTIDADES);
+      addPublication(sqlite, "z-1", "0900000-00.2026.8.04.0001", AVISO_SIGILO);
+      const result = (await callTool(env, token, "intimacoes_do_dia", { limite: 30 })).structuredContent;
+      expect(result.totais).toMatchObject({ total: 3, duplicadas_agrupadas: 1 });
+      const dup = result.intimacoes.find((entry: { id: string }) => entry.id === "x-1");
+      expect(dup).toMatchObject({ ocorrencias: 2, ids_duplicados: ["x-2"], link_oficial: "https://comunicaapi.pje.jus.br/api/v1/comunicacao/abc/certidao" });
+      const entities = result.intimacoes.find((entry: { id: string }) => entry.id === "y-1");
+      expect(entities.texto).toContain("Água Branca");
+      expect(entities.texto).not.toContain("&Aacute;");
+      const raw = sqlite.prepare("SELECT original_text AS t FROM judicial_publications WHERE id = 'y-1'").get() as { t: string };
+      expect(raw.t).toBe(TEXTO_COM_ENTIDADES);
+      expect(result.intimacoes.find((entry: { id: string }) => entry.id === "z-1")).toMatchObject({ sigiloso: true, tipo_do_ato: "sigilo" });
+    });
+
+    it("sugestão de vínculo para intimação sem processo; ler_intimacoes em lote", async () => {
+      const { sqlite, env, token } = await session();
+      addPublication(sqlite, "n-1", "0555555-55.2026.8.04.0001", "Intime-se.", { parties_json: JSON.stringify([{ nome: "Cliente Teste da Silva" }]) });
+      addPublication(sqlite, "n-2", "0666666-66.2026.8.04.0001", "Outra intimação sem processo.");
+      const item = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent.intimacoes.find((entry: { id: string }) => entry.id === "n-1");
+      expect(item.sugestao_de_vinculo[0]).toMatchObject({ id: "proc-1", motivo: expect.stringContaining("Cliente Teste da Silva") });
+      const batch = (await callTool(env, token, "ler_intimacoes", { ids: ["n-1", "n-2", "nao-existe"] })).structuredContent;
+      expect(batch.intimacoes.map((entry: { id: string }) => entry.id)).toEqual(["n-1", "n-2"]);
+      expect(batch.nao_encontradas).toEqual(["nao-existe"]);
+      expect((await callTool(env, token, "ler_intimacoes", { ids: [] })).isError).toBe(true);
+    });
+
+    it("sugestão por regra de prazo só aparece com regra ATIVA e nunca vem confirmada", async () => {
+      const { sqlite, env, token } = await session();
+      addPublication(sqlite, "r-1", "0777777-77.2026.8.04.0001", "SENTENÇA Julgo procedente o pedido. Ante o exposto, condeno a ré. Publique-se.", { court_body: "Juizado Especial Cível" });
+      expect((await callTool(env, token, "intimacoes_do_dia", {})).structuredContent.intimacoes[0].prazo.sugestao_por_regra).toBeNull();
+      sqlite.prepare("INSERT INTO publication_deadline_rules (id, act_type, court_like, days, method, active, validated, notes) VALUES ('r1', 'sentenca', '%juizado%', 10, 'business', 1, 0, 'exemplo')").run();
+      const rule = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent.intimacoes[0].prazo.sugestao_por_regra;
+      expect(rule).toMatchObject({ regra_id: "r1", dias: 10, prazo_legal_confirmado: false });
+      expect(rule.prazo_legal_sugerido).toBe(computeDeadlineDates(today, 10, "business").legal);
     });
   });
 
