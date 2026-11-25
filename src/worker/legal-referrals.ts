@@ -3,7 +3,7 @@ import { audit, conversationTimelineRows } from "./repository";
 import { criminalConditionSql } from "./publications";
 import { logProcessTimeline } from "./process-timeline";
 import { postTeamNotice } from "./team-chat";
-import { formatCnj } from "./publications";
+import { formatCnj, manausDate } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
 type ReferralStatus = "pending" | "filed";
@@ -16,6 +16,9 @@ interface LegalReferralRow {
   message: string | null;
   status: ReferralStatus;
   filedAt: string | null;
+  filedOn: string | null;
+  filedByUserId: string | null;
+  filedByName: string | null;
   createdAt: string;
   updatedAt: string;
   createdByName: string;
@@ -45,7 +48,7 @@ async function linkedProcessId(env: AppEnv, contactId: string): Promise<string |
 
 export async function listLegalReferrals(env: AppEnv): Promise<Response> {
   const rows = await env.DB.prepare(`SELECT lr.id, lr.conversation_id AS conversationId, lr.contact_id AS contactId,
-      lr.task_id AS taskId, lr.message, lr.status, lr.filed_at AS filedAt, lr.created_at AS createdAt, lr.updated_at AS updatedAt,
+      lr.task_id AS taskId, lr.message, lr.status, lr.filed_at AS filedAt, lr.filed_on AS filedOn, lr.filed_by_user_id AS filedByUserId, fu.name AS filedByName, lr.created_at AS createdAt, lr.updated_at AS updatedAt,
       COALESCE(cu.name, 'Sistema') AS createdByName, c.name AS contactName, c.phone AS contactPhone,
       c.cpf AS contactCpf, c.email AS contactEmail, c.city AS contactCity, c.state AS contactState, c.bank AS contactBank,
       conv.classification AS conversationClassification, au.name AS assigneeName,
@@ -59,6 +62,7 @@ export async function listLegalReferrals(env: AppEnv): Promise<Response> {
     LEFT JOIN tasks t ON t.id = lr.task_id
     LEFT JOIN users tu ON tu.id = t.assignee_id
     LEFT JOIN users cu ON cu.id = lr.created_by
+    LEFT JOIN users fu ON fu.id = lr.filed_by_user_id
     ORDER BY lr.status ASC, lr.created_at DESC LIMIT 300`).all<LegalReferralRow>();
 
   const processIds = [...new Set(rows.results.map((row) => row.processId).filter((id): id is string => Boolean(id)))];
@@ -100,7 +104,7 @@ export async function onProcessRegisteredFromReferral(env: AppEnv, user: Session
     if (!referral) return;
     const now = new Date().toISOString();
     if (referral.status !== "filed") {
-      await env.DB.prepare("UPDATE legal_referrals SET status = 'filed', filed_at = ?1, updated_at = ?1 WHERE id = ?2").bind(now, referralId).run();
+      await env.DB.prepare("UPDATE legal_referrals SET status = 'filed', filed_at = ?1, filed_on = COALESCE(filed_on, ?3), filed_by_user_id = COALESCE(filed_by_user_id, ?4), updated_at = ?1 WHERE id = ?2").bind(now, referralId, manausDate(), user.id).run();
     }
     if (referral.taskId) await env.DB.prepare("UPDATE tasks SET process_id = COALESCE(process_id, ?1), updated_at = ?2 WHERE id = ?3").bind(process.id, now, referral.taskId).run();
     await logProcessTimeline(env, process.id, "legal_referral_filed", "Processo cadastrado após o encaminhamento jurídico", `Cadastrado por ${user.name}.`, "internal", user.id);
@@ -113,8 +117,14 @@ export async function onProcessRegisteredFromReferral(env: AppEnv, user: Session
   }
 }
 
+/** Pessoas ativas para escolher "quem protocolou". */
+export async function listLegalTeam(env: AppEnv): Promise<Response> {
+  const rows = await env.DB.prepare("SELECT id, name, professional_role AS professionalRole FROM users WHERE active = 1 AND email_verified = 1 ORDER BY name COLLATE NOCASE LIMIT 100").all<{ id: string; name: string; professionalRole: string | null }>();
+  return json({ team: rows.results ?? [] });
+}
+
 export async function updateLegalReferral(request: Request, env: AppEnv, user: SessionUser, id: string): Promise<Response> {
-  const body = await readJson<{ status?: string; message?: string }>(request);
+  const body = await readJson<{ status?: string; message?: string; filedOn?: unknown; filedByUserId?: unknown }>(request);
   const referral = await env.DB.prepare("SELECT id, conversation_id AS conversationId, contact_id AS contactId, status FROM legal_referrals WHERE id = ?1")
     .bind(id).first<{ id: string; conversationId: string; contactId: string; status: ReferralStatus }>();
   if (!referral) throw new HttpError("Encaminhamento não encontrado.", 404);
@@ -139,6 +149,25 @@ export async function updateLegalReferral(request: Request, env: AppEnv, user: S
     values.push(nextStatus === "filed" ? now : null);
   }
 
+  // Dados do protocolo: dia (não pode ser futuro) e quem protocolou (pessoa ativa). Voltar para "aguardando" limpa os dois.
+  const settingProtocol = nextStatus === "filed" && (body.status === "filed" || body.filedOn !== undefined || body.filedByUserId !== undefined);
+  if (nextStatus === "pending" && body.status !== undefined) {
+    fields.push("filed_on = NULL", "filed_by_user_id = NULL");
+  } else if (settingProtocol) {
+    const today = manausDate();
+    // Só vira "protocolado" agora? Então faltou valor = padrão (hoje / quem está agindo). Edição parcial de um protocolo existente mantém o que não foi enviado.
+    const becomingFiled = referral.status !== "filed";
+    const providedOn = typeof body.filedOn === "string" && body.filedOn.trim() ? body.filedOn.trim() : null;
+    if (providedOn && !/^\d{4}-\d{2}-\d{2}$/.test(providedOn)) throw new HttpError("Informe a data do protocolo no formato AAAA-MM-DD.", 422);
+    if (providedOn && providedOn > today) throw new HttpError("A data do protocolo não pode ser no futuro.", 422);
+    const providedBy = typeof body.filedByUserId === "string" && body.filedByUserId.trim() ? body.filedByUserId.trim() : null;
+    if (providedBy && !(await env.DB.prepare("SELECT id FROM users WHERE id = ?1 AND active = 1").bind(providedBy).first())) throw new HttpError("A pessoa que protocolou não foi encontrada ou está inativa.", 422);
+    const filedOn = providedOn ?? (becomingFiled ? today : null);
+    const filedBy = providedBy ?? (becomingFiled ? user.id : null);
+    if (filedOn) { fields.push(`filed_on = ?${index++}`); values.push(filedOn); }
+    if (filedBy) { fields.push(`filed_by_user_id = ?${index++}`); values.push(filedBy); }
+  }
+
   if (fields.length === 0) throw new HttpError("Nenhuma alteração informada.", 422);
   fields.push(`updated_at = ?${index++}`);
   values.push(now);
@@ -146,7 +175,7 @@ export async function updateLegalReferral(request: Request, env: AppEnv, user: S
   await env.DB.prepare(`UPDATE legal_referrals SET ${fields.join(", ")} WHERE id = ?${index}`).bind(...values).run();
 
   if (body.status !== undefined && nextStatus !== referral.status) {
-    await audit(env, user, "legal.referral.status.update", "conversation", referral.conversationId, { status: nextStatus });
+    await audit(env, user, "legal.referral.status.update", "conversation", referral.conversationId, { status: nextStatus, ...(settingProtocol ? { filedOn: body.filedOn ?? null, filedByUserId: body.filedByUserId ?? null } : {}) });
     if (nextStatus === "filed") {
       const processId = await linkedProcessId(env, referral.contactId);
       if (processId) await logProcessTimeline(env, processId, "legal_referral_filed", "Processo protocolado", "Encaminhamento jurídico marcado como protocolado.", "internal", user.id);

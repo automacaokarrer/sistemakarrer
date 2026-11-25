@@ -154,3 +154,9 @@
 }
 
 .lgl-register-text { margin: 14px 0 4px; color: var(--theme-text-muted, #7b7064); font-size: 13.5px; line-height: 1.55; }
+
+.lgl-protocol-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 4px; }
+.lgl-protocol-fields label { display: grid; gap: 6px; font-size: 12px; font-weight: 600; color: var(--theme-text-muted, #7b7064); }
+.lgl-protocol-fields select, .lgl-protocol-fields input { padding: 10px 12px; border: 1px solid var(--theme-border, #e2d9cb); border-radius: 10px; background: var(--theme-control, #fff); color: inherit; font: inherit; }
+@media (max-width: 560px) { .lgl-protocol-fields { grid-template-columns: 1fr; } }
+.lgl-protocol-modal footer { flex-wrap: wrap; }

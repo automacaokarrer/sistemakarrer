@@ -413,6 +413,9 @@ export interface LegalReferral {
   message: string | null;
   status: LegalReferralStatus;
   filedAt: string | null;
+  filedOn?: string | null;
+  filedByUserId?: string | null;
+  filedByName?: string | null;
   createdAt: string;
   updatedAt: string;
   createdByName: string;
@@ -693,4 +696,4 @@ export interface ActivityDailySummary {
 }
 
 /** Dados do cliente levados do Jurídico para o cadastro de processo (encaminhamento que acabou de ser protocolado). */
-export interface ProcessPrefill { contactId: string; contactName: string; contactCpf: string | null; referralId: string }
+export interface ProcessPrefill { contactId: string; contactName: string; contactCpf: string | null; referralId: string; filingDate?: string | null; responsibleUserId?: string | null }

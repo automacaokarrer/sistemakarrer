@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createProcess } from "./processes";
 import { updateConversationStatus } from "./repository";
 import { updateConversationTag } from "./tags";
+import { listLegalReferrals, updateLegalReferral } from "./legal-referrals";
+import { manausDate } from "./publications";
 import { handleZApiWebhook } from "./webhook";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -91,6 +93,34 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
     await updateConversationTag(json({ tagId: "tag-contract-signed", active: false }), env, ana, client.channelId);
     await updateConversationTag(json({ tagId: "tag-contract-signed", active: true }), env, ana, client.channelId);
     expect(sends()).toBe(1);
+  });
+
+  it("protocolo: grava quem protocolou e o dia, recusa data futura e pessoa inativa, e limpa ao voltar para aguardando", async () => {
+    const { sqlite, env, ana, kariny, customer, json } = setup();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ messageId: "z" }), { status: 200 }));
+    const client = await customer("5592984078295", "Marcelle Salviano");
+    await updateConversationStatus(json({ status: "in_progress", stage: "contract_signed" }), env, ana, client.channelId);
+    const referral = sqlite.prepare("SELECT id FROM legal_referrals").get() as { id: string };
+    const patch = (body: unknown) => updateLegalReferral(json(body), env, kariny, referral.id);
+    const list = async () => ((await (await listLegalReferrals(env)).json()) as { referrals: Array<Record<string, unknown>> }).referrals[0];
+
+    await expect(patch({ status: "filed", filedOn: "2999-01-01" })).rejects.toThrow(/futuro/);
+    await expect(patch({ status: "filed", filedOn: "25/11/2026" })).rejects.toThrow(/AAAA-MM-DD/);
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified, active) VALUES ('off', 'Inativo', 'off@k.test', 'h', 's', 'attendant', 1, 0)").run();
+    await expect(patch({ status: "filed", filedByUserId: "off" })).rejects.toThrow(/inativa/);
+    expect((await list()).status).toBe("pending");
+
+    await patch({ status: "filed", filedOn: "2026-11-20", filedByUserId: "ana" });
+    expect(await list()).toMatchObject({ status: "filed", filedOn: "2026-11-20", filedByUserId: "ana", filedByName: "Ana Atendente" });
+
+    await patch({ filedOn: "2026-11-21" });
+    expect(await list()).toMatchObject({ status: "filed", filedOn: "2026-11-21", filedByName: "Ana Atendente" });
+
+    await patch({ status: "pending" });
+    expect(await list()).toMatchObject({ status: "pending", filedOn: null, filedByUserId: null, filedByName: null });
+
+    await patch({ status: "filed" });
+    expect(await list()).toMatchObject({ status: "filed", filedOn: manausDate(), filedByUserId: "kariny" });
   });
 
   it("cadastrar o processo a partir do encaminhamento marca protocolado, liga a tarefa e avisa a equipe no chat", async () => {

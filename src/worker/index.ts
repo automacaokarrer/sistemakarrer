@@ -53,7 +53,7 @@ import { handleCalendarWebhook } from "./calendar";
 import { backfillCriminalAlerts, backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
 import { backfillImportedProcesses, createProcess, deleteProcess, getProcess, importProcesses, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, updateProcess } from "./processes";
 import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process-drafts";
-import { legalReferralHistory, listLegalReferrals, updateLegalReferral } from "./legal-referrals";
+import { legalReferralHistory, listLegalReferrals, listLegalTeam, updateLegalReferral } from "./legal-referrals";
 import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
 import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
 import { listZApiChannels } from "./zapi-channels";
@@ -704,6 +704,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/legal-referrals") {
     requireAnyPermission(user, ["legal", "publications", "settings"]);
     return listLegalReferrals(env);
+  }
+  if (method === "GET" && pathname === "/api/legal-referrals/team") {
+    requireAnyPermission(user, ["legal", "publications", "settings"]);
+    return listLegalTeam(env);
   }
   const legalReferral = routeMatch(pathname, /^\/api\/legal-referrals\/([^/]+)$/);
   if (legalReferral && method === "PATCH") {

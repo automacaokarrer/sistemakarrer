@@ -205,7 +205,7 @@ export function ProcessesPage({ currentUser, contacts, initialProcessId = null, 
     taskSubmissionKey.current = null;
     draftHydratedRef.current = false;
     setEditingId(null); setDetail(null); setDraftId(null); setDraftUpdatedAt(null); setDraftStatus("idle"); setNotice(null);
-    setForm({ ...emptyForm, clientParty: newProcessPrefill.contactName, clientContactId: newProcessPrefill.contactId, clientDocument: newProcessPrefill.contactCpf ?? "" });
+    setForm({ ...emptyForm, clientParty: newProcessPrefill.contactName, clientContactId: newProcessPrefill.contactId, clientDocument: newProcessPrefill.contactCpf ?? "", filingDate: newProcessPrefill.filingDate ?? "", responsibleUserId: newProcessPrefill.responsibleUserId ?? "" });
     setShowForm(true);
     onNewProcessPrefillHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
