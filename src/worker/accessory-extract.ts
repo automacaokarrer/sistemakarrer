@@ -205,6 +205,15 @@ async function persistExtractedFields(env: AppEnv, cardId: string, sourceFileId:
   if (statements.length) await env.DB.batch(statements);
 }
 
+/** Traduz erros comuns da OpenAI para algo que a equipe entende. */
+export function friendlyAiError(reason: unknown): string {
+  const message = reason instanceof Error ? reason.message : "falha desconhecida";
+  if (/429|no credits|insufficient_quota|quota/i.test(message)) return "a conta da OpenAI está sem crédito.";
+  if (/401|invalid_api_key|incorrect api key/i.test(message)) return "a chave da OpenAI é inválida.";
+  if (/OPENAI_API_KEY/i.test(message)) return "a chave da OpenAI não está configurada.";
+  return message.slice(0, 160);
+}
+
 async function recordEvent(env: AppEnv, submissionId: string, status: "success" | "error" | "info", detail: string | null): Promise<void> {
   try {
     await env.DB.prepare(`INSERT INTO api_hub_events (id, source, event_type, instance_ref, status, detail)
@@ -234,13 +243,14 @@ export async function extractSubmission(env: AppEnv, submissionId: string): Prom
   let filesProcessed = 0;
   const usage: Usage = { model: (env.ACCESSORY_EXTRACT_MODEL ?? "").trim() || DEFAULT_MODEL, inputTokens: 0, outputTokens: 0, calls: 0 };
   let fileIssues: ValidationIssue[] = [];
+  let lastError: string | null = null;
   // Reusa 1 card já criado pelo submission inicial se ele ainda não tem extração.
   const seedCard = await env.DB.prepare(`SELECT id FROM accessory_process_cards
     WHERE submission_id = ?1 AND (normalized_cnj IS NULL OR normalized_cnj = '') LIMIT 1`).bind(submissionId).first<{ id: string }>();
   for (const file of files.results) {
     const now = new Date().toISOString();
     const dataUrl = await fileToDataUrl(env, file.storageKey, file.mimeType);
-    if (!dataUrl) { await recordEvent(env, submissionId, "error", `Arquivo ${file.originalName} inacessível no R2.`); continue; }
+    if (!dataUrl) { lastError = `Arquivo ${file.originalName} inacessível no armazenamento.`; await recordEvent(env, submissionId, "error", `Arquivo ${file.originalName} inacessível no R2.`); continue; }
     let payload: ExtractedPayload | null = null;
     try {
       payload = await callOpenAiVision(env, dataUrl, file.mimeType, file.originalName, usage);
@@ -251,10 +261,12 @@ export async function extractSubmission(env: AppEnv, submissionId: string): Prom
         if (verified) { payload = verified; fileIssues = validateExtraction(payload); }
       }
     } catch (reason) {
+      lastError = friendlyAiError(reason);
       await recordEvent(env, submissionId, "error", `${file.originalName}: ${reason instanceof Error ? reason.message.slice(0, 180) : "falha IA"}`);
       continue;
     }
     if (!payload) {
+      lastError = "A IA devolveu uma resposta vazia.";
       await recordEvent(env, submissionId, "error", `${file.originalName}: resposta vazia da IA.`);
       continue;
     }
@@ -298,6 +310,21 @@ export async function extractSubmission(env: AppEnv, submissionId: string): Prom
     }
   }
   await env.DB.prepare(`UPDATE accessory_submissions SET status = 'pending_review', updated_at = ?1 WHERE id = ?2`).bind(new Date().toISOString(), submissionId).run();
-  await recordEvent(env, submissionId, "success", `Extração concluída: ${filesProcessed} de ${files.results.length} arquivos, ${cnjToCard.size || cardsCreated} card(s). IA ${usage.model}: ${usage.calls} chamada(s), ${usage.inputTokens} tokens de entrada, ${usage.outputTokens} de saída, custo estimado US$ ${estimateCostUsd(usage).toFixed(4)}.`);
+  await recordEvent(env, submissionId, filesProcessed === 0 ? "error" : "success", `${filesProcessed === 0 ? "Extração FALHOU" : "Extração concluída"}: ${filesProcessed} de ${files.results.length} arquivos, ${cnjToCard.size || cardsCreated} card(s). IA ${usage.model}: ${usage.calls} chamada(s), ${usage.inputTokens} tokens de entrada, ${usage.outputTokens} de saída, custo estimado US$ ${estimateCostUsd(usage).toFixed(4)}.`);
+  if (filesProcessed === 0 && lastError) {
+    // A equipe precisa ver que a leitura por IA não aconteceu (e por quê), em vez de achar que ainda está na fila.
+    await env.DB.prepare("UPDATE accessory_process_cards SET error_message = ?1, updated_at = ?2 WHERE submission_id = ?3 AND status <> 'registered_and_moved'")
+      .bind(`Leitura por IA não concluída: ${lastError}`.slice(0, 300), new Date().toISOString(), submissionId).run().catch(() => undefined);
+  }
+  // Com o nome do cliente extraído, o arquivo que já estava no Drive (ex.: em "Sem identificação") vai para a pasta do cliente.
+  if (filesProcessed > 0) {
+    try {
+      const named = await env.DB.prepare(`SELECT card.id AS cardId, COALESCE(NULLIF(TRIM(field.normalized_value), ''), NULLIF(TRIM(field.raw_value), '')) AS name
+        FROM accessory_process_cards card JOIN accessory_extracted_fields field ON field.card_id = card.id AND field.field_key = 'parte_nome'
+        WHERE card.submission_id = ?1`).bind(submissionId).all<{ cardId: string; name: string | null }>();
+      const { organizeCardFilesInDrive } = await import("./accessory-drive");
+      for (const row of named.results ?? []) if (row.name) await organizeCardFilesInDrive(env, row.cardId, row.name).catch(() => undefined);
+    } catch { /* o arquivo continua guardado; a equipe pode organizar pela tela */ }
+  }
   return { cards: cnjToCard.size || cardsCreated, files: filesProcessed };
 }

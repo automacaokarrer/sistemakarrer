@@ -1,6 +1,7 @@
 import { digest } from "./auth";
 import { HttpError, cleanText, json, readJson } from "./http";
 import { audit, getMedia } from "./repository";
+import { organizeCardFilesInDrive } from "./accessory-drive";
 import type { AppEnv, SessionUser } from "./types";
 
 const DEFAULT_LINK_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
@@ -436,7 +437,7 @@ export async function getAccessoryProcessCard(env: AppEnv, cardId: string): Prom
   if (!card) throw new HttpError("Card de Assessoria não encontrado.", 404);
   const files = await env.DB.prepare(`SELECT file.id, file.original_name AS originalName, file.mime_type AS mimeType,
       file.file_size AS fileSize, file.status, file.error_message AS errorMessage, file.created_at AS createdAt,
-      file.drive_web_url AS driveWebUrl
+      file.drive_web_url AS driveWebUrl, file.drive_folder_id AS driveFolderId, file.drive_sync_status AS driveSyncStatus
     FROM accessory_card_files link
     JOIN accessory_submission_files file ON file.id = link.file_id
     WHERE link.card_id = ?1 ORDER BY file.created_at ASC`).bind(cardId).all();
@@ -456,6 +457,27 @@ export async function getAccessoryFile(env: AppEnv, fileId: string, url: URL): P
   const target = new URL(url.toString());
   target.searchParams.set("filename", file.originalName);
   return getMedia(env, file.storageKey, target);
+}
+
+/** Guarda os arquivos do card na pasta do cliente no Drive. Sem nome informado, usa o cliente extraído do documento. */
+export async function organizeAccessoryCardDrive(request: Request, env: AppEnv, user: SessionUser, cardId: string): Promise<Response> {
+  const body = await readJson<{ clientName?: unknown }>(request);
+  const card = await env.DB.prepare("SELECT id FROM accessory_process_cards WHERE id = ?1").bind(cardId).first<{ id: string }>();
+  if (!card) throw new HttpError("Card de Assessoria não encontrado.", 404);
+  const typed = cleanText(body.clientName, 120);
+  const extracted = typed ? null : await env.DB.prepare(`SELECT COALESCE(NULLIF(TRIM(normalized_value), ''), NULLIF(TRIM(raw_value), '')) AS name
+    FROM accessory_extracted_fields WHERE card_id = ?1 AND field_key = 'parte_nome' LIMIT 1`).bind(cardId).first<{ name: string | null }>();
+  const clientName = typed ?? extracted?.name ?? null;
+  if (!clientName) throw new HttpError("Informe o nome do cliente para criar a pasta.", 422);
+  const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM accessory_card_files link JOIN accessory_submission_files f ON f.id = link.file_id WHERE link.card_id = ?1 AND f.status = 'stored' AND f.drive_file_id IS NULL AND COALESCE(f.drive_sync_error, '') <> 'Arquivo ausente no armazenamento.'").bind(cardId).first<{ total: number }>();
+  let result;
+  try {
+    result = await organizeCardFilesInDrive(env, cardId, clientName);
+  } catch (reason) {
+    throw new HttpError(reason instanceof Error ? reason.message : "Não foi possível organizar a pasta no Google Drive.", 502);
+  }
+  await audit(env, user, "accessory.card.drive_folder", "accessory_process_card", cardId, { clientName: result.clientFolder, moved: result.moved });
+  return json({ ok: true, clientFolder: result.clientFolder, moved: result.moved, folderId: result.folderId, folderUrl: result.folderId ? `https://drive.google.com/drive/folders/${result.folderId}` : null, waitingUpload: Number(pending?.total ?? 0) });
 }
 
 export async function registerAccessoryProcessCard(request: Request, env: AppEnv, user: SessionUser, cardId: string): Promise<Response> {

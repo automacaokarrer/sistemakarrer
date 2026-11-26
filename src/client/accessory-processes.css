@@ -116,3 +116,10 @@
 .accessory-file-list li > span.accessory-file-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
 .accessory-file-actions a { min-height: 30px; padding: 4px 10px; font-size: 11px; text-decoration: none; white-space: nowrap; }
 @media (max-width: 640px) { .accessory-file-list li { flex-wrap: wrap; } .accessory-file-list li > span.accessory-file-actions { flex-basis: 100%; } }
+.accessory-drive-folder-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.accessory-drive-folder-row input { flex: 1 1 240px; min-width: 0; min-height: 38px; padding: 0 12px; border: 1px solid var(--theme-border, #e5ddd2); border-radius: 9px; background: transparent; color: var(--theme-text, #43392f); font: inherit; font-size: 13px; }
+.accessory-drive-folder-row a { min-height: 38px; text-decoration: none; white-space: nowrap; }
+.accessory-drive-folder-hint { display: block; margin-top: 7px; color: var(--theme-text-muted, #81776c); font-size: 11px; }
+.accessory-drive-folder-message { margin: 8px 0 0; font-size: 12px; }
+.accessory-drive-folder-message.success { color: #4f8d5b; }
+.accessory-drive-folder-message.error { color: #b5483a; }

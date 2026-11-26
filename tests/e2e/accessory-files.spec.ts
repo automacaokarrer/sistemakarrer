@@ -11,6 +11,7 @@ const detail = {
 };
 
 test("Assessoria: cada arquivo do cartão tem Abrir e Baixar (e Drive quando já foi arquivado)", async ({ page }) => {
+  const posted: Array<Record<string, unknown>> = [];
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
   const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, accessory: true, processes: true } };
@@ -19,7 +20,8 @@ test("Assessoria: cada arquivo do cartão tem Abrir e Baixar (e Drive quando já
     let body: unknown = { ok: true };
     if (path === "/api/auth/status") body = { setupRequired: false, user, features: {} };
     else if (path === "/api/accessory/process-cards") body = { cards: [card] };
-    else if (path === "/api/accessory/process-cards/card-1") body = { card: detail };
+    else if (path === "/api/accessory/process-cards/card-1/drive-folder") { posted.push(route.request().postDataJSON() as Record<string, unknown>); body = { ok: true, clientFolder: "Rafaela Brilhante da Cunha", moved: 1, folderId: "folder123", folderUrl: "https://drive.google.com/drive/folders/folder123", waitingUpload: 0 }; }
+    else if (path === "/api/accessory/process-cards/card-1") body = { card: { ...detail, errorMessage: "Leitura por IA não concluída: a conta da OpenAI está sem crédito." } };
     else if (path === "/api/accessory/access") body = { active: false, access: null, links: [] };
     else if (path === "/api/accessory/companies") body = { companies: [] };
     else if (path === "/api/processes/options") body = { lawyers: [], users: [], processes: [] };
@@ -38,5 +40,13 @@ test("Assessoria: cada arquivo do cartão tem Abrir e Baixar (e Drive quando já
   await expect(first.getByRole("link", { name: "Drive" })).toHaveAttribute("href", /drive\.google\.com/);
   const second = modal.locator(".accessory-file-list li").filter({ hasText: "foto.jpeg" });
   await expect(second.getByRole("link", { name: "Drive" })).toHaveCount(0);
+  // Sem nome extraído pela IA: a equipe digita e guarda na pasta do cliente.
+  await expect(modal).toContainText("a conta da OpenAI está sem crédito");
+  await expect(modal.getByText("A IA não identificou o cliente")).toBeVisible();
+  await modal.getByLabel("Nome do cliente para a pasta do Drive").fill("Rafaela Brilhante da Cunha");
+  await modal.getByRole("button", { name: "Salvar na pasta do cliente" }).click();
+  await expect(modal.getByRole("status")).toContainText("Rafaela Brilhante da Cunha");
+  expect(posted).toEqual([{ clientName: "Rafaela Brilhante da Cunha" }]);
+  await expect(modal.getByRole("link", { name: "Abrir pasta" })).toHaveAttribute("href", "https://drive.google.com/drive/folders/folder123");
   if (test.info().project.name === "desktop") await modal.screenshot({ path: `tmp/accessory-files-${process.env.UI_THEME ?? "dark"}.png` });
 });

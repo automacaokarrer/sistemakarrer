@@ -444,6 +444,22 @@ export async function uploadBytesToDriveFolder(env: AppEnv, folderId: string | u
   return { id: uploaded.id, webViewLink: uploaded.webViewLink ?? null };
 }
 
+/** Move um arquivo para outra pasta (tira das pastas atuais). Usado para guardar o arquivo da Assessoria na pasta do cliente. */
+export async function moveDriveFileToFolder(env: AppEnv, fileId: string, folderId: string): Promise<void> {
+  if (!validDriveId(fileId) || !validDriveId(folderId)) throw new HttpError("Identificador do Google Drive inválido.", 422);
+  const current = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=parents`);
+  await assertDriveResponse(current, "Não foi possível consultar o arquivo no Google Drive.");
+  const parents = ((await current.json().catch(() => null)) as { parents?: string[] } | null)?.parents ?? [];
+  if (parents.length === 1 && parents[0] === folderId) return;
+  const params = new URLSearchParams({ supportsAllDrives: "true", fields: "id,parents", addParents: folderId });
+  const removable = parents.filter((parent) => parent !== folderId);
+  if (removable.length) params.set("removeParents", removable.join(","));
+  const moved = await driveFetch(env, `${DRIVE_API}/files/${encodeURIComponent(fileId)}?${params}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: "{}",
+  });
+  await assertDriveResponse(moved, "Não foi possível mover o arquivo no Google Drive.");
+}
+
 export async function createDriveFolder(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
   const input = await readJson<{ name?: unknown; parentId?: unknown }>(request);
   const name = safeFileName(input.name);

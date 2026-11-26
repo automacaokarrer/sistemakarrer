@@ -3,8 +3,11 @@
 // O cliente vem do campo "parte_nome" extraído do documento; sem ele, vai para "Sem identificação".
 // O original continua no R2 (fonte da validação); o Drive é a cópia de arquivo da equipe.
 
-import { findOrCreateDriveFolder, driveRootFolderId, uploadBytesToDriveFolder } from "./drive";
+import { findOrCreateDriveFolder, driveRootFolderId, moveDriveFileToFolder, uploadBytesToDriveFolder } from "./drive";
 import type { AppEnv } from "./types";
+
+/** O original sumiu do R2 (envio órfão já limpo): não adianta tentar de novo a cada hora. */
+const MISSING_FILE_ERROR = "Arquivo ausente no armazenamento.";
 
 const UNLINKED_GRACE_MS = 3 * 60 * 1000;
 const STALE_CLAIM_MS = 10 * 60 * 1000;
@@ -87,6 +90,7 @@ export async function syncAccessoryFilesToDrive(env: AppEnv, submissionId?: stri
     LEFT JOIN contacts contact ON contact.id = s.contact_id
     WHERE f.status = 'stored' AND f.drive_file_id IS NULL
       AND (f.drive_sync_status IS NULL OR f.drive_sync_status IN ('failed', 'syncing'))
+      AND COALESCE(f.drive_sync_error, '') <> '${MISSING_FILE_ERROR}'
       ${submissionId ? "AND f.submission_id = ?1" : ""}
     ORDER BY f.created_at ASC LIMIT 40`;
   const rows = submissionId
@@ -104,7 +108,7 @@ export async function syncAccessoryFilesToDrive(env: AppEnv, submissionId?: stri
     const keys = [`A:${ownerId}`, `M:${ownerId}:${month}`, `C:${ownerId}:${month}:${client.toLowerCase()}`];
     try {
       const object = await env.MEDIA.get(file.storageKey);
-      if (!object) throw new Error("Arquivo ausente no armazenamento.");
+      if (!object) throw new Error(MISSING_FILE_ERROR);
       const bytes = await object.arrayBuffer();
       const owner = await cachedFolder(env, keys[0], rootId, folderLabel(file.companyName ?? file.contactName, "Assessoria"));
       const monthFolder = await cachedFolder(env, keys[1], owner, month);
@@ -112,8 +116,8 @@ export async function syncAccessoryFilesToDrive(env: AppEnv, submissionId?: stri
       const driveFile = await uploadBytesToDriveFolder(env, clientFolder, new File([bytes], file.originalName, { type: file.mimeType }));
       const now = new Date().toISOString();
       await env.DB.prepare(`UPDATE accessory_submission_files
-        SET drive_file_id = ?1, drive_web_url = ?2, drive_sync_status = 'synced', drive_sync_error = NULL, drive_synced_at = ?3
-        WHERE id = ?4`).bind(driveFile.id, driveFile.webViewLink, now, file.id).run();
+        SET drive_file_id = ?1, drive_web_url = ?2, drive_folder_id = ?3, drive_sync_status = 'synced', drive_sync_error = NULL, drive_synced_at = ?4
+        WHERE id = ?5`).bind(driveFile.id, driveFile.webViewLink, clientFolder, now, file.id).run();
       summary.synced += 1;
       await recordDriveEvent(env, file.submissionId, "success", `${file.originalName} → ${folderLabel(file.companyName ?? file.contactName, "Assessoria")} / ${month} / ${client}`);
     } catch (reason) {
@@ -127,4 +131,39 @@ export async function syncAccessoryFilesToDrive(env: AppEnv, submissionId?: stri
     }
   }
   return summary;
+}
+
+export type OrganizeResult = { moved: number; clientFolder: string; folderId: string | null; skipped: number };
+
+/**
+ * Guarda os arquivos do card na pasta do cliente: [Assessoria] / [AAAA-MM - Mês] / [Nome do cliente].
+ * Cria as pastas que faltarem e move o que já está no Drive (por exemplo, de "Sem identificação"). Idempotente.
+ * Arquivos que ainda não subiram ao Drive entram na fila normal e já nascem na pasta certa quando o nome estiver extraído.
+ */
+export async function organizeCardFilesInDrive(env: AppEnv, cardId: string, clientName: string): Promise<OrganizeResult> {
+  const client = folderLabel(clientName, "");
+  if (!client) throw new Error("Informe o nome do cliente.");
+  const rootId = await driveRootFolderId(env);
+  const files = await env.DB.prepare(`SELECT f.id, f.drive_file_id AS driveFileId, f.created_at AS createdAt, s.company_id AS companyId, s.contact_id AS contactId,
+      COALESCE(company.trade_name, company.legal_name) AS companyName, contact.name AS contactName
+    FROM accessory_card_files link
+    JOIN accessory_submission_files f ON f.id = link.file_id
+    JOIN accessory_submissions s ON s.id = f.submission_id
+    LEFT JOIN accessory_companies company ON company.id = s.company_id
+    LEFT JOIN contacts contact ON contact.id = s.contact_id
+    WHERE link.card_id = ?1 AND f.status = 'stored' AND f.drive_file_id IS NOT NULL`)
+    .bind(cardId).all<{ id: string; driveFileId: string; createdAt: string; companyId: string | null; contactId: string | null; companyName: string | null; contactName: string | null }>();
+  const result: OrganizeResult = { moved: 0, clientFolder: client, folderId: null, skipped: 0 };
+  for (const file of files.results ?? []) {
+    const ownerId = file.companyId ?? file.contactId ?? "unknown";
+    const month = monthFolderName(file.createdAt);
+    const owner = await cachedFolder(env, `A:${ownerId}`, rootId, folderLabel(file.companyName ?? file.contactName, "Assessoria"));
+    const monthFolder = await cachedFolder(env, `M:${ownerId}:${month}`, owner, month);
+    const clientFolder = await cachedFolder(env, `C:${ownerId}:${month}:${client.toLowerCase()}`, monthFolder, client);
+    await moveDriveFileToFolder(env, file.driveFileId, clientFolder);
+    await env.DB.prepare("UPDATE accessory_submission_files SET drive_folder_id = ?1 WHERE id = ?2").bind(clientFolder, file.id).run();
+    result.moved += 1;
+    result.folderId = clientFolder;
+  }
+  return result;
 }

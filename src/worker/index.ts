@@ -61,7 +61,7 @@ import { handleMcpRoute } from "./mcp";
 import { clientIp, consumeHit } from "./rate-limit";
 import { appOrigin, listMcpConnections, revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
-import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
+import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
   return json(payload, { status, headers: { "Set-Cookie": cookie } });
@@ -244,6 +244,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     if (method === "GET") return getAccessoryProcessCard(env, cardId);
     if (method === "POST") return registerAccessoryProcessCard(request, env, user, cardId);
     if (method === "DELETE") return deleteAccessoryProcessCard(env, user, cardId);
+  }
+  const accessoryDriveFolder = routeMatch(pathname, /^\/api\/accessory\/process-cards\/([^/]+)\/drive-folder$/);
+  if (method === "POST" && accessoryDriveFolder) {
+    requireAnyPermission(user, ["accessory", "settings"]);
+    return organizeAccessoryCardDrive(request, env, user, decodeURIComponent(accessoryDriveFolder[1]));
   }
   const accessoryFile = routeMatch(pathname, /^\/api\/accessory\/files\/([^/]+)$/);
   if (method === "GET" && accessoryFile) {

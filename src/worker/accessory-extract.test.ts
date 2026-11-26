@@ -96,3 +96,13 @@ describe("extração da Assessoria com validação", () => {
     } finally { sqlite.close(); }
   });
 });
+
+describe("mensagem de falha da IA", () => {
+  it("traduz crédito esgotado, chave inválida e chave ausente", async () => {
+    const { friendlyAiError } = await import("./accessory-extract");
+    expect(friendlyAiError(new Error('OpenAI respondeu 429: {"error":{"message":"You have no credits remaining."}}'))).toBe("a conta da OpenAI está sem crédito.");
+    expect(friendlyAiError(new Error("OpenAI respondeu 401: invalid_api_key"))).toBe("a chave da OpenAI é inválida.");
+    expect(friendlyAiError(new Error("OPENAI_API_KEY não configurada."))).toBe("a chave da OpenAI não está configurada.");
+    expect(friendlyAiError(new Error("timeout"))).toBe("timeout");
+  });
+});
