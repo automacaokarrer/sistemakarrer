@@ -1,4 +1,4 @@
-import { AlertCircle, BriefcaseBusiness, Building2, CheckCircle2, ChevronRight, FileText, FolderOpen, LoaderCircle, Mail, Phone, Plus, RefreshCw, Search, ShieldCheck, Trash2, UploadCloud, X } from "lucide-react";
+import { AlertCircle, BriefcaseBusiness, Building2, ChevronRight, FileText, FolderOpen, LoaderCircle, Mail, Phone, Plus, RefreshCw, Search, ShieldCheck, Trash2, UploadCloud, X } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { emptyForm, ProcessFormModal, type LawyerOption, type ParentProcessOption, type ProcessForm, type UserOption } from "./ProcessesPage";
