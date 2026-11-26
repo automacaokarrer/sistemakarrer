@@ -1,6 +1,6 @@
 import { digest } from "./auth";
 import { HttpError, cleanText, json, readJson } from "./http";
-import { audit } from "./repository";
+import { audit, getMedia } from "./repository";
 import type { AppEnv, SessionUser } from "./types";
 
 const DEFAULT_LINK_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
@@ -435,7 +435,8 @@ export async function getAccessoryProcessCard(env: AppEnv, cardId: string): Prom
     WHERE card.id = ?1`).bind(cardId).first<Record<string, unknown>>();
   if (!card) throw new HttpError("Card de Assessoria não encontrado.", 404);
   const files = await env.DB.prepare(`SELECT file.id, file.original_name AS originalName, file.mime_type AS mimeType,
-      file.file_size AS fileSize, file.status, file.error_message AS errorMessage, file.created_at AS createdAt
+      file.file_size AS fileSize, file.status, file.error_message AS errorMessage, file.created_at AS createdAt,
+      file.drive_web_url AS driveWebUrl
     FROM accessory_card_files link
     JOIN accessory_submission_files file ON file.id = link.file_id
     WHERE link.card_id = ?1 ORDER BY file.created_at ASC`).bind(cardId).all();
@@ -445,6 +446,16 @@ export async function getAccessoryProcessCard(env: AppEnv, cardId: string): Prom
       created_at AS createdAt, updated_at AS updatedAt
     FROM accessory_extracted_fields WHERE card_id = ?1 ORDER BY field_key ASC`).bind(cardId).all();
   return json({ card: { ...card, files: files.results ?? [], extractedFields: extractedFields.results ?? [] } });
+}
+
+/** Entrega o arquivo recebido da Assessoria à equipe (visualizar ou baixar) com o nome original; fica restrito a quem tem acesso à Assessoria. */
+export async function getAccessoryFile(env: AppEnv, fileId: string, url: URL): Promise<Response> {
+  const file = await env.DB.prepare("SELECT storage_key AS storageKey, original_name AS originalName FROM accessory_submission_files WHERE id = ?1 AND status = 'stored'")
+    .bind(fileId).first<{ storageKey: string; originalName: string }>();
+  if (!file) throw new HttpError("Arquivo não encontrado.", 404);
+  const target = new URL(url.toString());
+  target.searchParams.set("filename", file.originalName);
+  return getMedia(env, file.storageKey, target);
 }
 
 export async function registerAccessoryProcessCard(request: Request, env: AppEnv, user: SessionUser, cardId: string): Promise<Response> {

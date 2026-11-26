@@ -113,3 +113,6 @@
 .accessory-active-links strong { flex: 1 1 200px; min-width: 0; color: var(--theme-text-strong, #302b27); font-size: 13px; }
 .accessory-active-links small { color: var(--theme-text-muted, #81776c); font-size: 11px; }
 :root[data-theme="dark"] .accessory-active-links li { background: rgb(255 255 255 / 4%); }
+.accessory-file-list li > span.accessory-file-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
+.accessory-file-actions a { min-height: 30px; padding: 4px 10px; font-size: 11px; text-decoration: none; white-space: nowrap; }
+@media (max-width: 640px) { .accessory-file-list li { flex-wrap: wrap; } .accessory-file-list li > span.accessory-file-actions { flex-basis: 100%; } }

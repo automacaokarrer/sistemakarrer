@@ -60,9 +60,15 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
     expect(sent[0].message).toContain("assinado");
     expect(sqlite.prepare("SELECT status, message FROM legal_referrals").all()).toEqual([{ status: "pending", message: "Cliente pediu urgência" }]);
     expect(sqlite.prepare("SELECT title, assignee_id AS assignee FROM tasks").all()).toEqual([{ title: "Dar entrada no processo — Marcelle Salviano", assignee: "kariny" }]);
+    // A equipe também é avisada no chat interno, mencionando quem vai protocolar.
+    const notice = sqlite.prepare("SELECT id, body FROM team_messages ORDER BY id DESC LIMIT 1").get() as { id: number; body: string };
+    expect(notice.body).toContain("Contrato assinado — Marcelle Salviano");
+    expect(notice.body).toContain("Dar entrada no processo");
+    expect(sqlite.prepare("SELECT user_id AS userId FROM team_message_mentions WHERE message_id = ?").all(notice.id)).toEqual([{ userId: "kariny" }]);
 
     await flow();
     await flow();
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM team_messages").get()).toEqual({ n: 1 });
     expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes("send-text"))).toHaveLength(1);
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM legal_referrals").get()).toEqual({ n: 1 });
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM tasks").get()).toEqual({ n: 1 });

@@ -1742,10 +1742,12 @@ function MessageBubble({ message, onImageOpen, onUpdated, onReply, isGroup = fal
   const [actionError, setActionError] = useState("");
   const canMarkTask = isGroup && !message.kind && !message.deletedAt && !message.id.startsWith("temp-") && message.status !== "sending" && message.status !== "failed";
   const canReply = Boolean(onReply) && !message.kind && !message.id.startsWith("temp-") && message.status !== "sending" && message.status !== "failed";
-  const mediaUrl = message.mediaKey ? `/api/files/${encodeURIComponent(message.mediaKey)}` : null;
+  const mediaBaseUrl = message.mediaKey ? `/api/files/${encodeURIComponent(message.mediaKey)}` : null;
   const imageAlt = message.body ?? "Imagem enviada";
   const mediaFileName = message.fileName?.trim() || `${message.type}-${message.id}`;
-  const mediaDownloadUrl = mediaUrl ? `${mediaUrl}?download=1&filename=${encodeURIComponent(mediaFileName)}` : null;
+  const mediaDownloadUrl = mediaBaseUrl ? `${mediaBaseUrl}?download=1&filename=${encodeURIComponent(mediaFileName)}` : null;
+  // Documento aberto no navegador leva o nome original do cliente (título da aba do PDF).
+  const mediaUrl = mediaBaseUrl && message.type === "document" && message.fileName?.trim() ? `${mediaBaseUrl}?filename=${encodeURIComponent(mediaFileName)}` : mediaBaseUrl;
 
   useEffect(() => {
     if (message.deletedAt) { setEditing(false); setConfirmDelete(false); }
@@ -2375,7 +2377,7 @@ function LeadDetail({ conversation, onBack, onChat, onEdit, canEdit, onRefresh }
       setNotice("Este tipo de arquivo não abre no navegador — o download foi iniciado.");
       return;
     }
-    setPreview({ url, name: message.fileName ?? (message.type === "image" ? "Imagem" : message.type === "audio" ? "Áudio" : message.type === "video" ? "Vídeo" : "Documento"), mime: message.type === "image" ? "image/*" : message.type === "audio" ? "audio/*" : message.type === "video" ? "video/*" : "application/pdf" });
+    setPreview({ url: message.type === "document" && message.fileName?.trim() ? `${url}?filename=${encodeURIComponent(fileName)}` : url, name: message.fileName ?? (message.type === "image" ? "Imagem" : message.type === "audio" ? "Áudio" : message.type === "video" ? "Vídeo" : "Documento"), mime: message.type === "image" ? "image/*" : message.type === "audio" ? "audio/*" : message.type === "video" ? "video/*" : "application/pdf" });
   }
   const timelineLabel: Record<string, string> = { "conversation.assign": "Atendimento atribuído", "conversation.status.update": "Status do atendimento atualizado", "conversation.flow.update": "Status e etapa atualizados", "lead.stage.update": "Etapa do lead atualizada", "lead.classification.update": "Classificação atualizada", "note.create": "Nota interna adicionada", "message.send": "Mensagem enviada", "message.edit": "Mensagem editada", "message.delete_for_everyone": "Mensagem apagada" };
   return (

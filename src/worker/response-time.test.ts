@@ -21,6 +21,7 @@ describe("tempo da primeira resposta", () => {
           type TEXT, body TEXT, status TEXT, created_at TEXT, deleted_at TEXT, sender_participant TEXT);
         ALTER TABLE messages ADD COLUMN channel_id TEXT;
         ALTER TABLE messages ADD COLUMN kind TEXT;
+        ALTER TABLE messages ADD COLUMN file_name TEXT;
         ALTER TABLE conversation_channels ADD COLUMN lost_at TEXT;
         ALTER TABLE conversation_channels ADD COLUMN lost_reason_code TEXT;
         ALTER TABLE conversation_channels ADD COLUMN lost_reason_text TEXT;

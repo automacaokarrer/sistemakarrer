@@ -11,7 +11,7 @@ function setup() {
       created_at TEXT, last_message_at TEXT, unread_count INTEGER DEFAULT 0, online INTEGER DEFAULT 0, last_seen_at TEXT, waiting_since TEXT,
       service_status TEXT DEFAULT 'new', stage TEXT, classification TEXT DEFAULT 'warm', score INTEGER DEFAULT 50, luna_autonomous_enabled INTEGER DEFAULT 0,
       luna_enabled_by TEXT, luna_enabled_at TEXT, updated_at TEXT, lost_at TEXT, lost_reason_code TEXT, lost_reason_text TEXT);
-    CREATE TABLE messages (id TEXT PRIMARY KEY, channel_id TEXT, sender_user_id TEXT, direction TEXT, type TEXT, body TEXT, status TEXT, created_at TEXT, deleted_at TEXT, kind TEXT);
+    CREATE TABLE messages (id TEXT PRIMARY KEY, channel_id TEXT, sender_user_id TEXT, direction TEXT, type TEXT, body TEXT, status TEXT, created_at TEXT, deleted_at TEXT, kind TEXT, file_name TEXT);
   `);
   const people: Array<[string, string, string, string | null, string | null, string | null]> = [
     ["a", "Maria Rosana", "5597991386218", null, "11122233344", "maria@exemplo.com"],
@@ -30,10 +30,19 @@ function setup() {
     return { ...run([]), bind: (...values: unknown[]) => run(values) };
   } } } as never;
   const ids = async (search: string) => ((await (await listConversations(env, new URL(`https://crm.test/api/conversations?search=${encodeURIComponent(search)}`))).json()) as { conversations: Array<{ id: string }> }).conversations.map((item) => item.id).sort();
-  return { ids };
+  const lastMessage = async (id: string) => ((await (await listConversations(env, new URL("https://crm.test/api/conversations"))).json()) as { conversations: Array<{ id: string; lastMessage: string | null }> }).conversations.find((item) => item.id === id)?.lastMessage;
+  return { ids, lastMessage, db };
 }
 
 describe("busca de conversas no banco", () => {
+  it("prévia da conversa mostra o nome do PDF enviado pelo cliente", async () => {
+    const { lastMessage, db } = setup();
+    db.prepare("INSERT INTO messages (id, channel_id, direction, type, body, created_at, file_name) VALUES ('d1', 'c', 'inbound', 'document', NULL, '2026-11-05T10:00:00Z', 'Declaração de Hipossuficiência.pdf')").run();
+    expect(await lastMessage("c")).toBe("📎 Declaração de Hipossuficiência.pdf");
+    db.prepare("INSERT INTO messages (id, channel_id, direction, type, body, created_at, file_name) VALUES ('d2', 'c', 'inbound', 'document', 'segue o documento', '2026-11-06T10:00:00Z', 'x.pdf')").run();
+    expect(await lastMessage("c")).toBe("segue o documento");
+  });
+
   it("acha por nome, telefone (com máscara), segundo telefone, CPF, e-mail e texto de mensagem", async () => {
     const { ids } = setup();
     expect(await ids("rosana")).toEqual(["a"]);

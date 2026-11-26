@@ -78,6 +78,25 @@ describe("download de mídia privada", () => {
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
 
+  it("preserva o nome original do cliente (acento e espaço) no download e na visualização do PDF", async () => {
+    const serve = (query: string) => getMedia({ MEDIA: { get: async () => ({
+      body: new Uint8Array([1]), httpEtag: '"e"', writeHttpMetadata: (headers: Headers) => headers.set("Content-Type", "application/pdf"),
+    }) } } as never, "media-key", new URL(`https://crm.test/api/files/media-key${query}`));
+    const name = encodeURIComponent("Declaração de Hipossuficiência (João).pdf");
+
+    const view = (await serve(`?filename=${name}`)).headers.get("Content-Disposition") ?? "";
+    expect(view).toMatch(/^inline; filename="Declara__o_de_Hipossufici_ncia__Jo_o_.pdf"; filename\*=UTF-8''Declara%C3%A7%C3%A3o%20de%20Hipossufici%C3%AAncia%20%28Jo%C3%A3o%29\.pdf$/);
+    const download = (await serve(`?download=1&filename=${name}`)).headers.get("Content-Disposition") ?? "";
+    expect(download).toContain("attachment; filename=");
+    expect(download).toContain("filename*=UTF-8''Declara%C3%A7%C3%A3o");
+    // Sem nome na URL, nada muda; nome já seguro não ganha filename*.
+    expect((await serve("")).headers.get("Content-Disposition")).toBeNull();
+    expect((await serve("?download=1&filename=contrato.pdf")).headers.get("Content-Disposition")).toBe('attachment; filename="contrato.pdf"');
+    // Aspas e barras no nome não escapam do cabeçalho.
+    const hostile = (await serve(`?filename=${encodeURIComponent('a"b\\c/d é.pdf')}`)).headers.get("Content-Disposition") ?? "";
+    expect(hostile).not.toMatch(/filename\*=.*["\\]/);
+  });
+
   it("deixa o PDF abrir no leitor do navegador e mantém os outros tipos isolados", async () => {
     const serve = (type: string) => getMedia({ MEDIA: { get: async () => ({
       body: new Uint8Array([1]), httpEtag: '"e"', writeHttpMetadata: (headers: Headers) => headers.set("Content-Type", type),

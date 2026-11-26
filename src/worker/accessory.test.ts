@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { createAccessoryClientLink, createAccessoryCompany, createAccessorySubmission, getAccessoryAccess, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
+import { createAccessoryClientLink, createAccessoryCompany, createAccessorySubmission, getAccessoryAccess, getAccessoryFile, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 import type { AppEnv, SessionUser } from "./types";
 
 function buildEnv(sqlite: DatabaseSync): AppEnv {
@@ -33,6 +33,7 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
         objects.set(key, new Uint8Array(bytes));
       },
       delete: async (key: string) => { objects.delete(key); },
+      get: async (key: string) => { const bytes = objects.get(key); return bytes ? { body: bytes, httpEtag: '"e"', writeHttpMetadata: (headers: Headers) => headers.set("Content-Type", "application/pdf") } : null; },
     },
   } as unknown as AppEnv;
 }
@@ -44,6 +45,7 @@ function loadSchema(sqlite: DatabaseSync): void {
   sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0026_process_management.sql"), "utf8"));
   sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0061_accessory_intake_foundation.sql"), "utf8"));
   sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0062_accessory_companies.sql"), "utf8"));
+  sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0071_accessory_drive_sync.sql"), "utf8"));
 }
 
 const admin: SessionUser = {
@@ -135,6 +137,16 @@ describe("fundação da Assessoria", () => {
       const cardId = (sqlite.prepare("SELECT id FROM accessory_process_cards WHERE submission_id = ?").get(firstBody.submission.id) as { id: string }).id;
       const cardResponse = await getAccessoryProcessCard(env, cardId);
       expect(await cardResponse.json()).toMatchObject({ card: { id: cardId, contactName: "Cliente Assessoria", files: [{ originalName: "peticao.pdf" }], extractedFields: [] } });
+
+      // A equipe consegue abrir e baixar o arquivo recebido, com o nome original; sem arquivo => 404.
+      const fileId = (sqlite.prepare("SELECT id FROM accessory_submission_files WHERE submission_id = ?").get(firstBody.submission.id) as { id: string }).id;
+      const opened = await getAccessoryFile(env, fileId, new URL(`https://crm.test/api/accessory/files/${fileId}`));
+      expect(opened.status).toBe(200);
+      expect(await opened.text()).toBe("documento de teste");
+      expect(opened.headers.get("Content-Disposition")).toBe('inline; filename="peticao.pdf"');
+      const downloaded = await getAccessoryFile(env, fileId, new URL(`https://crm.test/api/accessory/files/${fileId}?download=1`));
+      expect(downloaded.headers.get("Content-Disposition")).toBe('attachment; filename="peticao.pdf"');
+      await expect(getAccessoryFile(env, "nao-existe", new URL("https://crm.test/api/accessory/files/x"))).rejects.toMatchObject({ status: 404 });
 
       const releaseResponse = await releaseAccessoryAccess(new Request("https://crm.test/api/accessory/access", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contactId: "contact-1" }),

@@ -6,6 +6,7 @@ import { isCriminalPublication } from "./publications";
 import { sendTextDetailed } from "./zapi";
 import type { AppEnv, SessionUser } from "./types";
 import { getApiHubSecret } from "./api-hub-secrets";
+import { postTeamNotice } from "./team-chat";
 import { ensureConversationChannel, resolveConversationChannel } from "./conversation-channels";
 
 type TaskRow = {
@@ -358,6 +359,10 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
       throw reason;
     }
     await broadcastLegalNotification(env, recipientConversation.id, messageId);
+    // Aviso para a equipe no chat interno (uma vez por contrato): quem está atrás do protocolo e que a tarefa já existe.
+    await postTeamNotice(env, user, `📄 Contrato assinado — ${conversation.contactName}.
+Tarefa "Dar entrada no processo" criada para ${assignee.name} e encaminhamento aberto no Jurídico (aguardando protocolo).
+Atendimento por ${user.name}.`, [assignee.id]);
   } else {
     const recipientConversation = await findOrCreateLegalConversation(env, phone, assignee.name);
     const existingMessage = await env.DB.prepare(`SELECT id FROM messages

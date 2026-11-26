@@ -114,7 +114,7 @@ function conversationSelect(userId?: string): string {
   ch.lost_at AS lostAt, ch.lost_reason_code AS lostReasonCode, ch.lost_reason_text AS lostReasonText,
   ROUND((julianday(firstReply.created_at) - julianday(firstInbound.created_at)) * 1440, 2) AS firstResponseMinutes,
   firstReply.sender_user_id AS firstResponderId, responder.name AS firstResponderName,
-  (SELECT CASE WHEN m.deleted_at IS NOT NULL THEN 'Mensagem apagada' ELSE m.body END FROM messages m WHERE m.channel_id = ch.id AND COALESCE(m.kind, '') <> 'notification' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS lastMessage,
+  (SELECT CASE WHEN m.deleted_at IS NOT NULL THEN 'Mensagem apagada' ELSE COALESCE(m.body, CASE WHEN m.type = 'document' AND m.file_name IS NOT NULL AND m.file_name <> '' THEN '📎 ' || m.file_name END) END FROM messages m WHERE m.channel_id = ch.id AND COALESCE(m.kind, '') <> 'notification' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS lastMessage,
   (SELECT m.type FROM messages m WHERE m.channel_id = ch.id AND COALESCE(m.kind, '') <> 'notification' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS lastMessageType,
   ${archiveField}
   FROM conversation_channels ch JOIN contacts ct ON ct.id = ch.contact_id LEFT JOIN users u ON u.id = ch.assignee_id
@@ -1079,6 +1079,19 @@ export async function uploadMedia(request: Request, env: AppEnv, user: SessionUs
   return json({ key, fileName: original, mime, size: length }, { status: 201 });
 }
 
+/** Nome do arquivo como o cliente o chamou (acentos e espaços preservados), seguro para cabeçalho HTTP; null se vazio. */
+export function originalFileName(requested: string | null): string | null {
+  const cleaned = (requested ?? "").replace(/[\u0000-\u001f\u007f"\\/]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  return cleaned || null;
+}
+
+function dispositionWithName(type: "inline" | "attachment", fallback: string, requested: string | null): string {
+  // Nome já seguro (sem acento/espaço) vai como está; senão acrescenta o nome original em UTF-8 (RFC 5987), com a extensão certa.
+  const extension = /\.[a-zA-Z0-9]{1,8}$/.exec(fallback)?.[0] ?? "";
+  const original = requested && !/^[a-zA-Z0-9._-]+$/.test(requested) ? (/\.[a-zA-Z0-9]{1,8}$/.test(requested) ? requested : `${requested}${extension}`) : null;
+  return original ? `${type}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(original).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}` : `${type}; filename="${fallback}"`;
+}
+
 export function mediaDownloadName(requested: string | null, mime: string | null): string {
   const sanitized = (requested ?? "imagem").trim().slice(0, 180).replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^[._-]+|[._-]+$/g, "");
   const base = sanitized || "imagem";
@@ -1102,7 +1115,10 @@ export async function getMedia(env: AppEnv, key: string, url?: URL): Promise<Res
   headers.set("Content-Security-Policy", contentType === "application/pdf" ? "frame-ancestors 'self'" : "default-src 'none'; sandbox");
   headers.set("X-Content-Type-Options", "nosniff");
   if (url?.searchParams.get("download") === "1") {
-    headers.set("Content-Disposition", `attachment; filename="${mediaDownloadName(url.searchParams.get("filename"), headers.get("content-type"))}"`);
+    headers.set("Content-Disposition", dispositionWithName("attachment", mediaDownloadName(url.searchParams.get("filename"), headers.get("content-type")), originalFileName(url.searchParams.get("filename"))));
+  } else if (url?.searchParams.has("filename")) {
+    // Visualização: a aba do PDF e o "salvar como" passam a usar o nome que o cliente deu ao arquivo.
+    headers.set("Content-Disposition", dispositionWithName("inline", mediaDownloadName(url.searchParams.get("filename"), headers.get("content-type")), originalFileName(url.searchParams.get("filename"))));
   }
   return new Response(object.body, { headers });
 }

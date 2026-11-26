@@ -1,0 +1,42 @@
+import { expect, test } from "@playwright/test";
+
+const now = new Date().toISOString();
+const card = { id: "card-1", submissionId: "s1", contactId: null, companyId: "co1", contactName: "Assessoria Teste", companyCnpj: "00.000.000/0001-00", processId: null, status: "review", title: "Documentação recebida", normalizedCnj: null, errorMessage: null, createdAt: now, updatedAt: now, fileCount: 2, extractedFieldCount: 0 };
+const detail = {
+  ...card, contactPhone: null, contactEmail: null, extractedFields: [],
+  files: [
+    { id: "f1", originalName: "Guia de Recurso João.pdf", mimeType: "application/pdf", fileSize: 1963663, status: "stored", errorMessage: null, createdAt: now, driveWebUrl: "https://drive.google.com/file/d/abc/view" },
+    { id: "f2", originalName: "foto.jpeg", mimeType: "image/jpeg", fileSize: 20000, status: "stored", errorMessage: null, createdAt: now, driveWebUrl: null },
+  ],
+};
+
+test("Assessoria: cada arquivo do cartão tem Abrir e Baixar (e Drive quando já foi arquivado)", async ({ page }) => {
+  await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, accessory: true, processes: true } };
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    let body: unknown = { ok: true };
+    if (path === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (path === "/api/accessory/process-cards") body = { cards: [card] };
+    else if (path === "/api/accessory/process-cards/card-1") body = { card: detail };
+    else if (path === "/api/accessory/access") body = { active: false, access: null, links: [] };
+    else if (path === "/api/accessory/companies") body = { companies: [] };
+    else if (path === "/api/processes/options") body = { lawyers: [], users: [], processes: [] };
+    else if (path === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (path === "/api/contacts") body = { contacts: [] };
+    else if (path === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
+    else if (path === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=accessory");
+  await page.getByText("Documentação recebida").first().click();
+  const modal = page.getByRole("dialog");
+  const first = modal.locator(".accessory-file-list li").filter({ hasText: "Guia de Recurso João.pdf" });
+  await expect(first.getByRole("link", { name: "Abrir" })).toHaveAttribute("href", "/api/accessory/files/f1");
+  await expect(first.getByRole("link", { name: "Baixar" })).toHaveAttribute("href", "/api/accessory/files/f1?download=1");
+  await expect(first.getByRole("link", { name: "Drive" })).toHaveAttribute("href", /drive\.google\.com/);
+  const second = modal.locator(".accessory-file-list li").filter({ hasText: "foto.jpeg" });
+  await expect(second.getByRole("link", { name: "Drive" })).toHaveCount(0);
+  if (test.info().project.name === "desktop") await modal.screenshot({ path: `tmp/accessory-files-${process.env.UI_THEME ?? "dark"}.png` });
+});
