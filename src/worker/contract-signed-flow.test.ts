@@ -62,8 +62,8 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
     expect(sqlite.prepare("SELECT title, assignee_id AS assignee FROM tasks").all()).toEqual([{ title: "Dar entrada no processo — Marcelle Salviano", assignee: "kariny" }]);
     // A equipe também é avisada no chat interno, mencionando quem vai protocolar.
     const notice = sqlite.prepare("SELECT id, body FROM team_messages ORDER BY id DESC LIMIT 1").get() as { id: number; body: string };
-    expect(notice.body).toContain("Contrato assinado — Marcelle Salviano");
-    expect(notice.body).toContain("Dar entrada no processo");
+    expect(notice.body).toContain("CONTRATO ASSINADO\nCliente: Marcelle Salviano");
+    expect(notice.body).toContain("Tarefa: Dar entrada no processo");
     expect(sqlite.prepare("SELECT user_id AS userId FROM team_message_mentions WHERE message_id = ?").all(notice.id)).toEqual([{ userId: "kariny" }]);
 
     await flow();
@@ -191,11 +191,10 @@ describe("tarefa de protocolo: Dra. Kariny ou rodízio quando ela está ausente"
     expect(ctx.sqlite.prepare("SELECT COUNT(*) AS n FROM legal_protocol_assignments").get()).toEqual({ n: 0 });
     const notice = ctx.sqlite.prepare("SELECT id, body FROM team_messages ORDER BY id DESC LIMIT 1").get() as { id: number; body: string };
     expect(notice.body).toContain("Tem processo para dar entrada");
-    expect(notice.body).toContain("Andrezza");
-    expect(notice.body).toContain("Rodrigo");
-    expect(notice.body).toContain("Cellyne");
-    expect(notice.body).toContain("Dra. Kariny");
-    expect(notice.body).toContain("Ainda não há documentos");
+    expect(notice.body).toContain("Responsável: Dra. Kariny");
+    expect(notice.body).toContain("Situação: aguardando protocolo");
+    expect(notice.body).toContain("ainda não há arquivos deste cliente no Drive");
+    expect(notice.body).not.toMatch(/https?:|www./); // sem links
     const mentioned = (ctx.sqlite.prepare("SELECT user_id AS u FROM team_message_mentions WHERE message_id = ?").all(notice.id) as Array<{ u: string }>).map((row) => row.u).sort();
     expect(mentioned).toEqual(["andrezza", "cellyne", "kariny", "rodrigo"]);
     // Documentação já no Drive entra no aviso.
@@ -214,10 +213,10 @@ describe("tarefa de protocolo: Dra. Kariny ou rodízio quando ela está ausente"
     // Mensagem automática do sistema: sem autor humano e sem nome de quem marcou o contrato.
     expect(ctx.sqlite.prepare("SELECT author_id AS a, author_name AS n FROM team_messages ORDER BY id LIMIT 1").get()).toEqual({ a: null, n: "Sistema Karrer" });
     expect(bodies[0]).not.toContain("marcado por");
-    expect(bodies[0]).toContain("Dra. Kariny está ausente");
-    expect(bodies[0]).toContain("rodízio: 1 de 5");
-    expect(bodies[4]).toContain("rodízio: 5 de 5");
-    expect(bodies[5]).toContain("RODRIGO ALENCAR DE ARRUDA CAMARA");
+    expect(bodies[0]).toContain("Responsável: Andrezza (Dra. Kariny ausente");
+    expect(bodies[0]).toContain("rodízio 1 de 5");
+    expect(bodies[4]).toContain("rodízio 5 de 5");
+    expect(bodies[5]).toContain("Responsável: Rodrigo (Dra. Kariny ausente");
   });
 
   it("repetir o contrato assinado não duplica a tarefa, mesmo que a Dra. Kariny já tenha voltado", async () => {
@@ -242,7 +241,7 @@ describe("aviso do contrato assinado informa a documentação no Drive", () => {
     for (const [id, name] of [["d1", "rg.pdf"], ["d2", "cpf.pdf"]]) ctx.sqlite.prepare("INSERT INTO contact_documents (id, contact_id, file_name, mime_type, drive_file_id) VALUES (?, ?, ?, 'application/pdf', ?)").run(id, client.contactId, name, `drv-${id}`);
     await updateConversationStatus(ctx.json({ status: "in_progress", stage: "contract_signed" }), ctx.env, ctx.ana, client.channelId);
     const notice = ctx.sqlite.prepare("SELECT body FROM team_messages ORDER BY id DESC LIMIT 1").get() as { body: string };
-    expect(notice.body).toContain("A documentação do cliente já está no Drive (2 arquivos)");
-    expect(notice.body).toContain(`https://crm.test/?view=lead&conversation=${client.channelId}`);
+    expect(notice.body).toContain("Documentação: já está na pasta do Drive (2 arquivos)");
+    expect(notice.body).not.toMatch(/https?:|www./); // sem links
   });
 });

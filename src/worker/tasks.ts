@@ -131,7 +131,9 @@ export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promi
   const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
   const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN legal_processes lp ON lp.id = t.process_id${where}`).bind(...values).first<{ total: number }>();
   const offset = (page - 1) * limit;
-  const result = await env.DB.prepare(`${taskSelect}${where} ORDER BY CASE t.status WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'done' THEN 3 ELSE 4 END, CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, t.due_at IS NULL, t.due_at ASC, t.updated_at DESC LIMIT ?${values.length + 1} OFFSET ?${values.length + 2}`).bind(...values, limit, offset).all<TaskRow>();
+  // Tarefas criadas nas últimas 24 h (a fazer / em andamento) aparecem primeiro na coluna: a tarefa nova não fica escondida atrás das antigas.
+  const newSince = new Date(Date.now() - 24 * 3_600_000).toISOString();
+  const result = await env.DB.prepare(`${taskSelect}${where} ORDER BY CASE t.status WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'done' THEN 3 ELSE 4 END, CASE WHEN t.status IN ('todo', 'in_progress') AND t.created_at > ?${values.length + 3} THEN 0 ELSE 1 END, CASE WHEN t.status IN ('todo', 'in_progress') AND t.created_at > ?${values.length + 3} THEN t.created_at END DESC, CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, t.due_at IS NULL, t.due_at ASC, t.updated_at DESC LIMIT ?${values.length + 1} OFFSET ?${values.length + 2}`).bind(...values, limit, offset, newSince).all<TaskRow>();
   const total = Number(count?.total ?? 0);
   return json({ tasks: result.results.map(presentTask), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 }
@@ -331,19 +333,19 @@ async function announceContractToTeam(env: AppEnv, user: SessionUser, info: { co
       WHERE u.active = 1 AND u.email_verified = 1 ORDER BY u.name COLLATE NOCASE`).all<{ id: string; name: string }>();
     const docs = await env.DB.prepare("SELECT COUNT(*) AS total FROM contact_documents WHERE contact_id = ?1").bind(info.contactId).first<{ total: number }>();
     const total = Number(docs?.total ?? 0);
-    const origin = (env.APP_BASE_URL || "").replace(/\/$/, "");
-    const firstName = (name: string) => name.trim().split(/\s+/)[0].toLowerCase().replace(/^./, (char) => char.toUpperCase());
-    const members = (team.results ?? []).map((member) => firstName(member.name));
-    const who = [...members, info.assignee.name.toLowerCase().includes("karin") ? "Dra. Kariny" : info.assignee.name].join(", ");
+    // Nomes curtos e legíveis (o cadastro guarda o nome completo, às vezes em maiúsculas).
+    const shortName = (name: string) => name.toLowerCase().includes("karin") ? "Dra. Kariny" : name.trim().split(/\s+/)[0].toLowerCase().replace(/^./, (char) => char.toUpperCase());
+    // Mensagem do sistema: uma informação por linha, sem links.
     const lines = [
-      `📄 Contrato assinado — ${info.contactName}.`,
-      `Tem processo para dar entrada: ${who}.`,
-      info.owner.viaRotation
-        ? `A Dra. Kariny está ausente: a tarefa "Dar entrada no processo" foi para ${info.owner.name} (rodízio: ${info.owner.position} de ${ROTATION_BLOCK} no bloco dela).`
-        : `Tarefa "Dar entrada no processo" criada para ${info.owner.name}; a Dra. Kariny distribui para a equipe. O encaminhamento está em Jurídico, aguardando protocolo.`,
-      total > 0 ? `📁 A documentação do cliente já está no Drive (${total} arquivo${total === 1 ? "" : "s"}).` : "⚠️ Ainda não há documentos deste cliente salvos no Drive; confira o chat do cliente antes de protocolar.",
-      origin ? `Abrir o cliente: ${origin}/?view=lead&conversation=${info.channelId}` : "",
-    ].filter(Boolean);
+      "📄 CONTRATO ASSINADO",
+      `Cliente: ${info.contactName}`,
+      "",
+      "⚖️ Tem processo para dar entrada.",
+      `👤 Responsável: ${shortName(info.owner.name)}${info.owner.viaRotation ? ` (Dra. Kariny ausente · rodízio ${info.owner.position} de ${ROTATION_BLOCK})` : " · a Dra. Kariny distribui para a equipe"}`,
+      "✅ Tarefa: Dar entrada no processo",
+      "📍 Situação: aguardando protocolo (Jurídico)",
+      total > 0 ? `📁 Documentação: já está na pasta do Drive (${total} arquivo${total === 1 ? "" : "s"})` : "⚠️ Documentação: ainda não há arquivos deste cliente no Drive. Confira o chat do cliente.",
+    ];
     await postSystemNotice(env, lines.join("\n"), [info.assignee.id, ...(team.results ?? []).map((member) => member.id)]);
     await audit(env, user, "legal.contract.team_notice", "conversation", info.conversationId, { taskId: info.taskId, documents: total });
   } catch (reason) {

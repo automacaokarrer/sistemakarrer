@@ -107,3 +107,26 @@ describe("tarefa excluída continua no histórico do processo", () => {
     } finally { sqlite.close(); }
   });
 });
+
+describe("ordem da lista de Tarefas", () => {
+  it("tarefa criada nas últimas 24 h aparece primeiro na coluna, mesmo com prioridade normal e prazo longe", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('u1', 'Ana', 'ana@karrer.test', 'hash', 'salt')").run();
+      const old = new Date(Date.now() - 5 * 86_400_000).toISOString();
+      const recent = new Date(Date.now() - 3_600_000).toISOString();
+      for (let index = 0; index < 60; index += 1) {
+        sqlite.prepare("INSERT INTO tasks (id, title, status, priority, due_at, created_by, created_at, updated_at) VALUES (?, ?, 'todo', 'urgent', '2026-10-01T10:00:00Z', 'u1', ?, ?)").run(`old-${index}`, `Antiga ${index}`, old, old);
+      }
+      sqlite.prepare("INSERT INTO tasks (id, title, status, priority, due_at, created_by, created_at, updated_at) VALUES ('new-1', 'Tarefa nova', 'todo', 'normal', '2027-03-01T10:00:00Z', 'u1', ?, ?)").run(recent, recent);
+      sqlite.prepare("INSERT INTO tasks (id, title, status, priority, created_by, created_at, updated_at, completed_at) VALUES ('done-new', 'Concluída recente', 'done', 'normal', 'u1', ?, ?, ?)").run(recent, recent, recent);
+      const env = buildEnv(sqlite);
+      const todo = await (await listTasks(env, new URL("https://example.test/api/tasks?status=todo&page=1&limit=50"), { id: "u1" } as SessionUser)).json() as { tasks: Array<{ id: string }> };
+      expect(todo.tasks[0].id).toBe("new-1");
+      expect(todo.tasks).toHaveLength(50);
+      const done = await (await listTasks(env, new URL("https://example.test/api/tasks?status=done&limit=50"), { id: "u1" } as SessionUser)).json() as { tasks: Array<{ id: string }> };
+      expect(done.tasks.map((task) => task.id)).toEqual(["done-new"]);
+    } finally { sqlite.close(); }
+  });
+});
