@@ -16,6 +16,7 @@ import "./api-hub.css";
 import "./api-hub-dark.css";
 import "./task-status-colors.css";
 import "./message-task-done.css";
+import "./tasks-v2.css";
 import { ThemeProvider } from "./theme";
 
 createRoot(document.getElementById("root")!).render(

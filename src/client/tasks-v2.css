@@ -1,0 +1,147 @@
+/*
+ * Tarefas e Chat — acabamento visual (hero, barra de busca, formulário e campo de busca do chat).
+ * Carregado por último; usa os tokens --theme-* e funciona nos temas claro e escuro.
+ */
+
+/* ---------- Hero de Tarefas ---------- */
+.planning-page:has(.task-board) .planning-hero.task-hero {
+  position: relative;
+  overflow: hidden;
+  gap: 24px;
+  margin-bottom: 14px;
+  padding: 26px 30px 24px 36px;
+  border: 1px solid var(--theme-border-strong) !important;
+  border-radius: 20px;
+  background:
+    radial-gradient(560px 240px at 100% 0%, rgb(224 180 91 / 15%), transparent 70%),
+    linear-gradient(135deg, var(--theme-surface-raised), var(--theme-surface)) !important;
+  box-shadow: 0 18px 42px var(--theme-shadow);
+}
+.task-hero::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: linear-gradient(180deg, var(--theme-accent), rgb(224 180 91 / 22%)); }
+.task-hero-main { display: flex; align-items: center; gap: 20px; min-width: 0; }
+.task-hero-icon { display: grid; flex: 0 0 auto; place-items: center; width: 62px; height: 62px; border-radius: 19px; background: linear-gradient(145deg, #f6dc98, #c9972f); color: #2b2118; box-shadow: 0 12px 26px rgb(201 151 47 / 32%), inset 0 1px 0 rgb(255 255 255 / 45%); }
+.planning-page:has(.task-board) .task-hero h1 { margin-top: 4px; color: var(--theme-text-strong) !important; font-size: 34px; letter-spacing: -.045em; }
+.planning-page:has(.task-board) .task-hero p { color: var(--theme-text-muted) !important; font-size: 13px; }
+.task-hero-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.task-stat { display: inline-flex; align-items: center; gap: 8px; padding: 6px 13px 6px 11px; border: 1px solid var(--theme-border); border-radius: 999px; background: var(--theme-surface-soft); color: var(--theme-text-muted); font-size: 12px; font-weight: 700; }
+.task-stat i { width: 9px; height: 9px; border-radius: 50%; background: var(--stat); box-shadow: 0 0 0 3px color-mix(in srgb, var(--stat) 22%, transparent); }
+.task-stat b { color: var(--theme-text-strong); font-size: 14px; font-weight: 800; }
+.task-stat.todo { --stat: #d4584a; }
+.task-stat.doing { --stat: #e08a2e; }
+.task-stat.done { --stat: #3f9a5a; }
+.task-stat.cancelled { --stat: #8a8378; }
+.task-hero .planning-actions { align-items: center; gap: 10px; }
+.task-hero .calendar-user-filter { min-height: 44px; border-radius: 12px; }
+.task-hero .calendar-user-filter select { font-size: 13px; }
+.task-hero .planning-actions > .outline { min-height: 44px; padding: 0 20px; border-radius: 12px; font-size: 14px; font-weight: 700; }
+
+/* ---------- Barra de busca e filtros ---------- */
+.planning-page:has(.task-board) .task-filters {
+  grid-template-columns: minmax(0, 2fr) minmax(220px, 1.1fr) auto;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: 16px;
+  background: var(--theme-surface);
+  box-shadow: 0 10px 26px var(--theme-shadow);
+}
+.planning-page:has(.task-board) .task-search,
+.planning-page:has(.task-board) .task-process-filter {
+  min-height: 46px;
+  padding-left: 14px;
+  border: 1px solid var(--theme-border-strong) !important;
+  border-radius: 12px;
+  background: var(--theme-control) !important;
+  color: var(--theme-accent) !important;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.planning-page:has(.task-board) .task-search:focus-within,
+.planning-page:has(.task-board) .task-process-filter:focus-within { border-color: var(--theme-accent) !important; box-shadow: 0 0 0 3px rgb(224 180 91 / 22%); }
+.planning-page:has(.task-board) .task-search input,
+.planning-page:has(.task-board) .task-process-filter input { height: 44px; padding-left: 11px; color: var(--theme-text) !important; font-size: 13.5px; }
+.planning-page:has(.task-board) .task-search input::placeholder,
+.planning-page:has(.task-board) .task-process-filter input::placeholder { color: var(--theme-text-faint) !important; font-weight: 500; }
+.planning-page:has(.task-board) .task-search button {
+  min-height: 34px; margin-right: 6px; padding: 0 18px; border: 0; border-radius: 9px;
+  background: linear-gradient(145deg, #f3d58f, #d4a537) !important; color: #2b2118 !important; font-size: 12px; font-weight: 800;
+  box-shadow: 0 6px 14px rgb(201 151 47 / 26%);
+}
+.planning-page:has(.task-board) .task-filter-clear { min-height: 46px; padding: 0 18px; border-radius: 12px; font-size: 13px; font-weight: 700; }
+
+/* ---------- Formulário "Nova demanda" ---------- */
+.planning-page:has(.task-board) .task-form {
+  padding: 24px 28px 20px;
+  border: 1px solid var(--theme-border-strong) !important;
+  border-radius: 18px;
+  background: linear-gradient(160deg, var(--theme-surface-raised), var(--theme-surface)) !important;
+  box-shadow: 0 14px 34px var(--theme-shadow);
+}
+.task-form .planning-form-heading strong { color: var(--theme-text-strong); font-size: 17px; letter-spacing: -.01em; }
+.task-form .planning-form-heading small { color: var(--theme-text-muted); font-size: 12px; }
+.task-form .planning-form-heading > svg { width: 38px; height: 38px; padding: 9px; border-radius: 12px; background: var(--theme-accent-soft); color: var(--theme-accent); }
+.task-form .form-section { padding: 16px 0; border-top: 1px solid var(--theme-border); }
+.task-form .form-section-header { gap: 11px; margin-bottom: 14px; }
+.task-form .form-section-header svg { width: 32px; height: 32px; padding: 8px; border-radius: 10px; background: var(--theme-accent-soft); color: var(--theme-accent); }
+.task-form .form-section-header strong { color: var(--theme-text-strong); font-size: 14px; }
+.task-form .form-section-header small { color: var(--theme-text-muted); font-size: 11.5px; }
+.task-form .planning-form-grid { gap: 14px 16px; }
+.task-form label { display: grid; gap: 7px; color: var(--theme-text-muted); font-size: 10.5px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+.task-form input:not([type="checkbox"]):not([type="radio"]),
+.task-form select,
+.task-form textarea {
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--theme-border-strong) !important;
+  border-radius: 12px;
+  background: var(--theme-control) !important;
+  color: var(--theme-text) !important;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.task-form textarea { min-height: 104px; padding: 12px 14px; line-height: 1.5; resize: vertical; }
+.task-form input:focus, .task-form select:focus, .task-form textarea:focus { border-color: var(--theme-accent) !important; outline: 0; box-shadow: 0 0 0 3px rgb(224 180 91 / 22%); }
+.task-form ::placeholder { color: var(--theme-text-faint); font-weight: 500; }
+.task-form input[type="datetime-local"] { color-scheme: light; }
+:root[data-theme="dark"] .task-form input[type="datetime-local"], :root[data-theme="dark"] .task-form select { color-scheme: dark; }
+.task-form > .form-actions { margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--theme-border); }
+.task-form > .form-actions .primary {
+  min-height: 46px; padding: 0 26px; border: 0; border-radius: 12px;
+  background: linear-gradient(145deg, #f3d58f, #d4a537) !important; color: #2b2118 !important; font-size: 13.5px; font-weight: 800;
+  box-shadow: 0 10px 22px rgb(201 151 47 / 30%);
+}
+.task-form > .form-actions .primary:hover { filter: brightness(1.05); transform: translateY(-1px); }
+
+/* ---------- Busca do chat ---------- */
+.conversation-list > .search-box {
+  height: 48px;
+  margin: 2px 18px 8px;
+  padding: 0 8px 0 15px;
+  gap: 11px;
+  border: 1px solid var(--theme-border-strong) !important;
+  border-radius: 14px;
+  background: var(--theme-control) !important;
+  color: var(--theme-accent);
+  box-shadow: 0 8px 20px var(--theme-shadow) !important;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.conversation-list > .search-box:focus-within { border-color: var(--theme-accent) !important; box-shadow: 0 0 0 3px rgb(224 180 91 / 22%), 0 8px 20px var(--theme-shadow) !important; }
+.conversation-list > .search-box svg { flex: 0 0 auto; width: 18px; height: 18px; }
+.conversation-list > .search-box input { color: var(--theme-text) !important; font-size: 14px; font-weight: 500; }
+.conversation-list > .search-box input::placeholder { color: var(--theme-text-faint); font-weight: 500; }
+.search-box-clear { display: grid; flex: 0 0 auto; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--theme-accent-soft); color: var(--theme-accent); cursor: pointer; }
+.search-box-clear:hover { filter: brightness(1.1); }
+
+@media (max-width: 760px) {
+  .planning-page:has(.task-board) .planning-hero.task-hero { padding: 20px 18px 18px 24px; }
+  .task-hero-main { align-items: flex-start; gap: 14px; }
+  .task-hero-icon { width: 48px; height: 48px; border-radius: 15px; }
+  .planning-page:has(.task-board) .task-hero h1 { font-size: 26px; }
+  .planning-page:has(.task-board) .task-filters { grid-template-columns: 1fr; }
+  .planning-page:has(.task-board) .task-form { padding: 18px 16px; }
+}
+.task-form .planning-form-grid > label { align-content: start; }
