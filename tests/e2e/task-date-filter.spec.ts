@@ -40,7 +40,7 @@ test("Tarefas: filtro por data (prazo, criação, conclusão) manda o intervalo 
 
   await filter.getByRole("button", { name: "Hoje" }).click();
   await expect.poll(() => requests.at(-1) ?? "").toMatch(/dateFrom=(\d{4}-\d{2}-\d{2})&dateTo=\1/);
-  if (test.info().project.name === "desktop") await page.locator(".task-filters").screenshot({ path: `tmp/task-date-filter-${process.env.UI_THEME ?? "dark"}.png` });
+  if (test.info().project.name === "desktop") await page.locator(".task-date-card").screenshot({ path: `tmp/task-date-filter-${process.env.UI_THEME ?? "dark"}.png` });
 
   await page.getByRole("button", { name: "Limpar filtros" }).click();
   await expect.poll(() => requests.at(-1) ?? "").not.toContain("dateFrom");
