@@ -372,6 +372,7 @@ test("painel principal abre todos os módulos autorizados", async ({ page }, tes
   await page.getByRole("button", { name: "Configurações" }).click();
   await expect(page.getByRole("heading", { name: "Configurações" })).toBeVisible();
   await expect(page.getByText("Equipe online")).toBeVisible();
+  if (process.env.CAPTURE_UI) await page.locator(".online-team").screenshot({ path: `tmp/${testInfo.project.name}-online-team-${process.env.UI_THEME ?? "dark"}.png` });
   await page.getByRole("button", { name: "Ver informações de João Lima" }).click();
   const userDialog = page.getByRole("dialog", { name: "Informações do usuário" });
   await expect(userDialog).toBeVisible();
