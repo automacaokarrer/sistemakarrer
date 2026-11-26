@@ -472,7 +472,7 @@ export async function processesReport(env: AppEnv, url: URL): Promise<Response> 
 export async function getProcess(env: AppEnv, processId: string): Promise<Response> {
   const process = await processQuery(env, processId);
   if (!process) throw new HttpError("Processo não encontrado.", 404);
-  const [parties, lawyers, tasks, publications, events, timeline, childProcesses] = await Promise.all([
+  const [parties, lawyers, tasks, publications, events, timeline, childProcesses, deletedTasks] = await Promise.all([
     env.DB.prepare("SELECT id, contact_id AS contactId, name, role, document, email, phone, notes, created_at AS createdAt FROM process_parties WHERE process_id = ?1 ORDER BY CASE role WHEN 'client' THEN 1 WHEN 'active' THEN 2 WHEN 'passive' THEN 3 ELSE 4 END, name COLLATE NOCASE").bind(processId).all(),
     env.DB.prepare("SELECT ml.id, ml.full_name AS fullName, ml.oab_number AS oabNumber, ml.oab_state AS oabState, pl.relation_type AS relationType FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.process_id = ?1 ORDER BY pl.relation_type, ml.full_name").bind(processId).all(),
     env.DB.prepare("SELECT t.id, t.title, t.description, t.status, t.priority, t.due_at AS dueAt, u.name AS assigneeName, CASE WHEN EXISTS (SELECT 1 FROM legal_referrals lr WHERE lr.task_id = t.id) THEN 'Encaminhamento jurídico' ELSE creator.name END AS createdByName, CASE WHEN EXISTS (SELECT 1 FROM legal_referrals lr WHERE lr.task_id = t.id) THEN 'contract_signed' ELSE NULL END AS creationSource FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id LEFT JOIN users creator ON creator.id = t.created_by WHERE t.process_id = ?1 ORDER BY t.status, t.due_at IS NULL, t.due_at ASC, t.updated_at DESC LIMIT 100").bind(processId).all(),
@@ -489,6 +489,7 @@ export async function getProcess(env: AppEnv, processId: string): Promise<Respon
     env.DB.prepare("SELECT id, google_event_id AS googleEventId, title, description, starts_at AS startsAt, ends_at AS endsAt, all_day AS allDay, html_link AS htmlLink FROM calendar_events WHERE process_id = ?1 ORDER BY starts_at ASC LIMIT 100").bind(processId).all(),
     env.DB.prepare("SELECT pt.id, pt.event_type AS eventType, pt.title, pt.description, pt.source, pt.happened_at AS happenedAt, u.name AS createdByName FROM process_timeline pt LEFT JOIN users u ON u.id = pt.created_by WHERE pt.process_id = ?1 ORDER BY pt.happened_at DESC LIMIT 100").bind(processId).all(),
     env.DB.prepare("SELECT id, internal_code AS internalCode, cnj_number AS cnjNumber, title, status, origin_process_id AS originProcessId FROM legal_processes WHERE origin_process_id = ?1 ORDER BY updated_at DESC LIMIT 100").bind(processId).all(),
+    env.DB.prepare("SELECT id, title, description, status, priority, due_at AS dueAt, assignee_name AS assigneeName, created_by_name AS createdByName, completed_at AS completedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName FROM deleted_tasks WHERE process_id = ?1 ORDER BY deleted_at DESC LIMIT 100").bind(processId).all(),
   ]);
   const { processTypeDetailsJson: processDetailsJson, ...processRest } = process;
   return json({
@@ -500,6 +501,7 @@ export async function getProcess(env: AppEnv, processId: string): Promise<Respon
       parties: parties.results,
       lawyerDetails: lawyers.results,
       tasks: tasks.results,
+      deletedTasks: deletedTasks.results,
       publications: publications.results.map(({ legalOn, legalStatus, criticalOn, ...row }) => ({
         ...row,
         originalText: repairMojibake(row.originalText),

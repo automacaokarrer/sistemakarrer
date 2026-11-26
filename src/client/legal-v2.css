@@ -160,3 +160,4 @@
 .lgl-protocol-fields select, .lgl-protocol-fields input { padding: 10px 12px; border: 1px solid var(--theme-border, #e2d9cb); border-radius: 10px; background: var(--theme-control, #fff); color: inherit; font: inherit; }
 @media (max-width: 560px) { .lgl-protocol-fields { grid-template-columns: 1fr; } }
 .lgl-protocol-modal footer { flex-wrap: wrap; }
+.lgl-tag.task { background: var(--theme-surface-soft); color: var(--theme-text); border: 1px solid var(--theme-border); }

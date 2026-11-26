@@ -289,7 +289,7 @@ export async function getUserAvatar(env: AppEnv, userId: string): Promise<Respon
   return new Response(object.body, { headers });
 }
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char]!);
 }
 
@@ -300,7 +300,7 @@ function accessCode(): string {
   return String(value % 1_000_000).padStart(6, "0");
 }
 
-async function deliverEmail(env: AppEnv, idempotencyKey: string, to: string, subject: string, html: string): Promise<void> {
+export async function deliverEmail(env: AppEnv, idempotencyKey: string, to: string, subject: string, html: string): Promise<void> {
   const resend = await resendConfiguration(env);
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",

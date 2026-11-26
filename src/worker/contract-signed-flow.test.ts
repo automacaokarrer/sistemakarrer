@@ -159,3 +159,90 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM team_messages").get()).toEqual(before);
   });
 });
+
+describe("tarefa de protocolo: Dra. Kariny ou rodízio quando ela está ausente", () => {
+  function withTeam() {
+    const ctx = setup();
+    const { sqlite } = ctx;
+    for (const [id, name, position] of [["andrezza", "Andrezza Adriely de Andrade", 1], ["rodrigo", "RODRIGO ALENCAR DE ARRUDA CAMARA", 2], ["cellyne", "CELLYNE KARRER DA COSTA", 3]] as const) {
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified, active) VALUES (?, ?, ?, 'h', 's', 'attendant', 1, 1)").run(id, name, `${id}@k.test`);
+      sqlite.prepare("INSERT INTO legal_protocol_team (user_id, position) VALUES (?, ?)").run(id, position);
+    }
+    const kariny = (minutesAgo: number | null) => {
+      sqlite.prepare("DELETE FROM sessions WHERE user_id = 'kariny'").run();
+      if (minutesAgo !== null) sqlite.prepare("INSERT INTO sessions (id, user_id, token_hash, expires_at, last_seen_at) VALUES ('s1', 'kariny', 'th', ?, ?)")
+        .run(new Date(Date.now() + 3_600_000).toISOString(), new Date(Date.now() - minutesAgo * 60_000).toISOString());
+    };
+    return { ...ctx, kariny };
+  }
+  const sign = async (ctx: ReturnType<typeof withTeam>, index: number) => {
+    const client = await ctx.customer(`559299900${String(index).padStart(4, "0")}`, `Cliente ${index}`);
+    await updateConversationStatus(ctx.json({ status: "in_progress", stage: "contract_signed" }), ctx.env, ctx.ana, client.channelId);
+    return client;
+  };
+  const owners = (sqlite: DatabaseSync) => (sqlite.prepare("SELECT assignee_id AS a FROM tasks ORDER BY created_at, rowid").all() as Array<{ a: string }>).map((row) => row.a);
+
+  it("com a Dra. Kariny ativa, a tarefa é dela (uma só) e o aviso marca ela e os três do protocolo", async () => {
+    const ctx = withTeam();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ messageId: "z" }), { status: 200 }));
+    ctx.kariny(5);
+    const client = await sign(ctx, 1);
+    expect(owners(ctx.sqlite)).toEqual(["kariny"]);
+    expect(ctx.sqlite.prepare("SELECT COUNT(*) AS n FROM legal_protocol_assignments").get()).toEqual({ n: 0 });
+    const notice = ctx.sqlite.prepare("SELECT id, body FROM team_messages ORDER BY id DESC LIMIT 1").get() as { id: number; body: string };
+    expect(notice.body).toContain("Tem processo para dar entrada");
+    expect(notice.body).toContain("Andrezza");
+    expect(notice.body).toContain("Rodrigo");
+    expect(notice.body).toContain("Cellyne");
+    expect(notice.body).toContain("Dra. Kariny");
+    expect(notice.body).toContain("Ainda não há documentos");
+    const mentioned = (ctx.sqlite.prepare("SELECT user_id AS u FROM team_message_mentions WHERE message_id = ?").all(notice.id) as Array<{ u: string }>).map((row) => row.u).sort();
+    expect(mentioned).toEqual(["andrezza", "cellyne", "kariny", "rodrigo"]);
+    // Documentação já no Drive entra no aviso.
+    ctx.sqlite.prepare("INSERT INTO contact_documents (id, contact_id, file_name, mime_type, drive_file_id) VALUES ('d1', ?, 'rg.pdf', 'application/pdf', 'drv1')").run(client.contactId);
+  });
+
+  it("com a Dra. Kariny ausente, o rodízio dá 5 processos para cada um (Andrezza, Rodrigo, Cellyne) e recomeça", async () => {
+    const ctx = withTeam();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ messageId: "z" }), { status: 200 }));
+    ctx.kariny(180); // sem atividade há 3 horas
+    for (let index = 1; index <= 16; index += 1) await sign(ctx, index);
+    expect(owners(ctx.sqlite)).toEqual([
+      ...Array(5).fill("andrezza"), ...Array(5).fill("rodrigo"), ...Array(5).fill("cellyne"), "andrezza",
+    ]);
+    const bodies = (ctx.sqlite.prepare("SELECT body FROM team_messages ORDER BY id").all() as Array<{ body: string }>).map((row) => row.body);
+    // Mensagem automática do sistema: sem autor humano e sem nome de quem marcou o contrato.
+    expect(ctx.sqlite.prepare("SELECT author_id AS a, author_name AS n FROM team_messages ORDER BY id LIMIT 1").get()).toEqual({ a: null, n: "Sistema Karrer" });
+    expect(bodies[0]).not.toContain("marcado por");
+    expect(bodies[0]).toContain("Dra. Kariny está ausente");
+    expect(bodies[0]).toContain("rodízio: 1 de 5");
+    expect(bodies[4]).toContain("rodízio: 5 de 5");
+    expect(bodies[5]).toContain("RODRIGO ALENCAR DE ARRUDA CAMARA");
+  });
+
+  it("repetir o contrato assinado não duplica a tarefa, mesmo que a Dra. Kariny já tenha voltado", async () => {
+    const ctx = withTeam();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ messageId: "z" }), { status: 200 }));
+    ctx.kariny(null);
+    const client = await sign(ctx, 1);
+    expect(owners(ctx.sqlite)).toEqual(["andrezza"]);
+    ctx.kariny(1);
+    await updateConversationStatus(ctx.json({ status: "in_progress", stage: "contract_signed" }), ctx.env, ctx.ana, client.channelId);
+    expect(owners(ctx.sqlite)).toEqual(["andrezza"]);
+    expect(ctx.sqlite.prepare("SELECT COUNT(*) AS n FROM legal_protocol_assignments").get()).toEqual({ n: 1 });
+  });
+});
+
+describe("aviso do contrato assinado informa a documentação no Drive", () => {
+  it("diz quantos arquivos do cliente já estão no Drive", async () => {
+    const ctx = setup();
+    (ctx.env as unknown as { APP_BASE_URL: string }).APP_BASE_URL = "https://crm.test";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ messageId: "z" }), { status: 200 }));
+    const client = await ctx.customer("5592988887777", "Cliente Com Docs");
+    for (const [id, name] of [["d1", "rg.pdf"], ["d2", "cpf.pdf"]]) ctx.sqlite.prepare("INSERT INTO contact_documents (id, contact_id, file_name, mime_type, drive_file_id) VALUES (?, ?, ?, 'application/pdf', ?)").run(id, client.contactId, name, `drv-${id}`);
+    await updateConversationStatus(ctx.json({ status: "in_progress", stage: "contract_signed" }), ctx.env, ctx.ana, client.channelId);
+    const notice = ctx.sqlite.prepare("SELECT body FROM team_messages ORDER BY id DESC LIMIT 1").get() as { body: string };
+    expect(notice.body).toContain("A documentação do cliente já está no Drive (2 arquivos)");
+    expect(notice.body).toContain(`https://crm.test/?view=lead&conversation=${client.channelId}`);
+  });
+});

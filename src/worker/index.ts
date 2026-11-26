@@ -61,6 +61,7 @@ import { handleMcpRoute } from "./mcp";
 import { clientIp, consumeHit } from "./rate-limit";
 import { appOrigin, listMcpConnections, revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
+import { requestAiCredit } from "./ai-credits";
 import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
@@ -244,6 +245,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     if (method === "GET") return getAccessoryProcessCard(env, cardId);
     if (method === "POST") return registerAccessoryProcessCard(request, env, user, cardId);
     if (method === "DELETE") return deleteAccessoryProcessCard(env, user, cardId);
+  }
+  if (method === "POST" && pathname === "/api/accessory/ai-credit-request") {
+    requireAnyPermission(user, ["accessory", "settings"]);
+    return requestAiCredit(request, env, user);
   }
   const accessoryDriveFolder = routeMatch(pathname, /^\/api\/accessory\/process-cards\/([^/]+)\/drive-folder$/);
   if (method === "POST" && accessoryDriveFolder) {

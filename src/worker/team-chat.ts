@@ -151,6 +151,17 @@ export async function postTeamMessage(request: Request, env: AppEnv, user: Sessi
 
 /** Publica no chat interno da equipe uma mensagem gerada pelo sistema em nome de quem executou a ação (com menção opcional). Nunca lança. */
 export async function postTeamNotice(env: AppEnv, author: SessionUser, body: string, mentionUserIds: string[] = []): Promise<void> {
+  await publishTeamNotice(env, { id: author.id, name: author.name }, body, mentionUserIds);
+}
+
+export const SYSTEM_AUTHOR_NAME = "Sistema Karrer";
+
+/** Mensagem automática do sistema no chat interno (sem autor humano), com menções. Nunca lança. */
+export async function postSystemNotice(env: AppEnv, body: string, mentionUserIds: string[] = []): Promise<void> {
+  await publishTeamNotice(env, { id: null, name: SYSTEM_AUTHOR_NAME }, body, mentionUserIds);
+}
+
+async function publishTeamNotice(env: AppEnv, author: { id: string | null; name: string }, body: string, mentionUserIds: string[]): Promise<void> {
   try {
     const mentions = [...new Set(mentionUserIds)].filter((id) => id && id !== author.id).slice(0, 10);
     const active = mentions.length

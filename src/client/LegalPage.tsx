@@ -323,6 +323,7 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
               <span className="lgl-tag contract"><CheckCircle2 size={12} /> Contrato assinado</span>
               {referral.process && <span className="lgl-tag process"><BriefcaseBusiness size={12} /> {referral.process.internalCode}</span>}
               {referral.publicationCount > 0 && <span className={`lgl-tag publications${referral.criminalPublicationCount > 0 ? " criminal" : ""}`}>{referral.criminalPublicationCount > 0 ? <AlertTriangle size={12} /> : <Gavel size={12} />} {referral.publicationCount} {referral.publicationCount === 1 ? "intimação" : "intimações"}{referral.criminalPublicationCount > 0 ? " · Criminal" : ""}</span>}
+              {referral.taskTitle && <span className="lgl-tag task">Tarefa: {referral.taskAssigneeName ?? "sem responsável"} · {taskStatusLabel[referral.taskStatus ?? ""] ?? referral.taskStatus ?? "—"}</span>}
               {referral.status === "filed" && (referral.filedOn || referral.filedAt) && <span className="lgl-tag filed">Protocolado em {referral.filedOn ? isoToBr(referral.filedOn) : formatDateTime(referral.filedAt)}{referral.filedByName ? ` por ${referral.filedByName}` : ""}</span>}
             </div>
             {editingId === referral.id ? <div className="lgl-message-edit" onClick={(event) => event.stopPropagation()}>

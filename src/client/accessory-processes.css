@@ -123,3 +123,9 @@
 .accessory-drive-folder-message { margin: 8px 0 0; font-size: 12px; }
 .accessory-drive-folder-message.success { color: #4f8d5b; }
 .accessory-drive-folder-message.error { color: #b5483a; }
+.accessory-credit-card { display: grid; gap: 10px; margin: 0 0 14px; padding: 14px 16px; border: 1px solid rgb(212 165 55 / 45%); border-radius: 12px; background: rgb(212 165 55 / 10%); }
+.accessory-credit-card strong { display: block; color: var(--theme-text, #43392f); font-size: 14px; }
+.accessory-credit-card small { display: block; margin-top: 3px; color: var(--theme-text-muted, #81776c); font-size: 12px; line-height: 1.5; }
+.accessory-credit-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.accessory-credit-options button { min-width: 92px; min-height: 38px; font-weight: 700; }
+.accessory-no-extraction button { margin-left: auto; flex: 0 0 auto; white-space: nowrap; }

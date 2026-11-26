@@ -311,6 +311,9 @@ export async function extractSubmission(env: AppEnv, submissionId: string): Prom
   }
   await env.DB.prepare(`UPDATE accessory_submissions SET status = 'pending_review', updated_at = ?1 WHERE id = ?2`).bind(new Date().toISOString(), submissionId).run();
   await recordEvent(env, submissionId, filesProcessed === 0 ? "error" : "success", `${filesProcessed === 0 ? "Extração FALHOU" : "Extração concluída"}: ${filesProcessed} de ${files.results.length} arquivos, ${cnjToCard.size || cardsCreated} card(s). IA ${usage.model}: ${usage.calls} chamada(s), ${usage.inputTokens} tokens de entrada, ${usage.outputTokens} de saída, custo estimado US$ ${estimateCostUsd(usage).toFixed(4)}.`);
+  if (filesProcessed > 0) {
+    await env.DB.prepare("UPDATE accessory_process_cards SET error_message = NULL WHERE submission_id = ?1 AND error_message LIKE 'Leitura por IA não concluída%'").bind(submissionId).run().catch(() => undefined);
+  }
   if (filesProcessed === 0 && lastError) {
     // A equipe precisa ver que a leitura por IA não aconteceu (e por quê), em vez de achar que ainda está na fila.
     await env.DB.prepare("UPDATE accessory_process_cards SET error_message = ?1, updated_at = ?2 WHERE submission_id = ?3 AND status <> 'registered_and_moved'")

@@ -6,7 +6,7 @@ import { isCriminalPublication } from "./publications";
 import { sendTextDetailed } from "./zapi";
 import type { AppEnv, SessionUser } from "./types";
 import { getApiHubSecret } from "./api-hub-secrets";
-import { postTeamNotice } from "./team-chat";
+import { postSystemNotice } from "./team-chat";
 import { ensureConversationChannel, resolveConversationChannel } from "./conversation-channels";
 
 type TaskRow = {
@@ -223,6 +223,11 @@ export async function updateTask(request: Request, env: AppEnv, user: SessionUse
 export async function deleteTask(env: AppEnv, user: SessionUser, taskId: string): Promise<Response> {
   const row = await env.DB.prepare("SELECT id FROM tasks WHERE id = ?1").bind(taskId).first();
   if (!row) throw new HttpError("Tarefa não encontrada.", 404);
+  // Guarda uma cópia para o histórico do processo: a tarefa sai das listas de Tarefas, mas não some do processo.
+  await env.DB.prepare(`INSERT OR REPLACE INTO deleted_tasks (id, process_id, title, description, status, priority, due_at, assignee_name, created_by_name, created_at, completed_at, deleted_at, deleted_by_name)
+    SELECT t.id, t.process_id, t.title, t.description, t.status, t.priority, t.due_at, a.name, creator.name, t.created_at, t.completed_at, ?2, ?3
+    FROM tasks t LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN users creator ON creator.id = t.created_by WHERE t.id = ?1 AND t.process_id IS NOT NULL`)
+    .bind(taskId, new Date().toISOString(), user.name).run();
   await env.DB.prepare("DELETE FROM tasks WHERE id = ?1").bind(taskId).run();
   await audit(env, user, "task.delete", "task", taskId, {});
   return json({ ok: true });
@@ -288,6 +293,64 @@ async function broadcastLegalNotification(env: AppEnv, conversationId: string, m
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
 }
 
+export type ProtocolOwner = { id: string; name: string; viaRotation: boolean; position: number | null };
+const ROTATION_BLOCK = 5;
+const ABSENCE_MINUTES = 60;
+
+/**
+ * Quem recebe a tarefa de protocolo: a Dra. Kariny; se ela estiver ausente (sem atividade no CRM há mais de 60 minutos),
+ * o rodízio da equipe do protocolo em blocos de 5 processos por pessoa (ordem: legal_protocol_team.position) e depois recomeça.
+ * Sem equipe cadastrada, a tarefa fica com a Dra. Kariny.
+ */
+export async function pickProtocolOwner(env: AppEnv, kariny: { id: string; name: string }): Promise<ProtocolOwner> {
+  const fallback: ProtocolOwner = { id: kariny.id, name: kariny.name, viaRotation: false, position: null };
+  const since = new Date(Date.now() - ABSENCE_MINUTES * 60_000).toISOString();
+  const present = await env.DB.prepare("SELECT 1 AS ok FROM sessions WHERE user_id = ?1 AND last_seen_at > ?2 AND expires_at > ?3 LIMIT 1")
+    .bind(kariny.id, since, new Date().toISOString()).first();
+  if (present) return fallback;
+  const team = await env.DB.prepare(`SELECT u.id, u.name FROM legal_protocol_team t JOIN users u ON u.id = t.user_id
+    WHERE u.active = 1 AND u.email_verified = 1 AND u.id <> ?1 ORDER BY t.position, u.name COLLATE NOCASE`).bind(kariny.id).all<{ id: string; name: string }>();
+  const members = team.results ?? [];
+  if (!members.length) return fallback;
+  const given = await env.DB.prepare("SELECT COUNT(*) AS total FROM legal_protocol_assignments").first<{ total: number }>();
+  const total = Number(given?.total ?? 0);
+  const member = members[Math.floor(total / ROTATION_BLOCK) % members.length];
+  return { id: member.id, name: member.name, viaRotation: true, position: (total % ROTATION_BLOCK) + 1 };
+}
+
+/**
+ * Avisa a equipe do protocolo no chat interno (uma vez por tarefa): marca quem protocola, informa a tarefa criada
+ * e se a documentação do cliente já está no Drive. Independe do WhatsApp: se ele falhar, a equipe ainda é avisada.
+ */
+async function announceContractToTeam(env: AppEnv, user: SessionUser, info: { conversationId: string; channelId: string; contactId: string; contactName: string; taskId: string; assignee: { id: string; name: string }; owner: ProtocolOwner }): Promise<void> {
+  try {
+    const done = await env.DB.prepare(`SELECT id FROM audit_logs WHERE action = 'legal.contract.team_notice' AND entity_type = 'conversation' AND entity_id = ?1 AND metadata_json LIKE ?2 LIMIT 1`)
+      .bind(info.conversationId, `%"taskId":"${info.taskId}"%`).first();
+    if (done) return;
+    const team = await env.DB.prepare(`SELECT u.id, u.name FROM legal_protocol_team t JOIN users u ON u.id = t.user_id
+      WHERE u.active = 1 AND u.email_verified = 1 ORDER BY u.name COLLATE NOCASE`).all<{ id: string; name: string }>();
+    const docs = await env.DB.prepare("SELECT COUNT(*) AS total FROM contact_documents WHERE contact_id = ?1").bind(info.contactId).first<{ total: number }>();
+    const total = Number(docs?.total ?? 0);
+    const origin = (env.APP_BASE_URL || "").replace(/\/$/, "");
+    const firstName = (name: string) => name.trim().split(/\s+/)[0].toLowerCase().replace(/^./, (char) => char.toUpperCase());
+    const members = (team.results ?? []).map((member) => firstName(member.name));
+    const who = [...members, info.assignee.name.toLowerCase().includes("karin") ? "Dra. Kariny" : info.assignee.name].join(", ");
+    const lines = [
+      `📄 Contrato assinado — ${info.contactName}.`,
+      `Tem processo para dar entrada: ${who}.`,
+      info.owner.viaRotation
+        ? `A Dra. Kariny está ausente: a tarefa "Dar entrada no processo" foi para ${info.owner.name} (rodízio: ${info.owner.position} de ${ROTATION_BLOCK} no bloco dela).`
+        : `Tarefa "Dar entrada no processo" criada para ${info.owner.name}; a Dra. Kariny distribui para a equipe. O encaminhamento está em Jurídico, aguardando protocolo.`,
+      total > 0 ? `📁 A documentação do cliente já está no Drive (${total} arquivo${total === 1 ? "" : "s"}).` : "⚠️ Ainda não há documentos deste cliente salvos no Drive; confira o chat do cliente antes de protocolar.",
+      origin ? `Abrir o cliente: ${origin}/?view=lead&conversation=${info.channelId}` : "",
+    ].filter(Boolean);
+    await postSystemNotice(env, lines.join("\n"), [info.assignee.id, ...(team.results ?? []).map((member) => member.id)]);
+    await audit(env, user, "legal.contract.team_notice", "conversation", info.conversationId, { taskId: info.taskId, documents: total });
+  } catch (reason) {
+    console.error(JSON.stringify({ event: "contract.team_notice.failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+  }
+}
+
 export async function forwardContractToLegal(env: AppEnv, user: SessionUser, conversationId: string, note?: string | null): Promise<Response> {
   const phone = cleanText(await getApiHubSecret(env, "KARINY_WHATSAPP_PHONE"), 40);
   if (!phone) throw new HttpError("O WhatsApp da Dra. Kariny ainda não está configurado.", 503);
@@ -313,10 +376,12 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
   const previousTitle = `Elaborar contrato — ${conversation.contactName}`;
   const message = `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}\n\nO contrato foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.${attendantNote ? `\n\nObservação do atendente:\n${attendantNote}` : ""}`;
   const legacyMessage = `Olá, Dra. Kariny! O contrato de ${conversation.contactName} foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.`;
-  const existingTask = await env.DB.prepare(`SELECT id FROM tasks
-    WHERE conversation_id = ?1 AND assignee_id = ?2 AND title IN (?3, ?4) AND status IN ('todo', 'in_progress')
-    ORDER BY created_at DESC LIMIT 1`).bind(storedConversationId, assignee.id, title, previousTitle).first<{ id: string }>();
+  // A tarefa pode já ter sido redistribuída pela Dra. Kariny: procura por conversa e título, sem exigir o mesmo responsável.
+  const existingTask = await env.DB.prepare(`SELECT t.id, t.assignee_id AS assigneeId, u.name AS assigneeName FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
+    WHERE t.conversation_id = ?1 AND t.title IN (?2, ?3) AND t.status IN ('todo', 'in_progress')
+    ORDER BY t.created_at DESC LIMIT 1`).bind(storedConversationId, title, previousTitle).first<{ id: string; assigneeId: string | null; assigneeName: string | null }>();
   let taskId = existingTask?.id ?? null;
+  let owner: ProtocolOwner = existingTask ? { id: existingTask.assigneeId ?? assignee.id, name: existingTask.assigneeName ?? assignee.name, viaRotation: false, position: null } : await pickProtocolOwner(env, assignee);
   if (taskId) {
     await env.DB.prepare("UPDATE tasks SET title = ?1, description = ?2, process_id = COALESCE(process_id, ?3), updated_at = ?4 WHERE id = ?5")
       .bind(title, description, processId, new Date().toISOString(), taskId).run();
@@ -325,8 +390,9 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
     const now = new Date().toISOString();
     await env.DB.prepare(`INSERT INTO tasks (id, process_id, contact_id, conversation_id, title, description, status, priority, assignee_id, due_at, created_by, created_at, updated_at)
       VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'todo', 'high', ?7, NULL, ?8, ?9, ?9)`)
-      .bind(taskId, processId, conversation.contactId, storedConversationId, title, description, assignee.id, user.id, now).run();
-    await audit(env, user, "task.create", "task", taskId, { status: "todo", priority: "high", source: "contract_signed", hasContact: true, hasConversation: true });
+      .bind(taskId, processId, conversation.contactId, storedConversationId, title, description, owner.id, user.id, now).run();
+    if (owner.viaRotation) await env.DB.prepare("INSERT INTO legal_protocol_assignments (id, task_id, user_id, created_at) VALUES (?1, ?2, ?3, ?4)").bind(crypto.randomUUID(), taskId, owner.id, now).run();
+    await audit(env, user, "task.create", "task", taskId, { status: "todo", priority: "high", source: "contract_signed", hasContact: true, hasConversation: true, ...(owner.viaRotation ? { rotation: true, assigneeId: owner.id } : {}) });
   }
 
   const existingReferral = await env.DB.prepare(`SELECT id FROM legal_referrals
@@ -340,6 +406,8 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
       VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?7)`)
       .bind(crypto.randomUUID(), storedConversationId, conversation.contactId, taskId, attendantNote, user.id, referralNow).run();
   }
+
+  await announceContractToTeam(env, user, { conversationId: storedConversationId, channelId: conversation.id, contactId: conversation.contactId, contactName: conversation.contactName, taskId, assignee, owner });
 
   const marker = await env.DB.prepare(`SELECT id FROM audit_logs
     WHERE action = 'legal.contract.forward.message' AND entity_type = 'conversation' AND entity_id = ?1
@@ -359,10 +427,6 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
       throw reason;
     }
     await broadcastLegalNotification(env, recipientConversation.id, messageId);
-    // Aviso para a equipe no chat interno (uma vez por contrato): quem está atrás do protocolo e que a tarefa já existe.
-    await postTeamNotice(env, user, `📄 Contrato assinado — ${conversation.contactName}.
-Tarefa "Dar entrada no processo" criada para ${assignee.name} e encaminhamento aberto no Jurídico (aguardando protocolo).
-Atendimento por ${user.name}.`, [assignee.id]);
   } else {
     const recipientConversation = await findOrCreateLegalConversation(env, phone, assignee.name);
     const existingMessage = await env.DB.prepare(`SELECT id FROM messages

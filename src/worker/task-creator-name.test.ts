@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { listTasks } from "./tasks";
+import { deleteTask, listTasks } from "./tasks";
 import { getProcess } from "./processes";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -20,7 +20,7 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0039_legal_referrals.sql", "0042_tasks_link_url.sql", "0052_process_client_origin.sql"]) {
+  for (const migration of ["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", "0026_process_management.sql", "0035_contact_secondary_contact.sql", "0036_contact_process_type.sql", "0037_legal_process_type.sql", "0039_legal_referrals.sql", "0042_tasks_link_url.sql", "0052_process_client_origin.sql", "0080_task_history_and_protocol_team.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
   }
 }
@@ -74,6 +74,36 @@ describe("nome de quem criou a tarefa (para achar tarefas delegadas a outra pess
       const env = buildEnv(sqlite);
       const result = await (await listTasks(env, new URL("https://example.test/api/tasks?limit=200"), { id: "user-maninho" } as SessionUser)).json() as { tasks: Array<{ id: string; createdByName: string | null; creationSource: string | null }> };
       expect(result.tasks).toContainEqual(expect.objectContaining({ id: "task-contract", createdByName: "Encaminhamento jurídico", creationSource: "contract_signed" }));
+    } finally { sqlite.close(); }
+  });
+});
+
+describe("tarefa excluída continua no histórico do processo", () => {
+  it("sai da lista de Tarefas, mas o processo guarda a tarefa (concluída ou não)", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('user-kariny', 'Kariny', 'kariny@karrer.test', 'hash', 'salt')").run();
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('user-rodrigo', 'Rodrigo', 'rodrigo@karrer.test', 'hash', 'salt')").run();
+      sqlite.prepare("INSERT INTO legal_processes (id, internal_code, title, nature, status, created_by, created_at, updated_at) VALUES ('proc-1', 'KRR-2026-TESTE', 'Processo teste', 'judicial', 'active', 'user-kariny', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')").run();
+      sqlite.prepare("INSERT INTO tasks (id, title, status, priority, process_id, assignee_id, created_by, completed_at) VALUES ('t-done', 'Réplica à contestação', 'done', 'normal', 'proc-1', 'user-rodrigo', 'user-kariny', '2026-11-10T10:00:00Z')").run();
+      sqlite.prepare("INSERT INTO tasks (id, title, status, priority, process_id, assignee_id, created_by) VALUES ('t-open', 'Acompanhar despacho', 'todo', 'normal', 'proc-1', 'user-rodrigo', 'user-kariny')").run();
+      sqlite.prepare("INSERT INTO tasks (id, title, status, priority, created_by) VALUES ('t-free', 'Tarefa solta', 'todo', 'normal', 'user-kariny')").run();
+      const env = buildEnv(sqlite);
+      const user = { id: "user-kariny", name: "Kariny" } as SessionUser;
+
+      await deleteTask(env, user, "t-done");
+      await deleteTask(env, user, "t-open");
+      await deleteTask(env, user, "t-free");
+
+      const listed = await (await listTasks(env, new URL("https://example.test/api/tasks?limit=200"), user)).json() as { tasks: unknown[] };
+      expect(listed.tasks).toHaveLength(0);
+      const detail = await (await getProcess(env, "proc-1")).json() as { process: { tasks: unknown[]; deletedTasks: Array<{ id: string; title: string; status: string; assigneeName: string | null; deletedByName: string | null }> } };
+      expect(detail.process.tasks).toHaveLength(0);
+      expect(detail.process.deletedTasks.map((task) => task.id).sort()).toEqual(["t-done", "t-open"]);
+      expect(detail.process.deletedTasks.find((task) => task.id === "t-done")).toMatchObject({ title: "Réplica à contestação", status: "done", assigneeName: "Rodrigo", deletedByName: "Kariny" });
+      // Tarefa sem processo não precisa de histórico no processo.
+      expect(sqlite.prepare("SELECT COUNT(*) AS n FROM deleted_tasks").get()).toEqual({ n: 2 });
     } finally { sqlite.close(); }
   });
 });
