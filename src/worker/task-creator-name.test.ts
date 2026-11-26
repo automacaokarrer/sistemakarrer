@@ -130,3 +130,32 @@ describe("ordem da lista de Tarefas", () => {
     } finally { sqlite.close(); }
   });
 });
+
+describe("filtro de tarefas por data", () => {
+  it("filtra por prazo, criação ou conclusão usando o dia de Manaus (UTC-4) e recusa data inválida", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('u1', 'Ana', 'ana@karrer.test', 'hash', 'salt')").run();
+      const insert = sqlite.prepare("INSERT INTO tasks (id, title, status, priority, due_at, created_at, completed_at, created_by) VALUES (?, ?, ?, 'normal', ?, ?, ?, 'u1')");
+      insert.run("a", "Vence 26/11 23:59 Manaus", "todo", "2026-11-27T03:59:00.000Z", "2026-11-01T10:00:00.000Z", null);
+      insert.run("b", "Vence 27/11 00:00 Manaus", "todo", "2026-11-27T04:00:00.000Z", "2026-11-02T10:00:00.000Z", null);
+      insert.run("c", "Vence 26/11 08:00", "todo", "2026-11-26T12:00:00.000Z", "2026-11-26T10:00:00.000Z", null);
+      insert.run("d", "Concluída 20/11", "done", null, "2026-11-10T10:00:00.000Z", "2026-11-20T15:00:00.000Z");
+      insert.run("e", "Sem prazo", "todo", null, "2026-11-26T11:00:00.000Z", null);
+      const env = buildEnv(sqlite);
+      const user = { id: "u1" } as SessionUser;
+      const ids = async (query: string) => ((await (await listTasks(env, new URL(`https://example.test/api/tasks?limit=50&${query}`), user)).json()) as { tasks: Array<{ id: string }> }).tasks.map((task) => task.id).sort();
+
+      expect(await ids("dateFrom=2026-11-26&dateTo=2026-11-26")).toEqual(["a", "c"]);
+      expect(await ids("dateFrom=2026-11-27&dateTo=2026-11-27")).toEqual(["b"]);
+      expect(await ids("dateFrom=2026-11-26")).toEqual(["a", "b", "c"]);
+      expect(await ids("dateTo=2026-11-26")).toEqual(["a", "c"]);
+      expect(await ids("dateField=created&dateFrom=2026-11-26&dateTo=2026-11-26")).toEqual(["c", "e"]);
+      expect(await ids("dateField=completed&dateFrom=2026-11-20&dateTo=2026-11-20")).toEqual(["d"]);
+      expect(await ids("")).toHaveLength(5);
+      await expect(ids("dateFrom=26/11/2026")).rejects.toMatchObject({ status: 422 });
+      await expect(ids("dateTo=2026-13-45")).rejects.toMatchObject({ status: 422 });
+    } finally { sqlite.close(); }
+  });
+});

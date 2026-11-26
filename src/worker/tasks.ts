@@ -124,6 +124,19 @@ export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promi
   if (processId) { conditions.push(`t.process_id = ?${values.length + 1}`); values.push(processId); }
   if (createdBy) { conditions.push(`t.created_by = ?${values.length + 1}`); values.push(createdBy); }
   if (conversationId) { conditions.push(`t.conversation_id = ?${values.length + 1}`); values.push(conversationId); }
+  // Filtro por data (dias no fuso de Manaus, UTC-4): campo = prazo, criação ou conclusão; "de" inclusivo, "até" inclusivo.
+  const dateField = url.searchParams.get("dateField");
+  const dateColumn = dateField === "created" ? "t.created_at" : dateField === "completed" ? "t.completed_at" : "t.due_at";
+  const dayStart = (value: string | null): string | null => {
+    if (!value) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) throw new HttpError("Data inválida no filtro.", 422);
+    return `${value}T04:00:00.000Z`;
+  };
+  const rangeFrom = dayStart(url.searchParams.get("dateFrom"));
+  const dateToValue = url.searchParams.get("dateTo");
+  const rangeTo = dayStart(dateToValue) ? new Date(Date.parse(`${dateToValue}T04:00:00.000Z`) + 86_400_000).toISOString() : null;
+  if (rangeFrom) { conditions.push(`${dateColumn} >= ?${values.length + 1}`); values.push(rangeFrom); }
+  if (rangeTo) { conditions.push(`${dateColumn} < ?${values.length + 1}`); values.push(rangeTo); }
   if (dueFrom) { conditions.push(`t.due_at >= ?${values.length + 1}`); values.push(dueFrom); }
   if (dueTo) { conditions.push(`t.due_at < ?${values.length + 1}`); values.push(dueTo); }
   const page = Math.max(1, Math.min(Number(url.searchParams.get("page") ?? 1) || 1, 500));
