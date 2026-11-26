@@ -331,6 +331,7 @@ test("painel principal abre todos os módulos autorizados", async ({ page }, tes
   await page.getByRole("option", { name: "João Lima" }).click();
   await expect(page.locator(".conversation-assignee")).toContainText("João Lima atendendo");
   await page.getByRole("button", { name: "Status do atendimento" }).click();
+  for (const label of ["Aguardando contrato", "Contrato enviado", "Contrato assinado", "Encaminhado ao Jurídico"]) await expect(page.getByRole("radiogroup", { name: "Etapa do lead" }).getByRole("button", { name: label })).toBeVisible();
   await page.getByRole("button", { name: "Aguardando cliente" }).click();
   await page.getByRole("button", { name: "Salvar status" }).click();
   await expect(page.locator(".conversation-service-status")).toContainText("Aguardando cliente");

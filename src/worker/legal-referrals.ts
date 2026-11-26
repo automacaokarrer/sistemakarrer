@@ -190,8 +190,10 @@ const stageLabel: Record<string, string> = {
   documentation_received: "Documentação recebida",
   awaiting_contract: "Aguardando contrato",
   awaiting_declaration: "Aguardando declaração",
+  contract_sent: "Contrato enviado",
   contract_received: "Contrato recebido",
   contract_signed: "Contrato assinado",
+  forwarded_legal: "Encaminhado ao Jurídico",
   not_viable: "Sem viabilidade",
 };
 

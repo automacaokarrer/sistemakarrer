@@ -12,10 +12,10 @@ import { DEFAULT_CHANNEL_REF, ensureConversationChannel, resolveConversationChan
 
 type Classification = "hot" | "warm" | "cold";
 export type ServiceStatus = "new" | "in_progress" | "waiting_customer" | "resolved";
-export type LeadStage = "documentation_received" | "awaiting_contract" | "awaiting_declaration" | "contract_received" | "contract_signed" | "not_viable";
+export type LeadStage = "documentation_received" | "awaiting_contract" | "awaiting_declaration" | "contract_sent" | "contract_received" | "contract_signed" | "forwarded_legal" | "not_viable";
 const leadStageValues = new Set<LeadStage>([
   "documentation_received", "awaiting_contract", "awaiting_declaration",
-  "contract_received", "contract_signed", "not_viable",
+  "contract_sent", "contract_received", "contract_signed", "forwarded_legal", "not_viable",
 ]);
 
 interface ConversationRow {
@@ -181,10 +181,21 @@ export async function listConversations(env: AppEnv, url: URL, user?: SessionUse
   const bindings: Array<string | number> = user ? [user.id] : [];
   let selected = "SELECT ch.id FROM conversation_channels ch JOIN contacts ct ON ct.id = ch.contact_id WHERE 1 = 1";
   if (search) {
-    selected += " AND (ct.name LIKE ? OR ct.phone LIKE ?)";
-    const first = bindings.length + 1;
-    selected = selected.replace("? OR ct.phone LIKE ?", `?${first} OR ct.phone LIKE ?${first + 1}`);
-    bindings.push(`%${search}%`, `%${search}%`);
+    // Busca ampla: nome, e-mail, telefones, CPF (só dígitos) e texto das mensagens da conversa.
+    const escaped = search.slice(0, 80).replace(/[\\%_]/g, (char) => `\\${char}`);
+    const digits = search.replace(/\D+/g, "");
+    const text = bindings.length + 1;
+    const clauses = [`ct.name LIKE ?${text} ESCAPE '\\'`, `ct.email LIKE ?${text} ESCAPE '\\'`, `ct.phone LIKE ?${text} ESCAPE '\\'`];
+    bindings.push(`%${escaped}%`);
+    if (digits.length >= 3) {
+      const digitsParameter = bindings.length + 1;
+      clauses.push(`ct.phone LIKE ?${digitsParameter}`, `ct.phone2 LIKE ?${digitsParameter}`, `ct.cpf LIKE ?${digitsParameter}`);
+      bindings.push(`%${digits}%`);
+    }
+    if (search.length >= 3) {
+      clauses.push(`EXISTS (SELECT 1 FROM messages sm WHERE sm.channel_id = ch.id AND sm.deleted_at IS NULL AND sm.body LIKE ?${text} ESCAPE '\\')`);
+    }
+    selected += ` AND (${clauses.join(" OR ")})`;
   }
   if (kind) {
     const parameter = bindings.length + 1;
@@ -489,7 +500,7 @@ export async function updateConversationStatus(request: Request, env: AppEnv, us
   if (status === "waiting_customer" || status === "resolved") scheduleHumanConversationMemoryFlush(env, ctx, conversationId);
   // Contrato assinado: a Dra. Kariny é avisada automaticamente (idempotente: reenviar não duplica a mensagem nem a tarefa).
   let legalForwardError: string | null = null;
-  if (stage === "contract_signed") {
+  if (stage === "contract_signed" || stage === "forwarded_legal") {
     try {
       const { forwardContractToLegal } = await import("./tasks");
       await forwardContractToLegal(env, user, conversationId, typeof input.legalNote === "string" ? input.legalNote : null);

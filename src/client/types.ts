@@ -5,8 +5,10 @@ export const leadStageOptions = [
   { value: "documentation_received", label: "Documentação recebida" },
   { value: "awaiting_contract", label: "Aguardando contrato" },
   { value: "awaiting_declaration", label: "Aguardando declaração" },
+  { value: "contract_sent", label: "Contrato enviado" },
   { value: "contract_received", label: "Contrato recebido" },
   { value: "contract_signed", label: "Contrato assinado" },
+  { value: "forwarded_legal", label: "Encaminhado ao Jurídico" },
   { value: "not_viable", label: "Sem viabilidade" },
 ] as const;
 
