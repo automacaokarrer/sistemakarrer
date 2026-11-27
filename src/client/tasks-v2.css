@@ -145,3 +145,45 @@
   .planning-page:has(.task-board) .task-form { padding: 18px 16px; }
 }
 .task-form .planning-form-grid > label { align-content: start; }
+
+/* ---------- Hero da Central de Intimações (mesmo layout, acabamento novo) ---------- */
+:root .publications-page .publications-hero {
+  position: relative;
+  overflow: hidden;
+  gap: 18px 28px;
+  padding: 26px 30px 24px 36px;
+  border: 1px solid var(--theme-border-strong) !important;
+  border-radius: 20px;
+  background:
+    radial-gradient(560px 240px at 100% 0%, rgb(224 180 91 / 15%), transparent 70%),
+    linear-gradient(135deg, var(--theme-surface-raised), var(--theme-surface)) !important;
+  box-shadow: 0 18px 42px var(--theme-shadow);
+}
+.publications-hero::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: linear-gradient(180deg, var(--theme-accent), rgb(224 180 91 / 22%)); }
+.publications-hero-main { display: flex; flex: 1 1 380px; align-items: center; gap: 20px; min-width: 0; }
+.publications-hero-icon { display: grid; flex: 0 0 auto; place-items: center; width: 62px; height: 62px; border-radius: 19px; background: linear-gradient(145deg, #f6dc98, #c9972f); color: #2b2118; box-shadow: 0 12px 26px rgb(201 151 47 / 32%), inset 0 1px 0 rgb(255 255 255 / 45%); }
+:root .publications-page .publications-hero h1 { margin: 4px 0 8px; color: var(--theme-text-strong) !important; font-size: 34px; font-weight: 600; letter-spacing: -.045em; }
+:root .publications-page .publications-hero p { max-width: 560px; color: var(--theme-text-muted) !important; font-size: 13px; line-height: 1.55; }
+:root .publications-page .publications-hero-state {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 16px; padding: 7px 14px 7px 12px;
+  border: 1px solid var(--theme-border); border-radius: 999px; background: var(--theme-surface-soft); color: var(--theme-text) !important; font-size: 12px;
+}
+:root .publications-page .publications-hero-state strong { color: var(--theme-text-strong); font-weight: 800; }
+:root .publications-page .publications-hero-state small { color: var(--theme-text-muted) !important; font-size: 11px; }
+.publications-hero .publications-actions { align-items: center; gap: 8px; }
+.publications-hero .publications-actions button { min-height: 44px; padding: 0 14px; border-radius: 12px; font-size: 12.5px; font-weight: 700; }
+/* Em telas médias os botões descem para uma linha própria, alinhados à esquerda com o texto. */
+@media (max-width: 1750px) { .publications-hero .publications-actions { flex: 1 1 100%; justify-content: flex-start; } }
+.publications-hero .publications-actions .primary {
+  border: 0; background: linear-gradient(145deg, #f3d58f, #d4a537) !important; color: #2b2118 !important; font-weight: 800;
+  box-shadow: 0 10px 22px rgb(201 151 47 / 28%);
+}
+.publications-hero .publications-actions .primary:hover:not(:disabled) { filter: brightness(1.05); }
+@media (max-width: 760px) {
+  :root .publications-page .publications-hero { padding: 20px 18px 18px 24px; }
+  .publications-hero-main { flex: 0 0 auto; align-items: flex-start; gap: 14px; }
+  .publications-hero .publications-actions { flex: 0 0 auto; }
+  .publications-hero-icon { width: 48px; height: 48px; border-radius: 15px; }
+  :root .publications-page .publications-hero h1 { font-size: 26px; }
+}
+@media (min-width: 761px) and (max-width: 1100px) { .publications-hero .publications-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
