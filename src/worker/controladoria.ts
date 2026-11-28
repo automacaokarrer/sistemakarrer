@@ -1,5 +1,6 @@
 import { HttpError, json, readJson } from "./http";
 import { counterpartyOf, summarizeParties } from "./djen-structured";
+import { loadDatajudView, refreshDatajudBatch } from "./datajud";
 import { holidaysFromDate } from "./holidays";
 import { addCountedDays, isBusinessDay, manausDate, nextBusinessDay, scopeWhere } from "./publications";
 import { suggestRecursalDeadlines } from "./recursal-rules";
@@ -21,7 +22,7 @@ const DONE_STATUSES = new Set(["completed", "action_done", "acknowledged_no_acti
 /** Intimações antigas sem prazo escrito só viram prazo sugerido por regra se forem recentes (evita ressuscitar processos encerrados). */
 const RULE_WINDOW_DAYS = 45;
 
-interface Row {
+export interface Row {
   id: string; cnj: string | null; tribunal: string | null; courtBody: string | null; proceduralClass: string | null; documentType: string | null;
   publishedOn: string | null; availableOn: string | null; createdAt: string; status: string; processId: string | null; partiesJson: string | null; officialUrl: string | null;
   dueOn: string | null; days: number | null; method: string | null; deadlineStatus: string | null; lawyers: string | null;
@@ -32,15 +33,25 @@ interface Row {
 export interface ControladoriaItem {
   id: string; dueOn: string; businessDays: number; done: boolean;
   titulo: string; tipo: string; categoria: string | null; categoriaLabel: string | null; desfecho: string | null; desfechoLabel: string | null;
-  cliente: string | null; contraparte: string | null; cnj: string | null; tribunal: string | null; responsavel: string | null;
+  cliente: string | null; contraparte: string | null; cnj: string | null; tribunal: string | null; responsavel: string | null; advogados: string[];
   origem: "texto" | "regra"; baseLegal: string | null; processId: string | null; officialUrl: string | null; audiencia: string | null;
+  /** Resumo do DataJud já em cache (nunca consulta o CNJ na abertura da tela). */
+  /** Tarefa já ligada a esta intimação (qualquer origem). */
+  tarefa?: { id: string; status: string; origem: string | null; responsavel: string | null } | null;
+  andamento?: { classe: string | null; assunto: string | null; ultima: string | null; aguardandoDesde: string | null; sentenca: string | null } | null;
 }
 
-const SELECT = `SELECT p.id, p.cnj_number AS cnj, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass, p.document_type AS documentType,
+interface ResponsibleEntry { nome: string; abertos: number; hojeAmanha: number; perdidos: number; audiencias: number; tipos: Map<string, number>; proximos: ControladoriaItem[]; atrasados: ControladoriaItem[] }
+
+export interface ControladoriaArrival extends Omit<ControladoriaItem, "dueOn" | "businessDays"> {
+  dueOn: string | null; businessDays: number | null; capturadaEm: string; publicadaEm: string | null; orgao: string | null; classe: string | null;
+}
+
+export const SELECT = `SELECT p.id, p.cnj_number AS cnj, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass, p.document_type AS documentType,
     p.published_on AS publishedOn, p.available_on AS availableOn, p.created_at AS createdAt, p.operational_status AS status, p.process_id AS processId,
     p.parties_json AS partiesJson, p.official_url AS officialUrl,
     d.due_on AS dueOn, d.days_count AS days, d.counting_method AS method, d.status AS deadlineStatus,
-    (SELECT group_concat(ml.full_name, ', ') FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = p.id) AS lawyers,
+    (SELECT group_concat(ml.full_name, '|') FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = p.id) AS lawyers,
     a.doc_kind AS docKind, a.category, a.event_name AS eventName, a.client_name AS client, a.counterparty_name AS counterparty, a.outcome,
     a.deadline_origin AS deadlineOrigin, a.hearing_on AS hearingOn, a.hearing_time AS hearingTime
   FROM judicial_publications p
@@ -68,6 +79,10 @@ function titleOf(row: Row, rule: { label: string } | null): string {
   return row.eventName ?? "Prazo informado pelo DJEN";
 }
 
+function lawyersOf(row: Row): string[] {
+  return [...new Set((row.lawyers ?? "").split("|").map((name) => name.trim()).filter(Boolean))];
+}
+
 function toItem(row: Row, dueOn: string, today: string, holidays: ReadonlySet<string>, rule: { label: string; basis: string } | null): ControladoriaItem {
   const parties = summarizeParties(row.partiesJson);
   const client = row.client ?? (parties.ativo.length === 1 && parties.passivo.length >= 1 ? parties.ativo[0] : null);
@@ -77,13 +92,102 @@ function toItem(row: Row, dueOn: string, today: string, holidays: ReadonlySet<st
     id: row.id, dueOn, businessDays: businessDaysBetween(today, dueOn, holidays), done: DONE_STATUSES.has(row.status),
     titulo: titleOf(row, rule), tipo: DOC_LABELS[kind] ?? "Intimação", categoria: row.category, categoriaLabel: row.category ? CATEGORY_LABELS[row.category] ?? null : null,
     desfecho: row.outcome, desfechoLabel: row.outcome ? OUTCOME_LABELS[row.outcome] ?? null : null,
-    cliente: client, contraparte: counterparty, cnj: row.cnj, tribunal: row.tribunal, responsavel: row.lawyers,
+    cliente: client, contraparte: counterparty, cnj: row.cnj, tribunal: row.tribunal, responsavel: lawyersOf(row).join(", ") || null, advogados: lawyersOf(row),
     origem: rule ? "regra" : "texto", baseLegal: rule?.basis ?? null, processId: row.processId, officialUrl: row.officialUrl,
     audiencia: row.hearingOn ? `${row.hearingOn}${row.hearingTime ? ` ${row.hearingTime}` : ""}` : null,
   };
 }
 
-function digitsOf(value: string): string { return value.replace(/\D/g, ""); }
+/** Tarefa já criada para a intimação (qualquer origem, menos canceladas). Em blocos pequenos: o D1 aceita poucos parâmetros por consulta. */
+async function attachTarefas(env: AppEnv, items: Array<{ id: string; tarefa?: ControladoriaItem["tarefa"] }>): Promise<void> {
+  const ids = [...new Set(items.map((item) => item.id))];
+  const found = new Map<string, NonNullable<ControladoriaItem["tarefa"]>>();
+  try {
+    for (let i = 0; i < ids.length; i += 80) {
+      const chunk = ids.slice(i, i + 80);
+      const rows = await env.DB.prepare(`SELECT pt.publication_id AS publicationId, t.id, t.status, pt.origin, u.name AS responsavel FROM publication_tasks pt JOIN tasks t ON t.id = pt.task_id LEFT JOIN users u ON u.id = t.assignee_id WHERE t.status <> 'cancelled' AND pt.publication_id IN (${chunk.map(() => "?").join(",")}) ORDER BY pt.created_at DESC`)
+        .bind(...chunk).all<{ publicationId: string; id: string; status: string; origin: string | null; responsavel: string | null }>();
+      for (const row of rows.results ?? []) if (!found.has(row.publicationId)) found.set(row.publicationId, { id: row.id, status: row.status, origem: row.origin, responsavel: row.responsavel });
+    }
+  } catch { /* coluna/tabela ainda não migrada: segue sem o estado da tarefa */ }
+  for (const item of items) item.tarefa = found.get(item.id) ?? null;
+}
+
+export function digitsOf(value: string): string { return value.replace(/\D/g, ""); }
+
+/** Junta aos itens o resumo do DataJud que já está em cache (uma consulta ao banco; sem chamar o CNJ). */
+async function attachAndamento(env: AppEnv, items: ControladoriaItem[]): Promise<void> {
+  const cnjs = [...new Set(items.map((item) => digitsOf(item.cnj ?? "")).filter((cnj) => cnj.length === 20))];
+  if (!cnjs.length) return;
+  try {
+    const rows = await env.DB.prepare(`SELECT cnj, classe, assuntos_json AS assuntos, facts_json AS facts FROM process_datajud WHERE status = 'ok' AND cnj IN (${cnjs.map(() => "?").join(",")})`).bind(...cnjs).all<{ cnj: string; classe: string | null; assuntos: string | null; facts: string | null }>();
+    const byCnj = new Map((rows.results ?? []).map((row) => [row.cnj, row]));
+    const br = (value: string) => value.split("-").reverse().join("/");
+    for (const item of items) {
+      const row = byCnj.get(digitsOf(item.cnj ?? ""));
+      if (!row) continue;
+      let facts: { ultimaMovimentacao?: { nome: string; data: string } | null; aguardandoConclusao?: { desde: string } | null; sentenca?: { tipo: string; data: string } | null } = {};
+      let assuntos: string[] = [];
+      try { facts = row.facts ? JSON.parse(row.facts) : {}; assuntos = row.assuntos ? JSON.parse(row.assuntos) : []; } catch { /* cache corrompido: ignora */ }
+      item.andamento = {
+        classe: row.classe, assunto: assuntos[0] ?? null,
+        ultima: facts.ultimaMovimentacao ? `${facts.ultimaMovimentacao.nome} (${br(facts.ultimaMovimentacao.data)})` : null,
+        aguardandoDesde: facts.aguardandoConclusao?.desde ?? null,
+        sentenca: facts.sentenca ? `${facts.sentenca.tipo} em ${br(facts.sentenca.data)}` : null,
+      };
+    }
+  } catch { /* tabela ainda não migrada */ }
+}
+
+async function cnjOfPublication(env: AppEnv, user: SessionUser, publicationId: string): Promise<string> {
+  const values: Array<string | number> = [publicationId];
+  const scope = scopeWhere(user, values);
+  const row = await env.DB.prepare(`SELECT p.cnj_number AS cnj FROM judicial_publications p WHERE p.id = ?1 AND ${scope}`).bind(...values).first<{ cnj: string | null }>();
+  const cnj = digitsOf(row?.cnj ?? "");
+  if (!row || cnj.length !== 20) throw new HttpError("Intimação sem número de processo válido.", 404);
+  return cnj;
+}
+
+/** Andamento do processo (DataJud) em cache, para o modal da Controladoria. */
+export async function controladoriaDatajud(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
+  const cnj = await cnjOfPublication(env, user, (url.searchParams.get("publicationId") ?? "").trim());
+  return json({ cnj, datajud: await loadDatajudView(env, cnj) });
+}
+
+/** "Atualizar andamento": dispara a consulta ao CNJ em segundo plano (pode levar mais de 1 minuto) e responde na hora. */
+export async function requestDatajudRefresh(request: Request, env: AppEnv, user: SessionUser, ctx?: ExecutionContext): Promise<Response> {
+  const input = await readJson<{ publicationId?: unknown }>(request);
+  const cnj = await cnjOfPublication(env, user, typeof input.publicationId === "string" ? input.publicationId.trim() : "");
+  const current = await loadDatajudView(env, cnj);
+  if (current?.fetchedAt && Date.now() - Date.parse(current.fetchedAt) < 10 * 60_000) return json({ queued: false, reason: "recent", cnj });
+  const work = refreshDatajudBatch(env, { only: [cnj], batchSize: 1 }).catch(() => undefined);
+  if (ctx) ctx.waitUntil(work); else await work;
+  await audit(env, user, "controladoria.datajud.refresh", "judicial_publication", null, { cnj });
+  return json({ queued: true, cnj }, { status: 202 });
+}
+
+/** Transforma as linhas do banco nos prazos da Controladoria: prazo escrito (texto/DJEN) ou, na falta dele, o prazo recursal padrão sugerido. */
+export function buildItems(rows: Row[], today: string, holidays: ReadonlySet<string>): ControladoriaItem[] {
+  const items: ControladoriaItem[] = [];
+  const noDeadline: Row[] = [];
+  for (const row of rows) {
+    if (row.dueOn) items.push(toItem(row, row.dueOn, today, holidays, null));
+    else noDeadline.push(row);
+  }
+  // Prazo recursal PADRÃO sugerido (sentença/acórdão/monocrática sem prazo escrito): só recentes e ainda não cumpridos.
+  const cutoff = new Date(Date.parse(`${today}T00:00:00Z`) - RULE_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
+  for (const row of noDeadline) {
+    if (!row.publishedOn || row.publishedOn < cutoff || DONE_STATUSES.has(row.status)) continue;
+    const kind = (row.docKind ?? "outros") as DocumentKind;
+    if (!["sentenca", "acordao", "decisao_monocratica"].includes(kind)) continue;
+    const first = suggestRecursalDeadlines({ docKind: kind, tribunal: row.tribunal, classe: row.proceduralClass, courtBody: row.courtBody })[0];
+    if (!first) continue;
+    const start = nextBusinessDay(row.publishedOn, holidaysFromDate(row.publishedOn));
+    const due = addCountedDays(start, first.days, first.method, holidaysFromDate(start));
+    items.push(toItem(row, due, today, holidays, { label: `${first.label} (sugerido)`, basis: `${first.basis} — prazo padrão, não validado` }));
+  }
+  return items;
+}
 
 export async function controladoriaOverview(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
   const today = manausDate();
@@ -101,24 +205,7 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
   const rows = await env.DB.prepare(`${SELECT} AND ${scope} ORDER BY COALESCE(d.due_on, p.published_on) DESC LIMIT 3000`).bind(...values).all<Row>();
   const holidays = holidaysFromDate(today);
 
-  const items: ControladoriaItem[] = [];
-  const noDeadline: Row[] = [];
-  for (const row of rows.results ?? []) {
-    if (row.dueOn) items.push(toItem(row, row.dueOn, today, holidays, null));
-    else noDeadline.push(row);
-  }
-  // Prazo recursal PADRÃO sugerido (sentença/acórdão/monocrática sem prazo escrito): só recentes e ainda não cumpridos.
-  const cutoff = new Date(Date.parse(`${today}T00:00:00Z`) - RULE_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
-  for (const row of noDeadline) {
-    if (!row.publishedOn || row.publishedOn < cutoff || DONE_STATUSES.has(row.status)) continue;
-    const kind = (row.docKind ?? "outros") as DocumentKind;
-    if (!["sentenca", "acordao", "decisao_monocratica"].includes(kind)) continue;
-    const first = suggestRecursalDeadlines({ docKind: kind, tribunal: row.tribunal, classe: row.proceduralClass, courtBody: row.courtBody })[0];
-    if (!first) continue;
-    const start = nextBusinessDay(row.publishedOn, holidaysFromDate(row.publishedOn));
-    const due = addCountedDays(start, first.days, first.method, holidaysFromDate(start));
-    items.push(toItem(row, due, today, holidays, { label: `${first.label} (sugerido)`, basis: `${first.basis} — prazo padrão, não validado` }));
-  }
+  const items = buildItems(rows.results ?? [], today, holidays);
 
   const matches = (item: ControladoriaItem): boolean => {
     if (tribunal && item.tribunal !== tribunal) return false;
@@ -160,16 +247,37 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
   const defaultDay = selectedDay ?? (upcoming.length ? upcoming.map((item) => item.dueOn).sort()[0] : today);
   const dayItems = open.filter((item) => item.dueOn === defaultDay).sort((a, b) => (a.cnj ?? "").localeCompare(b.cnj ?? ""));
 
-  const responsibles = new Map<string, { nome: string; abertos: number; hojeAmanha: number; perdidos: number; audiencias: number }>();
-  for (const item of openAll) {
-    const name = item.responsavel ?? "Sem responsável";
-    const entry = responsibles.get(name) ?? { nome: name, abertos: 0, hojeAmanha: 0, perdidos: 0, audiencias: 0 };
-    if (item.dueOn < today) entry.perdidos += 1; else entry.abertos += 1;
-    if (item.dueOn === today || item.dueOn === tomorrow) entry.hojeAmanha += 1;
-    if (item.audiencia && item.audiencia.slice(0, 10) >= today && item.audiencia.slice(0, 10) <= weekEnd) entry.audiencias += 1;
-    responsibles.set(name, entry);
+  // Um cartão por ADVOGADO (uma intimação com dois advogados conta para os dois). Tudo calculado dos prazos reais acima.
+  const responsibles = new Map<string, ResponsibleEntry>();
+  for (const item of openAll.slice().sort((x, y) => x.dueOn.localeCompare(y.dueOn))) {
+    for (const name of item.advogados.length ? item.advogados : ["Sem responsável"]) {
+      const entry: ResponsibleEntry = responsibles.get(name) ?? { nome: name, abertos: 0, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: new Map(), proximos: [], atrasados: [] };
+      if (item.dueOn < today) { entry.perdidos += 1; if (entry.atrasados.length < 3) entry.atrasados.push(item); } else { entry.abertos += 1; if (entry.proximos.length < 6) entry.proximos.push(item); }
+      if (item.dueOn === today || item.dueOn === tomorrow) entry.hojeAmanha += 1;
+      if (item.audiencia && item.audiencia.slice(0, 10) >= today && item.audiencia.slice(0, 10) <= weekEnd) entry.audiencias += 1;
+      entry.tipos.set(item.tipo, (entry.tipos.get(item.tipo) ?? 0) + 1);
+      responsibles.set(name, entry);
+    }
   }
 
+  // "Intimações do dia": as capturadas hoje; se hoje ainda não chegou nada, as do último dia com captura (a data vem junto).
+  const arrivalListValues: Array<string | number> = [];
+  const arrivalListScope = scopeWhere(user, arrivalListValues);
+  const recent = await env.DB.prepare(`${SELECT} AND ${arrivalListScope} ORDER BY p.created_at DESC LIMIT 60`).bind(...arrivalListValues).all<Row>().catch(() => ({ results: [] as Row[] }));
+  const recentRows = recent.results ?? [];
+  const captureDay = (value: string): string => new Date(Date.parse(/[zZ]|[+-]dd:?dd$/.test(value) ? value : `${value.replace(" ", "T")}Z`) - 4 * 3_600_000).toISOString().slice(0, 10);
+  const arrivalDay = recentRows.length ? captureDay(recentRows[0].createdAt) : today;
+  const itemById = new Map(items.map((item) => [item.id, item]));
+  const arrivalItems: ControladoriaArrival[] = recentRows.filter((row) => captureDay(row.createdAt) === arrivalDay).map((row) => {
+    const known = itemById.get(row.id);
+    const base = known ?? toItem(row, row.dueOn ?? today, today, holidays, null);
+    const hasDeadline = Boolean(known || row.dueOn);
+    return { ...base, dueOn: hasDeadline ? base.dueOn : null, businessDays: hasDeadline ? base.businessDays : null, titulo: hasDeadline ? base.titulo : row.eventName ?? base.tipo, capturadaEm: row.createdAt, publicadaEm: row.publishedOn, orgao: row.courtBody, classe: row.proceduralClass };
+  });
+
+  await attachTarefas(env, [...new Map([...dayItems, ...lost.slice(lostOffset, lostOffset + 25), ...arrivalItems, ...[...responsibles.values()].flatMap((entry) => [...entry.proximos, ...entry.atrasados])].map((item) => [item.id, item])).values()]);
+
+  await attachAndamento(env, [...dayItems, ...lost.slice(lostOffset, lostOffset + 25)]);
   const tribunais = [...new Set(items.map((item) => item.tribunal).filter((value): value is string => Boolean(value)))].sort();
   const tipos = [...new Set(items.map((item) => item.tipo))].sort();
   return json({
@@ -185,7 +293,8 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
     month: { ref: month, total: [...monthDays.values()].reduce((sum, entry) => sum + entry.open, 0), days: [...monthDays.entries()].map(([date, entry]) => ({ date, ...entry })).sort((a, b) => a.date.localeCompare(b.date)) },
     selectedDay: { date: defaultDay, items: dayItems },
     lost: { total: lost.length, items: lost.slice(lostOffset, lostOffset + 25) },
-    responsaveis: [...responsibles.values()].sort((a, b) => b.perdidos + b.abertos - (a.perdidos + a.abertos)),
+    responsaveis: [...responsibles.values()].sort((a, b) => b.perdidos + b.abertos - (a.perdidos + a.abertos)).map((entry) => ({ ...entry, tipos: [...entry.tipos.entries()].map(([tipo, total]) => ({ tipo, total })).sort((x, y) => y.total - x.total).slice(0, 4) })),
+    chegadas: { dia: arrivalDay, hoje: arrivalDay === today, total: arrivalItems.length, itens: arrivalItems },
     filtros: { tribunais, tipos },
     regras: { sugeridasNaoValidadas: items.filter((item) => item.origem === "regra" && !item.done).length },
   });

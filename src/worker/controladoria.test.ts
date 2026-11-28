@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { businessDaysBetween, controladoriaOverview, requestRedistribution } from "./controladoria";
+import { createControladoriaTasks, buildTaskDraft } from "./controladoria-task";
 import { manausDate } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -129,5 +130,100 @@ describe("pedido de redistribuição", () => {
     expect(notice.body).toContain("Estarei em audiência");
     expect(sqlite.prepare("SELECT user_id AS u FROM team_message_mentions").all()).toEqual([{ u: "k" }]);
     await expect(requestRedistribution(new Request("https://crm.test/x", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ publicationId: "nao-existe" }) }), env, admin)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("responsáveis e intimações do dia", () => {
+  it("separa um cartão por advogado (nunca 'A, B' juntos), com os próximos prazos reais de cada um", async () => {
+    const { sqlite, add, call } = setup();
+    const today = manausDate();
+    const day = (offset: number) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+    sqlite.prepare("INSERT INTO monitored_lawyers (id, full_name, oab_number, oab_state, normalized_identifier) VALUES ('l2', 'Bianca Exemplo', '2', 'AM', 'am2')").run();
+    const shared = add({ due: day(3), client: "MARIA DA SILVA", cnj: "00001110120268040001" });
+    sqlite.prepare("INSERT INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?, 'l2', 'recipient')").run(shared);
+    add({ due: day(8) });
+    add({ due: day(-2) });
+    const result = await call();
+    const names = (result.responsaveis as Array<{ nome: string }>).map((person) => person.nome).sort();
+    expect(names).toEqual(["Alysson Exemplo", "Bianca Exemplo"]);
+    const alysson = result.responsaveis.find((person: { nome: string }) => person.nome === "Alysson Exemplo");
+    expect(alysson).toMatchObject({ abertos: 2, perdidos: 1 });
+    expect(alysson.proximos.map((item: { dueOn: string }) => item.dueOn)).toEqual([day(3), day(8)]);
+    expect(alysson.proximos[0]).toMatchObject({ cliente: "MARIA DA SILVA", cnj: "00001110120268040001" });
+    expect(alysson.atrasados).toHaveLength(1);
+    expect(result.responsaveis.find((person: { nome: string }) => person.nome === "Bianca Exemplo")).toMatchObject({ abertos: 1, perdidos: 0 });
+  });
+
+  it("lista as intimações capturadas no último dia com captura, com prazo quando houver", async () => {
+    const { add, call } = setup();
+    const today = manausDate();
+    const withDeadline = add({ due: new Date(Date.parse(`${today}T00:00:00Z`) + 4 * 86_400_000).toISOString().slice(0, 10), created: "2026-11-20T15:00:00Z" });
+    const noDeadline = add({ due: null, kind: "despacho", origin: null, created: "2026-11-20T14:00:00Z" });
+    add({ due: null, created: "2026-11-18T12:00:00Z" });
+    const result = await call();
+    expect(result.chegadas).toMatchObject({ dia: "2026-11-20", hoje: false, total: 2 });
+    const byId = new Map((result.chegadas.itens as Array<Record<string, any>>).map((item) => [item.id, item]));
+    expect(byId.get(withDeadline)?.dueOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(byId.get(noDeadline)?.dueOn).toBeNull();
+    expect(byId.get(noDeadline)?.businessDays).toBeNull();
+  });
+});
+
+describe("tarefas criadas pela Controladoria", () => {
+  const post = (env: AppEnv, ids: string[], user: SessionUser) => createControladoriaTasks(new Request("https://crm.test/api/controladoria/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ publicationIds: ids }) }), env, user);
+
+  it("cria UMA tarefa rica, do advogado responsável, com origem controladoria; repetir não duplica", async () => {
+    const { sqlite, env, add, call, admin } = setup();
+    const today = manausDate();
+    const due = new Date(Date.parse(`${today}T00:00:00Z`) + 14 * 86_400_000).toISOString().slice(0, 10);
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified, active) VALUES ('u-a', 'Dr. Alysson', 'a@k.test', 'h', 's', 'attendant', 1, 1)").run();
+    sqlite.prepare("UPDATE monitored_lawyers SET user_id = 'u-a' WHERE id = 'l1'").run();
+    const id = add({ due, kind: "sentenca", category: "recurso", outcome: "improcedente", client: "MARIA DA SILVA", counter: "BANCO X S.A.", cnj: "00001110120268040001" });
+
+    const first = await (await post(env, [id], admin)).json() as { created: number; results: Array<{ status: string; taskId: string; assigneeName: string }> };
+    expect(first.created).toBe(1);
+    expect(first.results[0]).toMatchObject({ status: "created", assigneeName: "Dr. Alysson" });
+    const task = sqlite.prepare("SELECT t.title, t.description, t.priority, t.assignee_id AS assignee, t.status, t.due_at AS dueAt, pt.origin FROM tasks t JOIN publication_tasks pt ON pt.task_id = t.id").get() as Record<string, string>;
+    expect(task).toMatchObject({ assignee: "u-a", status: "todo", origin: "controladoria", priority: "normal" });
+    expect(task.title).toContain("Controladoria");
+    expect(task.title).toContain("MARIA DA SILVA");
+    for (const part of ["PRAZO:", `Vence em ${due.split("-").reverse().join("/")}`, "ATO: Sentença", "resultado: Improcedente", "MARIA DA SILVA × BANCO X S.A.", "Responsável pela tarefa: Dr. Alysson", "0000111-01.2026.8.04.0001", "Revise o prazo"]) expect(task.description).toContain(part);
+    expect(task.dueAt).toBe(new Date(Date.parse(`${due}T00:00:00Z`) + 86_400_000 + 3 * 3_600_000 + 59 * 60_000).toISOString());
+
+    const again = await (await post(env, [id], admin)).json() as { created: number; existing: number };
+    expect(again).toMatchObject({ created: 0, existing: 1 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM tasks").get()).toEqual({ n: 1 });
+
+    const overview = await call(`?day=${due}`);
+    expect(overview.selectedDay.items[0].tarefa).toMatchObject({ origem: "controladoria", status: "todo", responsavel: "Dr. Alysson" });
+  });
+
+  it("em lote: ignora o que já foi cumprido ou não tem prazo, e não cria tarefa para quem já tem uma manual", async () => {
+    const { sqlite, env, add, admin } = setup();
+    const today = manausDate();
+    const due = new Date(Date.parse(`${today}T00:00:00Z`) + 2 * 86_400_000).toISOString().slice(0, 10);
+    const ok = add({ due });
+    const done = add({ due, status: "completed" });
+    const none = add({ due: null, kind: "despacho", origin: null });
+    const manual = add({ due });
+    sqlite.prepare("INSERT INTO tasks (id, title, status, priority) VALUES ('t-manual', 'Tarefa feita à mão', 'todo', 'normal')").run();
+    sqlite.prepare("INSERT INTO publication_tasks (publication_id, task_id) VALUES (?, 't-manual')").run(manual);
+    const result = await (await post(env, [ok, done, none, manual], admin)).json() as { created: number; existing: number; skipped: number; results: Array<{ publicationId: string; status: string }> };
+    expect(result).toMatchObject({ created: 1, existing: 1, skipped: 2 });
+    expect(result.results.find((item) => item.publicationId === done)?.status).toBe("skipped");
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM tasks").get()).toEqual({ n: 2 });
+    expect(sqlite.prepare("SELECT assignee_id AS a FROM tasks WHERE id <> 't-manual'").get()).toEqual({ a: null });
+  });
+
+  it("prioridade segue a urgência e o texto avisa quando o prazo é só uma sugestão por regra", () => {
+    const base = { insights: null, orgao: "Vara Única", classe: "PROCEDIMENTO COMUM", disponibilizadaEm: "2026-11-20", responsavelTarefa: null, today: "2026-11-28" };
+    const item = { id: "p", dueOn: "2026-11-30", businessDays: 1, done: false, titulo: "Embargos de declaração (sugerido)", tipo: "Sentença", categoria: "recurso", categoriaLabel: "Recurso", desfecho: null, desfechoLabel: null, cliente: "A", contraparte: "B", cnj: "00001110120268040001", tribunal: "TJAM", responsavel: null, advogados: [], origem: "regra" as const, baseLegal: "CPC art. 1.023", processId: null, officialUrl: null, audiencia: null };
+    const draft = buildTaskDraft({ ...base, item });
+    expect(draft.priority).toBe("urgent");
+    expect(draft.description).toContain("SUGERIDO");
+    expect(draft.description).toContain("NÃO validado");
+    expect(draft.description).toContain("SEM RESPONSÁVEL");
+    expect(buildTaskDraft({ ...base, item: { ...item, businessDays: 3, origem: "texto" } }).priority).toBe("high");
+    expect(buildTaskDraft({ ...base, item: { ...item, businessDays: 9, origem: "texto" } }).priority).toBe("normal");
   });
 });

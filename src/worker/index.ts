@@ -62,7 +62,8 @@ import { clientIp, consumeHit } from "./rate-limit";
 import { appOrigin, listMcpConnections, revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
 import { requestAiCredit } from "./ai-credits";
-import { controladoriaOverview, requestRedistribution } from "./controladoria";
+import { createControladoriaTasks } from "./controladoria-task";
+import { controladoriaDatajud, controladoriaOverview, requestDatajudRefresh, requestRedistribution } from "./controladoria";
 import { backfillPublicationAnalysis } from "./publication-analysis";
 import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 
@@ -464,6 +465,18 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/controladoria/overview") {
     requireAnyPermission(user, ["publications", "settings"]);
     return controladoriaOverview(env, user, url);
+  }
+  if (method === "GET" && pathname === "/api/controladoria/datajud") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return controladoriaDatajud(env, user, url);
+  }
+  if (method === "POST" && pathname === "/api/controladoria/datajud/refresh") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return requestDatajudRefresh(request, env, user, ctx);
+  }
+  if (method === "POST" && pathname === "/api/controladoria/tasks") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return createControladoriaTasks(request, env, user);
   }
   if (method === "POST" && pathname === "/api/controladoria/redistribution") {
     requireAnyPermission(user, ["publications", "settings"]);

@@ -25,7 +25,7 @@ type TaskRow = {
   dueAt: string | null;
   createdBy: string | null;
   createdByName: string | null;
-  creationSource: "contract_signed" | null;
+  creationSource: "contract_signed" | "controladoria" | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
@@ -41,8 +41,8 @@ type TaskRow = {
 const taskSelect = `SELECT t.id, t.process_id AS processId, t.contact_id AS contactId, c.name AS contactName, c.phone AS contactPhone,
   t.conversation_id AS conversationId, t.title, t.description, t.status, t.priority, t.link_url AS linkUrl,
   t.assignee_id AS assigneeId, a.name AS assigneeName, t.due_at AS dueAt,
-  t.created_by AS createdBy, CASE WHEN EXISTS (SELECT 1 FROM legal_referrals lr WHERE lr.task_id = t.id) THEN 'Encaminhamento jurídico' ELSE creator.name END AS createdByName, t.created_at AS createdAt, t.updated_at AS updatedAt, t.completed_at AS completedAt,
-  CASE WHEN EXISTS (SELECT 1 FROM legal_referrals lr WHERE lr.task_id = t.id) THEN 'contract_signed' ELSE NULL END AS creationSource,
+  t.created_by AS createdBy, CASE WHEN EXISTS (SELECT 1 FROM legal_referrals lr WHERE lr.task_id = t.id) THEN 'Encaminhamento jurídico' WHEN EXISTS (SELECT 1 FROM publication_tasks pto WHERE pto.task_id = t.id AND pto.origin = 'controladoria') THEN 'Controladoria' ELSE creator.name END AS createdByName, t.created_at AS createdAt, t.updated_at AS updatedAt, t.completed_at AS completedAt,
+  CASE WHEN EXISTS (SELECT 1 FROM legal_referrals lr WHERE lr.task_id = t.id) THEN 'contract_signed' WHEN EXISTS (SELECT 1 FROM publication_tasks pto WHERE pto.task_id = t.id AND pto.origin = 'controladoria') THEN 'controladoria' ELSE NULL END AS creationSource,
   (SELECT pt.publication_id FROM publication_tasks pt WHERE pt.task_id = t.id LIMIT 1) AS publicationId,
   (SELECT jp.cnj_number FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationCnj,
   (SELECT jp.court_body FROM publication_tasks pt JOIN judicial_publications jp ON jp.id = pt.publication_id WHERE pt.task_id = t.id LIMIT 1) AS publicationCourtBody,

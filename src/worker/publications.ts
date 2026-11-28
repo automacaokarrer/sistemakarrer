@@ -9,6 +9,7 @@ import { cutSignature, detectActType, summarizeAct } from "./intimacao-analysis"
 import { safeDispatchCriminalAlert } from "./criminal-alert";
 import { backfillPublicationAnalysis, storePublicationAnalysis } from "./publication-analysis";
 import { buildInsights, type InsightInput } from "./publication-insights";
+import { refreshDatajudBatch } from "./datajud";
 import type { AppEnv, SessionUser } from "./types";
 
 const DJEN_API = "https://comunicaapi.pje.jus.br/api/v1";
@@ -1028,7 +1029,7 @@ async function assertAccess(env: AppEnv, user: SessionUser, publicationId: strin
   return row;
 }
 
-async function recordAction(env: AppEnv, user: SessionUser, publicationId: string, actionType: string, values: { situation?: string | null; observation?: string | null; whatWasDone?: string | null; doneAt?: string | null; protocolStatus?: string | null; protocolNumber?: string | null; protocolDate?: string | null; cnjMismatchConfirmed?: boolean }): Promise<void> {
+export async function recordAction(env: AppEnv, user: SessionUser, publicationId: string, actionType: string, values: { situation?: string | null; observation?: string | null; whatWasDone?: string | null; doneAt?: string | null; protocolStatus?: string | null; protocolNumber?: string | null; protocolDate?: string | null; cnjMismatchConfirmed?: boolean }): Promise<void> {
   await env.DB.prepare("INSERT INTO publication_actions (id, publication_id, actor_id, action_type, situation, observation, what_was_done, done_at, protocol_status, protocol_number, protocol_date) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)").bind(crypto.randomUUID(), publicationId, user.id, actionType, values.situation ?? null, values.observation ?? null, values.whatWasDone ?? null, values.doneAt ?? null, values.protocolStatus ?? null, values.protocolNumber ?? null, values.protocolDate ?? null).run();
   await env.DB.prepare("INSERT INTO publication_audit_logs (id, publication_id, actor_id, action, metadata_json) VALUES (?1, ?2, ?3, ?4, ?5)").bind(crypto.randomUUID(), publicationId, user.id, "publication." + actionType, JSON.stringify(values)).run();
 }
@@ -1469,7 +1470,9 @@ export async function scheduledPublicationMaintenance(env: AppEnv): Promise<void
   const parties = await backfillPublicationParties(env, 40, 100_000).catch((reason) => { console.error(JSON.stringify({ event: "publications.backfill_parties_crashed", reason: reason instanceof Error ? reason.message : "unknown" })); return null; });
   const analysis = await backfillPublicationAnalysis(env, 150).catch((reason) => { console.error(JSON.stringify({ event: "publications.backfill_analysis_crashed", reason: reason instanceof Error ? reason.message : "unknown" })); return null; });
   const hearings = await backfillHearingDeadlines(env, 100);
-  console.log(JSON.stringify({ event: "publications.maintenance", parties, analysis, hearings }));
+  // Controladoria: andamento do processo no DataJud (CNJ). Uma consulta por rodada; falha do CNJ não afeta o resto.
+  const datajud = await refreshDatajudBatch(env, { batchSize: 10 }).catch((reason) => ({ error: reason instanceof Error ? reason.message : "erro" }));
+  console.log(JSON.stringify({ event: "publications.maintenance", parties, analysis, hearings, datajud }));
 }
 
 export async function scheduledPublicationSync(env: AppEnv): Promise<void> {

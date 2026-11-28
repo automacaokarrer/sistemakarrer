@@ -534,7 +534,7 @@ export interface Task {
   dueAt: string | null;
   createdBy: string | null;
   createdByName: string | null;
-  creationSource: "contract_signed" | null;
+  creationSource: "contract_signed" | "controladoria" | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;

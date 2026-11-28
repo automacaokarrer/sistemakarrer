@@ -69,3 +69,17 @@
 .process-linked-row.task-row-removed { margin: 4px 0; border-left: 5px solid #8a8378; }
 .process-linked-row.task-row-removed > span, .process-linked-row.task-row-removed > svg { opacity: .8; }
 .process-linked-row.task-row-removed > b { padding: 3px 9px; border-radius: 999px; background: #6f695f !important; color: #fff !important; opacity: 1 !important; font-size: 10px; white-space: nowrap; }
+
+/* Tarefas criadas pela Controladoria: AZUL (a fazer / em andamento) para o advogado revisar, dar seguimento ou redirecionar.
+   Concluídas continuam verdes. */
+.task-card.task-from-controladoria.task-status-todo, .task-card.task-from-controladoria.task-status-in_progress { --ts-bg: #eaf0ff; --ts-border: #8fa8ee; --ts-bar: #4a6fdc; --ts-title: #1c2f6b; --ts-text: #34467f; --ts-foot: #c3d1f7; }
+.task-card.task-from-controladoria.task-status-todo .task-progress span, .task-card.task-from-controladoria.task-status-in_progress .task-progress span { background: linear-gradient(90deg, #8fa8ee, #4a6fdc); }
+:root[data-theme="dark"] .task-card.task-card.task-card.task-from-controladoria.task-status-todo, :root[data-theme="dark"] .task-card.task-card.task-card.task-from-controladoria.task-status-in_progress { --ts-bg: #1a2444; --ts-border: #4a64b8; --ts-bar: #6b8ff0; --ts-title: #e4ebff; --ts-text: #c3cff0; --ts-foot: rgb(107 143 240 / 35%); }
+.task-card.task-from-controladoria > p { -webkit-line-clamp: 9; white-space: pre-line; }
+.task-controladoria-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid #8fa8ee; border-radius: 999px; background: #dfe8ff; color: #1c2f6b; font-size: 10px; font-weight: 800; }
+:root[data-theme="dark"] .task-controladoria-badge { border-color: #4a64b8; background: #22305c; color: #cfdbff; }
+
+.process-linked-row.task-from-controladoria.task-row-todo, .process-linked-row.task-from-controladoria.task-row-in_progress { --ts-bg: #eaf0ff; --ts-bar: #4a6fdc; --ts-text: #1c2f6b; }
+:root[data-theme="dark"] .process-linked-row.task-from-controladoria.task-row-todo, :root[data-theme="dark"] .process-linked-row.task-from-controladoria.task-row-in_progress { --ts-bg: #1a2444; --ts-bar: #6b8ff0; --ts-text: #e4ebff; }
+.task-controladoria-flag { justify-self: start; padding: 2px 9px; border-radius: 999px; background: #4a6fdc; color: #fff; font-size: 10px; font-style: normal; font-weight: 800; }
+:root[data-theme="dark"] .task-controladoria-flag { background: #6b8ff0; color: #0e1530; }

@@ -5,7 +5,7 @@ const item = (id: string, over: Record<string, unknown> = {}) => ({
   id, dueOn: "2026-11-30", businessDays: 1, done: false, titulo: "Embargos de declaração (sugerido)", tipo: "Sentença", categoria: "recurso", categoriaLabel: "Recurso",
   desfecho: "parcialmente_procedente", desfechoLabel: "Procedente em parte", cliente: "PAULA FRANCINETE PEREIRA DE SOUZA", contraparte: "MANAUS AMBIENTAL S.A.",
   cnj: "03026964720268041000", tribunal: "TJAM", responsavel: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", origem: "regra", baseLegal: "CPC, art. 1.023 — prazo padrão, não validado",
-  processId: null, officialUrl: null, audiencia: null, ...over,
+  processId: null, officialUrl: null, audiencia: null, advogados: ["ALYSSONN ANTONIO KARRER DE MELO MONTEIRO"], tarefa: null, ...over,
 });
 const dayItems = [
   item("a"),
@@ -17,6 +17,8 @@ const lostItems = [item("l1", { dueOn: "2026-11-27", businessDays: -1, titulo: "
 for (const theme of ["dark", "light"] as const) {
   test(`Controladoria (${theme}): menu, números reais, calendário, prazos e baixa`, async ({ page }, info) => {
     const done: Array<Record<string, unknown>> = [];
+    const created: Array<Record<string, unknown>> = [];
+    const rows = page.locator(".controladoria-row:not(.controladoria-arrival)");
     const redistribution: Array<Record<string, unknown>> = [];
     const queries: string[] = [];
     await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, theme);
@@ -31,12 +33,22 @@ for (const theme of ["dark", "light"] as const) {
           today, kpis: { intimacoesDoDia: 0, venceHoje: 0, venceAmanha: 0, abertos: 132, perdidos: 73, audiencias7d: 1 },
           month: { ref: "2026-11", total: 18, days: [{ date: "2026-11-17", open: 0, done: 3 }, { date: "2026-11-26", open: 0, done: 4 }, { date: "2026-11-30", open: 18, done: 0 }] },
           selectedDay: { date: url.searchParams.get("day") ?? "2026-11-30", items: dayItems },
-          lost: { total: 73, items: lostItems }, responsaveis: [{ nome: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", abertos: 114, hojeAmanha: 0, perdidos: 73, audiencias: 1 }, { nome: "Sem responsável", abertos: 18, hojeAmanha: 0, perdidos: 0, audiencias: 0 }],
+          lost: { total: 73, items: lostItems }, responsaveis: [
+            { nome: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", abertos: 114, hojeAmanha: 0, perdidos: 73, audiencias: 1, tipos: [{ tipo: "Intimação", total: 80 }, { tipo: "Sentença", total: 30 }], proximos: dayItems.map((entry) => ({ ...entry, advogados: ["ALYSSONN ANTONIO KARRER DE MELO MONTEIRO"] })), atrasados: lostItems },
+            { nome: "Sem responsável", abertos: 18, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: [{ tipo: "Intimação", total: 18 }], proximos: [], atrasados: [] },
+            ...["Dra. Kariny Exemplo", "Andresa Exemplo", "Rodrigo Exemplo", "Celine Exemplo"].map((nome) => ({ nome, abertos: 3, hojeAmanha: 1, perdidos: 0, audiencias: 0, tipos: [{ tipo: "Despacho", total: 3 }], proximos: [item("z-" + nome, { advogados: [nome], responsavel: nome })], atrasados: [] })),
+          ],
+          chegadas: { dia: "2026-11-27", hoje: false, total: 2, itens: [
+            { ...item("arr1", { advogados: ["ALYSSONN ANTONIO KARRER DE MELO MONTEIRO"] }), capturadaEm: "2026-11-27T15:10:00.000Z", publicadaEm: "2026-11-27", orgao: "1ª Vara Cível", classe: "PROCEDIMENTO COMUM CÍVEL" },
+            { ...item("arr2", { titulo: "Despacho", tipo: "Despacho", dueOn: null, businessDays: null, origem: "texto", baseLegal: null, advogados: [] , responsavel: null }), dueOn: null, businessDays: null, capturadaEm: "2026-11-27T14:00:00.000Z", publicadaEm: "2026-11-27", orgao: null, classe: null },
+          ] },
           filtros: { tribunais: ["TJAM", "TJBA"], tipos: ["Intimação", "Sentença"] }, regras: { sugeridasNaoValidadas: 5 },
         };
       }
       else if (p === "/api/publications/a") body = { publication: { originalText: "PODER JUDICI&Aacute;RIO DO ESTADO DO AMAZONAS\r\n\r\nSENTEN&Ccedil;A Trata-se de a&ccedil;&atilde;o de indeniza&ccedil;&atilde;o. Ante o exposto, JULGO PARCIALMENTE PROCEDENTE o pedido. Publique-se. Intime-se.", officialUrl: "https://exemplo.test/fonte" } };
       else if (p === "/api/publications/b/complete") { done.push(route.request().postDataJSON() as Record<string, unknown>); }
+      else if (p === "/api/controladoria/tasks") { created.push(route.request().postDataJSON() as Record<string, unknown>); body = { created: (created.at(-1)?.publicationIds as string[]).length, existing: 0, skipped: 0, results: [] }; }
+      else if (p === "/api/controladoria/datajud") body = { cnj: "03026964720268041000", datajud: { status: "ok", classe: "Procedimento Comum Cível", assuntos: ["Indenização"], orgaoJulgador: "1ª Vara", sistema: "PJe", dataAjuizamento: "2025-03-10", ultimaAtualizacao: null, totalMovimentos: 12, fetchedAt: "2026-11-28T12:00:00.000Z", message: null, facts: { ultimaMovimentacao: { nome: "Conclusão", data: "2026-11-20" }, aguardandoConclusao: { desde: "2026-11-20" }, sentenca: null, transitoEmJulgado: null, arquivadoEm: null, recursosInterpostos: 0, audiencias: [] }, movimentos: [{ codigo: 51, nome: "Conclusão", dataHora: "2026-11-20T12:00:00.000Z", complementos: [] }] } };
       else if (p === "/api/controladoria/redistribution") { redistribution.push(route.request().postDataJSON() as Record<string, unknown>); }
       else if (p === "/api/conversations") body = { conversations: [] };
       else if (p === "/api/contacts") body = { contacts: [] };
@@ -52,18 +64,47 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.locator(".controladoria-kpi").filter({ has: page.getByText("Prazos em aberto", { exact: true }) })).toContainText("132");
     await expect(page.locator(".controladoria-kpi").filter({ has: page.getByText("Prazos perdidos", { exact: true }) })).toContainText("73");
     await expect(page.locator(".controladoria-day.selected")).toContainText("30");
-    await expect(page.locator(".controladoria-row").first()).toContainText("Embargos de declaração (sugerido)");
-    await expect(page.locator(".controladoria-row").first()).toContainText("MANAUS AMBIENTAL S.A.");
-    await expect(page.locator(".controladoria-row").first()).toContainText("Prazo sugerido · conferir");
-    await expect(page.locator(".controladoria-row").nth(1)).toContainText("parte contrária não informada no DJEN");
+    await expect(rows.first()).toContainText("Embargos de declaração (sugerido)");
+    await expect(rows.first()).toContainText("MANAUS AMBIENTAL S.A.");
+    await expect(rows.first()).toContainText("Prazo sugerido · conferir");
+    await expect(rows.nth(1)).toContainText("parte contrária não informada no DJEN");
     await expect(page.locator(".controladoria-hearing")).toContainText("Audiência em 10/12/2026 às 09:30");
     await expect(page.locator(".controladoria-row.lost")).toContainText("venceu há 1 dia út.");
     if (info.project.name === "desktop") await page.screenshot({ path: `tmp/controladoria-${theme}.png`, fullPage: true });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
 
+    // Layout novo: responsáveis (5 colunas, largura total) ACIMA das intimações do dia (largura total).
+    const peopleBox = await page.locator(".controladoria-people").boundingBox();
+    const arrivalsBox = await page.locator(".controladoria-arrival").first().boundingBox();
+    expect(peopleBox && arrivalsBox && peopleBox.y < arrivalsBox.y).toBe(true);
+    const cards = page.locator(".controladoria-people article");
+    expect(await cards.count()).toBe(6);
+    const firstRowTops = await cards.evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
+    expect(firstRowTops.slice(0, 5).every((top) => top === firstRowTops[0])).toBe(true);
+    await expect(cards.first()).toContainText("Próximos prazos");
+    await expect(cards.first()).toContainText("PAULA FRANCINETE PEREIRA DE SOUZA");
+    await expect(page.locator(".controladoria-arrival").first()).toContainText("1ª Vara Cível");
+    await expect(page.locator(".controladoria-arrival").nth(1)).toContainText("Sem prazo identificado");
+    await expect(page.getByText("Mostrando as do último dia com captura: 27/11/2026")).toBeVisible();
+
+    // Criar tarefa (uma e em lote do dia).
+    await rows.first().getByRole("button", { name: /Criar tarefa/ }).click();
+    await expect.poll(() => created.length).toBe(1);
+    expect(created[0]).toEqual({ publicationIds: ["a"] });
+    await expect(page.getByText("1 tarefa criada")).toBeVisible();
+    await page.getByRole("button", { name: /Criar tarefas do dia \(3\)/ }).click();
+    await expect.poll(() => created.length).toBe(2);
+    expect(created[1]).toEqual({ publicationIds: ["a", "b", "c"] });
+
+    // Andamento (DataJud em cache).
+    await rows.first().getByRole("button", { name: /Andamento/ }).click();
+    await expect(page.getByRole("dialog")).toContainText("Procedimento Comum Cível");
+    await expect(page.getByRole("dialog")).toContainText("Aguardando conclusão");
+    await page.getByRole("dialog").getByRole("button", { name: "Fechar", exact: true }).last().click();
+
     // Inteiro teor formatado (entidades decodificadas, parágrafos separados).
-    await page.locator(".controladoria-row").first().getByRole("button", { name: /Inteiro teor/ }).click();
+    await rows.first().getByRole("button", { name: /Inteiro teor/ }).click();
     const modal = page.getByRole("dialog");
     await expect(modal).toContainText("PODER JUDICIÁRIO DO ESTADO DO AMAZONAS");
     await expect(modal).toContainText("SENTENÇA");
@@ -74,7 +115,7 @@ for (const theme of ["dark", "light"] as const) {
     await modal.getByRole("button", { name: "Fechar", exact: true }).last().click();
 
     // Baixa como cumprido.
-    await page.locator(".controladoria-row").nth(1).getByRole("button", { name: /Cumprido/ }).click();
+    await rows.nth(1).getByRole("button", { name: /Cumprido/ }).click();
     const doneModal = page.getByRole("dialog");
     await doneModal.getByLabel("O que foi feito").fill("Manifestação protocolada.");
     await doneModal.getByRole("button", { name: "Marcar como cumprido" }).click();
@@ -82,7 +123,7 @@ for (const theme of ["dark", "light"] as const) {
     expect(done[0]).toMatchObject({ whatWasDone: "Manifestação protocolada.", protocolStatus: "not_applicable", resolved: true });
 
     // Pedido de redistribuição.
-    await page.locator(".controladoria-row").nth(2).getByRole("button", { name: /Pedir redistribuição/ }).click();
+    await rows.nth(2).getByRole("button", { name: /Pedir redistribuição/ }).click();
     await page.getByRole("dialog").getByLabel("Motivo (opcional)").fill("Audiência no mesmo dia");
     await page.getByRole("dialog").getByRole("button", { name: "Enviar pedido" }).click();
     await expect.poll(() => redistribution.length).toBe(1);
