@@ -61,6 +61,14 @@ describe("ingestão do DJEN: duplicidade, regra de prazo e partes", () => {
     expect(JSON.parse(ata.summary).whatHappened).toContain("Improcedência");
   });
 
+  it("cada intimação capturada já nasce com a análise da Controladoria (partes, tipo, desfecho)", async () => {
+    const { sqlite, env } = setup();
+    djen.items = [item(30, "0600109-36.2025.8.04.2900", SENTENCA_COM_AUDIENCIA, { tipoDocumento: "Sentença", destinatarios: [{ nome: "AUTORA", polo: "A" }, { nome: "RÉU S.A.", polo: "P" }] }), item(31, CNJ_ATA, ATA_DE_SESSAO, { tipoDocumento: "Ata de sesso" })];
+    await syncPublications(env, null, { from: "2026-11-20", to: "2026-11-20" });
+    const rows = sqlite.prepare("SELECT p.source_publication_id AS id, a.doc_kind AS kind, a.category AS category, a.outcome AS outcome FROM judicial_publications p JOIN publication_analysis a ON a.publication_id = p.id ORDER BY p.source_publication_id").all();
+    expect(rows).toEqual([{ id: "30", kind: "sentenca", category: "recurso", outcome: expect.any(String) }, { id: "31", kind: "ata", category: null, outcome: null }]);
+  });
+
   it("a sincronização completa as partes de uma intimação já gravada sem elas, sem sobrescrever as que existem", async () => {
     const { sqlite, env } = setup();
     djen.items = [item(20, "0600109-36.2025.8.04.2900", SENTENCA_COM_AUDIENCIA), item(21, "0600110-36.2025.8.04.2900", ATO_ORDINATORIO_TRF1, { destinatarios: [{ nome: "PRIMEIRA", polo: "A" }] })];

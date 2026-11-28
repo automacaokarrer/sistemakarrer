@@ -7,6 +7,7 @@ import { logProcessTimeline, propagateProcessToTasks } from "./process-timeline"
 import { repairMojibake, repairMojibakeJson } from "./text-normalization";
 import { cutSignature, detectActType, summarizeAct } from "./intimacao-analysis";
 import { safeDispatchCriminalAlert } from "./criminal-alert";
+import { backfillPublicationAnalysis, storePublicationAnalysis } from "./publication-analysis";
 import type { AppEnv, SessionUser } from "./types";
 
 const DJEN_API = "https://comunicaapi.pje.jus.br/api/v1";
@@ -517,6 +518,11 @@ export async function backfillPublicationParties(env: AppEnv, maxCnjs = 12): Pro
         if (!id || !Array.isArray(source) || !source.length) continue;
         const done = await env.DB.prepare("UPDATE judicial_publications SET parties_json = ?1 WHERE source = 'djen' AND source_publication_id = ?2 AND parties_json IS NULL").bind(JSON.stringify(source), id).run();
         result.updated += Number(done.meta?.changes ?? 0);
+        if (Number(done.meta?.changes ?? 0) > 0) {
+          // Com as partes, a parte contrária da análise (Controladoria) passa a ser conhecida.
+          const row = await env.DB.prepare("SELECT id FROM judicial_publications WHERE source = 'djen' AND source_publication_id = ?1").bind(id).first<{ id: string }>();
+          if (row) await storePublicationAnalysis(env, row.id);
+        }
       }
       const missed = await env.DB.prepare("UPDATE judicial_publications SET parties_json = '[]' WHERE source = 'djen' AND cnj_number = ?1 AND parties_json IS NULL AND source_publication_id IS NOT NULL").bind(row.cnj).run();
       result.notFound += Number(missed.meta?.changes ?? 0);
@@ -757,6 +763,7 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
     // Intimação gravada antes de guardarmos as partes: completa agora (só onde ainda está vazio).
     if (partiesJson && partiesJson !== "[]") await env.DB.prepare("UPDATE judicial_publications SET parties_json = ?1 WHERE id = ?2 AND (parties_json IS NULL OR parties_json = '[]')").bind(partiesJson, existing.id).run();
     await storeDeadlines(env, existing.id, availableOn, publishedOn, analysis);
+    await storePublicationAnalysis(env, existing.id);
     return "updated";
   }
   if (existing) {
@@ -771,6 +778,7 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
   for (const lawyer of lawyers) await env.DB.prepare("INSERT OR IGNORE INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?1, ?2, ?3)").bind(publicationId, lawyer.id, lawyer.id === currentLawyer.id ? "recipient" : "mentioned").run();
   await linkProcess(env, publicationId, cnj);
   await storeDeadlines(env, publicationId, availableOn, publishedOn, analysis);
+  await storePublicationAnalysis(env, publicationId);
   await env.DB.prepare("INSERT INTO publication_audit_logs (id, publication_id, actor_id, action, metadata_json) VALUES (?1, ?2, ?3, ?4, ?5)").bind(crypto.randomUUID(), publicationId, actor?.id ?? null, existing ? "publication.updated" : "publication.captured", JSON.stringify({ source: "djen", sourcePublicationId, needsReview: true })).run();
   if (!existing && !cancellationReason && isCriminalPublication(courtBody, itemString(item, ["classeProcessual", "nomeClasse", "classe"]))) {
     await safeDispatchCriminalAlert(env, {
@@ -1384,6 +1392,8 @@ export async function scheduledPublicationSync(env: AppEnv): Promise<void> {
   await relinkUnlinkedPublications(env);
   // Recupera aos poucos as partes das intimações antigas (poucas consultas por hora; nunca derruba a sincronização).
   await backfillPublicationParties(env, 10).catch(() => undefined);
+  // Controladoria: analisa em lotes as intimações ainda sem análise (ou com versão antiga das regras).
+  await backfillPublicationAnalysis(env, 150).catch(() => undefined);
 }
 
 export async function backfillCriminalAlerts(env: AppEnv, user: SessionUser): Promise<Response> {

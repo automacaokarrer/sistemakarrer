@@ -109,7 +109,7 @@ function longDateToIso(value: string): string | null {
 /** Intimação curta do PJe: "Para advogados/curador/defensor de X [com prazo de N dias úteis] - Referente ao evento Y (dd/mm/aaaa)." */
 export function parseStub(text: string): StubInfo | null {
   const body = text.replace(/\s+/g, " ").trim();
-  const match = body.match(/^Para advogados(?:\/curador\/defensor)? de (.+?)(?: com prazo de (\d{1,3}) dias (úteis|uteis|corridos)| com prazo de (\d{1,2} de [A-Za-zçÇ]+ de \d{4}))? - Referente ao evento (.+?)\.?$/i);
+  const match = body.match(/^Para advogados(?:\/curador\/defensor)? de (.+?)(?: com prazo de (\d{1,3}) dias? (úteis|útil|uteis|util|corridos)| com prazo de (\d{1,2} de [A-Za-zçÇ]+ de \d{4}))? - Referente ao evento (.+?)\.?$/i);
   if (!match) return null;
   let evento = match[5].trim();
   let eventoEm: string | null = null;

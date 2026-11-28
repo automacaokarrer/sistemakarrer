@@ -62,6 +62,7 @@ import { clientIp, consumeHit } from "./rate-limit";
 import { appOrigin, listMcpConnections, revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
 import { requestAiCredit } from "./ai-credits";
+import { backfillPublicationAnalysis } from "./publication-analysis";
 import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
@@ -436,6 +437,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAdmin(user);
     const lookbackDays = url.searchParams.get("days") ? Number(url.searchParams.get("days")) : undefined;
     return json(await syncPublications(env, user, { lookbackDays }));
+  }
+  if (method === "POST" && pathname === "/api/publications/backfill-analysis") {
+    requireAdmin(user);
+    const batch = Number(url.searchParams.get("limit") ?? 150);
+    return json(await backfillPublicationAnalysis(env, Number.isFinite(batch) ? batch : 150));
   }
   if (method === "POST" && pathname === "/api/publications/backfill-parties") {
     requireAdmin(user);
