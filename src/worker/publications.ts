@@ -482,6 +482,55 @@ export async function relinkUnlinkedPublications(env: AppEnv, limit = 300): Prom
   return result;
 }
 
+/**
+ * Recupera as partes (autor × réu) das intimações antigas, que foram gravadas antes de guardarmos `destinatarios`.
+ * Consulta o DJEN por processo (poucos por rodada, para não pesar) e só preenche onde `parties_json` ainda é NULL;
+ * nunca sobrescreve. Intimação que o DJEN não devolve mais fica com "[]" para não entrar na fila de novo.
+ */
+export async function backfillPublicationParties(env: AppEnv, maxCnjs = 12): Promise<{ cnjs: number; updated: number; notFound: number; remaining: number; stopped: string | null }> {
+  const result = { cnjs: 0, updated: 0, notFound: 0, remaining: 0, stopped: null as string | null };
+  const started = Date.now();
+  try {
+    const pending = await env.DB.prepare(`SELECT cnj_number AS cnj FROM judicial_publications
+      WHERE parties_json IS NULL AND source = 'djen' AND source_publication_id IS NOT NULL AND cnj_number IS NOT NULL AND cancelled_at IS NULL
+      GROUP BY cnj_number ORDER BY MAX(COALESCE(published_on, created_at)) DESC LIMIT ?1`).bind(Math.max(1, Math.min(maxCnjs, 40))).all<{ cnj: string }>();
+    for (const row of pending.results ?? []) {
+      if (Date.now() - started > 25_000) { result.stopped = "tempo"; break; }
+      const digits = normalizeCnj(row.cnj);
+      if (!digits) continue;
+      const items: DjenItem[] = [];
+      try {
+        for (let page = 1; page <= 5; page += 1) {
+          const batch = await djenFetchItemsByCnj(env, digits, 100, page);
+          items.push(...batch);
+          if (batch.length < 100) break;
+        }
+      } catch (reason) {
+        // DJEN fora do ar ou limitando: para a rodada sem marcar nada; a próxima tenta de novo.
+        result.stopped = reason instanceof Error ? reason.message : "DJEN indisponível";
+        break;
+      }
+      result.cnjs += 1;
+      for (const item of items) {
+        const id = sourceId(item);
+        const source = item.partes !== undefined ? item.partes : item.destinatarios;
+        if (!id || !Array.isArray(source) || !source.length) continue;
+        const done = await env.DB.prepare("UPDATE judicial_publications SET parties_json = ?1 WHERE source = 'djen' AND source_publication_id = ?2 AND parties_json IS NULL").bind(JSON.stringify(source), id).run();
+        result.updated += Number(done.meta?.changes ?? 0);
+      }
+      const missed = await env.DB.prepare("UPDATE judicial_publications SET parties_json = '[]' WHERE source = 'djen' AND cnj_number = ?1 AND parties_json IS NULL AND source_publication_id IS NOT NULL").bind(row.cnj).run();
+      result.notFound += Number(missed.meta?.changes ?? 0);
+    }
+    const left = await env.DB.prepare(`SELECT COUNT(DISTINCT cnj_number) AS total FROM judicial_publications
+      WHERE parties_json IS NULL AND source = 'djen' AND source_publication_id IS NOT NULL AND cnj_number IS NOT NULL AND cancelled_at IS NULL`).first<{ total: number }>();
+    result.remaining = Number(left?.total ?? 0);
+  } catch (reason) {
+    result.stopped = reason instanceof Error ? reason.message : "erro";
+    console.error(JSON.stringify({ event: "publications.backfill_parties_failed", reason: result.stopped }));
+  }
+  return result;
+}
+
 function partyNamesFromJson(value: string | null): string[] {
   const names = new Set<string>();
   const visit = (node: unknown, depth: number) => {
@@ -705,6 +754,8 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
   const certificate = sourcePublicationId ? DJEN_API + "/comunicacao/" + encodeURIComponent(String(item.hash ?? sourcePublicationId)) + "/certidao" : null;
   if (existing && existing.contentHash === contentHash && existing.processingStatus === processingStatus) {
     await env.DB.prepare("INSERT OR IGNORE INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?1, ?2, ?3)").bind(existing.id, currentLawyer.id, "recipient").run();
+    // Intimação gravada antes de guardarmos as partes: completa agora (só onde ainda está vazio).
+    if (partiesJson && partiesJson !== "[]") await env.DB.prepare("UPDATE judicial_publications SET parties_json = ?1 WHERE id = ?2 AND (parties_json IS NULL OR parties_json = '[]')").bind(partiesJson, existing.id).run();
     await storeDeadlines(env, existing.id, availableOn, publishedOn, analysis);
     return "updated";
   }
@@ -1331,6 +1382,8 @@ export async function scheduledPublicationSync(env: AppEnv): Promise<void> {
   if (settings?.active === 0) return;
   await syncPublications(env, null);
   await relinkUnlinkedPublications(env);
+  // Recupera aos poucos as partes das intimações antigas (poucas consultas por hora; nunca derruba a sincronização).
+  await backfillPublicationParties(env, 10).catch(() => undefined);
 }
 
 export async function backfillCriminalAlerts(env: AppEnv, user: SessionUser): Promise<Response> {
@@ -1410,10 +1463,9 @@ export async function suggestDeadlineFromAnalysis(env: AppEnv, user: SessionUser
 export interface DjenLookupItem { id: string | null; tribunal: string | null; orgao: string | null; classe: string | null; tipo: string | null; disponibilizadaEm: string | null; publicadaEm: string | null; texto: string; link: string | null }
 
 /** Consulta ao vivo no DJEN todas as comunicações de UM processo (somente leitura; não grava nada no CRM). */
-export async function djenQueryByCnj(env: AppEnv, cnj: string, maxItems = 20): Promise<DjenLookupItem[]> {
-  const digits = normalizeCnj(cnj);
-  if (!digits) throw new HttpError("CNJ inválido: informe os 20 dígitos.", 422);
-  const params = new URLSearchParams({ numeroProcesso: digits, pagina: "1", itensPorPagina: String(Math.min(Math.max(maxItems, 1), 50)) });
+/** Consulta o DJEN por número de processo e devolve os itens brutos (com `destinatarios`, `tipoDocumento` etc.). */
+export async function djenFetchItemsByCnj(env: AppEnv, digits: string, pageSize: number, page = 1): Promise<DjenItem[]> {
+  const params = new URLSearchParams({ numeroProcesso: digits, pagina: String(page), itensPorPagina: String(pageSize) });
   let response: { status: number; body: string } | null = null;
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -1430,7 +1482,14 @@ export async function djenQueryByCnj(env: AppEnv, cnj: string, maxItems = 20): P
   let body: DjenResponse;
   try { body = JSON.parse(response.body) as DjenResponse; } catch { throw new HttpError("O DJEN retornou uma resposta inválida.", 502); }
   if (!Array.isArray(body.items)) throw new HttpError("O DJEN retornou uma resposta sem a lista de comunicações.", 502);
-  return body.items.slice(0, maxItems).map((item) => {
+  return body.items;
+}
+
+export async function djenQueryByCnj(env: AppEnv, cnj: string, maxItems = 20): Promise<DjenLookupItem[]> {
+  const digits = normalizeCnj(cnj);
+  if (!digits) throw new HttpError("CNJ inválido: informe os 20 dígitos.", 422);
+  const items = await djenFetchItemsByCnj(env, digits, Math.min(Math.max(maxItems, 1), 50));
+  return items.slice(0, maxItems).map((item) => {
     const availableOn = dateOnly(item.dataDisponibilizacao ?? item.data_disponibilizacao ?? item.datadisponibilizacao);
     return {
     id: sourceId(item),

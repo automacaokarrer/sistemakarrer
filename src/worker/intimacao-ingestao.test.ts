@@ -61,6 +61,22 @@ describe("ingestão do DJEN: duplicidade, regra de prazo e partes", () => {
     expect(JSON.parse(ata.summary).whatHappened).toContain("Improcedência");
   });
 
+  it("a sincronização completa as partes de uma intimação já gravada sem elas, sem sobrescrever as que existem", async () => {
+    const { sqlite, env } = setup();
+    djen.items = [item(20, "0600109-36.2025.8.04.2900", SENTENCA_COM_AUDIENCIA), item(21, "0600110-36.2025.8.04.2900", ATO_ORDINATORIO_TRF1, { destinatarios: [{ nome: "PRIMEIRA", polo: "A" }] })];
+    await syncPublications(env, null, { from: "2026-11-20", to: "2026-11-20" });
+    expect(sqlite.prepare("SELECT parties_json AS p FROM judicial_publications WHERE source_publication_id = '20'").get()).toEqual({ p: null });
+
+    djen.items = [
+      item(20, "0600109-36.2025.8.04.2900", SENTENCA_COM_AUDIENCIA, { destinatarios: [{ nome: "AUTORA", polo: "A" }, { nome: "RÉU S.A.", polo: "P" }] }),
+      item(21, "0600110-36.2025.8.04.2900", ATO_ORDINATORIO_TRF1, { destinatarios: [{ nome: "SEGUNDA", polo: "A" }] }),
+    ];
+    await syncPublications(env, null, { from: "2026-11-20", to: "2026-11-20" });
+    const rows = sqlite.prepare("SELECT source_publication_id AS id, parties_json AS p FROM judicial_publications ORDER BY source_publication_id").all() as Array<{ id: string; p: string }>;
+    expect(JSON.parse(rows.find((row) => row.id === "20")!.p)).toEqual([{ nome: "AUTORA", polo: "A" }, { nome: "RÉU S.A.", polo: "P" }]);
+    expect(JSON.parse(rows.find((row) => row.id === "21")!.p)).toEqual([{ nome: "PRIMEIRA", polo: "A" }]);
+  });
+
   it("regra de prazo ativa gera SUGESTÃO quando o texto não informa prazo; regra inativa ou tabela vazia não gera nada", async () => {
     const { sqlite, env } = setup();
     const text = "SENTENÇA Julgo procedente o pedido. Ante o exposto, condeno a ré. Publique-se.";

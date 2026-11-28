@@ -50,7 +50,7 @@ import { getZApiHealth } from "./zapi";
 import { calendarReport, confirmCalendarSuggestion, createCalendarEvent, deleteCalendarEvent, listCalendarEvents, rejectCalendarSuggestion, updateCalendarEvent, updateCalendarSuggestion } from "./calendar";
 import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
-import { backfillCriminalAlerts, backfillPublicationDeadlines, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
+import { backfillCriminalAlerts, backfillPublicationDeadlines, backfillPublicationParties, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
 import { backfillImportedProcesses, createProcess, deleteProcess, getProcess, importProcesses, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, updateProcess } from "./processes";
 import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process-drafts";
 import { legalReferralHistory, listLegalReferrals, listLegalTeam, updateLegalReferral } from "./legal-referrals";
@@ -436,6 +436,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAdmin(user);
     const lookbackDays = url.searchParams.get("days") ? Number(url.searchParams.get("days")) : undefined;
     return json(await syncPublications(env, user, { lookbackDays }));
+  }
+  if (method === "POST" && pathname === "/api/publications/backfill-parties") {
+    requireAdmin(user);
+    const batch = Number(url.searchParams.get("cnjs") ?? 10);
+    return json(await backfillPublicationParties(env, Number.isFinite(batch) ? batch : 10));
   }
   if (method === "POST" && pathname === "/api/publications/backfill-deadlines") {
     requireAdmin(user);
