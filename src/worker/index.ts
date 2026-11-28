@@ -62,7 +62,7 @@ import { clientIp, consumeHit } from "./rate-limit";
 import { appOrigin, listMcpConnections, revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
 import { requestAiCredit } from "./ai-credits";
-import { createControladoriaTasks } from "./controladoria-task";
+import { controladoriaAssignees, createControladoriaTasks, undoControladoriaTask } from "./controladoria-task";
 import { controladoriaDatajud, controladoriaOverview, requestDatajudRefresh, requestRedistribution } from "./controladoria";
 import { backfillPublicationAnalysis } from "./publication-analysis";
 import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
@@ -408,7 +408,7 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   const process = routeMatch(pathname, /^\/api\/processes\/([^/]+)$/);
   if (method === "GET" && process) {
     requireAnyPermission(user, ["processes", "settings"]);
-    return getProcess(env, decodeURIComponent(process[1]));
+    return getProcess(env, decodeURIComponent(process[1]), user);
   }
   if (method === "PATCH" && process) {
     requireAnyPermission(user, ["processes", "settings"]);
@@ -473,6 +473,14 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && pathname === "/api/controladoria/datajud/refresh") {
     requireAnyPermission(user, ["publications", "settings"]);
     return requestDatajudRefresh(request, env, user, ctx);
+  }
+  if (method === "GET" && pathname === "/api/controladoria/assignees") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return controladoriaAssignees(env, user, url);
+  }
+  if (method === "POST" && pathname === "/api/controladoria/tasks/undo") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return undoControladoriaTask(request, env, user);
   }
   if (method === "POST" && pathname === "/api/controladoria/tasks") {
     requireAnyPermission(user, ["publications", "settings"]);

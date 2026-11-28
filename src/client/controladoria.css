@@ -222,3 +222,78 @@
 .controladoria-copied { margin-right: auto; color: #3f9a5a; font-size: 12px; font-weight: 700; }
 .controladoria-detail-modal .modal-actions, .controladoria-detail-modal [class*="actions"] { flex-wrap: wrap; }
 .controladoria-detail-modal .modal-actions button, .controladoria-detail-modal .modal-actions a { white-space: nowrap; }
+
+/* Cartões dos advogados: altura fixa, lista com rolagem interna e abas Em aberto / Vencidos. */
+.controladoria-people article { grid-template-rows: auto auto auto auto minmax(0, 1fr) auto; height: 720px; }
+.controladoria-person-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border: 1px solid var(--theme-border); border-radius: 11px; background: var(--theme-surface); }
+.controladoria-person-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--theme-text-muted); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.controladoria-person-tabs button b { padding: 0 7px; border-radius: 999px; background: var(--theme-accent-soft); color: var(--theme-accent); font-size: 10.5px; }
+.controladoria-person-tabs button.danger b { background: rgb(212 88 74 / 16%); color: #d4584a; }
+.controladoria-person-tabs button.active { background: var(--theme-control); color: var(--theme-text-strong); box-shadow: 0 0 0 1px var(--theme-border-strong); }
+.controladoria-person-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--theme-border-strong) transparent; }
+.controladoria-person-scroll::-webkit-scrollbar { width: 6px; }
+.controladoria-person-scroll::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--theme-border-strong); }
+.controladoria-person-scroll:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 2px; border-radius: 8px; }
+.controladoria-person-empty { align-self: start; padding: 10px 2px; }
+.controladoria-pager.compact { padding-top: 6px; font-size: 11px; }
+.controladoria-pager.compact button { min-width: 26px; height: 26px; padding: 0 6px; font-size: 11px; }
+
+/* Cartão-resumo da equipe (ocupa o espaço que sobra na grade). */
+.controladoria-summary { display: grid; align-content: start; gap: 9px; min-width: 0; height: 720px; overflow-y: auto; padding: 14px 15px; border: 1px solid rgb(224 180 91 / 45%); border-radius: 15px; background: linear-gradient(170deg, var(--theme-accent-soft), var(--theme-surface-soft)); scrollbar-width: thin; }
+.controladoria-summary > header { display: flex; align-items: center; gap: 10px; }
+.controladoria-summary > header div { display: grid; }
+.controladoria-summary > header strong { color: var(--theme-text-strong); font-size: 13.5px; }
+.controladoria-summary > header small { color: var(--theme-text-muted); font-size: 11px; }
+.controladoria-summary h3 { margin: 4px 0 0; color: var(--theme-text-muted); font-size: 10px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
+.controladoria-summary h3.danger { color: #d4584a; }
+.controladoria-ranking { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.controladoria-ranking li { display: grid; grid-template-columns: 74px minmax(0, 1fr) 28px; align-items: center; gap: 8px; font-size: 12px; }
+.controladoria-ranking span { overflow: hidden; color: var(--theme-text); text-overflow: ellipsis; white-space: nowrap; }
+.controladoria-ranking .bar { height: 8px; overflow: hidden; border-radius: 999px; background: var(--theme-surface); }
+.controladoria-ranking .bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #e08a2e, #d4584a); }
+.controladoria-ranking b { color: var(--theme-text-strong); text-align: right; } .controladoria-ranking b.danger { color: #d4584a; }
+.controladoria-summary-text { margin: 0; color: var(--theme-text); font-size: 12px; line-height: 1.5; }
+.controladoria-summary-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.controladoria-summary-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 6px 8px; border-radius: 9px; background: var(--theme-surface); }
+.controladoria-summary-list b { color: var(--theme-accent); font-size: 12px; }
+.controladoria-summary-list span { display: grid; min-width: 0; }
+.controladoria-summary-list strong { display: -webkit-box; overflow: hidden; color: var(--theme-text); font-size: 11.5px; line-height: 1.25; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.controladoria-summary-list small { overflow: hidden; color: var(--theme-text-muted); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) { .controladoria-people article, .controladoria-summary { height: auto; max-height: 720px; } .controladoria-person-scroll { max-height: 320px; } }
+.controladoria-task-chip.undoable { font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.controladoria-task-chip.undoable .undo-hint { opacity: .75; font-weight: 600; }
+.controladoria-task-chip.undoable:hover:not(:disabled) { border-color: #d4584a; background: rgb(212 88 74 / 12%); color: #d4584a; }
+.controladoria-task-chip.undoable:hover:not(:disabled) .undo-hint::before { content: "clique para "; }
+.controladoria-task-chip.undoable:disabled { opacity: .55; cursor: wait; }
+
+/* Intimações do dia: um cartão por intimação, clicável (abre o inteiro teor). */
+.controladoria-arrival-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); gap: 12px; }
+.controladoria-arrival-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 14px 16px 12px; border: 1px solid var(--theme-border); border-left: 4px solid var(--theme-border-strong); border-radius: 15px; background: linear-gradient(170deg, var(--theme-surface-raised), var(--theme-surface-soft)); cursor: pointer; transition: border-color .15s ease, transform .15s ease, box-shadow .15s ease; }
+.controladoria-arrival-card:hover, .controladoria-arrival-card:focus-visible { border-color: var(--theme-accent); outline: 0; transform: translateY(-1px); box-shadow: 0 12px 26px rgb(0 0 0 / 22%); }
+.controladoria-arrival-card.urgency-lost { border-left-color: #d4584a; } .controladoria-arrival-card.urgency-hot { border-left-color: #e08a2e; }
+.controladoria-arrival-card.urgency-soon { border-left-color: var(--theme-accent); } .controladoria-arrival-card.urgency-calm { border-left-color: #3f9a5a; }
+.controladoria-arrival-card > header { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.controladoria-arrival-time { display: inline-flex; align-items: baseline; gap: 5px; color: var(--theme-text-strong); font-size: 15px; font-weight: 700; }
+.controladoria-arrival-time small { color: var(--theme-text-faint); font-size: 10px; font-weight: 600; }
+.controladoria-arrival-kind { padding: 2px 9px; border: 1px solid var(--theme-border-strong); border-radius: 999px; color: var(--theme-text-muted); font-size: 10.5px; font-weight: 700; }
+.controladoria-arrival-card > header em { padding: 2px 9px; border: 1px solid currentColor; border-radius: 999px; font-size: 9.5px; font-style: normal; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+.controladoria-arrival-card > header em.badge-recurso { color: #e0b45b; } .controladoria-arrival-card > header em.badge-diligencia { color: #e08a2e; } .controladoria-arrival-card > header em.badge-custas { color: #4aa3d9; }
+.controladoria-arrival-card > header em.badge-defesa { color: #d4584a; } .controladoria-arrival-card > header em.badge-audiencia { color: #9c7be0; } .controladoria-arrival-card > header em.badge-ciencia { color: var(--theme-text-faint); } .controladoria-arrival-card > header em.badge-outcome { color: #3f9a5a; }
+.controladoria-arrival-due { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 3px 10px; border-radius: 999px; background: var(--theme-surface); color: var(--theme-text-muted); font-size: 11.5px; font-weight: 800; }
+.controladoria-arrival-due.lost { background: rgb(212 88 74 / 16%); color: #d4584a; } .controladoria-arrival-due.hot { background: rgb(224 138 46 / 16%); color: #e08a2e; }
+.controladoria-arrival-due.soon { background: var(--theme-accent-soft); color: var(--theme-accent); } .controladoria-arrival-due.calm { background: rgb(63 154 90 / 16%); color: #3f9a5a; }
+.controladoria-arrival-card h3 { margin: 0; color: var(--theme-text-strong); font-size: 15.5px; line-height: 1.3; }
+.controladoria-arrival-card p { margin: 0; color: var(--theme-text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.controladoria-arrival-parties b { color: var(--theme-text); } .controladoria-arrival-card .muted { color: var(--theme-text-faint); }
+.controladoria-arrival-meta { font-size: 11px !important; color: var(--theme-text-faint) !important; }
+.controladoria-arrival-about { display: grid; gap: 2px; padding: 8px 11px; border: 1px solid var(--theme-border); border-radius: 10px; background: var(--theme-surface); }
+.controladoria-arrival-about b { color: var(--theme-text-muted); font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; }
+.controladoria-arrival-about p { display: -webkit-box; overflow: hidden; color: var(--theme-text) !important; font-size: 12.5px !important; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+.controladoria-arrival-about.accent { border-color: rgb(224 180 91 / 45%); } .controladoria-arrival-about.muted p { color: var(--theme-text-faint) !important; }
+.controladoria-arrival-attention { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.controladoria-arrival-attention li { display: flex; align-items: flex-start; gap: 6px; color: #e08a2e; font-size: 11.5px; line-height: 1.4; }
+.controladoria-arrival-attention svg { flex: 0 0 auto; margin-top: 2px; }
+.controladoria-arrival-card footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; padding-top: 9px; border-top: 1px solid var(--theme-border); cursor: default; }
+.controladoria-arrival-card footer small { color: var(--theme-text-faint); font-size: 10.5px; }
+.controladoria-arrival-card footer .controladoria-row-actions { margin-left: auto; }
+.controladoria-arrival.controladoria-arrival-card { grid-template-columns: minmax(0, 1fr); padding: 14px 16px 12px; border-top: 1px solid var(--theme-border); }

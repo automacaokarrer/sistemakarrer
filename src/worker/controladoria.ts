@@ -3,6 +3,7 @@ import { counterpartyOf, summarizeParties } from "./djen-structured";
 import { loadDatajudView, refreshDatajudBatch } from "./datajud";
 import { holidaysFromDate } from "./holidays";
 import { addCountedDays, isBusinessDay, manausDate, nextBusinessDay, scopeWhere } from "./publications";
+import { buildInsights, type InsightInput } from "./publication-insights";
 import { suggestRecursalDeadlines } from "./recursal-rules";
 import { audit } from "./repository";
 import { postSystemNotice } from "./team-chat";
@@ -29,7 +30,7 @@ export interface Row {
   publishedOn: string | null; availableOn: string | null; createdAt: string; status: string; processId: string | null; partiesJson: string | null; officialUrl: string | null;
   dueOn: string | null; days: number | null; method: string | null; deadlineStatus: string | null; lawyers: string | null;
   docKind: string | null; category: string | null; eventName: string | null; client: string | null; counterparty: string | null; outcome: string | null;
-  deadlineOrigin: string | null; hearingOn: string | null; hearingTime: string | null;
+  ruleKey: string | null; sourceText: string | null; deadlineOrigin: string | null; hearingOn: string | null; hearingTime: string | null;
 }
 
 export interface ControladoriaItem {
@@ -43,16 +44,23 @@ export interface ControladoriaItem {
   andamento?: { classe: string | null; assunto: string | null; ultima: string | null; aguardandoDesde: string | null; sentenca: string | null } | null;
 }
 
-interface ResponsibleEntry { nome: string; abertos: number; hojeAmanha: number; perdidos: number; audiencias: number; tipos: Map<string, number>; proximos: ControladoriaItem[]; atrasados: ControladoriaItem[] }
+/** Versão enxuta do prazo para as listas dentro do cartão de cada advogado (até 100 por lista). */
+export interface SlimDeadline { id: string; dueOn: string; businessDays: number; titulo: string; tipo: string; cliente: string | null; contraparte: string | null; cnj: string | null; origem: "texto" | "regra" }
+const PERSON_LIST_CAP = 100;
+const slim = (item: ControladoriaItem): SlimDeadline => ({ id: item.id, dueOn: item.dueOn, businessDays: item.businessDays, titulo: item.titulo, tipo: item.tipo, cliente: item.cliente, contraparte: item.contraparte, cnj: item.cnj, origem: item.origem });
+
+interface ResponsibleEntry { nome: string; abertos: number; hojeAmanha: number; perdidos: number; audiencias: number; tipos: Map<string, number>; proximos: SlimDeadline[]; atrasados: SlimDeadline[] }
 
 export interface ControladoriaArrival extends Omit<ControladoriaItem, "dueOn" | "businessDays"> {
   dueOn: string | null; businessDays: number | null; capturadaEm: string; publicadaEm: string | null; orgao: string | null; classe: string | null;
+  /** Do que se trata (lido do texto) para o cartão; nulo quando o texto não permite concluir. */
+  determinacao: string | null; providencia: string | null; atencao: string[];
 }
 
 export const SELECT = `SELECT p.id, p.cnj_number AS cnj, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass, p.document_type AS documentType,
     p.published_on AS publishedOn, p.available_on AS availableOn, p.created_at AS createdAt, p.operational_status AS status, p.process_id AS processId,
     p.parties_json AS partiesJson, p.official_url AS officialUrl,
-    d.due_on AS dueOn, d.days_count AS days, d.counting_method AS method, d.status AS deadlineStatus,
+    d.due_on AS dueOn, d.days_count AS days, d.counting_method AS method, d.status AS deadlineStatus, d.rule_key AS ruleKey, d.source_text AS sourceText,
     (SELECT group_concat(ml.full_name, '|') FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = p.id) AS lawyers,
     a.doc_kind AS docKind, a.category, a.event_name AS eventName, a.client_name AS client, a.counterparty_name AS counterparty, a.outcome,
     a.deadline_origin AS deadlineOrigin, a.hearing_on AS hearingOn, a.hearing_time AS hearingTime
@@ -78,7 +86,10 @@ export function businessDaysBetween(from: string, to: string, holidays: Readonly
 function titleOf(row: Row, rule: { label: string } | null): string {
   if (rule) return rule.label;
   if (row.deadlineOrigin === "stub" || row.deadlineOrigin === "texto") return row.eventName ? `Prazo do texto · ${row.eventName}` : "Prazo do texto";
-  return row.eventName ?? "Prazo informado pelo DJEN";
+  if (row.eventName) return row.eventName;
+  // Prazo lido do texto da intimação (ex.: "prazo de 15 dias úteis"), ainda sem a análise gravada.
+  if (row.ruleKey === "suggested_from_explicit_text" && row.sourceText) return `Prazo do texto · ${row.sourceText.replace(/\s+/g, " ").trim().slice(0, 60)}`;
+  return "Prazo informado pelo DJEN";
 }
 
 function lawyersOf(row: Row): string[] {
@@ -115,7 +126,31 @@ async function attachTarefas(env: AppEnv, items: Array<{ id: string; tarefa?: Co
   for (const item of items) item.tarefa = found.get(item.id) ?? null;
 }
 
-export function digitsOf(value: string): string { return value.replace(/\D/g, ""); }
+export /** Do que se trata cada intimação do dia (texto + análise já gravada). Um erro aqui nunca derruba a tela. */
+async function attachArrivalInsights(env: AppEnv, arrivals: ControladoriaArrival[], rows: Map<string, Row>): Promise<void> {
+  const ids = arrivals.map((item) => item.id).slice(0, 60);
+  if (!ids.length) return;
+  try {
+    const marks = ids.map(() => "?").join(",");
+    const texts = new Map(((await env.DB.prepare(`SELECT id, original_text AS text FROM judicial_publications WHERE id IN (${marks})`).bind(...ids).all<{ id: string; text: string | null }>()).results ?? []).map((row) => [row.id, row.text ?? ""]));
+    const analyses = new Map(((await env.DB.prepare(`SELECT publication_id AS id, doc_kind AS docKind, category, event_name AS eventName, client_name AS clientName, counterparty_name AS counterpartyName,
+        deadline_days AS deadlineDays, deadline_method AS deadlineMethod, deadline_method_explicit AS deadlineMethodExplicit, deadline_on AS deadlineOn, deadline_generic AS deadlineGeneric,
+        deadline_origin AS deadlineOrigin, outcome, amounts_json AS amountsJson, hearing_on AS hearingOn, hearing_time AS hearingTime, hearing_kind AS hearingKind, session_from AS sessionFrom, session_to AS sessionTo
+      FROM publication_analysis WHERE publication_id IN (${marks})`).bind(...ids).all<NonNullable<InsightInput["analysis"]> & { id: string }>()).results ?? []).map((row) => [row.id, row]));
+    for (const item of arrivals.slice(0, 60)) {
+      const row = rows.get(item.id);
+      if (!row) continue;
+      try {
+        const insights = buildInsights({ text: texts.get(item.id) ?? "", cnj: row.cnj, tribunal: row.tribunal, courtBody: row.courtBody, proceduralClass: row.proceduralClass, partiesJson: row.partiesJson, analysis: analyses.get(item.id) ?? null }, false);
+        item.determinacao = insights.determination;
+        item.providencia = insights.suggestedAction;
+        item.atencao = insights.attention.slice(0, 3);
+      } catch { /* sem o resumo, o cartão mostra só os dados estruturados */ }
+    }
+  } catch { /* idem */ }
+}
+
+function digitsOf(value: string): string { return value.replace(/\D/g, ""); }
 
 /** Junta aos itens o resumo do DataJud que já está em cache (uma consulta ao banco; sem chamar o CNJ). */
 async function attachAndamento(env: AppEnv, items: ControladoriaItem[]): Promise<void> {
@@ -254,7 +289,7 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
   for (const item of openAll.slice().sort((x, y) => x.dueOn.localeCompare(y.dueOn))) {
     for (const name of item.advogados.length ? item.advogados : ["Sem responsável"]) {
       const entry: ResponsibleEntry = responsibles.get(name) ?? { nome: name, abertos: 0, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: new Map(), proximos: [], atrasados: [] };
-      if (item.dueOn < today) { entry.perdidos += 1; if (entry.atrasados.length < 3) entry.atrasados.push(item); } else { entry.abertos += 1; if (entry.proximos.length < 6) entry.proximos.push(item); }
+      if (item.dueOn < today) { entry.perdidos += 1; if (entry.atrasados.length < PERSON_LIST_CAP) entry.atrasados.push(slim(item)); } else { entry.abertos += 1; if (entry.proximos.length < PERSON_LIST_CAP) entry.proximos.push(slim(item)); }
       if (item.dueOn === today || item.dueOn === tomorrow) entry.hojeAmanha += 1;
       if (item.audiencia && item.audiencia.slice(0, 10) >= today && item.audiencia.slice(0, 10) <= weekEnd) entry.audiencias += 1;
       entry.tipos.set(item.tipo, (entry.tipos.get(item.tipo) ?? 0) + 1);
@@ -274,10 +309,11 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
     const known = itemById.get(row.id);
     const base = known ?? toItem(row, row.dueOn ?? today, today, holidays, null);
     const hasDeadline = Boolean(known || row.dueOn);
-    return { ...base, dueOn: hasDeadline ? base.dueOn : null, businessDays: hasDeadline ? base.businessDays : null, titulo: hasDeadline ? base.titulo : row.eventName ?? base.tipo, capturadaEm: row.createdAt, publicadaEm: row.publishedOn, orgao: row.courtBody, classe: row.proceduralClass };
+    return { ...base, dueOn: hasDeadline ? base.dueOn : null, businessDays: hasDeadline ? base.businessDays : null, titulo: hasDeadline ? base.titulo : row.eventName ?? base.tipo, capturadaEm: row.createdAt, publicadaEm: row.publishedOn, orgao: row.courtBody, classe: row.proceduralClass, determinacao: null, providencia: null, atencao: [] };
   });
+  await attachArrivalInsights(env, arrivalItems, new Map(recentRows.map((row) => [row.id, row])));
 
-  await attachTarefas(env, [...new Map([...dayItems, ...lost.slice(lostOffset, lostOffset + PAGE_SIZE), ...arrivalItems, ...[...responsibles.values()].flatMap((entry) => [...entry.proximos, ...entry.atrasados])].map((item) => [item.id, item])).values()]);
+  await attachTarefas(env, [...dayItems, ...lost.slice(lostOffset, lostOffset + PAGE_SIZE), ...arrivalItems]);
 
   await attachAndamento(env, [...dayItems, ...lost.slice(lostOffset, lostOffset + PAGE_SIZE)]);
   const tribunais = [...new Set(items.map((item) => item.tribunal).filter((value): value is string => Boolean(value)))].sort();

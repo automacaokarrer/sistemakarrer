@@ -112,6 +112,8 @@ export async function listTasks(env: AppEnv, url: URL, user: SessionUser): Promi
   const dueTo = cleanText(url.searchParams.get("dueTo"), 40);
   const conditions: string[] = [];
   const values: string[] = [];
+  // Tarefa criada pela Controladoria: só o responsável e os administradores a veem.
+  if (user.role !== "admin") { conditions.push(`(NOT EXISTS (SELECT 1 FROM publication_tasks pto WHERE pto.task_id = t.id AND pto.origin = 'controladoria') OR t.assignee_id = ?${values.length + 1})`); values.push(user.id); }
   if (url.searchParams.get("mine") === "1") { conditions.push(`t.assignee_id = ?${values.length + 1}`); values.push(user.id); }
   if (query) {
     const text = `%${query.replace(/[%_]/g, "")}%`;

@@ -12,12 +12,13 @@ const dayItems = [
   item("b", { titulo: "Prazo do texto · JUNTADA DE CERTIDÃO", tipo: "Intimação", categoria: "diligencia", categoriaLabel: "Diligência", desfecho: null, desfechoLabel: null, origem: "texto", baseLegal: null, contraparte: null, cnj: "00609248820268041000" }),
   item("c", { titulo: "Audiência de conciliação designada", tipo: "Despacho", categoria: "audiencia", categoriaLabel: "Audiência", desfecho: null, desfechoLabel: null, origem: "texto", baseLegal: null, audiencia: "2026-12-10 09:30" }),
 ];
-const lostItems = [item("l1", { dueOn: "2026-11-27", businessDays: -1, titulo: "Prazo do texto · JUNTADA DE ATO ORDINATÓRIO", tipo: "Intimação", categoria: "diligencia", categoriaLabel: "Diligência", desfecho: null, desfechoLabel: null, origem: "texto", baseLegal: null })];
+const lostItems = [item("l1", { tarefa: { id: "t1", status: "todo", origem: "controladoria", responsavel: "Dra. Kariny" }, dueOn: "2026-11-27", businessDays: -1, titulo: "Prazo do texto · JUNTADA DE ATO ORDINATÓRIO", tipo: "Intimação", categoria: "diligencia", categoriaLabel: "Diligência", desfecho: null, desfechoLabel: null, origem: "texto", baseLegal: null })];
 
 for (const theme of ["dark", "light"] as const) {
   test(`Controladoria (${theme}): menu, números reais, calendário, prazos e baixa`, async ({ page }, info) => {
     const done: Array<Record<string, unknown>> = [];
     const created: Array<Record<string, unknown>> = [];
+    const undone: Array<Record<string, unknown>> = [];
     const rows = page.locator(".controladoria-row:not(.controladoria-arrival)");
     const redistribution: Array<Record<string, unknown>> = [];
     const queries: string[] = [];
@@ -34,20 +35,22 @@ for (const theme of ["dark", "light"] as const) {
           month: { ref: "2026-11", total: 18, days: [{ date: "2026-11-17", open: 0, done: 3 }, { date: "2026-11-26", open: 0, done: 4 }, { date: "2026-11-30", open: 18, done: 0 }] },
           selectedDay: { date: url.searchParams.get("day") ?? "2026-11-30", items: dayItems },
           lost: { total: 73, items: lostItems }, responsaveis: [
-            { nome: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", abertos: 114, hojeAmanha: 0, perdidos: 73, audiencias: 1, tipos: [{ tipo: "Intimação", total: 80 }, { tipo: "Sentença", total: 30 }], proximos: dayItems.map((entry) => ({ ...entry, advogados: ["ALYSSONN ANTONIO KARRER DE MELO MONTEIRO"] })), atrasados: lostItems },
+            { nome: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", abertos: 114, hojeAmanha: 0, perdidos: 73, audiencias: 1, tipos: [{ tipo: "Intimação", total: 80 }, { tipo: "Sentença", total: 30 }], proximos: Array.from({ length: 60 }, (_, index) => ({ ...dayItems[index % 3], id: `px${index}`, dueOn: "2026-11-30", businessDays: 1 })), atrasados: lostItems },
             { nome: "Sem responsável", abertos: 18, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: [{ tipo: "Intimação", total: 18 }], proximos: [], atrasados: [] },
             ...["Dra. Kariny Exemplo", "Andresa Exemplo", "Rodrigo Exemplo", "Celine Exemplo"].map((nome) => ({ nome, abertos: 3, hojeAmanha: 1, perdidos: 0, audiencias: 0, tipos: [{ tipo: "Despacho", total: 3 }], proximos: [item("z-" + nome, { advogados: [nome], responsavel: nome })], atrasados: [] })),
           ],
           chegadas: { dia: "2026-11-27", hoje: false, total: 2, itens: [
-            { ...item("arr1", { advogados: ["ALYSSONN ANTONIO KARRER DE MELO MONTEIRO"] }), capturadaEm: "2026-11-27T15:10:00.000Z", publicadaEm: "2026-11-27", orgao: "1ª Vara Cível", classe: "PROCEDIMENTO COMUM CÍVEL" },
-            { ...item("arr2", { titulo: "Despacho", tipo: "Despacho", dueOn: null, businessDays: null, origem: "texto", baseLegal: null, advogados: [] , responsavel: null }), dueOn: null, businessDays: null, capturadaEm: "2026-11-27T14:00:00.000Z", publicadaEm: "2026-11-27", orgao: null, classe: null },
+            { ...item("arr1", { advogados: ["ALYSSONN ANTONIO KARRER DE MELO MONTEIRO"] }), capturadaEm: "2026-11-27T15:10:00.000Z", publicadaEm: "2026-11-27", orgao: "1ª Vara Cível", classe: "PROCEDIMENTO COMUM CÍVEL", determinacao: "Pedido julgado parcialmente procedente; condena o réu ao pagamento de indenização.", providencia: "Avaliar embargos de declaração ou apelação.", atencao: ["Prazo sugerido por regra padrão: confira a contagem."] },
+            { ...item("arr2", { titulo: "Despacho", tipo: "Despacho", dueOn: null, businessDays: null, origem: "texto", baseLegal: null, advogados: [] , responsavel: null }), dueOn: null, businessDays: null, capturadaEm: "2026-11-27T14:00:00.000Z", publicadaEm: "2026-11-27", orgao: null, classe: null, determinacao: null, providencia: null, atencao: [] },
           ] },
           filtros: { tribunais: ["TJAM", "TJBA"], tipos: ["Intimação", "Sentença"] }, regras: { sugeridasNaoValidadas: 5 },
         };
       }
       else if (p === "/api/publications/a") body = { publication: { originalText: "PODER JUDICI&Aacute;RIO DO ESTADO DO AMAZONAS\r\n\r\nSENTEN&Ccedil;A Trata-se de a&ccedil;&atilde;o de indeniza&ccedil;&atilde;o. Ante o exposto, JULGO PARCIALMENTE PROCEDENTE o pedido. Publique-se. Intime-se.", officialUrl: "https://exemplo.test/fonte" } };
       else if (p === "/api/publications/b/complete") { done.push(route.request().postDataJSON() as Record<string, unknown>); }
-      else if (p === "/api/controladoria/tasks") { created.push(route.request().postDataJSON() as Record<string, unknown>); body = { created: (created.at(-1)?.publicationIds as string[]).length, existing: 0, skipped: 0, results: [] }; }
+      else if (p === "/api/controladoria/assignees") body = { suggestedId: "u-k", users: [{ id: "u-k", name: "Dra. Kariny", lawyer: true }, { id: "u-a", name: "Andresa", lawyer: false }] };
+      else if (p === "/api/controladoria/tasks/undo") { undone.push(route.request().postDataJSON() as Record<string, unknown>); body = { undone: true }; }
+      else if (p === "/api/controladoria/tasks") { created.push(route.request().postDataJSON() as Record<string, unknown>); body = { created: (created.at(-1)?.publicationIds as string[]).length, existing: 0, skipped: 0, results: [{ assigneeName: "Andresa" }] }; }
       else if (p === "/api/controladoria/datajud") body = { cnj: "03026964720268041000", datajud: { status: "ok", classe: "Procedimento Comum Cível", assuntos: ["Indenização"], orgaoJulgador: "1ª Vara", sistema: "PJe", dataAjuizamento: "2025-03-10", ultimaAtualizacao: null, totalMovimentos: 12, fetchedAt: "2026-11-28T12:00:00.000Z", message: null, facts: { ultimaMovimentacao: { nome: "Conclusão", data: "2026-11-20" }, aguardandoConclusao: { desde: "2026-11-20" }, sentenca: null, transitoEmJulgado: null, arquivadoEm: null, recursosInterpostos: 0, audiencias: [] }, movimentos: [{ codigo: 51, nome: "Conclusão", dataHora: "2026-11-20T12:00:00.000Z", complementos: [] }] } };
       else if (p === "/api/controladoria/redistribution") { redistribution.push(route.request().postDataJSON() as Record<string, unknown>); }
       else if (p === "/api/conversations") body = { conversations: [] };
@@ -79,23 +82,55 @@ for (const theme of ["dark", "light"] as const) {
     const arrivalsBox = await page.locator(".controladoria-arrival").first().boundingBox();
     expect(peopleBox && arrivalsBox && peopleBox.y < arrivalsBox.y).toBe(true);
     const cards = page.locator(".controladoria-people article");
-    expect(await cards.count()).toBe(6);
+    expect(await cards.count()).toBe(7); // 6 advogados + cartão Panorama da equipe
     const firstRowTops = await cards.evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
     expect(firstRowTops.slice(0, 5).every((top) => top === firstRowTops[0])).toBe(true);
-    await expect(cards.first()).toContainText("Próximos prazos");
+    await expect(cards.first()).toContainText("Em aberto");
+    await expect(cards.first()).toContainText("Vencidos");
+    const scroller = cards.first().locator(".controladoria-person-scroll");
+    expect(await scroller.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true); // rolagem interna
+    await expect(cards.first().locator(".controladoria-pager")).toContainText("1–50 de 60");
+    expect(await cards.first().locator(".controladoria-person-scroll li").count()).toBe(50);
+    await cards.first().getByRole("tab", { name: /Vencidos/ }).click();
+    await expect(cards.first().locator(".controladoria-person-scroll li").first()).toContainText("venceu há 1 dia út.");
+    await cards.first().getByRole("tab", { name: /^Em aberto/ }).click();
+    const heights = await cards.evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().height)));
+    expect(new Set(heights).size).toBe(1); // todos do mesmo tamanho, a lista rola por dentro
+    await expect(page.locator(".controladoria-summary")).toContainText("Quem tem mais prazos vencidos");
     await expect(cards.first()).toContainText("PAULA FRANCINETE PEREIRA DE SOUZA");
     await expect(page.locator(".controladoria-arrival").first()).toContainText("1ª Vara Cível");
     await expect(page.locator(".controladoria-arrival").nth(1)).toContainText("Sem prazo identificado");
+    await expect(page.locator(".controladoria-arrival").first()).toContainText("Do que se trata");
+    await expect(page.locator(".controladoria-arrival").first()).toContainText("Pedido julgado parcialmente procedente");
+    await expect(page.locator(".controladoria-arrival").first()).toContainText("Providência sugerida");
+    if (info.project.name === "desktop") await page.locator(".controladoria-arrival-grid").screenshot({ path: `tmp/controladoria-arrivals-${theme}.png` });
+    // O cartão inteiro é clicável: abre a intimação para leitura.
+    await page.locator(".controladoria-arrival").first().click({ position: { x: 40, y: 60 } });
+    await expect(page.getByRole("dialog")).toContainText("Inteiro teor");
+    await page.getByRole("dialog").getByRole("button", { name: "Fechar", exact: true }).last().click();
     await expect(page.getByText("Mostrando as do último dia com captura: 27/11/2026")).toBeVisible();
 
     // Criar tarefa (uma e em lote do dia).
     await rows.first().getByRole("button", { name: /Criar tarefa/ }).click();
+    const createModal = page.getByRole("dialog");
+    await expect(createModal).toContainText("Criar tarefa do prazo");
+    await expect(createModal.getByLabel("Responsável pela tarefa")).toHaveValue("u-k"); // sugerido: advogado da intimação
+    await createModal.getByLabel("Responsável pela tarefa").selectOption("u-a");
+    await createModal.getByLabel(/Observação/).fill("Priorizar esta semana.");
+    if (info.project.name === "desktop") await createModal.screenshot({ path: `tmp/controladoria-create-${theme}.png` });
+    await createModal.getByRole("button", { name: "Criar tarefa" }).click();
     await expect.poll(() => created.length).toBe(1);
-    expect(created[0]).toEqual({ publicationIds: ["a"] });
-    await expect(page.getByText("1 tarefa criada")).toBeVisible();
+    expect(created[0]).toEqual({ publicationIds: ["a"], assigneeId: "u-a", note: "Priorizar esta semana." });
+    await expect(page.getByText("Tarefa criada para Andresa")).toBeVisible();
     await page.getByRole("button", { name: /Criar tarefas do dia \(3\)/ }).click();
     await expect.poll(() => created.length).toBe(2);
     expect(created[1]).toEqual({ publicationIds: ["a", "b", "c"] });
+
+    // Tarefa da Controladoria ainda "a fazer": clicar no selo desfaz e o prazo volta a ficar pendente.
+    await page.locator(".controladoria-row.lost").first().getByRole("button", { name: /Tarefa a fazer · Dra. Kariny/ }).click();
+    await expect.poll(() => undone.length).toBe(1);
+    expect(undone[0]).toEqual({ publicationId: "l1" });
+    await expect(page.getByText("Tarefa desfeita")).toBeVisible();
 
     // Andamento (DataJud em cache).
     await rows.first().getByRole("button", { name: /Andamento/ }).click();

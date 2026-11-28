@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { businessDaysBetween, controladoriaOverview, requestRedistribution } from "./controladoria";
-import { createControladoriaTasks, buildTaskDraft } from "./controladoria-task";
+import { controladoriaAssignees, createControladoriaTasks, buildTaskDraft, similarUser, undoControladoriaTask } from "./controladoria-task";
+import { getProcess } from "./processes";
+import { listTasks } from "./tasks";
 import { manausDate } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -215,6 +217,70 @@ describe("tarefas criadas pela Controladoria", () => {
     expect(sqlite.prepare("SELECT assignee_id AS a FROM tasks WHERE id <> 't-manual'").get()).toEqual({ a: null });
   });
 
+  it("desfazer: remove só a tarefa da Controladoria ainda 'a fazer', guarda no histórico do processo e deixa o prazo pendente para criar de novo", async () => {
+    const { sqlite, env, add, call, admin } = setup();
+    const today = manausDate();
+    const due = new Date(Date.parse(`${today}T00:00:00Z`) + 14 * 86_400_000).toISOString().slice(0, 10);
+    sqlite.prepare("INSERT INTO legal_processes (id, internal_code, title) VALUES ('proc1', 'PROC-1', 'Processo 1')").run();
+    const id = add({ due });
+    sqlite.prepare("UPDATE judicial_publications SET process_id = 'proc1' WHERE id = ?").run(id);
+    const undo = (publicationId: string) => undoControladoriaTask(new Request("https://crm.test/x", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ publicationId }) }), env, admin);
+    await post(env, [id], admin);
+    expect(sqlite.prepare("SELECT operational_status AS s FROM judicial_publications WHERE id = ?").get(id)).toEqual({ s: "action_started" });
+    expect(await (await undo(id)).json()).toMatchObject({ undone: true });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM tasks").get()).toEqual({ n: 0 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM publication_tasks").get()).toEqual({ n: 0 });
+    expect(sqlite.prepare("SELECT title, process_id AS p FROM deleted_tasks").get()).toMatchObject({ p: "proc1" });
+    expect(sqlite.prepare("SELECT operational_status AS s FROM judicial_publications WHERE id = ?").get(id)).toEqual({ s: "new" });
+    expect((await call(`?day=${due}`)).selectedDay.items[0].tarefa).toBeNull();
+    // pendente de novo: dá para criar outra vez
+    expect((await (await post(env, [id], admin)).json() as { created: number }).created).toBe(1);
+    // tarefa já iniciada não é desfeita aqui
+    sqlite.prepare("UPDATE tasks SET status = 'in_progress'").run();
+    await expect(undo(id)).rejects.toMatchObject({ status: 409 });
+    // tarefa manual nunca é tocada
+    const other = add({ due });
+    sqlite.prepare("INSERT INTO tasks (id, title, status, priority) VALUES ('t-m', 'manual', 'todo', 'normal')").run();
+    sqlite.prepare("INSERT INTO publication_tasks (publication_id, task_id) VALUES (?, 't-m')").run(other);
+    await expect(undo(other)).rejects.toMatchObject({ status: 404 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM tasks WHERE id = 't-m'").get()).toEqual({ n: 1 });
+  });
+
+  it("modal Criar tarefa: responsável e observação escolhidos valem; só o responsável (e admin) vê a tarefa no processo e em Tarefas", async () => {
+    const { sqlite, env, add, admin } = setup();
+    const today = manausDate();
+    const due = new Date(Date.parse(`${today}T00:00:00Z`) + 14 * 86_400_000).toISOString().slice(0, 10);
+    for (const [id, name] of [["u-k", "Dra. Kariny"], ["u-o", "Outra Pessoa"]]) sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified, active) VALUES (?, ?, ?, 'h', 's', 'attendant', 1, 1)").run(id, name, `${id}@k.test`);
+    sqlite.prepare("UPDATE monitored_lawyers SET user_id = 'u-k' WHERE id = 'l1'").run();
+    sqlite.prepare("INSERT INTO legal_processes (id, internal_code, title) VALUES ('proc1', 'PROC-1', 'Processo 1')").run();
+    const id = add({ due });
+    sqlite.prepare("UPDATE judicial_publications SET process_id = 'proc1' WHERE id = ?").run(id);
+
+    const options = await (await controladoriaAssignees(env, admin, new URL(`https://crm.test/api/controladoria/assignees?publicationId=${id}`))).json() as { suggestedId: string; users: Array<{ id: string; lawyer: boolean }> };
+    expect(options.suggestedId).toBe("u-k");
+    expect(options.users[0]).toMatchObject({ id: "u-k", lawyer: true });
+    const send = (body: Record<string, unknown>) => createControladoriaTasks(new Request("https://crm.test/x", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), env, admin);
+    await expect(send({ publicationIds: [id], assigneeId: "nao-existe" })).rejects.toMatchObject({ status: 422 });
+    const created = await (await send({ publicationIds: [id], assigneeId: "u-o", note: "Priorizar, cliente ligou ontem." })).json() as { created: number; results: Array<{ assigneeName: string }> };
+    expect(created).toMatchObject({ created: 1 });
+    expect(created.results[0].assigneeName).toBe("Outra Pessoa");
+    const task = sqlite.prepare("SELECT assignee_id AS a, description FROM tasks").get() as { a: string; description: string };
+    expect(task.a).toBe("u-o");
+    expect(task.description).toContain("OBSERVAÇÃO de Admin: Priorizar, cliente ligou ontem.");
+    expect(task.description).toContain("Responsável pela tarefa: Outra Pessoa");
+
+    const asOwner = { id: "u-o", name: "Outra Pessoa", role: "attendant", permissions: {} } as unknown as SessionUser;
+    const asOther = { id: "u-k", name: "Dra. Kariny", role: "attendant", permissions: {} } as unknown as SessionUser;
+    const processTasks = async (viewer: SessionUser) => ((await (await getProcess(env, "proc1", viewer)).json()) as { process: { tasks: Array<{ creationSource: string }> } }).process.tasks;
+    expect(await processTasks(asOwner)).toEqual([expect.objectContaining({ creationSource: "controladoria" })]);
+    expect(await processTasks(admin)).toHaveLength(1);
+    expect(await processTasks(asOther)).toHaveLength(0);
+    const listed = async (viewer: SessionUser) => ((await (await listTasks(env, new URL("https://crm.test/api/tasks?limit=50"), viewer)).json()) as { tasks: unknown[] }).tasks.length;
+    expect(await listed(asOwner)).toBe(1);
+    expect(await listed(admin)).toBe(1);
+    expect(await listed(asOther)).toBe(0);
+  });
+
   it("prioridade segue a urgência e o texto avisa quando o prazo é só uma sugestão por regra", () => {
     const base = { insights: null, orgao: "Vara Única", classe: "PROCEDIMENTO COMUM", disponibilizadaEm: "2026-11-20", responsavelTarefa: null, today: "2026-11-28" };
     const item = { id: "p", dueOn: "2026-11-30", businessDays: 1, done: false, titulo: "Embargos de declaração (sugerido)", tipo: "Sentença", categoria: "recurso", categoriaLabel: "Recurso", desfecho: null, desfechoLabel: null, cliente: "A", contraparte: "B", cnj: "00001110120268040001", tribunal: "TJAM", responsavel: null, advogados: [], origem: "regra" as const, baseLegal: "CPC art. 1.023", processId: null, officialUrl: null, audiencia: null };
@@ -225,5 +291,16 @@ describe("tarefas criadas pela Controladoria", () => {
     expect(draft.description).toContain("SEM RESPONSÁVEL");
     expect(buildTaskDraft({ ...base, item: { ...item, businessDays: 3, origem: "texto" } }).priority).toBe("high");
     expect(buildTaskDraft({ ...base, item: { ...item, businessDays: 9, origem: "texto" } }).priority).toBe("normal");
+  });
+});
+
+describe("sugestão de responsável quando o advogado não está ligado a um usuário", () => {
+  const users = [{ id: "u1", name: "Kariny Rodrigues" }, { id: "u2", name: "Andresa" }, { id: "u3", name: "Rodrigo Silva" }, { id: "u4", name: "Alysson Karrer" }];
+  it("casa por 2+ palavras ou pelo primeiro nome; empate ou nome diferente não sugere", () => {
+    expect(similarUser(["Kariny Bianca Rodrigues da Silva"], users)).toBe("u1");
+    expect(similarUser(["Alyssonn Antonio Karrer de Melo Monteiro"], users)).toBe("u4");
+    expect(similarUser(["Andresa Souza"], users)).toBe("u2");
+    expect(similarUser(["Fulano de Tal"], users)).toBeNull();
+    expect(similarUser(["Maria Silva"], users)).toBeNull();
   });
 });
