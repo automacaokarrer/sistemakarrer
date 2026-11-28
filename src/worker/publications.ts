@@ -502,7 +502,11 @@ export async function backfillPublicationParties(env: AppEnv, maxCnjs = 12): Pro
       const items: DjenItem[] = [];
       try {
         for (let page = 1; page <= 5; page += 1) {
-          const batch = await djenFetchItemsByCnj(env, digits, 100, page);
+          // Teto de 15 s por consulta: uma conexão presa não pode segurar a rodada inteira.
+          const batch = await Promise.race([
+            djenFetchItemsByCnj(env, digits, 100, page),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("DJEN demorou demais (15 s)")), 15_000)),
+          ]);
           items.push(...batch);
           if (batch.length < 100) break;
         }
@@ -530,6 +534,7 @@ export async function backfillPublicationParties(env: AppEnv, maxCnjs = 12): Pro
     const left = await env.DB.prepare(`SELECT COUNT(DISTINCT cnj_number) AS total FROM judicial_publications
       WHERE parties_json IS NULL AND source = 'djen' AND source_publication_id IS NOT NULL AND cnj_number IS NOT NULL AND cancelled_at IS NULL`).first<{ total: number }>();
     result.remaining = Number(left?.total ?? 0);
+    console.log(JSON.stringify({ event: "publications.backfill_parties", ...result }));
   } catch (reason) {
     result.stopped = reason instanceof Error ? reason.message : "erro";
     console.error(JSON.stringify({ event: "publications.backfill_parties_failed", reason: result.stopped }));
@@ -1391,9 +1396,9 @@ export async function scheduledPublicationSync(env: AppEnv): Promise<void> {
   await syncPublications(env, null);
   await relinkUnlinkedPublications(env);
   // Recupera aos poucos as partes das intimações antigas (poucas consultas por hora; nunca derruba a sincronização).
-  await backfillPublicationParties(env, 10).catch(() => undefined);
+  await backfillPublicationParties(env, 10).catch((reason) => console.error(JSON.stringify({ event: "publications.backfill_parties_crashed", reason: reason instanceof Error ? reason.message : "unknown" })));
   // Controladoria: analisa em lotes as intimações ainda sem análise (ou com versão antiga das regras).
-  await backfillPublicationAnalysis(env, 150).catch(() => undefined);
+  await backfillPublicationAnalysis(env, 150).then((summary) => console.log(JSON.stringify({ event: "publications.backfill_analysis", ...summary }))).catch((reason) => console.error(JSON.stringify({ event: "publications.backfill_analysis_crashed", reason: reason instanceof Error ? reason.message : "unknown" })));
 }
 
 export async function backfillCriminalAlerts(env: AppEnv, user: SessionUser): Promise<Response> {
