@@ -66,11 +66,11 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
   const [loading, setLoading] = useState(true);
   const [month, setMonth] = useState("");
   const [day, setDay] = useState("");
-  const [lostOffset, setLostOffset] = useState(0);
+  const [lostPage, setLostPage] = useState(0);
+  const [dayPage, setDayPage] = useState(0);
   const [filters, setFilters] = useState<Filters>({ q: "", tribunal: "", tipo: "", desfecho: "" });
   const [appliedQuery, setAppliedQuery] = useState("");
-  const [lostItems, setLostItems] = useState<Item[]>([]);
-  const [textItem, setTextItem] = useState<Item | null>(null);
+  const [textItem, setTextItem] = useState<(Omit<Item, "dueOn" | "businessDays"> & { dueOn: string | null; businessDays: number | null }) | null>(null);
   const [doneItem, setDoneItem] = useState<Item | null>(null);
   const [redistributionItem, setRedistributionItem] = useState<Item | null>(null);
   const [andamentoItem, setAndamentoItem] = useState<Item | null>(null);
@@ -80,7 +80,7 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
 
   useEffect(() => { const timer = window.setTimeout(() => setAppliedQuery(filters.q.trim()), 350); return () => window.clearTimeout(timer); }, [filters.q]);
 
-  const load = useCallback(async (reset: boolean) => {
+  const load = useCallback(async () => {
     const current = ++sequence.current;
     setLoading(true);
     setError("");
@@ -92,42 +92,21 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
       if (filters.tribunal) params.set("tribunal", filters.tribunal);
       if (filters.tipo) params.set("tipo", filters.tipo);
       if (filters.desfecho) params.set("desfecho", filters.desfecho);
-      params.set("lostOffset", String(reset ? 0 : lostOffset));
+      params.set("lostOffset", String(lostPage * PAGE_SIZE));
       const data = await api<Overview>(`/api/controladoria/overview?${params.toString()}`);
       if (current !== sequence.current) return;
       if (!data || typeof data !== "object" || !data.kpis || !data.month || !data.selectedDay) throw new Error("Resposta inesperada da Controladoria.");
       setOverview(data);
-      setLostItems((previous) => reset ? data.lost.items : [...previous, ...data.lost.items.filter((item) => !previous.some((known) => known.id === item.id))]);
     } catch (reason) {
       if (current === sequence.current) setError(reason instanceof Error ? reason.message : "Não foi possível carregar a Controladoria.");
     } finally {
       if (current === sequence.current) setLoading(false);
     }
-  }, [month, day, appliedQuery, filters.tribunal, filters.tipo, filters.desfecho, lostOffset]);
+  }, [month, day, appliedQuery, filters.tribunal, filters.tipo, filters.desfecho, lostPage]);
 
-  // Qualquer mudança de filtro/mês/dia recarrega do começo; "mostrar mais" só avança o deslocamento dos perdidos.
-  const firstLoad = useRef(true);
-  useEffect(() => {
-    if (firstLoad.current) { firstLoad.current = false; void load(true); return; }
-    setLostOffset(0);
-    void load(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [month, day, appliedQuery, filters.tribunal, filters.tipo, filters.desfecho]);
-  const loadMoreLost = () => { const next = lostItems.length; setLostOffset(next); void (async () => {
-    const current = ++sequence.current;
-    try {
-      const params = new URLSearchParams({ lostOffset: String(next) });
-      if (month) params.set("month", month);
-      if (day) params.set("day", day);
-      if (appliedQuery) params.set("q", appliedQuery);
-      if (filters.tribunal) params.set("tribunal", filters.tribunal);
-      if (filters.tipo) params.set("tipo", filters.tipo);
-      if (filters.desfecho) params.set("desfecho", filters.desfecho);
-      const data = await api<Overview>(`/api/controladoria/overview?${params.toString()}`);
-      if (current !== sequence.current) return;
-      setLostItems((previous) => [...previous, ...data.lost.items.filter((item) => !previous.some((known) => known.id === item.id))]);
-    } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar mais.", tone: "error" }); }
-  })(); };
+  // Mudou filtro/mês/dia: volta para a primeira página; mudou só a página dos perdidos: recarrega.
+  useEffect(() => { setLostPage(0); setDayPage(0); }, [month, day, appliedQuery, filters.tribunal, filters.tipo, filters.desfecho]);
+  useEffect(() => { void load(); }, [load]);
 
   const createTasks = async (ids: string[]) => {
     if (!ids.length || creating) return;
@@ -137,7 +116,7 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
       if (!result || typeof result.created !== "number") throw new Error("Resposta inesperada ao criar a tarefa.");
       const parts = [result.created ? `${result.created} ${result.created === 1 ? "tarefa criada" : "tarefas criadas"}` : "", result.existing ? `${result.existing} já ${result.existing === 1 ? "tinha" : "tinham"} tarefa` : "", result.skipped ? `${result.skipped} ${result.skipped === 1 ? "ignorada" : "ignoradas"}` : ""].filter(Boolean);
       setNotice({ message: `${parts.join(" · ") || "Nada a criar."}. As tarefas aparecem em Tarefas e na aba de tarefas do processo, em azul, para revisão.`, tone: "success" });
-      await load(true);
+      await load();
     } catch (reason) { setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível criar a tarefa.", tone: "error" }); } finally { setCreating(false); }
   };
 
@@ -165,7 +144,7 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
       <div className="controladoria-hero-main"><span className="controladoria-hero-icon"><Scale size={26} /></span>
         <div><span className="eyebrow">Operação jurídica</span><h1>Controladoria</h1>
           <p>Prazos e intimações do DJEN tratados automaticamente: tipo do ato, partes, prazo do texto e resultado da decisão. Quando o texto não traz prazo, aparece o prazo padrão <b>sugerido</b>, sempre marcado para conferência.</p></div></div>
-      <div className="controladoria-hero-actions"><button className="outline" onClick={() => void load(true)} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} /> Atualizar</button><button className="outline" onClick={onOpenPublications}><Gavel size={15} /> Central de Intimações</button></div>
+      <div className="controladoria-hero-actions"><button className="outline" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} /> Atualizar</button><button className="outline" onClick={onOpenPublications}><Gavel size={15} /> Central de Intimações</button></div>
     </header>
     <div className="controladoria-disclaimer"><ShieldAlert size={17} /><span><strong>Ferramenta auxiliar:</strong> a Controladoria pode não captar todas as intimações nem acertar todos os prazos. Confira sempre no DJEN, no sistema do tribunal e no Domicílio Judicial Eletrônico.</span></div>
 
@@ -204,17 +183,17 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
         {calendar.map((cell, index) => cell.date ? <button type="button" key={cell.date} className={`controladoria-day${cell.date === selected?.date ? " selected" : ""}${cell.date === overview?.today ? " today" : ""}${cell.open ? " has-open" : ""}`} onClick={() => setDay(cell.date as string)} aria-label={`${isoLabel(cell.date)}: ${cell.open} em aberto, ${cell.done} cumpridos`}><b>{Number(cell.date.slice(8))}</b>{cell.open > 0 && <small className="open">{cell.open} {cell.open === 1 ? "prazo" : "prazos"}</small>}{cell.done > 0 && <small className="done">{cell.done} {cell.done === 1 ? "cumprido" : "cumpridos"}</small>}</button> : <span key={`empty-${index}`} className="controladoria-day empty" />)}
       </div>
       {selected && <><div className="controladoria-day-title"><span>{longDay(selected.date)}</span><b>{selected.items.length} {selected.items.length === 1 ? "prazo" : "prazos"}</b>{selected.items.some((item) => !item.tarefa) && <button type="button" className="controladoria-batch" disabled={creating} onClick={() => void createTasks(selected.items.filter((item) => !item.tarefa).map((item) => item.id))}><ListTodo size={13} /> {creating ? "Criando..." : `Criar tarefas do dia (${selected.items.filter((item) => !item.tarefa).length})`}</button>}</div>
-        {selected.items.length ? <div className="controladoria-list">{selected.items.map((item) => <DeadlineRow key={item.id} item={item} onText={setTextItem} onDone={setDoneItem} onRedistribute={setRedistributionItem} onAndamento={setAndamentoItem} onCreate={(ids) => void createTasks(ids)} creating={creating} />)}</div> : <p className="controladoria-empty">Nenhum prazo em aberto neste dia{filtersActive ? " com os filtros atuais" : ""}.</p>}</>}
+        {selected.items.length ? <><div className="controladoria-list">{selected.items.slice(dayPage * PAGE_SIZE, (dayPage + 1) * PAGE_SIZE).map((item) => <DeadlineRow key={item.id} item={item} onText={setTextItem} onDone={setDoneItem} onRedistribute={setRedistributionItem} onAndamento={setAndamentoItem} onCreate={(ids) => void createTasks(ids)} creating={creating} />)}</div><Pager page={dayPage} total={selected.items.length} onPage={setDayPage} /></> : <p className="controladoria-empty">Nenhum prazo em aberto neste dia{filtersActive ? " com os filtros atuais" : ""}.</p>}</>}
     </div>
 
     <div className="card controladoria-block">
       <header className="controladoria-block-head"><div><h2>Prazos perdidos <b className="danger">{overview?.lost.total ?? 0}</b></h2><small>Prazos vencidos sem baixa. Marque "Cumprido" quando a providência já foi tomada.</small></div></header>
-      {lostItems.length ? <div className="controladoria-list">{lostItems.map((item) => <DeadlineRow key={item.id} item={item} lost onText={setTextItem} onDone={setDoneItem} onRedistribute={setRedistributionItem} onAndamento={setAndamentoItem} onCreate={(ids) => void createTasks(ids)} creating={creating} />)}</div> : <p className="controladoria-empty">{loading ? "Carregando..." : "Nenhum prazo perdido."}</p>}
-      {overview && lostItems.length < overview.lost.total && <button type="button" className="outline controladoria-more" onClick={loadMoreLost}>Mostrar mais {Math.min(25, overview.lost.total - lostItems.length)} (faltam {overview.lost.total - lostItems.length})</button>}
+      {overview?.lost.items.length ? <><div className="controladoria-list">{overview.lost.items.map((item) => <DeadlineRow key={item.id} item={item} lost onText={setTextItem} onDone={setDoneItem} onRedistribute={setRedistributionItem} onAndamento={setAndamentoItem} onCreate={(ids) => void createTasks(ids)} creating={creating} />)}</div><Pager page={lostPage} total={overview.lost.total} onPage={setLostPage} /></> : <p className="controladoria-empty">{loading ? "Carregando..." : "Nenhum prazo perdido."}</p>}
+
     </div>
 
-    {textItem && <TextModal item={textItem} onClose={() => setTextItem(null)} />}
-    {doneItem && <DoneModal item={doneItem} onClose={() => setDoneItem(null)} onDone={async () => { setDoneItem(null); setNotice({ message: "Prazo baixado como cumprido.", tone: "success" }); await load(true); }} />}
+    {textItem && <TextModal item={textItem} creating={creating} onClose={() => setTextItem(null)} onCreate={(ids) => { setTextItem(null); void createTasks(ids); }} onDone={(target) => { setTextItem(null); setDoneItem(target); }} onAndamento={(target) => { setTextItem(null); setAndamentoItem(target); }} />}
+    {doneItem && <DoneModal item={doneItem} onClose={() => setDoneItem(null)} onDone={async () => { setDoneItem(null); setNotice({ message: "Prazo baixado como cumprido.", tone: "success" }); await load(); }} />}
     {andamentoItem && <AndamentoModal item={andamentoItem} onClose={() => setAndamentoItem(null)} />}
     {redistributionItem && <RedistributionModal item={redistributionItem} onClose={() => setRedistributionItem(null)} onSent={() => { setRedistributionItem(null); setNotice({ message: "Pedido enviado à equipe no chat interno.", tone: "success" }); }} />}
   </section>;
@@ -355,20 +334,87 @@ function AndamentoModal({ item, onClose }: { item: Item; onClose: () => void }) 
   </ModalShell>;
 }
 
-function TextModal({ item, onClose }: { item: Item; onClose: () => void }) {
+const PAGE_SIZE = 10;
+
+/** Paginação de 10 em 10 (a lista do dia é cortada na tela; os perdidos vêm do servidor já por página). */
+function Pager({ page, total, onPage }: { page: number; total: number; onPage: (page: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (total <= PAGE_SIZE) return null;
+  const from = page * PAGE_SIZE + 1;
+  const to = Math.min(total, (page + 1) * PAGE_SIZE);
+  const numbers = Array.from({ length: pages }, (_, index) => index).filter((index) => index === 0 || index === pages - 1 || Math.abs(index - page) <= 1);
+  return <nav className="controladoria-pager" aria-label="Paginação">
+    <span>{from}–{to} de {total}</span>
+    <div>
+      <button type="button" onClick={() => onPage(page - 1)} disabled={page === 0} aria-label="Página anterior"><ChevronLeft size={14} /></button>
+      {numbers.map((index, position) => <span key={index} className="controladoria-pager-item">{position > 0 && index - numbers[position - 1] > 1 && <i>…</i>}<button type="button" className={index === page ? "active" : ""} aria-current={index === page ? "page" : undefined} onClick={() => onPage(index)}>{index + 1}</button></span>)}
+      <button type="button" onClick={() => onPage(page + 1)} disabled={page >= pages - 1} aria-label="Próxima página"><ChevronRight size={14} /></button>
+    </div>
+  </nav>;
+}
+
+interface PublicationDetail {
+  originalText?: string; officialUrl?: string | null; courtBody?: string | null; proceduralClass?: string | null; communicationType?: string | null;
+  publishedOn?: string | null; availableOn?: string | null; lawyers?: string[];
+  deadlines?: { ideal: string | null; critical: string | null; legal: string | null; legalStatus: string | null };
+  insights?: { determination: string | null; suggestedAction: string | null; attention: string[]; parties: { ativo: string[]; passivo: string[] } | null; outcomeLabel: string | null } | null;
+}
+type TextItem = Omit<Item, "dueOn" | "businessDays"> & { dueOn: string | null; businessDays: number | null };
+
+function copyToClipboard(value: string): Promise<boolean> {
+  return (navigator.clipboard?.writeText(value) ?? Promise.reject(new Error("sem acesso"))).then(() => true, () => false);
+}
+
+function TextModal({ item, onClose, onDone, onAndamento, onCreate, creating }: { item: TextItem; onClose: () => void; onDone: (item: Item) => void; onAndamento: (item: Item) => void; onCreate: (ids: string[]) => void; creating: boolean }) {
+  const [detail, setDetail] = useState<PublicationDetail | null>(null);
   const [paragraphs, setParagraphs] = useState<string[] | null>(null);
-  const [officialUrl, setOfficialUrl] = useState<string | null>(item.officialUrl);
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState("");
   useEffect(() => {
     let cancelled = false;
-    void api<{ publication?: { originalText?: string; officialUrl?: string | null } }>(`/api/publications/${encodeURIComponent(item.id)}`)
-      .then((data) => { if (cancelled) return; setParagraphs(legalTextParagraphs(data.publication?.originalText)); if (data.publication?.officialUrl) setOfficialUrl(data.publication.officialUrl); })
+    void api<{ publication?: PublicationDetail }>(`/api/publications/${encodeURIComponent(item.id)}`)
+      .then((data) => { if (cancelled) return; setDetail(data.publication ?? null); setParagraphs(legalTextParagraphs(data.publication?.originalText)); })
       .catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "Não foi possível abrir o texto."); });
     return () => { cancelled = true; };
   }, [item.id]);
-  return <ModalShell eyebrow="Inteiro teor" title={item.titulo} subtitle={`${item.cliente ?? "Parte não identificada"}${item.contraparte ? ` × ${item.contraparte}` : ""} · ${formatCnj(item.cnj)}`} icon={<FileText size={20} />} className="controladoria-text-modal" onClose={onClose}>
-    {error ? <p className="controladoria-empty" role="alert">{error}</p> : paragraphs === null ? <p className="controladoria-empty"><LoaderCircle className="spin" size={16} /> Carregando...</p> : paragraphs.length ? <div className="controladoria-text">{paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div> : <p className="controladoria-empty">O DJEN não enviou texto para esta intimação{officialUrl ? "; abra a fonte oficial." : "."}</p>}
-    <ModalActions>{officialUrl && <a className="outline" href={officialUrl} target="_blank" rel="noreferrer">Abrir fonte oficial</a>}<button type="button" className="primary" onClick={onClose}>Fechar</button></ModalActions>
+  const officialUrl = detail?.officialUrl ?? item.officialUrl;
+  const insights = detail?.insights ?? null;
+  const flash = (label: string, ok: boolean) => { setCopied(ok ? label : "Não foi possível copiar"); window.setTimeout(() => setCopied(""), 2200); };
+  const facts: Array<[string, string]> = [
+    ["Prazo", item.dueOn && item.businessDays !== null ? `${isoLabel(item.dueOn)} · ${dueLabel({ businessDays: item.businessDays })}` : "Sem prazo identificado"],
+    ["Origem do prazo", item.dueOn ? (item.origem === "regra" ? "Prazo padrão sugerido (não validado)" : "Escrito na intimação") : "—"],
+    ["Ato", [item.tipo, item.categoriaLabel, item.desfechoLabel].filter(Boolean).join(" · ")],
+    ["Tribunal / órgão", [item.tribunal, detail?.courtBody].filter(Boolean).join(" · ") || "—"],
+    ["Classe", detail?.proceduralClass ?? "—"],
+    ["Disponibilizada / publicada", [detail?.availableOn, detail?.publishedOn].filter(Boolean).map((value) => isoLabel(String(value).slice(0, 10))).join(" / ") || "—"],
+    ["Advogados", item.advogados.length ? item.advogados.join(", ") : "Não identificado"],
+    ["Tarefa", item.tarefa ? `${TASK_STATUS[item.tarefa.status] ?? item.tarefa.status} · ${item.tarefa.responsavel ?? "sem responsável"}` : "Nenhuma criada"],
+  ];
+  if (item.audiencia) facts.splice(3, 0, ["Audiência", `${isoLabel(item.audiencia.slice(0, 10))}${item.audiencia.length > 10 ? ` às ${item.audiencia.slice(11)}` : ""}`]);
+  const steps = detail?.deadlines && [["Ideal", detail.deadlines.ideal], ["Crítico", detail.deadlines.critical], ["Legal", detail.deadlines.legal]].filter((entry): entry is [string, string] => Boolean(entry[1]));
+  const asItem = item as unknown as Item;
+  return <ModalShell eyebrow="Inteiro teor" title={item.titulo} subtitle={`${item.cliente ?? "Parte não identificada"}${item.contraparte ? ` × ${item.contraparte}` : ""} · ${formatCnj(item.cnj)}`} icon={<FileText size={20} />} className="controladoria-text-modal controladoria-detail-modal" onClose={onClose}>
+    <div className="controladoria-detail">
+      <dl className="controladoria-detail-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {steps && steps.length > 0 && <div className="controladoria-detail-steps" aria-label="Prazos escalonados">{steps.map(([label, value]) => <span key={label}><b>{label}</b>{isoLabel(value.slice(0, 10))}</span>)}</div>}
+      {insights?.determination && <section className="controladoria-detail-card"><h3>O que o tribunal determinou</h3><p>{insights.determination}</p></section>}
+      {insights?.suggestedAction && <section className="controladoria-detail-card accent"><h3>Providência sugerida</h3><p>{insights.suggestedAction}</p></section>}
+      {insights && insights.attention.length > 0 && <section className="controladoria-detail-card warn"><h3>Pontos de atenção</h3><ul>{insights.attention.map((point, index) => <li key={index}>{point}</li>)}</ul></section>}
+      {insights?.parties && (insights.parties.ativo.length > 0 || insights.parties.passivo.length > 0) && <section className="controladoria-detail-card"><h3>Partes</h3><p><b>Polo ativo:</b> {insights.parties.ativo.join("; ") || "—"}</p><p><b>Polo passivo:</b> {insights.parties.passivo.join("; ") || "—"}</p></section>}
+      <section className="controladoria-detail-text"><h3>Texto da intimação</h3>
+        {error ? <p className="controladoria-empty" role="alert">{error}</p> : paragraphs === null ? <p className="controladoria-empty"><LoaderCircle className="spin" size={16} /> Carregando...</p> : paragraphs.length ? <div className="controladoria-text">{paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div> : <p className="controladoria-empty">Esta intimação não trouxe texto. Abra a fonte oficial.</p>}
+      </section>
+    </div>
+    <ModalActions>
+      {copied && <span className="controladoria-copied" role="status">{copied}</span>}
+      <button type="button" className="outline" onClick={() => void copyToClipboard(formatCnj(item.cnj)).then((ok) => flash("Número do processo copiado", ok))}>Copiar nº do processo</button>
+      <button type="button" className="outline" disabled={!paragraphs?.length} onClick={() => void copyToClipboard((paragraphs ?? []).join("\n\n")).then((ok) => flash("Texto copiado", ok))}>Copiar texto</button>
+      {officialUrl && <a className="outline" href={officialUrl} target="_blank" rel="noreferrer">Fonte oficial</a>}
+      <button type="button" className="outline" onClick={() => onAndamento(asItem)}><Landmark size={14} /> Andamento</button>
+      {!item.tarefa && item.dueOn && !item.done && <button type="button" className="outline" disabled={creating} onClick={() => onCreate([item.id])}><ListTodo size={14} /> Criar tarefa</button>}
+      {item.dueOn && !item.done && <button type="button" className="outline" onClick={() => onDone(asItem)}><CheckCircle2 size={14} /> Cumprido</button>}
+      <button type="button" className="primary" onClick={onClose}>Fechar</button>
+    </ModalActions>
   </ModalShell>;
 }
 

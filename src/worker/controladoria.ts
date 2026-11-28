@@ -18,6 +18,8 @@ const OUTCOME_LABELS: Record<string, string> = {
   provido: "Provido", parcialmente_provido: "Provido em parte", desprovido: "Desprovido", nao_conhecido: "Não conhecido",
 };
 const CATEGORY_LABELS: Record<string, string> = { recurso: "Recurso", diligencia: "Diligência", custas: "Custas", defesa: "Defesa", audiencia: "Audiência", ciencia: "Ciência" };
+/** Tamanho da página dos prazos perdidos (a lista do dia é paginada na tela, com o mesmo tamanho). */
+export const PAGE_SIZE = 10;
 const DONE_STATUSES = new Set(["completed", "action_done", "acknowledged_no_action"]);
 /** Intimações antigas sem prazo escrito só viram prazo sugerido por regra se forem recentes (evita ressuscitar processos encerrados). */
 const RULE_WINDOW_DAYS = 45;
@@ -275,9 +277,9 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
     return { ...base, dueOn: hasDeadline ? base.dueOn : null, businessDays: hasDeadline ? base.businessDays : null, titulo: hasDeadline ? base.titulo : row.eventName ?? base.tipo, capturadaEm: row.createdAt, publicadaEm: row.publishedOn, orgao: row.courtBody, classe: row.proceduralClass };
   });
 
-  await attachTarefas(env, [...new Map([...dayItems, ...lost.slice(lostOffset, lostOffset + 25), ...arrivalItems, ...[...responsibles.values()].flatMap((entry) => [...entry.proximos, ...entry.atrasados])].map((item) => [item.id, item])).values()]);
+  await attachTarefas(env, [...new Map([...dayItems, ...lost.slice(lostOffset, lostOffset + PAGE_SIZE), ...arrivalItems, ...[...responsibles.values()].flatMap((entry) => [...entry.proximos, ...entry.atrasados])].map((item) => [item.id, item])).values()]);
 
-  await attachAndamento(env, [...dayItems, ...lost.slice(lostOffset, lostOffset + 25)]);
+  await attachAndamento(env, [...dayItems, ...lost.slice(lostOffset, lostOffset + PAGE_SIZE)]);
   const tribunais = [...new Set(items.map((item) => item.tribunal).filter((value): value is string => Boolean(value)))].sort();
   const tipos = [...new Set(items.map((item) => item.tipo))].sort();
   return json({
@@ -292,7 +294,7 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
     },
     month: { ref: month, total: [...monthDays.values()].reduce((sum, entry) => sum + entry.open, 0), days: [...monthDays.entries()].map(([date, entry]) => ({ date, ...entry })).sort((a, b) => a.date.localeCompare(b.date)) },
     selectedDay: { date: defaultDay, items: dayItems },
-    lost: { total: lost.length, items: lost.slice(lostOffset, lostOffset + 25) },
+    lost: { total: lost.length, items: lost.slice(lostOffset, lostOffset + PAGE_SIZE) },
     responsaveis: [...responsibles.values()].sort((a, b) => b.perdidos + b.abertos - (a.perdidos + a.abertos)).map((entry) => ({ ...entry, tipos: [...entry.tipos.entries()].map(([tipo, total]) => ({ tipo, total })).sort((x, y) => y.total - x.total).slice(0, 4) })),
     chegadas: { dia: arrivalDay, hoje: arrivalDay === today, total: arrivalItems.length, itens: arrivalItems },
     filtros: { tribunais, tipos },
