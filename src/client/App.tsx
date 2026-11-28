@@ -24,6 +24,7 @@ import {
   FileText,
   Folder,
   FolderOpen, FolderUp,
+  ClipboardCheck,
   Gavel,
   HardDrive,
   Image,
@@ -83,7 +84,7 @@ import { ThemeToggle } from "./theme";
 import { maskBrazilianPhone, maskCpf } from "./masks";
 import "./accessory-processes.css";
 
-type View = "welcome" | "chat" | "leads" | "clients" | "processes" | "accessory" | "drive" | "calendar" | "tasks" | "publications" | "legal" | "lead" | "settings" | "activity" | "api-hub";
+type View = "welcome" | "chat" | "leads" | "clients" | "processes" | "accessory" | "drive" | "calendar" | "tasks" | "publications" | "controladoria" | "legal" | "lead" | "settings" | "activity" | "api-hub";
 type PendingAttachment = { id: string; file: File; kind: "image" | "audio" | "document" | "video"; previewUrl: string | null; duration?: number };
 type LinkPreviewData = { url: string; title: string; description: string | null; siteName: string };
 type ConversationFilter = "all" | "mine" | "unassigned" | "unread" | "hot" | "archived";
@@ -101,13 +102,14 @@ const urlPattern = /https?:\/\/[^\s<>]+/gi;
 const trailingUrlPunctuation = /[),.!?;:]+$/;
 const linkPreviewCache = new Map<string, Promise<LinkPreviewData | null>>();
 // Páginas pesadas fora do atendimento carregam sob demanda: o primeiro carregamento (login/chat) baixa bem menos JavaScript.
+const ControladoriaPage = lazy(() => import("./ControladoriaPage").then((module) => ({ default: module.ControladoriaPage })));
 const PublicationsPage = lazy(() => import("./PublicationsPage").then((module) => ({ default: module.PublicationsPage })));
 const ProcessesPage = lazy(() => import("./ProcessesPage").then((module) => ({ default: module.ProcessesPage })));
 const LegalPage = lazy(() => import("./LegalPage").then((module) => ({ default: module.LegalPage })));
 const ApiHubPage = lazy(() => import("./ApiHubPage").then((module) => ({ default: module.ApiHubPage })));
 const AccessoryProcessesPage = lazy(() => import("./AccessoryProcessesPage").then((module) => ({ default: module.AccessoryProcessesPage })));
 
-const dashboardViews = new Set<View>(["welcome", "chat", "leads", "clients", "processes", "accessory", "drive", "calendar", "tasks", "publications", "legal", "settings", "activity", "api-hub"]);
+const dashboardViews = new Set<View>(["welcome", "chat", "leads", "clients", "processes", "accessory", "drive", "calendar", "tasks", "publications", "controladoria", "legal", "settings", "activity", "api-hub"]);
 
 function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "welcome") return true;
@@ -119,7 +121,7 @@ function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "drive") return user.permissions.drive || user.role === "admin";
   if (view === "calendar") return user.permissions.agenda || user.role === "admin";
   if (view === "tasks") return user.permissions.tasks || user.role === "admin";
-  if (view === "publications") return user.permissions.publications || user.role === "admin";
+  if (view === "publications" || view === "controladoria") return user.permissions.publications || user.role === "admin";
   if (view === "legal") return user.permissions.legal || user.role === "admin";
   if (view === "api-hub") return user.role === "admin";
   return user.role === "admin";
@@ -552,6 +554,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "calendar" && (user.permissions.agenda || user.role === "admin") && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "tasks" && (user.permissions.tasks || user.role === "admin") && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "publications" && (user.permissions.publications || user.role === "admin") && <PublicationsPage currentUser={user} />}
+        {view === "controladoria" && (user.permissions.publications || user.role === "admin") && <ControladoriaPage onOpenPublications={() => navigate("publications")} />}
         {view === "legal" && (user.permissions.legal || user.role === "admin") && <LegalPage currentUserId={user.id} canRegisterProcess={Boolean(user.permissions.processes || user.role === "admin")} onRegisterProcess={(prefill) => { setProcessPrefill(prefill); navigate("processes"); }} onOpenLead={(conversationId) => { setSelectedId(conversationId); navigate("lead", conversationId); }} onOpenProcess={(processId) => { setProcessOpenId(processId); navigate("processes"); }} />}
         {view === "settings" && user.role === "admin" && <SettingsPage currentUser={user} />}
         {view === "activity" && user.role === "admin" && <ActivityPage />}
@@ -833,6 +836,7 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
     { id: "calendar", label: "Agenda", icon: CalendarDays, allowed: user.permissions.agenda || user.role === "admin" },
     { id: "tasks", label: "Tarefas", icon: ListTodo, allowed: user.permissions.tasks || user.role === "admin" },
     { id: "publications", label: "Intimações", icon: Gavel, allowed: user.permissions.publications || user.role === "admin" },
+    { id: "controladoria", label: "Controladoria", icon: ClipboardCheck, allowed: user.permissions.publications || user.role === "admin" },
     { id: "legal", label: "Jurídico", icon: Scale, allowed: user.permissions.legal || user.role === "admin" },
   ];
   const items = allItems.filter((item) => item.allowed);

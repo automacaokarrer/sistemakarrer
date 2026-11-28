@@ -62,6 +62,7 @@ import { clientIp, consumeHit } from "./rate-limit";
 import { appOrigin, listMcpConnections, revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
 import { requestAiCredit } from "./ai-credits";
+import { controladoriaOverview, requestRedistribution } from "./controladoria";
 import { backfillPublicationAnalysis } from "./publication-analysis";
 import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 
@@ -459,6 +460,14 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && pathname === "/api/publications") {
     requireAdmin(user);
     return createManualPublication(request, env, user);
+  }
+  if (method === "GET" && pathname === "/api/controladoria/overview") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return controladoriaOverview(env, user, url);
+  }
+  if (method === "POST" && pathname === "/api/controladoria/redistribution") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return requestRedistribution(request, env, user);
   }
   if (method === "GET" && pathname === "/api/publications") {
     requireAnyPermission(user, ["publications", "settings"]);

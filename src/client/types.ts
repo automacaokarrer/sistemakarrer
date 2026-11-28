@@ -559,8 +559,18 @@ export interface PublicationSummary {
   responsibleLawyer: string;
 }
 
+export interface PublicationInsights {
+  determination: string | null;
+  suggestedAction: string | null;
+  attention: string[];
+  parties: { cliente: string | null; contraparte: string | null; ativo: string[]; passivo: string[] } | null;
+  outcomeLabel: string | null;
+}
+
 export interface JudicialPublication {
   id: string;
+  /** Textos do card montados no servidor a partir da análise estruturada (ausente em respostas antigas). */
+  insights?: PublicationInsights | null;
   source: string;
   sourcePublicationId: string | null;
   processId: string | null;

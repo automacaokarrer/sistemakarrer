@@ -61,6 +61,28 @@ describe("ingestão do DJEN: duplicidade, regra de prazo e partes", () => {
     expect(JSON.parse(ata.summary).whatHappened).toContain("Improcedência");
   });
 
+  it("audiência com data no texto ganha prazo ideal, crítico e legal (margens de 5 e 2 dias úteis); sem data não inventa nada", async () => {
+    const { sqlite, env } = setup();
+    const future = new Date(Date.now() + 20 * 86_400_000);
+    while ([0, 6].includes(future.getUTCDay())) future.setUTCDate(future.getUTCDate() + 1);
+    const iso = future.toISOString().slice(0, 10);
+    const br = `${iso.slice(8)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+    djen.items = [
+      item(40, "0600200-36.2025.8.04.2900", `DESPACHO Designo audiência de Conciliação para o dia ${br}, às 14h00. Intimem-se as partes.`, { tipoDocumento: "Despacho" }),
+      item(41, "0600201-36.2025.8.04.2900", "Para advogados/curador/defensor de MUNICIPIO DE BORBA - Referente ao evento AUDIÊNCIA DE CONCILIAÇÃO DESIGNADA (16/10/2026).", { tipoDocumento: "Intimação" }),
+    ];
+    await syncPublications(env, null, { from: "2026-11-20", to: "2026-11-20" });
+    await syncPublications(env, null, { from: "2026-11-20", to: "2026-11-20" });
+    const deadlines = (id: string) => sqlite.prepare("SELECT d.kind, d.due_on AS dueOn, d.rule_key AS rule, d.status FROM publication_deadlines d JOIN judicial_publications p ON p.id = d.publication_id WHERE p.source_publication_id = ? AND d.kind IN ('ideal', 'critical', 'legal') ORDER BY d.kind").all(id) as Array<{ kind: string; dueOn: string; rule: string; status: string }>;
+    const withDate = deadlines("40");
+    expect(withDate.map((row) => row.kind)).toEqual(["critical", "ideal", "legal"]);
+    const byKind = Object.fromEntries(withDate.map((row) => [row.kind, row]));
+    expect(byKind.legal).toMatchObject({ dueOn: iso, rule: "hearing_date_from_text", status: "suggested" });
+    expect(byKind.critical.dueOn < iso).toBe(true);
+    expect(byKind.ideal.dueOn < byKind.critical.dueOn).toBe(true);
+    expect(deadlines("41")).toEqual([]);
+  });
+
   it("cada intimação capturada já nasce com a análise da Controladoria (partes, tipo, desfecho)", async () => {
     const { sqlite, env } = setup();
     djen.items = [item(30, "0600109-36.2025.8.04.2900", SENTENCA_COM_AUDIENCIA, { tipoDocumento: "Sentença", destinatarios: [{ nome: "AUTORA", polo: "A" }, { nome: "RÉU S.A.", polo: "P" }] }), item(31, CNJ_ATA, ATA_DE_SESSAO, { tipoDocumento: "Ata de sesso" })];

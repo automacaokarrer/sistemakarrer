@@ -95,3 +95,24 @@
 :root[data-theme="dark"] .publication-card-v2.criminal .publication-date-row small { color: #d9a39d !important; }
 :root[data-theme="dark"] .publication-card-v2.criminal .publication-card-insights small { color: #f08a80 !important; }
 @media (max-width: 1180px) { .publication-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* Card enriquecido: partes, resultado, pontos de atenção em lista e texto integral legível. */
+.publication-card-v2 .publication-card-parties { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 12px; color: var(--theme-text-muted, #81776c); font-size: 13px; line-height: 1.5; }
+.publication-card-v2 .publication-card-parties svg { flex: 0 0 auto; margin-top: 3px; color: var(--pc-accent, #d4a537); }
+.publication-card-v2 .publication-card-parties b { color: var(--theme-text-strong, #302b27); }
+.publication-card-v2 .publication-card-parties em { font-style: normal; color: var(--theme-text-faint, #a19689); }
+.publication-card-v2 .publication-outcome-tag { display: inline-block; margin-left: 10px; padding: 2px 10px; border: 1px solid currentColor; border-radius: 999px; color: #3f9a5a; font-size: 10.5px; font-style: normal; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; vertical-align: middle; }
+.publication-card-v2 .publication-attention-list { display: grid; gap: 6px; margin: 2px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; font-weight: 500; }
+.publication-card-v2 .publication-attention-list li::marker { color: var(--pc-accent, #d4a537); }
+.publication-original-text { display: grid; gap: 12px; max-height: min(60vh, 560px); overflow: auto; padding: 4px 8px 4px 2px; }
+.publication-original-text p { margin: 0; color: var(--theme-text, #43392f); font-size: 14px; line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; hyphens: none; }
+
+/* Texto completo no card: sem corte em "..." (o limite de linhas escondia a determinação e a providência). */
+.publication-card-v2 .publication-card-main > p,
+.publication-card-v2 .publication-card-summary span,
+.publication-card-v2 .publication-card-insights strong { display: block; overflow: visible; -webkit-line-clamp: unset; max-height: none; text-overflow: clip; }
+.publication-card-v2 .publication-card-insights strong { font-size: 13px; line-height: 1.55; font-weight: 500; color: var(--theme-text, #43392f); }
+.publication-card-v2 .publication-card-insights > span { align-items: flex-start; }
+.publication-card-v2 .publication-card-main > p { max-width: none; font-size: 13px; }
+.publication-card-v2 .publication-card-main > p.publication-card-summary, .publication-card-v2 .publication-card-main > p.publication-card-parties { display: flex; align-items: flex-start; gap: 10px; }
+.publication-card-v2 .publication-card-summary > svg { flex: 0 0 auto; margin-top: 2px; }

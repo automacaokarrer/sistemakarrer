@@ -8,6 +8,7 @@ import { repairMojibake, repairMojibakeJson } from "./text-normalization";
 import { cutSignature, detectActType, summarizeAct } from "./intimacao-analysis";
 import { safeDispatchCriminalAlert } from "./criminal-alert";
 import { backfillPublicationAnalysis, storePublicationAnalysis } from "./publication-analysis";
+import { buildInsights, type InsightInput } from "./publication-insights";
 import type { AppEnv, SessionUser } from "./types";
 
 const DJEN_API = "https://comunicaapi.pje.jus.br/api/v1";
@@ -488,15 +489,15 @@ export async function relinkUnlinkedPublications(env: AppEnv, limit = 300): Prom
  * Consulta o DJEN por processo (poucos por rodada, para não pesar) e só preenche onde `parties_json` ainda é NULL;
  * nunca sobrescreve. Intimação que o DJEN não devolve mais fica com "[]" para não entrar na fila de novo.
  */
-export async function backfillPublicationParties(env: AppEnv, maxCnjs = 12): Promise<{ cnjs: number; updated: number; notFound: number; remaining: number; stopped: string | null }> {
+export async function backfillPublicationParties(env: AppEnv, maxCnjs = 12, budgetMs = 25_000): Promise<{ cnjs: number; updated: number; notFound: number; remaining: number; stopped: string | null }> {
   const result = { cnjs: 0, updated: 0, notFound: 0, remaining: 0, stopped: null as string | null };
   const started = Date.now();
   try {
     const pending = await env.DB.prepare(`SELECT cnj_number AS cnj FROM judicial_publications
       WHERE parties_json IS NULL AND source = 'djen' AND source_publication_id IS NOT NULL AND cnj_number IS NOT NULL AND cancelled_at IS NULL
-      GROUP BY cnj_number ORDER BY MAX(COALESCE(published_on, created_at)) DESC LIMIT ?1`).bind(Math.max(1, Math.min(maxCnjs, 40))).all<{ cnj: string }>();
+      GROUP BY cnj_number ORDER BY MAX(COALESCE(published_on, created_at)) DESC LIMIT ?1`).bind(Math.max(1, Math.min(maxCnjs, 60))).all<{ cnj: string }>();
     for (const row of pending.results ?? []) {
-      if (Date.now() - started > 25_000) { result.stopped = "tempo"; break; }
+      if (Date.now() - started > budgetMs) { result.stopped = "tempo"; break; }
       const digits = normalizeCnj(row.cnj);
       if (!digits) continue;
       const items: DjenItem[] = [];
@@ -653,6 +654,48 @@ async function storeDeadlines(env: AppEnv, publicationId: string, availableOn: s
   await ensureCalendarSuggestion(env, publicationId, legalId, "legal", dates.legal, analysis.deadline.sourceText, "Prazo sugerido — aguardando validação jurídica.");
 }
 
+/**
+ * Audiência com data no texto: prazo legal = a data da audiência; crítico = 2 dias úteis antes; ideal = 5 dias úteis antes
+ * (margens de preparação). Tudo SUGESTÃO. Só cria quando a intimação ainda não tem prazo legal e a audiência é futura.
+ */
+export async function syncHearingDeadlines(env: AppEnv, publicationId: string): Promise<boolean> {
+  try {
+    const hearing = await env.DB.prepare("SELECT hearing_on AS hearingOn, hearing_time AS hearingTime FROM publication_analysis WHERE publication_id = ?1").bind(publicationId).first<{ hearingOn: string | null; hearingTime: string | null }>();
+    if (!hearing?.hearingOn || hearing.hearingOn < manausDate()) return false;
+    const existing = await env.DB.prepare("SELECT id FROM publication_deadlines WHERE publication_id = ?1 AND kind = 'legal' AND due_on IS NOT NULL").bind(publicationId).first();
+    if (existing) return false;
+    const holidays = holidaysFromDate(hearing.hearingOn);
+    const when = hearing.hearingTime ? ` às ${hearing.hearingTime}` : "";
+    const critical = subtractBusinessDays(hearing.hearingOn, 2, holidays);
+    const ideal = subtractBusinessDays(hearing.hearingOn, 5, holidays);
+    const source = `Audiência em ${hearing.hearingOn}${when} (data lida do texto da intimação)`;
+    const idealId = await upsertDeadline(env, publicationId, { kind: "ideal", dueOn: ideal, countingMethod: "business", ruleKey: "hearing_margin_5_business_days", status: "suggested", sourceText: source, notes: "Meta ideal: 5 dias úteis antes da audiência (preparação do cliente e dos documentos). Não é prazo legal." });
+    await ensureCalendarSuggestion(env, publicationId, idealId, "ideal", ideal, source, "Meta ideal de preparação da audiência.");
+    const criticalId = await upsertDeadline(env, publicationId, { kind: "critical", dueOn: critical, countingMethod: "business", ruleKey: "hearing_margin_2_business_days", status: "suggested", sourceText: source, notes: "Meta crítica: 2 dias úteis antes da audiência. Não é prazo legal." });
+    await ensureCalendarSuggestion(env, publicationId, criticalId, "critical", critical, source, "Meta crítica antes da audiência.");
+    const legalId = await upsertDeadline(env, publicationId, { kind: "legal", dueOn: hearing.hearingOn, ruleKey: "hearing_date_from_text", status: "suggested", sourceText: source, notes: "Data da audiência lida do texto; conferir no sistema do tribunal." });
+    await ensureCalendarSuggestion(env, publicationId, legalId, "legal", hearing.hearingOn, source, "Data da audiência — aguardando validação.");
+    return true;
+  } catch (reason) {
+    console.error(JSON.stringify({ event: "publication.hearing_deadlines_failed", id: publicationId, reason: reason instanceof Error ? reason.message : "unknown" }));
+    return false;
+  }
+}
+
+/** Audiências futuras já analisadas que ainda não têm prazos: cria em lote (cron de manutenção). */
+export async function backfillHearingDeadlines(env: AppEnv, limit = 100): Promise<number> {
+  let created = 0;
+  try {
+    const rows = await env.DB.prepare(`SELECT a.publication_id AS id FROM publication_analysis a JOIN judicial_publications p ON p.id = a.publication_id
+      WHERE a.hearing_on >= ?1 AND p.cancelled_at IS NULL AND NOT EXISTS (SELECT 1 FROM publication_deadlines d WHERE d.publication_id = a.publication_id AND d.kind = 'legal' AND d.due_on IS NOT NULL)
+      LIMIT ?2`).bind(manausDate(), limit).all<{ id: string }>();
+    for (const row of rows.results ?? []) if (await syncHearingDeadlines(env, row.id)) created += 1;
+  } catch (reason) {
+    console.error(JSON.stringify({ event: "publications.backfill_hearings_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+  }
+  return created;
+}
+
 export async function backfillPublicationDeadlines(env: AppEnv, user: SessionUser): Promise<Response> {
   const rows = await env.DB.prepare(`SELECT id, available_on AS availableOn, published_on AS publishedOn, original_text AS originalText
     FROM judicial_publications
@@ -769,6 +812,7 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
     if (partiesJson && partiesJson !== "[]") await env.DB.prepare("UPDATE judicial_publications SET parties_json = ?1 WHERE id = ?2 AND (parties_json IS NULL OR parties_json = '[]')").bind(partiesJson, existing.id).run();
     await storeDeadlines(env, existing.id, availableOn, publishedOn, analysis);
     await storePublicationAnalysis(env, existing.id);
+    await syncHearingDeadlines(env, existing.id);
     return "updated";
   }
   if (existing) {
@@ -784,6 +828,7 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
   await linkProcess(env, publicationId, cnj);
   await storeDeadlines(env, publicationId, availableOn, publishedOn, analysis);
   await storePublicationAnalysis(env, publicationId);
+  await syncHearingDeadlines(env, publicationId);
   await env.DB.prepare("INSERT INTO publication_audit_logs (id, publication_id, actor_id, action, metadata_json) VALUES (?1, ?2, ?3, ?4, ?5)").bind(crypto.randomUUID(), publicationId, actor?.id ?? null, existing ? "publication.updated" : "publication.captured", JSON.stringify({ source: "djen", sourcePublicationId, needsReview: true })).run();
   if (!existing && !cancellationReason && isCriminalPublication(courtBody, itemString(item, ["classeProcessual", "nomeClasse", "classe"]))) {
     await safeDispatchCriminalAlert(env, {
@@ -945,6 +990,31 @@ export function mapPublication(row: PublicationRow): Record<string, unknown> {
     urgencyLevel: row.operationalStatus === "completed" ? null : publicationUrgencyLevel(effectiveDueOn(row)),
     deadlines: { ideal: row.idealOn, critical: row.criticalOn, legal: row.legalOn, legalStatus: row.legalStatus },
   };
+}
+
+/** Acrescenta ao card/detalhe os textos enriquecidos (determinação, providência, pontos de atenção). Nunca derruba a listagem. */
+async function withInsights(env: AppEnv, rows: PublicationRow[], full: boolean): Promise<Array<Record<string, unknown>>> {
+  const mapped = rows.map(mapPublication);
+  if (!rows.length) return mapped;
+  let analyses = new Map<string, InsightInput["analysis"]>();
+  try {
+    const ids = rows.map((row) => row.id);
+    const found = await env.DB.prepare(`SELECT publication_id AS id, doc_kind AS docKind, category, event_name AS eventName, client_name AS clientName, counterparty_name AS counterpartyName,
+        deadline_days AS deadlineDays, deadline_method AS deadlineMethod, deadline_method_explicit AS deadlineMethodExplicit, deadline_on AS deadlineOn, deadline_generic AS deadlineGeneric,
+        deadline_origin AS deadlineOrigin, outcome, amounts_json AS amountsJson, hearing_on AS hearingOn, hearing_time AS hearingTime, hearing_kind AS hearingKind, session_from AS sessionFrom, session_to AS sessionTo
+      FROM publication_analysis WHERE publication_id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<NonNullable<InsightInput["analysis"]> & { id: string }>();
+    analyses = new Map((found.results ?? []).map((item) => [item.id, item]));
+  } catch { /* tabela ainda não migrada: o card segue com o resumo gravado */ }
+  return mapped.map((item, index) => {
+    const row = rows[index];
+    try {
+      const insights = buildInsights({ text: row.originalText ?? "", cnj: row.cnjNumber, tribunal: row.tribunal, courtBody: row.courtBody, proceduralClass: row.proceduralClass, partiesJson: row.partiesJson, analysis: analyses.get(row.id) ?? null }, full);
+      return { ...item, insights };
+    } catch (reason) {
+      console.error(JSON.stringify({ event: "publication.insights_failed", id: row.id, reason: reason instanceof Error ? reason.message : "unknown" }));
+      return item;
+    }
+  });
 }
 
 export const publicationColumns = "p.id, p.source, p.source_publication_id AS sourcePublicationId, p.content_hash AS contentHash, p.process_id AS processId, p.cnj_number AS cnjNumber, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass, p.communication_type AS communicationType, p.document_type AS documentType, p.available_on AS availableOn, p.published_on AS publishedOn, p.official_url AS officialUrl, p.certificate_url AS certificateUrl, p.parties_json AS partiesJson, p.original_text AS originalText, p.processing_status AS processingStatus, p.operational_status AS operationalStatus, p.classification, p.classification_confidence AS classificationConfidence, p.classification_reason AS classificationReason, p.summary_json AS summaryJson, p.suggested_action AS suggestedAction, p.assigned_user_id AS assignedUserId, assigned.name AS assignedUserName, GROUP_CONCAT(DISTINCT ml.full_name) AS lawyerNames, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'ideal') AS idealOn, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'critical') AS criticalOn, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalOn, (SELECT status FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalStatus, p.last_consulted_at AS lastConsultedAt, p.created_at AS createdAt, p.updated_at AS updatedAt";
@@ -1167,7 +1237,7 @@ export async function listPublications(env: AppEnv, user: SessionUser, url: URL,
   const result = await env.DB.prepare("SELECT " + publicationColumns + " FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE " + conditions.join(" AND ") + " GROUP BY p.id ORDER BY CASE WHEN p.operational_status = 'completed' THEN 2 ELSE 1 END, CASE WHEN " + criminalConditionSql("p") + " THEN 0 ELSE 1 END, COALESCE(p.published_on, p.created_at) DESC LIMIT ?" + (listValues.length - 1) + " OFFSET ?" + listValues.length).bind(...listValues).all<PublicationRow>();
   const total = Number(count?.total ?? 0);
   if (ctx) ctx.waitUntil(renormalizeLegacyPublications(env).catch(() => undefined));
-  return json({ publications: result.results.map(mapPublication), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+  return json({ publications: await withInsights(env, result.results, false), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 }
 
 export async function getPublication(env: AppEnv, user: SessionUser, publicationId: string): Promise<Response> {
@@ -1179,7 +1249,8 @@ export async function getPublication(env: AppEnv, user: SessionUser, publication
     env.DB.prepare("SELECT pce.calendar_event_id AS calendarEventId, ce.title, ce.starts_at AS startsAt, ce.ends_at AS endsAt, ce.html_link AS htmlLink FROM publication_calendar_events pce JOIN calendar_events ce ON ce.id = pce.calendar_event_id WHERE pce.publication_id = ?1").bind(publicationId).first(),
     env.DB.prepare("SELECT ml.id, ml.full_name AS fullName, ml.oab_number AS oabNumber, ml.oab_state AS oabState, pl.relation_type AS relationType, ml.user_id AS userId FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = ?1 ORDER BY pl.relation_type, ml.full_name").bind(publicationId).all(),
   ]);
-  return json({ publication: { ...mapPublication(row), originalText: repairMojibake(row.originalText), deadlines: deadlines.results, actions: actions.results, tasks: tasks.results, calendar: calendar ?? null, lawyerDetails: lawyers.results } });
+  const [enriched] = await withInsights(env, [row], true);
+  return json({ publication: { ...enriched, originalText: repairMojibake(row.originalText), deadlines: deadlines.results, actions: actions.results, tasks: tasks.results, calendar: calendar ?? null, lawyerDetails: lawyers.results } });
 }
 
 export async function createManualPublication(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
@@ -1395,9 +1466,10 @@ export async function publicationSyncHistory(env: AppEnv, user: SessionUser, url
  * da execução (consultas ao DJEN pelo proxy), então o que é recuperação de dados roda separado, com orçamento próprio.
  */
 export async function scheduledPublicationMaintenance(env: AppEnv): Promise<void> {
-  const parties = await backfillPublicationParties(env, 10).catch((reason) => { console.error(JSON.stringify({ event: "publications.backfill_parties_crashed", reason: reason instanceof Error ? reason.message : "unknown" })); return null; });
+  const parties = await backfillPublicationParties(env, 40, 100_000).catch((reason) => { console.error(JSON.stringify({ event: "publications.backfill_parties_crashed", reason: reason instanceof Error ? reason.message : "unknown" })); return null; });
   const analysis = await backfillPublicationAnalysis(env, 150).catch((reason) => { console.error(JSON.stringify({ event: "publications.backfill_analysis_crashed", reason: reason instanceof Error ? reason.message : "unknown" })); return null; });
-  console.log(JSON.stringify({ event: "publications.maintenance", parties, analysis }));
+  const hearings = await backfillHearingDeadlines(env, 100);
+  console.log(JSON.stringify({ event: "publications.maintenance", parties, analysis, hearings }));
 }
 
 export async function scheduledPublicationSync(env: AppEnv): Promise<void> {

@@ -1,0 +1,97 @@
+import { expect, test } from "@playwright/test";
+
+const today = "2026-11-28";
+const item = (id: string, over: Record<string, unknown> = {}) => ({
+  id, dueOn: "2026-11-30", businessDays: 1, done: false, titulo: "Embargos de declaração (sugerido)", tipo: "Sentença", categoria: "recurso", categoriaLabel: "Recurso",
+  desfecho: "parcialmente_procedente", desfechoLabel: "Procedente em parte", cliente: "PAULA FRANCINETE PEREIRA DE SOUZA", contraparte: "MANAUS AMBIENTAL S.A.",
+  cnj: "03026964720268041000", tribunal: "TJAM", responsavel: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", origem: "regra", baseLegal: "CPC, art. 1.023 — prazo padrão, não validado",
+  processId: null, officialUrl: null, audiencia: null, ...over,
+});
+const dayItems = [
+  item("a"),
+  item("b", { titulo: "Prazo do texto · JUNTADA DE CERTIDÃO", tipo: "Intimação", categoria: "diligencia", categoriaLabel: "Diligência", desfecho: null, desfechoLabel: null, origem: "texto", baseLegal: null, contraparte: null, cnj: "00609248820268041000" }),
+  item("c", { titulo: "Audiência de conciliação designada", tipo: "Despacho", categoria: "audiencia", categoriaLabel: "Audiência", desfecho: null, desfechoLabel: null, origem: "texto", baseLegal: null, audiencia: "2026-12-10 09:30" }),
+];
+const lostItems = [item("l1", { dueOn: "2026-11-27", businessDays: -1, titulo: "Prazo do texto · JUNTADA DE ATO ORDINATÓRIO", tipo: "Intimação", categoria: "diligencia", categoriaLabel: "Diligência", desfecho: null, desfechoLabel: null, origem: "texto", baseLegal: null })];
+
+for (const theme of ["dark", "light"] as const) {
+  test(`Controladoria (${theme}): menu, números reais, calendário, prazos e baixa`, async ({ page }, info) => {
+    const done: Array<Record<string, unknown>> = [];
+    const redistribution: Array<Record<string, unknown>> = [];
+    const queries: string[] = [];
+    await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, theme);
+    await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+    await page.route("**/api/**", async (route) => {
+      const url = new URL(route.request().url()); const p = url.pathname; let body: unknown = { ok: true };
+      if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+      else if (p === "/api/controladoria/overview") {
+        queries.push(url.search);
+        body = {
+          today, kpis: { intimacoesDoDia: 0, venceHoje: 0, venceAmanha: 0, abertos: 132, perdidos: 73, audiencias7d: 1 },
+          month: { ref: "2026-11", total: 18, days: [{ date: "2026-11-17", open: 0, done: 3 }, { date: "2026-11-26", open: 0, done: 4 }, { date: "2026-11-30", open: 18, done: 0 }] },
+          selectedDay: { date: url.searchParams.get("day") ?? "2026-11-30", items: dayItems },
+          lost: { total: 73, items: lostItems }, responsaveis: [{ nome: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", abertos: 114, hojeAmanha: 0, perdidos: 73, audiencias: 1 }, { nome: "Sem responsável", abertos: 18, hojeAmanha: 0, perdidos: 0, audiencias: 0 }],
+          filtros: { tribunais: ["TJAM", "TJBA"], tipos: ["Intimação", "Sentença"] }, regras: { sugeridasNaoValidadas: 5 },
+        };
+      }
+      else if (p === "/api/publications/a") body = { publication: { originalText: "PODER JUDICI&Aacute;RIO DO ESTADO DO AMAZONAS\r\n\r\nSENTEN&Ccedil;A Trata-se de a&ccedil;&atilde;o de indeniza&ccedil;&atilde;o. Ante o exposto, JULGO PARCIALMENTE PROCEDENTE o pedido. Publique-se. Intime-se.", officialUrl: "https://exemplo.test/fonte" } };
+      else if (p === "/api/publications/b/complete") { done.push(route.request().postDataJSON() as Record<string, unknown>); }
+      else if (p === "/api/controladoria/redistribution") { redistribution.push(route.request().postDataJSON() as Record<string, unknown>); }
+      else if (p === "/api/conversations") body = { conversations: [] };
+      else if (p === "/api/contacts") body = { contacts: [] };
+      else if (p === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+    });
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    await page.goto("/");
+    // Menu: a página aparece e abre.
+    await page.getByRole("button", { name: "Controladoria" }).click();
+    await expect(page.getByRole("heading", { name: "Controladoria", exact: true })).toBeVisible();
+    await expect(page.getByText("Ferramenta auxiliar:")).toBeVisible();
+    await expect(page.locator(".controladoria-kpi").filter({ has: page.getByText("Prazos em aberto", { exact: true }) })).toContainText("132");
+    await expect(page.locator(".controladoria-kpi").filter({ has: page.getByText("Prazos perdidos", { exact: true }) })).toContainText("73");
+    await expect(page.locator(".controladoria-day.selected")).toContainText("30");
+    await expect(page.locator(".controladoria-row").first()).toContainText("Embargos de declaração (sugerido)");
+    await expect(page.locator(".controladoria-row").first()).toContainText("MANAUS AMBIENTAL S.A.");
+    await expect(page.locator(".controladoria-row").first()).toContainText("Prazo sugerido · conferir");
+    await expect(page.locator(".controladoria-row").nth(1)).toContainText("parte contrária não informada no DJEN");
+    await expect(page.locator(".controladoria-hearing")).toContainText("Audiência em 10/12/2026 às 09:30");
+    await expect(page.locator(".controladoria-row.lost")).toContainText("venceu há 1 dia út.");
+    if (info.project.name === "desktop") await page.screenshot({ path: `tmp/controladoria-${theme}.png`, fullPage: true });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+
+    // Inteiro teor formatado (entidades decodificadas, parágrafos separados).
+    await page.locator(".controladoria-row").first().getByRole("button", { name: /Inteiro teor/ }).click();
+    const modal = page.getByRole("dialog");
+    await expect(modal).toContainText("PODER JUDICIÁRIO DO ESTADO DO AMAZONAS");
+    await expect(modal).toContainText("SENTENÇA");
+    await expect(modal.locator(".controladoria-text p").first()).toContainText("PODER JUDICIÁRIO");
+    expect(await modal.locator(".controladoria-text p").count()).toBeGreaterThanOrEqual(2);
+    await expect(modal).not.toContainText("&Aacute;");
+    if (info.project.name === "desktop") await modal.screenshot({ path: `tmp/controladoria-text-${theme}.png` });
+    await modal.getByRole("button", { name: "Fechar", exact: true }).last().click();
+
+    // Baixa como cumprido.
+    await page.locator(".controladoria-row").nth(1).getByRole("button", { name: /Cumprido/ }).click();
+    const doneModal = page.getByRole("dialog");
+    await doneModal.getByLabel("O que foi feito").fill("Manifestação protocolada.");
+    await doneModal.getByRole("button", { name: "Marcar como cumprido" }).click();
+    await expect.poll(() => done.length).toBe(1);
+    expect(done[0]).toMatchObject({ whatWasDone: "Manifestação protocolada.", protocolStatus: "not_applicable", resolved: true });
+
+    // Pedido de redistribuição.
+    await page.locator(".controladoria-row").nth(2).getByRole("button", { name: /Pedir redistribuição/ }).click();
+    await page.getByRole("dialog").getByLabel("Motivo (opcional)").fill("Audiência no mesmo dia");
+    await page.getByRole("dialog").getByRole("button", { name: "Enviar pedido" }).click();
+    await expect.poll(() => redistribution.length).toBe(1);
+    expect(redistribution[0]).toMatchObject({ publicationId: "c", reason: "Audiência no mesmo dia" });
+
+    // Filtros e navegação por mês mandam os parâmetros certos ao servidor.
+    await page.getByLabel("Tribunal").selectOption("TJBA");
+    await expect.poll(() => queries.at(-1) ?? "").toContain("tribunal=TJBA");
+    await page.getByRole("button", { name: "Mês anterior" }).click();
+    await expect.poll(() => queries.at(-1) ?? "").toContain("month=2026-10");
+  });
+}
