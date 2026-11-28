@@ -1390,15 +1390,21 @@ export async function publicationSyncHistory(env: AppEnv, user: SessionUser, url
   return json({ syncs: result.results });
 }
 
+/**
+ * Manutenção da Controladoria, em execução PRÓPRIA (cron das :30): a sincronização das :00 já gasta quase todo o tempo/CPU
+ * da execução (consultas ao DJEN pelo proxy), então o que é recuperação de dados roda separado, com orçamento próprio.
+ */
+export async function scheduledPublicationMaintenance(env: AppEnv): Promise<void> {
+  const parties = await backfillPublicationParties(env, 10).catch((reason) => { console.error(JSON.stringify({ event: "publications.backfill_parties_crashed", reason: reason instanceof Error ? reason.message : "unknown" })); return null; });
+  const analysis = await backfillPublicationAnalysis(env, 150).catch((reason) => { console.error(JSON.stringify({ event: "publications.backfill_analysis_crashed", reason: reason instanceof Error ? reason.message : "unknown" })); return null; });
+  console.log(JSON.stringify({ event: "publications.maintenance", parties, analysis }));
+}
+
 export async function scheduledPublicationSync(env: AppEnv): Promise<void> {
   const settings = await env.DB.prepare("SELECT active FROM publication_settings WHERE id = 'default'").first<{ active: number }>();
   if (settings?.active === 0) return;
   await syncPublications(env, null);
   await relinkUnlinkedPublications(env);
-  // Recupera aos poucos as partes das intimações antigas (poucas consultas por hora; nunca derruba a sincronização).
-  await backfillPublicationParties(env, 10).catch((reason) => console.error(JSON.stringify({ event: "publications.backfill_parties_crashed", reason: reason instanceof Error ? reason.message : "unknown" })));
-  // Controladoria: analisa em lotes as intimações ainda sem análise (ou com versão antiga das regras).
-  await backfillPublicationAnalysis(env, 150).then((summary) => console.log(JSON.stringify({ event: "publications.backfill_analysis", ...summary }))).catch((reason) => console.error(JSON.stringify({ event: "publications.backfill_analysis_crashed", reason: reason instanceof Error ? reason.message : "unknown" })));
 }
 
 export async function backfillCriminalAlerts(env: AppEnv, user: SessionUser): Promise<Response> {
