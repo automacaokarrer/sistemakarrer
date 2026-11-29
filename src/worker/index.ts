@@ -50,7 +50,7 @@ import { getZApiHealth } from "./zapi";
 import { calendarReport, confirmCalendarSuggestion, createCalendarEvent, deleteCalendarEvent, listCalendarEvents, rejectCalendarSuggestion, updateCalendarEvent, updateCalendarSuggestion } from "./calendar";
 import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
-import { backfillCriminalAlerts, backfillPublicationDeadlines, backfillPublicationParties, scheduledPublicationMaintenance, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
+import { backfillCriminalAlerts, backfillPublicationDeadlines, backfillPublicationParties, scheduledPublicationMaintenance, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationsReportItems, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
 import { backfillImportedProcesses, createProcess, deleteProcess, getProcess, importProcesses, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, updateProcess } from "./processes";
 import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process-drafts";
 import { legalReferralHistory, listLegalReferrals, listLegalTeam, updateLegalReferral } from "./legal-referrals";
@@ -493,6 +493,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/publications") {
     requireAnyPermission(user, ["publications", "settings"]);
     return listPublications(env, user, url, ctx);
+  }
+  if (method === "GET" && pathname === "/api/publications/report/items") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return publicationsReportItems(env, user, url);
   }
   if (method === "GET" && pathname === "/api/publications/report") {
     requireAnyPermission(user, ["publications", "settings"]);

@@ -1083,8 +1083,8 @@ export async function updateMonitoredLawyer(request: Request, env: AppEnv, user:
   return json({ ok: true });
 }
 
-export async function publicationsReport(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
-  const today = manausDate();
+/** Período e filtros do relatório de intimações (usado pelo resumo e pelo PDF com o inteiro teor). */
+function reportFilter(user: SessionUser, url: URL, today: string): { from: string; to: string; where: string; values: Array<string | number> } {
   const from = dateOnly(url.searchParams.get("from")) ?? new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
   const to = dateOnly(url.searchParams.get("to")) ?? today;
   if (from > to) throw new HttpError("A data inicial deve ser anterior ou igual à data final.", 422);
@@ -1105,6 +1105,13 @@ export async function publicationsReport(env: AppEnv, user: SessionUser, url: UR
   if (communicationType) { conditions.push("p.communication_type = ?" + (values.length + 1)); values.push(communicationType); }
   if (criminalOnly) conditions.push(criminalConditionSql("p"));
   const where = conditions.join(" AND ");
+
+  return { from, to, where, values };
+}
+
+export async function publicationsReport(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
+  const today = manausDate();
+  const { from, to, where, values } = reportFilter(user, url, today);
 
   const [totalRow, byStatus, byLawyer, byAssignee, byTribunal, deadlineRows] = await Promise.all([
     env.DB.prepare(`SELECT COUNT(*) AS total FROM judicial_publications p WHERE ${where}`).bind(...values).first<{ total: number }>(),
@@ -1599,4 +1606,45 @@ export async function djenQueryByCnj(env: AppEnv, cnj: string, maxItems = 20): P
     link: officialUrl(item),
     };
   });
+}
+
+const REPORT_ITEMS_LIMIT = 300;
+/** Cada texto vai até este tamanho; o PDF todo até o orçamento abaixo (as atas de sessão chegam a centenas de milhares de caracteres). */
+const REPORT_TEXT_LIMIT = 20_000;
+const REPORT_TEXT_BUDGET = 2_000_000;
+
+/**
+ * GET /api/publications/report/items — as intimações do relatório (mesmos filtros), uma a uma, com todos os dados e o texto, para o PDF
+ * padronizado do escritório. Limitado a 300 intimações; atas de sessão não levam o texto inteiro.
+ */
+export async function publicationsReportItems(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
+  const { from, to, where, values } = reportFilter(user, url, manausDate());
+  const total = Number((await env.DB.prepare(`SELECT COUNT(*) AS total FROM judicial_publications p WHERE ${where}`).bind(...values).first<{ total: number }>())?.total ?? 0);
+  const columns = publicationColumns.replace("p.original_text AS originalText", "'' AS originalText");
+  const rows = await env.DB.prepare("SELECT " + columns + " FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE " + where + " GROUP BY p.id ORDER BY COALESCE(p.published_on, p.available_on) ASC, p.created_at ASC LIMIT " + REPORT_ITEMS_LIMIT).bind(...values).all<PublicationRow>();
+  const list = rows.results ?? [];
+  // Texto em lotes pequenos (o D1 limita os parâmetros por consulta) e já cortado no SQL.
+  const texts = new Map<string, string>();
+  for (let i = 0; i < list.length; i += 60) {
+    const chunk = list.slice(i, i + 60);
+    const found = await env.DB.prepare(`SELECT id, substr(original_text, 1, ${REPORT_TEXT_LIMIT + 1}) AS text, length(original_text) AS size FROM judicial_publications WHERE id IN (${chunk.map(() => "?").join(",")})`).bind(...chunk.map((row) => row.id)).all<{ id: string; text: string | null; size: number }>();
+    for (const row of found.results ?? []) texts.set(row.id, JSON.stringify({ text: row.text ?? "", size: Number(row.size ?? 0) }));
+  }
+  const enriched = await withInsights(env, list.map((row) => ({ ...row, originalText: texts.has(row.id) ? (JSON.parse(texts.get(row.id) as string) as { text: string }).text : "" })), false);
+  let budget = REPORT_TEXT_BUDGET;
+  const items = enriched.map((item, index) => {
+    const row = list[index];
+    const info = texts.has(row.id) ? JSON.parse(texts.get(row.id) as string) as { text: string; size: number } : { text: "", size: 0 };
+    const isAta = (row.classification ?? "").toLowerCase().includes("ata") && info.size > REPORT_TEXT_LIMIT;
+    let text: string | null = isAta ? null : info.text.slice(0, REPORT_TEXT_LIMIT);
+    let textNote: string | null = null;
+    if (isAta) textNote = "Ata de sessão de julgamento: o texto é muito extenso e não foi incluído. Consulte o item deste processo no sistema.";
+    else if (info.size > REPORT_TEXT_LIMIT) textNote = `Texto truncado em ${REPORT_TEXT_LIMIT.toLocaleString("pt-BR")} caracteres (o original tem ${info.size.toLocaleString("pt-BR")}). Veja o inteiro teor no sistema.`;
+    if (text !== null) {
+      if (text.length > budget) { text = null; textNote = "Texto omitido: o relatório atingiu o limite de tamanho. Gere o PDF de um período menor para incluir o texto."; }
+      else budget -= text.length;
+    }
+    return { ...item, text, textNote };
+  });
+  return json({ from, to, total, shown: items.length, truncated: total > items.length, items });
 }

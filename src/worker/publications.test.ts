@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, isCriminalPublication, linkPublicationProcess, listPublications, manausDate, nextBusinessDay, normalizeCnj, publicationsReport, publicationSubject, publicationUrgencyLevel } from "./publications";
+import { addCountedDays, calculateInternalDeadlines, classifyPublicationText, djenItemText, extractDeadline, formatCnj, isBusinessDay, isCriminalPublication, linkPublicationProcess, listPublications, manausDate, nextBusinessDay, normalizeCnj, publicationsReport, publicationsReportItems, publicationSubject, publicationUrgencyLevel } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
 describe("fuso operacional de intimações", () => {
@@ -191,6 +191,29 @@ describe("relatório de intimações", () => {
       ]));
       expect(data.byTribunal).toEqual(expect.arrayContaining([{ tribunal: "TJAM", total: 2 }, { tribunal: "TRT11", total: 1 }]));
       expect(data.deadlines).toEqual({ onTime: 1, missed: 1, pending: 1, noDeadline: 0 });
+    } finally { db.close(); }
+  });
+
+  it("itens do PDF: traz cada intimação com dados e texto, respeita os filtros, trunca texto enorme e não leva o texto de ata", async () => {
+    const { db, env, admin, insertPublication } = fixture();
+    try {
+      insertPublication("pub-1", { tribunal: "TJAM", operational_status: "new", published_on: dayOffset(-4), original_text: "SENTENÇA Julgo procedente o pedido. Publique-se." });
+      insertPublication("pub-2", { tribunal: "TRT11", operational_status: "new", published_on: dayOffset(-3), original_text: "x".repeat(25_000) });
+      insertPublication("pub-3", { tribunal: "TJAM", operational_status: "new", published_on: dayOffset(-2), original_text: "ata ".repeat(8_000) });
+      db.exec("UPDATE judicial_publications SET classification = 'Ata de sessão' WHERE id = 'pub-3'");
+      db.exec("INSERT INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES ('pub-1', 'lawyer-1', 'recipient'), ('pub-2', 'lawyer-2', 'recipient')");
+      const call = async (query = "") => await (await publicationsReportItems(env, admin, new URL("https://crm.test/api/publications/report/items" + query))).json() as { total: number; shown: number; truncated: boolean; items: Array<Record<string, any>> };
+      const all = await call();
+      expect(all).toMatchObject({ total: 3, shown: 3, truncated: false });
+      expect(all.items.map((item) => item.id)).toEqual(["pub-1", "pub-2", "pub-3"]); // ordem cronológica
+      expect(all.items[0]).toMatchObject({ text: "SENTENÇA Julgo procedente o pedido. Publique-se.", textNote: null });
+      expect(all.items[0].lawyers).toEqual(["Advogada Um"]);
+      expect(all.items[1].text).toHaveLength(20_000);
+      expect(all.items[1].textNote).toContain("truncado");
+      expect(all.items[2].text).toBeNull();
+      expect(all.items[2].textNote).toContain("Ata de sessão");
+      expect((await call("?tribunal=TRT11")).items.map((item) => item.id)).toEqual(["pub-2"]);
+      expect((await call("?lawyerId=lawyer-1")).items.map((item) => item.id)).toEqual(["pub-1"]);
     } finally { db.close(); }
   });
 

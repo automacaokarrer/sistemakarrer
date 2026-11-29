@@ -399,3 +399,71 @@
 :root[data-theme="dark"] .publication-detail-tabs { border-color: var(--theme-border); }
 :root[data-theme="dark"] .publication-detail-tabs button { color: var(--theme-text-muted); }
 :root[data-theme="dark"] .publication-detail-tabs button.active { color: var(--theme-text-strong); border-bottom-color: var(--theme-accent, #d8a85c); }
+
+/* ===== Relatório em PDF: padrão visual do escritório (faixa escura, dourado, logo) ===== */
+.report-include-text { display: flex; align-items: flex-start; gap: 10px; padding: 11px 13px; border: 1px solid #e2d9ce; border-radius: 12px; background: #fffdfa; cursor: pointer; }
+.report-include-text input { width: 18px; height: 18px; margin-top: 2px; accent-color: #c9972f; flex: 0 0 auto; }
+.report-include-text span { display: grid; gap: 2px; }
+.report-include-text strong { color: #3a2f24; font-size: 13px; }
+.report-include-text small { color: #6d6154; font-size: 11.5px; line-height: 1.45; }
+
+@page { size: A4; margin: 14mm 12mm 16mm; @bottom-right { content: "Página " counter(page) " de " counter(pages); font: 9px Montserrat, sans-serif; color: #8a7c69; } }
+
+@media print {
+  .publication-report-print { -webkit-print-color-adjust: exact; print-color-adjust: exact; max-width: none; padding: 0; }
+  .publication-report-print .prt-band { display: flex; align-items: center; gap: 22px; margin: 0 0 12px; padding: 14px 20px; border: 0; border-bottom: 4px solid #c9972f; border-radius: 10px 10px 0 0; background: #211a14; color: #f4e6c4; }
+  .publication-report-print .prt-band img { width: 150px; height: auto; flex: 0 0 auto; }
+  .publication-report-print .prt-band span { color: #d9b45a; font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+  .publication-report-print .prt-band h1 { margin: 3px 0 5px; color: #fff3d6; font-size: 24px; font-weight: 600; }
+  .publication-report-print .prt-band p { margin: 0; color: #e6d3a6; font-size: 11px; }
+  .publication-report-print .prt-filters { margin: 0 0 14px; padding: 8px 12px; border-left: 3px solid #c9972f; background: #f7f1e4; color: #51473c; font-size: 10px; line-height: 1.5; }
+  .publication-report-print-kpis div { border: 1px solid #e4d3a8; border-top: 3px solid #c9972f; background: #fffaf0; }
+  .publication-report-print-kpis strong { color: #2b2118; }
+  .publication-report-print-table h2 { border-bottom: 2px solid #c9972f; color: #2b2118; }
+  .prt-items-title { margin: 22px 0 10px; padding: 8px 14px; border-radius: 8px; background: #211a14; color: #f4e6c4; font-size: 14px; font-weight: 600; break-after: avoid; }
+  .prt-items-title span { margin-left: 8px; color: #d9b45a; font-weight: 700; }
+  .prt-note { margin: 0 0 10px; padding: 7px 10px; border: 1px dashed #c9972f; border-radius: 6px; color: #51473c; font-size: 10px; }
+  .prt-item { margin: 0 0 12px; padding: 0 0 10px; border: 1px solid #e4d3a8; border-radius: 8px; background: #fff; }
+  .prt-item > header { display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 12px; border-bottom: 2px solid #c9972f; border-radius: 7px 7px 0 0; background: #f7f1e4; break-after: avoid; }
+  .prt-item > header h3 { flex: 1; margin: 0; color: #2b2118; font-size: 12.5px; }
+  .prt-item > header em { padding: 1px 8px; border-radius: 999px; background: #a2432b; color: #fff; font-size: 9px; font-style: normal; font-weight: 700; }
+  .prt-index { display: grid; place-items: center; min-width: 22px; height: 22px; border-radius: 6px; background: #211a14; color: #f4e6c4; font-size: 10px; font-weight: 700; }
+  .prt-item dl { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 14px; margin: 0; padding: 9px 12px 4px; break-inside: avoid; }
+  .prt-item dl div { min-width: 0; }
+  .prt-item dt { color: #8a6c23; font-size: 8px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+  .prt-item dd { margin: 1px 0 0; color: #2b2522; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+  .prt-about, .prt-text { margin: 6px 12px 0; }
+  .prt-about { padding: 6px 9px; border-left: 3px solid #c9972f; background: #fbf7ee; break-inside: avoid; }
+  .prt-about b, .prt-text > b { display: block; margin-bottom: 2px; color: #8a6c23; font-size: 8px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+  .prt-about p { margin: 0; color: #2b2522; font-size: 10px; line-height: 1.5; }
+  .prt-text p { margin: 0 0 5px; color: #2b2522; font-size: 9.5px; line-height: 1.55; text-align: justify; overflow-wrap: anywhere; }
+  .prt-text p.prt-muted { color: #8a7c69; font-style: italic; text-align: left; }
+  .prt-footer { margin-top: 16px; padding-top: 6px; border-top: 1px solid #c9972f; color: #8a7c69; font-size: 8.5px; text-align: center; }
+}
+
+/* Modal do relatório no tema escuro: contraste (caixa de resumo, rótulos e opção do PDF) */
+:root[data-theme="dark"] .report-modal.report-modal .publication-report-preview-box { border-color: var(--theme-border-strong); background: var(--theme-surface-raised); }
+:root[data-theme="dark"] .report-modal.report-modal .publication-report-preview { color: var(--theme-text-strong); }
+:root[data-theme="dark"] .report-modal.report-modal .publication-report-preview-kpis .on-time { background: rgb(63 154 90 / 18%); color: #7fd49a; }
+:root[data-theme="dark"] .report-modal.report-modal .publication-report-preview-kpis .missed { background: rgb(212 88 74 / 18%); color: #f09a8c; }
+:root[data-theme="dark"] .report-modal.report-modal .publication-report-preview-kpis .pending { background: rgb(224 180 91 / 16%); color: #e8c277; }
+:root[data-theme="dark"] .report-modal.report-modal label > span, :root[data-theme="dark"] .report-modal.report-modal .modal-form-section header span { color: var(--theme-text-muted); }
+:root[data-theme="dark"] .report-modal.report-modal .modal-form-section header small { color: var(--theme-text-muted); }
+:root[data-theme="dark"] .report-modal.report-modal .report-include-text { border-color: var(--theme-border-strong); background: var(--theme-surface-raised); }
+:root[data-theme="dark"] .report-modal.report-modal .report-include-text strong { color: var(--theme-text-strong); }
+:root[data-theme="dark"] .report-modal.report-modal .report-include-text small { color: var(--theme-text-muted); }
+
+/* Impressão: cada relatório esconde "tudo que não é o seu"; como existem 3 (agenda, processos, intimações), as regras se escondiam
+   umas às outras e o PDF saía em branco. Só um deles existe na página por vez: este seletor, mais forte, garante que ele apareça. */
+@media print {
+  html body > .publication-report-print, html body > .calendar-report-print, html body > .process-report-print { display: block !important; }
+}
+@media print {
+  html, body { background: #fff !important; }
+  .publication-report-print .prt-text p, .publication-report-print .prt-about p, .publication-report-print .prt-item dd { color: #2b2522 !important; }
+  .publication-report-print .prt-text p.prt-muted { color: #8a7c69 !important; }
+}
+.report-modal .report-include-text { display: flex !important; align-items: flex-start; gap: 12px; width: 100%; }
+.report-modal .report-include-text input[type="checkbox"] { flex: 0 0 18px; width: 18px !important; min-width: 18px; height: 18px !important; min-height: 0 !important; margin: 3px 0 0; padding: 0 !important; border-radius: 4px; }
+.report-modal .report-include-text > span { display: grid; flex: 1; min-width: 0; gap: 3px; }
+.report-modal .report-include-text strong, .report-modal .report-include-text small { display: block; width: auto; }
