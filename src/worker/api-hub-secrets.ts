@@ -223,6 +223,16 @@ const SECRET_DEFINITIONS: Record<string, ApiHubSecretDefinition> = {
     whereToGet: "Mesmo formato internacional só dígitos.",
     usedFor: "Segundo destinatário do relatório diário automático.",
   },
+  ADMIN_WHATSAPP_PHONE: {
+    integration: "WhatsApp",
+    label: "WhatsApp do Administrador",
+    description: "Telefone do administrador para receber o relatório das 8h com as intimações que chegaram.",
+    critical: false,
+    editable: true,
+    showWhenMissing: true,
+    whereToGet: "Formato internacional, só dígitos. Ex.: 55 92 99XXX XXXX → 5592999XXXXXX",
+    usedFor: "Destino (junto com a Dra. Kariny e o Dr. Alysson) do relatório das 8h (Manaus): intimações que chegaram, processos e prazos.",
+  },
   ALYSSON_WHATSAPP_PHONE: {
     integration: "WhatsApp",
     label: "WhatsApp Dr. Alysson",

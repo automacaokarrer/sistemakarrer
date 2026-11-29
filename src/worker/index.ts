@@ -56,6 +56,7 @@ import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process
 import { legalReferralHistory, listLegalReferrals, listLegalTeam, updateLegalReferral } from "./legal-referrals";
 import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
 import { isContractsReportHour, sendContractsReports } from "./contracts-report";
+import { isMorningReportHour, sendMorningReports } from "./morning-report";
 import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
 import { listZApiChannels } from "./zapi-channels";
 import { handleMcpRoute } from "./mcp";
@@ -885,6 +886,12 @@ export default {
     const sync = scheduledPublicationSync(env).catch((reason) => {
       console.error(JSON.stringify({ event: "publications.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
     });
+    // 8h (Manaus): intimações que chegaram (processos e prazos) para a Dra. Kariny, o Dr. Alysson e o administrador.
+    if (isMorningReportHour(controller.scheduledTime)) {
+      ctx.waitUntil(sendMorningReports(env).catch((reason) => {
+        console.error(JSON.stringify({ event: "morning_whatsapp_report.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+      }));
+    }
     // 16h (Manaus): relatório de CONTRATOS para a Dra. Kariny e o Dr. Alysson — independente da sincronização e do relatório das 17h.
     if (isContractsReportHour(controller.scheduledTime)) {
       ctx.waitUntil(sendContractsReports(env).catch((reason) => {

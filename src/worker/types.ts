@@ -23,6 +23,7 @@ export interface SecretBindings {
   WEBSHARE_PASS?: string;
   KARINY_WHATSAPP_PHONE?: string;
   THIAGO_WHATSAPP_PHONE?: string;
+  ADMIN_WHATSAPP_PHONE?: string;
 }
 
 export interface AppEnv extends SecretBindings {
