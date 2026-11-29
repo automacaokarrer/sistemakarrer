@@ -37,6 +37,7 @@ for (const theme of ["dark", "light"] as const) {
           lost: { total: 73, items: lostItems }, responsaveis: [
             { nome: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", abertos: 114, hojeAmanha: 0, perdidos: 73, audiencias: 1, tipos: [{ tipo: "Intimação", total: 80 }, { tipo: "Sentença", total: 30 }], proximos: Array.from({ length: 60 }, (_, index) => ({ ...dayItems[index % 3], id: `px${index}`, dueOn: "2026-11-30", businessDays: 1 })), atrasados: lostItems },
             { nome: "Sem responsável", abertos: 18, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: [{ tipo: "Intimação", total: 18 }], proximos: [], atrasados: [] },
+            { nome: "RODRIGO ALENCAR DE ARRUDA CAMARA", origem: "equipe", userId: "u-r", abertos: 1, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: [{ tipo: "Intimação", total: 1 }], proximos: [item("rod1", { advogados: [], responsavel: null })], atrasados: [], tarefas: { abertas: 3, vencidas: 1, hoje: 0, lista: [{ id: "tk1", title: "Minutar réplica", dueOn: "2026-11-30", status: "todo", processCode: "KRR-2026-AB12", client: "CLIENTE DO RODRIGO", priority: "high" }, { id: "tk2", title: "Tarefa atrasada", dueOn: "2026-11-20", status: "todo", processCode: null, client: null, priority: "normal" }] } },
             ...["Dra. Kariny Exemplo", "Andresa Exemplo", "Rodrigo Exemplo", "Celine Exemplo"].map((nome) => ({ nome, abertos: 3, hojeAmanha: 1, perdidos: 0, audiencias: 0, tipos: [{ tipo: "Despacho", total: 3 }], proximos: [item("z-" + nome, { advogados: [nome], responsavel: nome })], atrasados: [] })),
           ],
           chegadas: { dia: "2026-11-27", hoje: false, total: 2, itens: [
@@ -66,7 +67,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByText("Ferramenta auxiliar:")).toBeVisible();
     // Guias: a primeira é a página construída; as demais mostram "Disponível em breve".
     const tabs = page.getByRole("tablist", { name: "Seções da Controladoria" });
-    await expect(tabs.getByRole("tab")).toHaveText([/Prazos e intimações/, /Processos parados.*em breve/, /Caixas.*em breve/, /Painel.*em breve/, /Meus prazos.*em breve/]);
+    await expect(tabs.getByRole("tab")).toHaveText([/Prazos e intimações/, /^Processos parados$/, /Caixas.*em breve/, /Painel.*em breve/, /Meus prazos.*em breve/]);
     await expect(tabs.getByRole("tab", { name: /Prazos e intimações/ })).toHaveAttribute("aria-selected", "true");
     await tabs.getByRole("tab", { name: /Caixas/ }).click();
     await expect(page.getByRole("tabpanel")).toContainText("Disponível em breve");
@@ -94,11 +95,19 @@ for (const theme of ["dark", "light"] as const) {
     const arrivalsBox = await page.locator(".controladoria-arrival").first().boundingBox();
     expect(peopleBox && arrivalsBox && peopleBox.y < arrivalsBox.y).toBe(true);
     const cards = page.locator(".controladoria-people article");
-    expect(await cards.count()).toBe(7); // 6 advogados + cartão Panorama da equipe
+    expect(await cards.count()).toBe(8); // 6 advogados + Rodrigo (equipe) + cartão Panorama da equipe
     const firstRowTops = await cards.evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
     expect(firstRowTops.slice(0, 5).every((top) => top === firstRowTops[0])).toBe(true);
     await expect(cards.first()).toContainText("Em aberto");
     await expect(cards.first()).toContainText("Vencidos");
+    // Rodrigo: não é advogado monitorado, mas tem cartão de equipe com as tarefas dele.
+    const rodrigo = page.locator(".controladoria-people article.is-team");
+    await expect(rodrigo).toContainText("RODRIGO ALENCAR DE ARRUDA CAMARA");
+    await expect(rodrigo).toContainText("Equipe ·");
+    await rodrigo.getByRole("tab", { name: /Tarefas/ }).click();
+    await expect(rodrigo.locator(".controladoria-task-row").first()).toContainText("Minutar réplica");
+    await expect(rodrigo.locator(".controladoria-task-row").nth(1)).toContainText("venceu há 8 dias");
+    await rodrigo.getByRole("tab", { name: /Em aberto/ }).click();
     const scroller = cards.first().locator(".controladoria-person-scroll");
     expect(await scroller.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true); // rolagem interna
     await expect(cards.first().locator(".controladoria-pager")).toContainText("1–50 de 60");

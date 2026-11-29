@@ -156,6 +156,32 @@ describe("responsáveis e intimações do dia", () => {
     expect(result.responsaveis.find((person: { nome: string }) => person.nome === "Bianca Exemplo")).toMatchObject({ abertos: 1, perdidos: 0 });
   });
 
+  it("quem não é advogado monitorado (ex.: o Rodrigo) ganha cartão de equipe com os prazos dos processos dele e as tarefas dele; advogados com usuário parecido mostram as próprias tarefas", async () => {
+    const { sqlite, add, call } = setup();
+    const today = manausDate();
+    const day = (offset: number) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+    const at = (offset: number) => `${day(offset)}T15:00:00.000Z`;
+    for (const [id, name] of [["u-r", "RODRIGO ALENCAR DE ARRUDA CAMARA"], ["u-a", "Alysson Exemplo"], ["u-x", "Pessoa Sem Nada"]]) sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified, active) VALUES (?, ?, ?, 'h', 's', 'attendant', 1, 1)").run(id, name, `${id}@k.test`);
+    sqlite.prepare("INSERT INTO legal_processes (id, internal_code, title, status, responsible_user_id) VALUES ('proc-r', 'KRR-R', 'Processo do Rodrigo', 'active', 'u-r')").run();
+    const mine = add({ due: day(5), client: "CLIENTE DO RODRIGO" });
+    sqlite.prepare("UPDATE judicial_publications SET process_id = 'proc-r' WHERE id = ?").run(mine);
+    add({ due: day(6) }); // de outro processo: não entra no cartão dele
+    sqlite.prepare("INSERT INTO tasks (id, process_id, title, status, priority, assignee_id, due_at) VALUES ('t1', 'proc-r', 'Minutar réplica', 'todo', 'high', 'u-r', ?), ('t2', NULL, 'Atrasada', 'in_progress', 'normal', 'u-r', ?), ('t3', NULL, 'Do advogado', 'todo', 'normal', 'u-a', ?), ('t4', NULL, 'Concluída', 'done', 'normal', 'u-r', ?)")
+      .run(at(2), at(-3), at(0), at(1));
+    const result = await call();
+    const people = result.responsaveis as Array<Record<string, any>>;
+    const rodrigo = people.find((person) => person.origem === "equipe");
+    expect(rodrigo).toMatchObject({ nome: "RODRIGO ALENCAR DE ARRUDA CAMARA", userId: "u-r", abertos: 1, perdidos: 0 });
+    expect(rodrigo?.proximos.map((item: { cliente: string }) => item.cliente)).toEqual(["CLIENTE DO RODRIGO"]);
+    expect(rodrigo?.tarefas).toMatchObject({ abertas: 2, vencidas: 1, hoje: 0 });
+    expect(rodrigo?.tarefas.lista.map((task: { title: string }) => task.title)).toEqual(["Atrasada", "Minutar réplica"]);
+    expect(rodrigo?.tarefas.lista[1]).toMatchObject({ processCode: "KRR-R", dueOn: day(2) });
+    const alysson = people.find((person) => person.nome === "Alysson Exemplo");
+    expect(alysson).toMatchObject({ origem: "advogado", userId: "u-a" });
+    expect(alysson?.tarefas).toMatchObject({ abertas: 1, hoje: 1 });
+    expect(people.filter((person) => person.origem === "equipe")).toHaveLength(1); // "Pessoa Sem Nada" e o Alysson não viram cartão de equipe
+  });
+
   it("lista as intimações capturadas no último dia com captura, com prazo quando houver", async () => {
     const { add, call } = setup();
     const today = manausDate();

@@ -4,6 +4,7 @@ import { loadDatajudView, refreshDatajudBatch } from "./datajud";
 import { holidaysFromDate } from "./holidays";
 import { addCountedDays, isBusinessDay, manausDate, nextBusinessDay, scopeWhere } from "./publications";
 import { buildInsights, type InsightInput } from "./publication-insights";
+import { similarUser } from "./name-match";
 import { suggestRecursalDeadlines } from "./recursal-rules";
 import { audit } from "./repository";
 import { postSystemNotice } from "./team-chat";
@@ -49,7 +50,67 @@ export interface SlimDeadline { id: string; dueOn: string; businessDays: number;
 const PERSON_LIST_CAP = 100;
 const slim = (item: ControladoriaItem): SlimDeadline => ({ id: item.id, dueOn: item.dueOn, businessDays: item.businessDays, titulo: item.titulo, tipo: item.tipo, cliente: item.cliente, contraparte: item.contraparte, cnj: item.cnj, origem: item.origem });
 
-interface ResponsibleEntry { nome: string; abertos: number; hojeAmanha: number; perdidos: number; audiencias: number; tipos: Map<string, number>; proximos: SlimDeadline[]; atrasados: SlimDeadline[] }
+/** Tarefa aberta de um membro da equipe (prazo da tarefa, não da intimação). */
+export interface SlimTask { id: string; title: string; dueOn: string | null; status: string; processCode: string | null; client: string | null; priority: string }
+interface TeamTasks { abertas: number; vencidas: number; hoje: number; lista: SlimTask[] }
+interface ResponsibleEntry { nome: string; abertos: number; hojeAmanha: number; perdidos: number; audiencias: number; tipos: Map<string, number>; proximos: SlimDeadline[]; atrasados: SlimDeadline[]; userId?: string | null; origem?: "advogado" | "equipe"; tarefas?: TeamTasks }
+
+/** Data (Manaus) de um instante ISO. */
+function manausDay(iso: string): string { return new Date(Date.parse(iso) - 4 * 3_600_000).toISOString().slice(0, 10); }
+
+/**
+ * Equipe além dos advogados monitorados: quem tem tarefas abertas ou processos sob sua responsabilidade mas NÃO é um advogado com OAB
+ * monitorada (ex.: o Rodrigo) ganha cartão próprio, com os prazos das intimações dos processos dele e as tarefas dele. Todo cartão cujo
+ * advogado casa com um usuário (pelo vínculo ou pelo nome) também mostra as tarefas desse usuário.
+ */
+async function attachTeam(env: AppEnv, responsibles: Map<string, ResponsibleEntry>, openAll: ControladoriaItem[], today: string, tomorrow: string): Promise<void> {
+  try {
+    const users = (await env.DB.prepare("SELECT id, name FROM users WHERE active = 1 AND email_verified = 1").all<{ id: string; name: string }>()).results ?? [];
+    if (!users.length) return;
+    const userById = new Map(users.map((user) => [user.id, user]));
+    const lawyerLinks = new Map(((await env.DB.prepare("SELECT lower(trim(full_name)) AS name, user_id AS userId FROM monitored_lawyers WHERE user_id IS NOT NULL").all<{ name: string; userId: string }>()).results ?? []).map((row) => [row.name, row.userId]));
+    const cardUser = new Map<string, string>();
+    for (const [name, entry] of responsibles) {
+      if (name === "Sem responsável") continue;
+      const linked = lawyerLinks.get(name.trim().toLowerCase());
+      const matched = linked && userById.has(linked) ? linked : similarUser([name], users);
+      if (matched) { cardUser.set(name, matched); entry.userId = matched; entry.origem = "advogado"; }
+    }
+    const tasksRows = (await env.DB.prepare(`SELECT t.id, t.title, t.status, t.priority, t.due_at AS dueAt, t.assignee_id AS assigneeId, lp.internal_code AS processCode,
+        (SELECT pp.name FROM process_parties pp WHERE pp.process_id = lp.id AND pp.role = 'client' LIMIT 1) AS client
+      FROM tasks t LEFT JOIN legal_processes lp ON lp.id = t.process_id
+      WHERE t.status NOT IN ('done', 'cancelled') AND t.assignee_id IS NOT NULL ORDER BY t.due_at IS NULL, t.due_at ASC LIMIT 1500`).all<{ id: string; title: string; status: string; priority: string; dueAt: string | null; assigneeId: string; processCode: string | null; client: string | null }>()).results ?? [];
+    const tasksByUser = new Map<string, TeamTasks>();
+    for (const row of tasksRows) {
+      const dueOn = row.dueAt ? manausDay(row.dueAt) : null;
+      const group = tasksByUser.get(row.assigneeId) ?? { abertas: 0, vencidas: 0, hoje: 0, lista: [] };
+      group.abertas += 1;
+      if (dueOn && dueOn < today) group.vencidas += 1;
+      if (dueOn === today) group.hoje += 1;
+      if (group.lista.length < PERSON_LIST_CAP) group.lista.push({ id: row.id, title: row.title, dueOn, status: row.status, processCode: row.processCode, client: row.client, priority: row.priority });
+      tasksByUser.set(row.assigneeId, group);
+    }
+    const owners = new Map(((await env.DB.prepare("SELECT id, responsible_user_id AS userId FROM legal_processes WHERE status = 'active' AND responsible_user_id IS NOT NULL LIMIT 5000").all<{ id: string; userId: string }>()).results ?? []).map((row) => [row.id, row.userId]));
+    const matchedUsers = new Set(cardUser.values());
+    // Cartão de quem não é advogado monitorado, mas tem processo ou tarefa.
+    const candidates = new Set<string>([...tasksByUser.keys(), ...owners.values()]);
+    for (const userId of candidates) {
+      if (matchedUsers.has(userId) || !userById.has(userId)) continue;
+      const entry: ResponsibleEntry = { nome: userById.get(userId)!.name, abertos: 0, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: new Map(), proximos: [], atrasados: [], userId, origem: "equipe" };
+      for (const item of openAll.slice().sort((x, y) => x.dueOn.localeCompare(y.dueOn))) {
+        if (!item.processId || owners.get(item.processId) !== userId) continue;
+        if (item.dueOn < today) { entry.perdidos += 1; if (entry.atrasados.length < PERSON_LIST_CAP) entry.atrasados.push(slim(item)); } else { entry.abertos += 1; if (entry.proximos.length < PERSON_LIST_CAP) entry.proximos.push(slim(item)); }
+        if (item.dueOn === today || item.dueOn === tomorrow) entry.hojeAmanha += 1;
+        entry.tipos.set(item.tipo, (entry.tipos.get(item.tipo) ?? 0) + 1);
+      }
+      responsibles.set(`equipe:${userId}`, entry);
+    }
+    for (const entry of responsibles.values()) if (entry.userId) entry.tarefas = tasksByUser.get(entry.userId) ?? { abertas: 0, vencidas: 0, hoje: 0, lista: [] };
+    // Só entra cartão de equipe que tem algo para mostrar.
+    for (const [key, entry] of [...responsibles]) if (entry.origem === "equipe" && !entry.abertos && !entry.perdidos && !entry.tarefas?.abertas) responsibles.delete(key);
+  } catch { /* usuários/tarefas indisponíveis: segue só com os advogados */ }
+}
+
 
 export interface ControladoriaArrival extends Omit<ControladoriaItem, "dueOn" | "businessDays"> {
   dueOn: string | null; businessDays: number | null; capturadaEm: string; publicadaEm: string | null; orgao: string | null; classe: string | null;
@@ -297,6 +358,8 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
     }
   }
 
+  await attachTeam(env, responsibles, openAll, today, tomorrow);
+
   // "Intimações do dia": as capturadas hoje; se hoje ainda não chegou nada, as do último dia com captura (a data vem junto).
   const arrivalListValues: Array<string | number> = [];
   const arrivalListScope = scopeWhere(user, arrivalListValues);
@@ -331,7 +394,7 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
     month: { ref: month, total: [...monthDays.values()].reduce((sum, entry) => sum + entry.open, 0), days: [...monthDays.entries()].map(([date, entry]) => ({ date, ...entry })).sort((a, b) => a.date.localeCompare(b.date)) },
     selectedDay: { date: defaultDay, items: dayItems },
     lost: { total: lost.length, items: lost.slice(lostOffset, lostOffset + PAGE_SIZE) },
-    responsaveis: [...responsibles.values()].sort((a, b) => b.perdidos + b.abertos - (a.perdidos + a.abertos)).map((entry) => ({ ...entry, tipos: [...entry.tipos.entries()].map(([tipo, total]) => ({ tipo, total })).sort((x, y) => y.total - x.total).slice(0, 4) })),
+    responsaveis: [...responsibles.values()].sort((a, b) => b.perdidos + b.abertos + (b.tarefas?.abertas ?? 0) - (a.perdidos + a.abertos + (a.tarefas?.abertas ?? 0))).map((entry) => ({ ...entry, tipos: [...entry.tipos.entries()].map(([tipo, total]) => ({ tipo, total })).sort((x, y) => y.total - x.total).slice(0, 4) })),
     chegadas: { dia: arrivalDay, hoje: arrivalDay === today, total: arrivalItems.length, itens: arrivalItems },
     filtros: { tribunais, tipos },
     regras: { sugeridasNaoValidadas: items.filter((item) => item.origem === "regra" && !item.done).length },

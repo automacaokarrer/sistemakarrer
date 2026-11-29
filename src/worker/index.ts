@@ -64,6 +64,7 @@ import { clientIp, consumeHit } from "./rate-limit";
 import { appOrigin, listMcpConnections, revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
 import { requestAiCredit } from "./ai-credits";
+import { controladoriaStalled } from "./controladoria-stalled";
 import { controladoriaAssignees, createControladoriaTasks, undoControladoriaTask } from "./controladoria-task";
 import { controladoriaDatajud, controladoriaOverview, requestDatajudRefresh, requestRedistribution } from "./controladoria";
 import { backfillPublicationAnalysis } from "./publication-analysis";
@@ -479,6 +480,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && pathname === "/api/controladoria/datajud/refresh") {
     requireAnyPermission(user, ["publications", "settings"]);
     return requestDatajudRefresh(request, env, user, ctx);
+  }
+  if (method === "GET" && pathname === "/api/controladoria/stalled") {
+    requireAnyPermission(user, ["processes", "publications", "settings"]);
+    return controladoriaStalled(env, user, url);
   }
   if (method === "GET" && pathname === "/api/controladoria/assignees") {
     requireAnyPermission(user, ["publications", "settings"]);

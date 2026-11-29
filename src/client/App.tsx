@@ -554,7 +554,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "calendar" && (user.permissions.agenda || user.role === "admin") && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "tasks" && (user.permissions.tasks || user.role === "admin") && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "publications" && (user.permissions.publications || user.role === "admin") && <PublicationsPage currentUser={user} />}
-        {view === "controladoria" && (user.permissions.publications || user.role === "admin") && <ControladoriaPage onOpenPublications={() => navigate("publications")} />}
+        {view === "controladoria" && (user.permissions.publications || user.role === "admin") && <ControladoriaPage onOpenPublications={() => navigate("publications")} onOpenProcess={user.permissions.processes || user.role === "admin" ? (processId) => { setProcessOpenId(processId); navigate("processes"); } : undefined} />}
         {view === "legal" && (user.permissions.legal || user.role === "admin") && <LegalPage currentUserId={user.id} canRegisterProcess={Boolean(user.permissions.processes || user.role === "admin")} onRegisterProcess={(prefill) => { setProcessPrefill(prefill); navigate("processes"); }} onOpenLead={(conversationId) => { setSelectedId(conversationId); navigate("lead", conversationId); }} onOpenProcess={(processId) => { setProcessOpenId(processId); navigate("processes"); }} />}
         {view === "settings" && user.role === "admin" && <SettingsPage currentUser={user} />}
         {view === "activity" && user.role === "admin" && <ActivityPage />}

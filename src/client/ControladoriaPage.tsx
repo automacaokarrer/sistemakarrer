@@ -1,6 +1,8 @@
 import { AlertTriangle, CalendarCheck, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, FileText, Gavel, Hourglass, Inbox, Landmark, LayoutDashboard, ListTodo, LoaderCircle, RefreshCw, Repeat2, Scale, Search, ShieldAlert, Users } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import { formatCnj, isoLabel, PAGE_SIZE, Pager } from "./controladoria-shared";
+import { StalledTab } from "./ControladoriaStalled";
 import { legalTextParagraphs } from "./legal-text";
 import { ModalActions, ModalShell } from "./ui/ModalShell";
 import "./controladoria.css";
@@ -16,7 +18,9 @@ interface Item {
 }
 interface Arrival extends Omit<Item, "dueOn" | "businessDays"> { dueOn: string | null; businessDays: number | null; capturadaEm: string; publicadaEm: string | null; orgao: string | null; classe: string | null; determinacao: string | null; providencia: string | null; atencao: string[] }
 interface Slim { id: string; dueOn: string; businessDays: number; titulo: string; tipo: string; cliente: string | null; contraparte: string | null; cnj: string | null; origem: "texto" | "regra" }
-interface Person { nome: string; abertos: number; hojeAmanha: number; perdidos: number; audiencias: number; tipos: Array<{ tipo: string; total: number }>; proximos: Slim[]; atrasados: Slim[] }
+interface SlimTask { id: string; title: string; dueOn: string | null; status: string; processCode: string | null; client: string | null; priority: string }
+interface Person {
+  userId?: string | null; origem?: "advogado" | "equipe"; tarefas?: { abertas: number; vencidas: number; hoje: number; lista: SlimTask[] }; nome: string; abertos: number; hojeAmanha: number; perdidos: number; audiencias: number; tipos: Array<{ tipo: string; total: number }>; proximos: Slim[]; atrasados: Slim[] }
 interface DatajudData {
   status: string; classe: string | null; assuntos: string[]; orgaoJulgador: string | null; sistema: string | null; dataAjuizamento: string | null; ultimaAtualizacao: string | null; totalMovimentos: number; fetchedAt: string | null; message: string | null;
   facts: { ultimaMovimentacao: { nome: string; data: string } | null; aguardandoConclusao: { desde: string } | null; sentenca: { tipo: string; data: string } | null; transitoEmJulgado: string | null; arquivadoEm: string | null; recursosInterpostos: number; audiencias: Array<{ nome: string; data: string }> } | null;
@@ -38,7 +42,7 @@ interface Filters { q: string; tribunal: string; tipo: string; desfecho: string 
 type TabId = "prazos" | "parados" | "caixas" | "painel" | "meus";
 const TABS: Array<{ id: TabId; label: string; ready: boolean; icon: typeof Hourglass; title: string; text: string }> = [
   { id: "prazos", label: "Prazos e intimações", ready: true, icon: CalendarDays, title: "Prazos e intimações", text: "" },
-  { id: "parados", label: "Processos parados", ready: false, icon: Hourglass, title: "Processos parados", text: "Vai mostrar os processos que estão há muito tempo sem movimentação, para a equipe agir antes que algo se perca." },
+  { id: "parados", label: "Processos parados", ready: true, icon: Hourglass, title: "Processos parados", text: "Vai mostrar os processos que estão há muito tempo sem movimentação, para a equipe agir antes que algo se perca." },
   { id: "caixas", label: "Caixas", ready: false, icon: Inbox, title: "Caixas", text: "Vai organizar os processos em caixas por fase de trabalho, para cada setor ver o que está na sua fila." },
   { id: "painel", label: "Painel", ready: false, icon: LayoutDashboard, title: "Painel", text: "Vai reunir os números gerais da operação jurídica em um só lugar, com a visão da equipe inteira." },
   { id: "meus", label: "Meus prazos", ready: false, icon: CalendarCheck, title: "Meus prazos", text: "Vai listar só os prazos direcionados a você, com o que vence primeiro no topo." },
@@ -54,7 +58,6 @@ const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "jul
 const WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const OUTCOME_FILTERS: Array<[string, string]> = [["", "Todas"], ["procedente", "Procedente"], ["parcialmente_procedente", "Procedente em parte"], ["improcedente", "Improcedente"], ["extinto", "Extinto"], ["homologado", "Homologado"], ["desprovido", "Recurso desprovido"], ["provido", "Recurso provido"]];
 
-function isoLabel(value: string): string { const [year, month, day] = value.split("-"); return `${day}/${month}/${year}`; }
 function shortLabel(value: string): string { const [, month, day] = value.split("-"); return `${day}/${month}`; }
 function longDay(value: string): string {
   const date = new Date(`${value}T12:00:00Z`);
@@ -71,12 +74,8 @@ function dueLabel(item: { businessDays: number }): string {
   if (item.businessDays > 0) return `${days} ${days === 1 ? "dia út." : "dias út."}`;
   return `venceu há ${days} ${days === 1 ? "dia út." : "dias út."}`;
 }
-function formatCnj(value: string | null): string {
-  const digits = (value ?? "").replace(/\D/g, "");
-  return digits.length === 20 ? `${digits.slice(0, 7)}-${digits.slice(7, 9)}.${digits.slice(9, 13)}.${digits.slice(13, 14)}.${digits.slice(14, 16)}.${digits.slice(16)}` : value ?? "Processo sem número";
-}
 
-export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: () => void }) {
+export function ControladoriaPage({ onOpenPublications, onOpenProcess }: { onOpenPublications: () => void; onOpenProcess?: (processId: string) => void }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -198,7 +197,9 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
       {TABS.map((item) => <button key={item.id} id={`controladoria-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls="controladoria-panel" tabIndex={tab === item.id ? 0 : -1} className={tab === item.id ? "active" : ""} onClick={() => setTab(item.id)}>{item.label}{!item.ready && <em>em breve</em>}</button>)}
     </nav>
 
-    {tab !== "prazos" && (() => {
+    {tab === "parados" && <StalledTab onOpenProcess={onOpenProcess} />}
+
+    {tab !== "prazos" && tab !== "parados" && (() => {
       const current = TABS.find((item) => item.id === tab) ?? TABS[1];
       const Icon = current.icon;
       return <section id="controladoria-panel" role="tabpanel" className="card controladoria-soon" aria-label={current.title}>
@@ -220,7 +221,7 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
       <Kpi label="Audiências · 7 dias" value={kpis?.audiencias7d} hint="data informada no texto" />
     </div>
 
-    <ResponsiblesBlock people={overview?.responsaveis ?? []} loading={loading && !overview} onText={setTextItem} />
+    <ResponsiblesBlock people={overview?.responsaveis ?? []} loading={loading && !overview} today={overview?.today ?? ""} onText={setTextItem} />
     <ArrivalsBlock data={overview?.chegadas} loading={loading && !overview} creating={creating} onText={(item) => setTextItem(item as Item)} onCreate={openCreate} onUndo={(id) => void undoTask(id)} onOpenPublications={onOpenPublications} />
 
     <div className="card controladoria-filters" role="search" aria-label="Filtros">
@@ -298,30 +299,56 @@ function slimToItem(entry: Slim): Item {
   return { ...entry, done: false, categoria: null, categoriaLabel: null, desfecho: null, desfechoLabel: null, tribunal: null, responsavel: null, baseLegal: null, processId: null, officialUrl: null, audiencia: null, advogados: [] };
 }
 
-function PersonCard({ person, onText }: { person: Person; onText: (item: Item) => void }) {
-  const [tab, setTab] = useState<"abertos" | "vencidos">(person.abertos > 0 || person.perdidos === 0 ? "abertos" : "vencidos");
+function initialTab(person: Person): "abertos" | "vencidos" | "tarefas" {
+  if (person.abertos > 0) return "abertos";
+  if (person.perdidos > 0) return "vencidos";
+  return person.tarefas && person.tarefas.abertas > 0 ? "tarefas" : "abertos";
+}
+
+function taskDueLabel(task: SlimTask, today: string): { text: string; tone: "danger" | "warn" | "" } {
+  if (!task.dueOn) return { text: "sem prazo", tone: "" };
+  const days = Math.round((Date.parse(`${task.dueOn}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+  if (days < 0) return { text: `venceu há ${-days} ${-days === 1 ? "dia" : "dias"}`, tone: "danger" };
+  if (days === 0) return { text: "hoje", tone: "warn" };
+  return { text: `em ${days} ${days === 1 ? "dia" : "dias"}`, tone: days <= 1 ? "warn" : "" };
+}
+
+function PersonCard({ person, today, onText }: { person: Person; today: string; onText: (item: Item) => void }) {
+  const [tab, setTab] = useState<"abertos" | "vencidos" | "tarefas">(() => initialTab(person));
   const [page, setPage] = useState(0);
+  const tasks = person.tarefas;
+  const taskList = tasks?.lista ?? [];
   const list = tab === "abertos" ? person.proximos : person.atrasados;
   const total = tab === "abertos" ? person.abertos : person.perdidos;
+  const listLength = tab === "tarefas" ? taskList.length : list.length;
   const shown = list.slice(page * PERSON_PAGE, (page + 1) * PERSON_PAGE);
-  return <article className={person.perdidos > 0 ? "has-lost" : ""}>
-    <header><span className="controladoria-avatar" aria-hidden="true">{initials(person.nome)}</span><div><strong title={person.nome}>{person.nome}</strong><small>{person.abertos + person.perdidos} {person.abertos + person.perdidos === 1 ? "prazo no total" : "prazos no total"}</small></div></header>
+  const shownTasks = taskList.slice(page * PERSON_PAGE, (page + 1) * PERSON_PAGE);
+  const select = (next: "abertos" | "vencidos" | "tarefas") => { setTab(next); setPage(0); };
+  const totalDeadlines = person.abertos + person.perdidos;
+  return <article className={`${person.perdidos > 0 ? "has-lost" : ""}${person.origem === "equipe" ? " is-team" : ""}`}>
+    <header><span className="controladoria-avatar" aria-hidden="true">{initials(person.nome)}</span><div><strong title={person.nome}>{person.nome}</strong><small>{person.origem === "equipe" ? "Equipe · " : ""}{totalDeadlines} {totalDeadlines === 1 ? "prazo de intimação" : "prazos de intimação"}{tasks ? ` · ${tasks.abertas} ${tasks.abertas === 1 ? "tarefa" : "tarefas"}` : ""}</small></div></header>
     <dl>
       <div><dd>{person.abertos}</dd><dt>em aberto</dt></div>
       <div><dd className={person.hojeAmanha ? "warn" : ""}>{person.hojeAmanha}</dd><dt>hoje/amanhã</dt></div>
       <div><dd className={person.perdidos ? "danger" : ""}>{person.perdidos}</dd><dt>perdidos</dt></div>
-      <div><dd>{person.audiencias}</dd><dt>audiências 7d</dt></div>
+      {person.origem === "equipe" && tasks ? <div><dd className={tasks.vencidas ? "danger" : ""}>{tasks.abertas}</dd><dt>tarefas abertas</dt></div> : <div><dd>{person.audiencias}</dd><dt>audiências 7d</dt></div>}
     </dl>
     {person.tipos.length > 0 && <div className="controladoria-person-types">{person.tipos.map((entry) => <span key={entry.tipo}>{entry.tipo} <b>{entry.total}</b></span>)}</div>}
-    <div className="controladoria-person-tabs" role="tablist" aria-label={`Prazos de ${person.nome}`}>
-      <button type="button" role="tab" aria-selected={tab === "abertos"} className={tab === "abertos" ? "active" : ""} onClick={() => { setTab("abertos"); setPage(0); }}>Em aberto <b>{person.abertos}</b></button>
-      <button type="button" role="tab" aria-selected={tab === "vencidos"} className={`${tab === "vencidos" ? "active " : ""}danger`} onClick={() => { setTab("vencidos"); setPage(0); }}>Vencidos <b>{person.perdidos}</b></button>
+    <div className={`controladoria-person-tabs${tasks ? " three" : ""}`} role="tablist" aria-label={`Prazos de ${person.nome}`}>
+      <button type="button" role="tab" aria-selected={tab === "abertos"} className={tab === "abertos" ? "active" : ""} onClick={() => select("abertos")}>Em aberto <b>{person.abertos}</b></button>
+      <button type="button" role="tab" aria-selected={tab === "vencidos"} className={`${tab === "vencidos" ? "active " : ""}danger`} onClick={() => select("vencidos")}>Vencidos <b>{person.perdidos}</b></button>
+      {tasks && <button type="button" role="tab" aria-selected={tab === "tarefas"} className={`${tab === "tarefas" ? "active " : ""}tasks`} onClick={() => select("tarefas")}>Tarefas <b>{tasks.abertas}</b></button>}
     </div>
-    {shown.length ? <div className="controladoria-person-scroll" tabIndex={0} aria-label="Lista de prazos (role para ver todos)"><ul>{shown.map((item) => <li key={item.id}><button type="button" onClick={() => onText(slimToItem(item))} title="Abrir o inteiro teor">
-      <b>{shortLabel(item.dueOn)}</b><span><strong>{item.titulo}</strong><small>{item.cliente ?? "Parte não identificada"} · {formatCnj(item.cnj)}</small></span><em className={item.businessDays < 0 ? "danger" : ""}>{dueLabel(item)}</em></button></li>)}</ul></div>
-      : <p className="controladoria-empty controladoria-person-empty">{tab === "abertos" ? "Nenhum prazo em aberto." : "Nenhum prazo vencido."}</p>}
-    <Pager page={page} total={list.length} size={PERSON_PAGE} onPage={setPage} compact />
-    {total > list.length && <small className="controladoria-more-note">Mostrando os {list.length} mais {tab === "abertos" ? "próximos" : "antigos"} de {total}. Use os filtros da página para ver os demais.</small>}
+    {tab === "tarefas"
+      ? shownTasks.length ? <div className="controladoria-person-scroll" tabIndex={0} aria-label="Tarefas abertas (role para ver todas)"><ul>{shownTasks.map((task) => { const due = taskDueLabel(task, today); return <li key={task.id}><div className="controladoria-task-row">
+          <b>{task.dueOn ? shortLabel(task.dueOn) : "—"}</b><span><strong>{task.title}</strong><small>{[task.processCode, task.client].filter(Boolean).join(" · ") || "Sem processo vinculado"}</small></span><em className={due.tone}>{due.text}</em></div></li>; })}</ul></div>
+        : <p className="controladoria-empty controladoria-person-empty">Nenhuma tarefa aberta.</p>
+      : shown.length ? <div className="controladoria-person-scroll" tabIndex={0} aria-label="Lista de prazos (role para ver todos)"><ul>{shown.map((item) => <li key={item.id}><button type="button" onClick={() => onText(slimToItem(item))} title="Abrir o inteiro teor">
+        <b>{shortLabel(item.dueOn)}</b><span><strong>{item.titulo}</strong><small>{item.cliente ?? "Parte não identificada"} · {formatCnj(item.cnj)}</small></span><em className={item.businessDays < 0 ? "danger" : ""}>{dueLabel(item)}</em></button></li>)}</ul></div>
+        : <p className="controladoria-empty controladoria-person-empty">{tab === "abertos" ? (person.origem === "equipe" ? "Nenhuma intimação com prazo nos processos dele(a)." : "Nenhum prazo em aberto.") : "Nenhum prazo vencido."}</p>}
+    <Pager page={page} total={listLength} size={PERSON_PAGE} onPage={setPage} compact />
+    {tab !== "tarefas" && total > list.length && <small className="controladoria-more-note">Mostrando os {list.length} mais {tab === "abertos" ? "próximos" : "antigos"} de {total}. Use os filtros da página para ver os demais.</small>}
+    {person.origem === "equipe" && tab !== "tarefas" && <small className="controladoria-more-note">Prazos das intimações dos processos em que {person.nome.split(" ")[0]} é o responsável. As tarefas dele(a) ficam na aba Tarefas.</small>}
   </article>;
 }
 
@@ -353,10 +380,10 @@ function TeamSummary({ people }: { people: Person[] }) {
   </article>;
 }
 
-function ResponsiblesBlock({ people, loading, onText }: { people: Person[]; loading: boolean; onText: (item: Item) => void }) {
+function ResponsiblesBlock({ people, loading, today, onText }: { people: Person[]; loading: boolean; today: string; onText: (item: Item) => void }) {
   return <div className="card controladoria-block">
     <header className="controladoria-block-head"><div><h2>Por responsável <b>{people.length}</b></h2><small>Prazos reais de cada advogado monitorado. Uma intimação dirigida a dois advogados conta para os dois.</small></div><Users size={19} /></header>
-    {people.length ? <div className="controladoria-people">{people.map((person) => <PersonCard key={person.nome} person={person} onText={onText} />)}<TeamSummary people={people} /></div> : <p className="controladoria-empty">{loading ? "Carregando..." : "Nenhum prazo em aberto para distribuir."}</p>}
+    {people.length ? <div className="controladoria-people">{people.map((person) => <PersonCard key={`${person.origem ?? "a"}:${person.nome}`} person={person} today={today} onText={onText} />)}<TeamSummary people={people} /></div> : <p className="controladoria-empty">{loading ? "Carregando..." : "Nenhum prazo em aberto para distribuir."}</p>}
   </div>;
 }
 
@@ -462,24 +489,7 @@ function AndamentoModal({ item, onClose }: { item: Item; onClose: () => void }) 
   </ModalShell>;
 }
 
-const PAGE_SIZE = 10;
 
-/** Paginação de 10 em 10 (a lista do dia é cortada na tela; os perdidos vêm do servidor já por página). */
-function Pager({ page, total, onPage, size = PAGE_SIZE, compact }: { page: number; total: number; onPage: (page: number) => void; size?: number; compact?: boolean }) {
-  const pages = Math.max(1, Math.ceil(total / size));
-  if (total <= size) return null;
-  const from = page * size + 1;
-  const to = Math.min(total, (page + 1) * size);
-  const numbers = Array.from({ length: pages }, (_, index) => index).filter((index) => index === 0 || index === pages - 1 || Math.abs(index - page) <= 1);
-  return <nav className={`controladoria-pager${compact ? " compact" : ""}`} aria-label="Paginação">
-    <span>{from}–{to} de {total}</span>
-    <div>
-      <button type="button" onClick={() => onPage(page - 1)} disabled={page === 0} aria-label="Página anterior"><ChevronLeft size={14} /></button>
-      {numbers.map((index, position) => <span key={index} className="controladoria-pager-item">{position > 0 && index - numbers[position - 1] > 1 && <i>…</i>}<button type="button" className={index === page ? "active" : ""} aria-current={index === page ? "page" : undefined} onClick={() => onPage(index)}>{index + 1}</button></span>)}
-      <button type="button" onClick={() => onPage(page + 1)} disabled={page >= pages - 1} aria-label="Próxima página"><ChevronRight size={14} /></button>
-    </div>
-  </nav>;
-}
 
 interface PublicationDetail {
   originalText?: string; officialUrl?: string | null; courtBody?: string | null; proceduralClass?: string | null; communicationType?: string | null;
