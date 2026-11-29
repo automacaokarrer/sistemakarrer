@@ -115,7 +115,7 @@ for (const theme of ["dark", "light"] as const) {
     await cards.first().getByRole("tab", { name: /Vencidos/ }).click();
     await expect(cards.first().locator(".controladoria-person-scroll li").first()).toContainText("venceu há 1 dia út.");
     await cards.first().getByRole("tab", { name: /^Em aberto/ }).click();
-    const heights = await cards.evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().height)));
+    const heights = await page.locator(".controladoria-people article:not(.controladoria-summary)").evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().height)));
     expect(new Set(heights).size).toBe(1); // todos do mesmo tamanho, a lista rola por dentro
     await expect(page.locator(".controladoria-summary")).toContainText("Quem tem mais prazos vencidos");
     await expect(cards.first()).toContainText("PAULA FRANCINETE PEREIRA DE SOUZA");

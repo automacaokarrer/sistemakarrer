@@ -370,12 +370,16 @@ function TeamSummary({ people }: { people: Person[] }) {
   const first = (name: string) => name.replace(/^(dr\.?|dra\.?)\s+/i, "").split(/\s+/)[0];
   return <article className="controladoria-summary">
     <header><span className="controladoria-avatar" aria-hidden="true"><Users size={18} /></span><div><strong>Panorama da equipe</strong><small>{team.length} {team.length === 1 ? "advogado monitorado" : "advogados monitorados"}</small></div></header>
+    <div className="controladoria-summary-cols">
+      <section>
     <h3 className="danger">Quem tem mais prazos vencidos</h3>
     <ol className="controladoria-ranking">{byLost.map((person) => <li key={person.nome}><span title={person.nome}>{first(person.nome)}</span><div className="bar"><i style={{ width: `${Math.round((person.perdidos / maxLost) * 100)}%` }} /></div><b className={person.perdidos ? "danger" : ""}>{person.perdidos}</b></li>)}</ol>
     <h3>Em dia (sem prazo vencido)</h3>
     <p className="controladoria-summary-text">{onTime.length ? onTime.map((person) => `${first(person.nome)} (${person.abertos} em aberto)`).join(" · ") : "Nenhum advogado está sem prazo vencido."}</p>
-    {nextUp.length > 0 && <><h3>Próximos prazos da equipe</h3><ul className="controladoria-summary-list">{nextUp.map(({ entry, who }) => <li key={entry.id}><b>{shortLabel(entry.dueOn)}</b><span><strong>{entry.titulo}</strong><small>{who.map(first).join(", ")} · {entry.cliente ?? "Parte não identificada"}</small></span></li>)}</ul></>}
-    {oldest.length > 0 && <><h3 className="danger">Mais antigos sem baixa</h3><ul className="controladoria-summary-list">{oldest.map(({ entry, who }) => <li key={entry.id}><b>{shortLabel(entry.dueOn)}</b><span><strong>{entry.titulo}</strong><small>{who.map(first).join(", ")} · {dueLabel(entry)}</small></span></li>)}</ul></>}
+      </section>
+      {nextUp.length > 0 && <section><><h3>Próximos prazos da equipe</h3><ul className="controladoria-summary-list">{nextUp.map(({ entry, who }) => <li key={entry.id}><b>{shortLabel(entry.dueOn)}</b><span><strong>{entry.titulo}</strong><small>{who.map(first).join(", ")} · {entry.cliente ?? "Parte não identificada"}</small></span></li>)}</ul></></section>}
+      {oldest.length > 0 && <section><><h3 className="danger">Mais antigos sem baixa</h3><ul className="controladoria-summary-list">{oldest.map(({ entry, who }) => <li key={entry.id}><b>{shortLabel(entry.dueOn)}</b><span><strong>{entry.titulo}</strong><small>{who.map(first).join(", ")} · {dueLabel(entry)}</small></span></li>)}</ul></></section>}
+    </div>
     <small className="controladoria-more-note">Prazos vencidos = prazo calculado a partir do texto da intimação que ainda não foi baixado como cumprido.</small>
   </article>;
 }

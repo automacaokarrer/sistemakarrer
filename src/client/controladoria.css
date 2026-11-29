@@ -365,3 +365,11 @@
 .controladoria-person-tabs.three button { gap: 4px; font-size: 10.5px; letter-spacing: -.01em; }
 .controladoria-person-tabs.three button b { padding: 0 5px; font-size: 10px; }
 .controladoria-people dl div { flex-wrap: wrap; row-gap: 0; }
+
+/* Panorama da equipe: largura total, dados na horizontal (sem espaço vazio nem corte embaixo). */
+.controladoria-people .controladoria-summary { grid-column: 1 / -1; height: auto; max-height: none; overflow: visible; padding: 16px 18px; gap: 14px; }
+.controladoria-summary-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 24px; align-items: start; }
+.controladoria-summary-cols section { display: grid; align-content: start; gap: 9px; min-width: 0; }
+.controladoria-summary-text { line-height: 1.55; }
+.controladoria-summary .controladoria-more-note { margin-top: 0; }
+@media (max-width: 640px) { .controladoria-people .controladoria-summary { height: auto; max-height: none; } }
