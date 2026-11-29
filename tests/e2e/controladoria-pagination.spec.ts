@@ -27,7 +27,7 @@ for (const theme of ["dark", "light"] as const) {
           chegadas: { dia: "2026-11-28", hoje: true, total: 0, itens: [] }, filtros: { tribunais: [], tipos: [] }, regras: { sugeridasNaoValidadas: 0 },
         };
       }
-      else if (p === "/api/publications/d1") body = { publication: {
+      else if (p === "/api/controladoria/publication" && url.searchParams.get("id") === "d1") body = { publication: {
         originalText: "DISPOSITIVO:\n\nAnte o exposto, JULGO EXTINTO o processo, sem resolução do mérito.\n\nP. I. C.", officialUrl: "https://example.test/oficial", courtBody: "Juizado Especial Cível", proceduralClass: "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL",
         availableOn: "2026-11-25", publishedOn: "2026-11-26", deadlines: { ideal: "2026-11-24", critical: "2026-11-27", legal: "2026-11-30", legalStatus: "suggested" },
         insights: { determination: "Processo extinto sem resolução do mérito.", suggestedAction: "Avaliar embargos de declaração ou recurso inominado.", attention: ["Prazo sugerido por regra padrão: confira a contagem.", "Juizado: prazo em dias úteis."], parties: { ativo: ["CLIENTE EXEMPLO"], passivo: ["BANCO EXEMPLO S.A."] }, outcomeLabel: "Extinto" },
@@ -76,7 +76,9 @@ for (const theme of ["dark", "light"] as const) {
     await expect(modal).toContainText("Juizado Especial Cível");
     await expect(modal).toContainText("Polo passivo: BANCO EXEMPLO S.A.");
     await expect(modal.locator(".controladoria-detail-steps")).toContainText("Crítico");
+    await modal.getByRole("tab", { name: /Inteiro teor/ }).click();
     await expect(modal.locator(".controladoria-text p").first()).toContainText("DISPOSITIVO");
+    await modal.getByRole("tab", { name: "Resumo" }).click();
     await expect(modal.getByRole("link", { name: "Fonte oficial" })).toBeVisible();
     await expect(modal.getByRole("button", { name: /Criar tarefa/ })).toBeVisible();
     await expect(modal.getByRole("button", { name: /Andamento/ })).toBeVisible();

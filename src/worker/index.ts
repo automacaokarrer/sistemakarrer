@@ -67,7 +67,7 @@ import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings 
 import { requestAiCredit } from "./ai-credits";
 import { controladoriaProcessMovements, controladoriaStalled, refreshProcessMovements } from "./controladoria-stalled";
 import { controladoriaAssignees, createControladoriaTasks, undoControladoriaTask } from "./controladoria-task";
-import { controladoriaDatajud, controladoriaOverview, requestDatajudRefresh, requestRedistribution } from "./controladoria";
+import { controladoriaDatajud, controladoriaOverview, controladoriaPublication, requestDatajudRefresh, requestRedistribution } from "./controladoria";
 import { backfillPublicationAnalysis } from "./publication-analysis";
 import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 
@@ -481,6 +481,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && pathname === "/api/controladoria/datajud/refresh") {
     requireAnyPermission(user, ["publications", "settings"]);
     return requestDatajudRefresh(request, env, user, ctx);
+  }
+  if (method === "GET" && pathname === "/api/controladoria/publication") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return controladoriaPublication(env, user, url);
   }
   if (method === "GET" && pathname === "/api/controladoria/process-movements") {
     requireAnyPermission(user, ["processes", "publications", "settings"]);

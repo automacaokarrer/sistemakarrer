@@ -407,7 +407,7 @@ function ResponsiblesBlock({ people, loading, today, onText }: { people: Person[
 function ArrivalCard({ item, creating, onText, onCreate, onUndo }: { item: Arrival; creating: boolean; onText: (item: Arrival) => void; onCreate: (ids: string[]) => void; onUndo: (id: string) => void }) {
   const urgency = item.businessDays === null ? "none" : item.businessDays < 0 ? "lost" : item.businessDays <= 1 ? "hot" : item.businessDays <= 5 ? "soon" : "calm";
   const open = () => onText(item);
-  return <article className={`controladoria-arrival controladoria-arrival-card urgency-${urgency}`} role="button" tabIndex={0} aria-label={`Ler a intimação: ${item.titulo}`} onClick={open} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); open(); } }}>
+  return <article className={`controladoria-arrival controladoria-arrival-card urgency-${urgency}`} role="button" tabIndex={0} onMouseEnter={() => prefetchPublication(item.id)} onFocus={() => prefetchPublication(item.id)} aria-label={`Ler a intimação: ${item.titulo}`} onClick={open} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); open(); } }}>
     <header>
       <span className="controladoria-arrival-time">{captureTime(item.capturadaEm) || "—"}<small>captura</small></span>
       <span className="controladoria-arrival-kind">{item.tipo}</span>
@@ -448,18 +448,22 @@ function ArrivalsBlock({ data, loading, creating, today, onDay, onText, onCreate
   const visible = sorted.filter((item) => filter === "todas" ? true : filter === "prazo" ? Boolean(item.dueOn) : filter === "sem-prazo" ? !item.dueOn : filter === "urgentes" ? item.businessDays !== null && item.businessDays <= 3 : !item.tarefa && Boolean(item.dueOn) && !item.done);
   useEffect(() => { setPage(0); }, [filter, data?.dia]);
   const shown = visible.slice(page * ARRIVAL_PAGE, (page + 1) * ARRIVAL_PAGE);
-  const chips: Array<[ArrivalFilter, string]> = [["todas", "Todas"], ["prazo", "Com prazo"], ["sem-prazo", "Sem prazo"], ["urgentes", "Urgentes · até 3 dias úteis"], ["sem-tarefa", "Sem tarefa criada"]];
-  return <div className="card controladoria-block">
-    <header className="controladoria-block-head"><div><h2>Intimações do dia <b>{data?.total ?? 0}</b></h2>
-      <small>{!data ? "Carregando..." : data.hoje ? "Capturadas hoje na Central de Intimações, já com o prazo e o responsável identificados. Clique em uma para ler." : items.length ? `Mostrando as capturadas em ${isoLabel(data.dia)}. Clique em uma para ler.` : `Nenhuma intimação capturada em ${isoLabel(data.dia)}.`}</small></div>
-      <button type="button" className="outline" onClick={onOpenPublications}><Gavel size={14} /> Central de Intimações</button></header>
-    {data?.dias && data.dias.length > 0 && <div className="controladoria-day-chips" role="tablist" aria-label="Dia de captura">
-      {data.dias.map((entry) => <button key={entry.dia} type="button" role="tab" aria-selected={entry.dia === data.dia} className={entry.dia === data.dia ? "active" : ""} onClick={() => onDay(entry.dia)}>{entry.dia === today ? "Hoje" : isoLabel(entry.dia).slice(0, 5)}<b>{entry.total}</b></button>)}
-      {!data.dias.some((entry) => entry.dia === today) && <button type="button" role="tab" aria-selected={data.dia === today} className={data.dia === today ? "active" : ""} onClick={() => onDay(today)}>Hoje<b>0</b></button>}
-    </div>}
-    {items.length > 0 && <div className="controladoria-arrival-filters" role="group" aria-label="Filtrar intimações">
-      {chips.map(([value, label]) => <button key={value} type="button" className={filter === value ? "active" : ""} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}<b>{counts[value]}</b></button>)}
-      {counts["sem-tarefa"] > 0 && <button type="button" className="batch" disabled={creating} onClick={() => onCreate(sorted.filter((item) => !item.tarefa && item.dueOn && !item.done).map((item) => item.id).slice(0, 40))}><ListTodo size={13} /> {creating ? "Criando..." : `Criar tarefas das ${counts["sem-tarefa"]} com prazo`}</button>}
+  const chips: Array<[ArrivalFilter, string]> = [["todas", "Todas"], ["prazo", "Com prazo"], ["sem-prazo", "Sem prazo"], ["urgentes", "Urgentes ≤ 3 dias úteis"], ["sem-tarefa", "Sem tarefa criada"]];
+  const weekdayOf = (day: string): string => new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", weekday: "short" }).format(new Date(`${day}T12:00:00Z`)).replace(".", "");
+  const tiles = data?.dias ? (data.dias.some((entry) => entry.dia === today) ? data.dias : [{ dia: today, total: 0 }, ...data.dias]).slice().sort((x, y) => y.dia.localeCompare(x.dia)) : [];
+  return <div className="card controladoria-block controladoria-arrivals">
+    <header className="controladoria-arrival-head">
+      <div className="title"><h2>Intimações do dia <b>{data?.total ?? 0}</b></h2>
+        <small>{!data ? "Carregando..." : data.hoje ? "Capturadas hoje, já com prazo e responsável. Clique para ler." : items.length ? `Capturadas em ${isoLabel(data.dia)}. Clique para ler.` : `Nada capturado em ${isoLabel(data.dia)}.`}</small></div>
+      {items.length > 0 && <div className="controladoria-arrival-filters" role="group" aria-label="Filtrar intimações">
+        {chips.map(([value, label]) => <button key={value} type="button" className={filter === value ? "active" : ""} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}<b>{counts[value]}</b></button>)}
+        {counts["sem-tarefa"] > 0 && <button type="button" className="batch" disabled={creating} onClick={() => onCreate(sorted.filter((item) => !item.tarefa && item.dueOn && !item.done).map((item) => item.id).slice(0, 40))}><ListTodo size={13} /> {creating ? "Criando..." : `Criar tarefas das ${counts["sem-tarefa"]} com prazo`}</button>}
+      </div>}
+      <button type="button" className="outline controladoria-central" onClick={onOpenPublications}><Gavel size={14} /> Central de Intimações</button>
+    </header>
+    {tiles.length > 0 && <div className="controladoria-day-strip" role="tablist" aria-label="Dia de captura">
+      {tiles.map((entry) => <button key={entry.dia} type="button" role="tab" aria-selected={entry.dia === data?.dia} className={`${entry.dia === data?.dia ? "active" : ""}${entry.total === 0 ? " empty" : ""}`} onClick={() => onDay(entry.dia)}>
+        <span className="dow">{entry.dia === today ? "Hoje" : weekdayOf(entry.dia)}</span><strong>{isoLabel(entry.dia).slice(0, 5)}</strong><b>{entry.total}</b></button>)}
     </div>}
     {shown.length ? <div className="controladoria-arrival-grid">{shown.map((item) => <ArrivalCard key={item.id} item={item} creating={creating} onText={onText} onCreate={onCreate} onUndo={onUndo} />)}</div> : <p className="controladoria-empty">{loading ? "Carregando..." : items.length ? "Nenhuma intimação neste filtro." : "Nenhuma intimação capturada neste dia."}</p>}
     <Pager page={page} total={visible.length} size={ARRIVAL_PAGE} onPage={setPage} />
@@ -478,7 +482,7 @@ function DeadlineRow({ item, lost, onText, onDone, onRedistribute, onAndamento, 
       {item.baseLegal && <p className="muted"><AlertTriangle size={12} /> {item.baseLegal}</p>}
     </div>
     <div className="controladoria-row-side"><span className="controladoria-owner">{item.responsavel ?? "Sem responsável"}</span>
-      <div className="controladoria-row-actions"><button type="button" onClick={() => onText(item)}><FileText size={13} /> Inteiro teor</button><button type="button" onClick={() => onAndamento(item)}><Landmark size={13} /> Andamento</button><button type="button" onClick={() => onDone(item)}><CheckCircle2 size={13} /> Cumprido</button><button type="button" onClick={() => onRedistribute(item)}><Repeat2 size={13} /> Pedir redistribuição</button><TaskControl item={item} creating={creating} onCreate={onCreate} onUndo={onUndo} /></div></div>
+      <div className="controladoria-row-actions"><button type="button" onMouseEnter={() => prefetchPublication(item.id)} onFocus={() => prefetchPublication(item.id)} onClick={() => onText(item)}><FileText size={13} /> Inteiro teor</button><button type="button" onClick={() => onAndamento(item)}><Landmark size={13} /> Andamento</button><button type="button" onClick={() => onDone(item)}><CheckCircle2 size={13} /> Cumprido</button><button type="button" onClick={() => onRedistribute(item)}><Repeat2 size={13} /> Pedir redistribuição</button><TaskControl item={item} creating={creating} onCreate={onCreate} onUndo={onUndo} /></div></div>
   </article>;
 }
 
@@ -536,56 +540,91 @@ function AndamentoModal({ item, onClose }: { item: Item; onClose: () => void }) 
 
 
 interface PublicationDetail {
-  originalText?: string; officialUrl?: string | null; courtBody?: string | null; proceduralClass?: string | null; communicationType?: string | null;
+  originalText?: string; truncated?: boolean; textLength?: number; officialUrl?: string | null; courtBody?: string | null; proceduralClass?: string | null; communicationType?: string | null;
   publishedOn?: string | null; availableOn?: string | null; lawyers?: string[];
   deadlines?: { ideal: string | null; critical: string | null; legal: string | null; legalStatus: string | null };
   insights?: { determination: string | null; suggestedAction: string | null; attention: string[]; parties: { ativo: string[]; passivo: string[] } | null; outcomeLabel: string | null } | null;
 }
 type TextItem = Omit<Item, "dueOn" | "businessDays"> & { dueOn: string | null; businessDays: number | null };
 
+/** Leitura rápida (uma consulta enxuta) com cache: abrir de novo é instantâneo e passar o mouse no cartão já adianta a busca. */
+const detailCache = new Map<string, PublicationDetail>();
+const detailInflight = new Map<string, Promise<PublicationDetail | null>>();
+function loadPublication(id: string): Promise<PublicationDetail | null> {
+  const cached = detailCache.get(id);
+  if (cached) return Promise.resolve(cached);
+  const pending = detailInflight.get(id);
+  if (pending) return pending;
+  const request = api<{ publication?: PublicationDetail }>(`/api/controladoria/publication?id=${encodeURIComponent(id)}`)
+    .then((data) => { const detail = data?.publication ?? null; if (detail) { detailCache.set(id, detail); if (detailCache.size > 60) detailCache.delete(detailCache.keys().next().value as string); } return detail; })
+    .finally(() => detailInflight.delete(id));
+  detailInflight.set(id, request);
+  return request;
+}
+function prefetchPublication(id: string): void { if (!detailCache.has(id) && !detailInflight.has(id)) void loadPublication(id).catch(() => undefined); }
+
 function copyToClipboard(value: string): Promise<boolean> {
   return (navigator.clipboard?.writeText(value) ?? Promise.reject(new Error("sem acesso"))).then(() => true, () => false);
 }
 
+/** Modal da intimação: abre NA HORA com o que o cartão já sabe; o resumo e o texto entram assim que a leitura rápida chega. */
 function TextModal({ item, onClose, onDone, onAndamento, onCreate, creating }: { item: TextItem; onClose: () => void; onDone: (item: Item) => void; onAndamento: (item: Item) => void; onCreate: (ids: string[]) => void; creating: boolean }) {
-  const [detail, setDetail] = useState<PublicationDetail | null>(null);
-  const [paragraphs, setParagraphs] = useState<string[] | null>(null);
+  const [detail, setDetail] = useState<PublicationDetail | null>(() => detailCache.get(item.id) ?? null);
+  const [tab, setTab] = useState<"resumo" | "texto">("resumo");
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
   useEffect(() => {
     let cancelled = false;
-    void api<{ publication?: PublicationDetail }>(`/api/publications/${encodeURIComponent(item.id)}`)
-      .then((data) => { if (cancelled) return; setDetail(data.publication ?? null); setParagraphs(legalTextParagraphs(data.publication?.originalText)); })
-      .catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "Não foi possível abrir o texto."); });
+    if (detailCache.has(item.id)) { setDetail(detailCache.get(item.id) ?? null); return; }
+    void loadPublication(item.id).then((data) => { if (!cancelled) setDetail(data); }).catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : "Não foi possível abrir o texto."); });
     return () => { cancelled = true; };
   }, [item.id]);
+  const paragraphs = useMemo(() => detail ? legalTextParagraphs(detail.originalText) : null, [detail]);
   const officialUrl = detail?.officialUrl ?? item.officialUrl;
   const insights = detail?.insights ?? null;
   const flash = (label: string, ok: boolean) => { setCopied(ok ? label : "Não foi possível copiar"); window.setTimeout(() => setCopied(""), 2200); };
+  const asItem = item as unknown as Item;
+  const urgency = item.businessDays === null ? "none" : item.businessDays < 0 ? "lost" : item.businessDays <= 1 ? "hot" : item.businessDays <= 5 ? "soon" : "calm";
   const facts: Array<[string, string]> = [
-    ["Prazo", item.dueOn && item.businessDays !== null ? `${isoLabel(item.dueOn)} · ${dueLabel({ businessDays: item.businessDays })}` : "Sem prazo identificado"],
-    ["Origem do prazo", item.dueOn ? (item.origem === "regra" ? "Prazo padrão sugerido (não validado)" : "Escrito na intimação") : "—"],
-    ["Ato", [item.tipo, item.categoriaLabel, item.desfechoLabel].filter(Boolean).join(" · ")],
+    ["Origem do prazo", item.dueOn ? (item.origem === "regra" ? "Prazo padrão sugerido (não validado)" : "Lido do texto da intimação (não validado)") : "—"],
     ["Tribunal / órgão", [item.tribunal, detail?.courtBody].filter(Boolean).join(" · ") || "—"],
     ["Classe", detail?.proceduralClass ?? "—"],
-    ["Disponibilizada / publicada", [detail?.availableOn, detail?.publishedOn].filter(Boolean).map((value) => isoLabel(String(value).slice(0, 10))).join(" / ") || "—"],
+    ["Disponibilizada / publicada", [detail?.availableOn, detail?.publishedOn ?? item.publicadaEm].filter(Boolean).map((value) => isoLabel(String(value).slice(0, 10))).join(" / ") || "—"],
+    ["Processo", [formatCnj(item.cnj), item.processCode].filter(Boolean).join(" · ")],
     ["Advogados", item.advogados.length ? item.advogados.join(", ") : "Não identificado"],
     ["Tarefa", item.tarefa ? `${TASK_STATUS[item.tarefa.status] ?? item.tarefa.status} · ${item.tarefa.responsavel ?? "sem responsável"}` : "Nenhuma criada"],
   ];
-  if (item.audiencia) facts.splice(3, 0, ["Audiência", `${isoLabel(item.audiencia.slice(0, 10))}${item.audiencia.length > 10 ? ` às ${item.audiencia.slice(11)}` : ""}`]);
+  if (item.audiencia) facts.splice(1, 0, ["Audiência", `${isoLabel(item.audiencia.slice(0, 10))}${item.audiencia.length > 10 ? ` às ${item.audiencia.slice(11)}` : ""}`]);
   const steps = detail?.deadlines && [["Ideal", detail.deadlines.ideal], ["Crítico", detail.deadlines.critical], ["Legal", detail.deadlines.legal]].filter((entry): entry is [string, string] => Boolean(entry[1]));
-  const asItem = item as unknown as Item;
-  return <ModalShell eyebrow="Inteiro teor" title={item.titulo} subtitle={`${item.cliente ?? "Parte não identificada"}${item.contraparte ? ` × ${item.contraparte}` : ""} · ${formatCnj(item.cnj)}`} icon={<FileText size={20} />} className="controladoria-text-modal controladoria-detail-modal" onClose={onClose}>
-    <div className="controladoria-detail">
-      <dl className="controladoria-detail-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      {steps && steps.length > 0 && <div className="controladoria-detail-steps" aria-label="Prazos escalonados">{steps.map(([label, value]) => <span key={label}><b>{label}</b>{isoLabel(value.slice(0, 10))}</span>)}</div>}
-      {insights?.determination && <section className="controladoria-detail-card"><h3>O que o tribunal determinou</h3><p>{insights.determination}</p></section>}
-      {insights?.suggestedAction && <section className="controladoria-detail-card accent"><h3>Providência sugerida</h3><p>{insights.suggestedAction}</p></section>}
-      {insights && insights.attention.length > 0 && <section className="controladoria-detail-card warn"><h3>Pontos de atenção</h3><ul>{insights.attention.map((point, index) => <li key={index}>{point}</li>)}</ul></section>}
-      {insights?.parties && (insights.parties.ativo.length > 0 || insights.parties.passivo.length > 0) && <section className="controladoria-detail-card"><h3>Partes</h3><p><b>Polo ativo:</b> {insights.parties.ativo.join("; ") || "—"}</p><p><b>Polo passivo:</b> {insights.parties.passivo.join("; ") || "—"}</p></section>}
-      <section className="controladoria-detail-text"><h3>Texto da intimação</h3>
-        {error ? <p className="controladoria-empty" role="alert">{error}</p> : paragraphs === null ? <p className="controladoria-empty"><LoaderCircle className="spin" size={16} /> Carregando...</p> : paragraphs.length ? <div className="controladoria-text">{paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div> : <p className="controladoria-empty">Esta intimação não trouxe texto. Abra a fonte oficial.</p>}
-      </section>
+  const loadingBlock = !detail && !error;
+  return <ModalShell eyebrow="Intimação" title={item.titulo} subtitle={`${item.cliente ?? "Parte não identificada"}${item.contraparte ? ` × ${item.contraparte}` : ""} · ${formatCnj(item.cnj)}`} icon={<FileText size={20} />} className="controladoria-text-modal controladoria-detail-modal" onClose={onClose}>
+    <div className="controladoria-detail-pills" aria-label="Situação da intimação">
+      <span className="kind">{item.tipo}</span>
+      {item.categoriaLabel && <span className="cat">{item.categoriaLabel}</span>}
+      {item.desfechoLabel && <span className="out">{item.desfechoLabel}</span>}
+      <span className={`due ${urgency}`}>{item.dueOn && item.businessDays !== null ? <><CalendarDays size={13} /> Prazo {isoLabel(item.dueOn)} · {dueLabel({ businessDays: item.businessDays })}</> : "Sem prazo identificado"}</span>
+      {item.copias > 1 && <span className="copies">{item.copias} intimações iguais reunidas</span>}
+    </div>
+    <div className="controladoria-detail-tabs" role="tablist" aria-label="Seções da intimação">
+      <button type="button" role="tab" aria-selected={tab === "resumo"} className={tab === "resumo" ? "active" : ""} onClick={() => setTab("resumo")}>Resumo</button>
+      <button type="button" role="tab" aria-selected={tab === "texto"} className={tab === "texto" ? "active" : ""} onClick={() => setTab("texto")}>Inteiro teor{detail?.textLength ? <small>{detail.textLength.toLocaleString("pt-BR")} caracteres</small> : null}</button>
+    </div>
+    <div className="controladoria-detail" role="tabpanel">
+      {tab === "resumo" ? <>
+        {item.audiencia && <p className="controladoria-hearing"><CalendarDays size={13} /> Audiência em {isoLabel(item.audiencia.slice(0, 10))}{item.audiencia.length > 10 ? ` às ${item.audiencia.slice(11)}` : ""}</p>}
+        {loadingBlock && <div className="controladoria-skeleton" aria-busy="true" aria-label="Carregando o resumo"><i /><i /><i className="short" /></div>}
+        {insights?.determination && <section className="controladoria-detail-card"><h3>O que o tribunal determinou</h3><p>{insights.determination}</p></section>}
+        {insights?.suggestedAction && <section className="controladoria-detail-card accent"><h3>Providência sugerida</h3><p>{insights.suggestedAction}</p></section>}
+        {insights && insights.attention.length > 0 && <section className="controladoria-detail-card warn"><h3>Pontos de atenção</h3><ul>{insights.attention.map((point, index) => <li key={index}>{point}</li>)}</ul></section>}
+        {detail && !insights?.determination && !insights?.suggestedAction && <p className="controladoria-empty">O sistema não conseguiu resumir esta intimação com segurança. Abra a aba “Inteiro teor”.</p>}
+        <dl className="controladoria-detail-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        {steps && steps.length > 0 && <div className="controladoria-detail-steps" aria-label="Prazos escalonados">{steps.map(([label, value]) => <span key={label}><b>{label}</b>{isoLabel(value.slice(0, 10))}</span>)}</div>}
+        {insights?.parties && (insights.parties.ativo.length > 0 || insights.parties.passivo.length > 0) && <section className="controladoria-detail-card"><h3>Partes</h3><p><b>Polo ativo:</b> {insights.parties.ativo.join("; ") || "—"}</p><p><b>Polo passivo:</b> {insights.parties.passivo.join("; ") || "—"}</p></section>}
+        {error && <p className="controladoria-empty" role="alert">{error}</p>}
+      </> : <section className="controladoria-detail-text">
+        {error ? <p className="controladoria-empty" role="alert">{error}</p> : paragraphs === null ? <div className="controladoria-skeleton" aria-busy="true" aria-label="Carregando o texto"><i /><i /><i /><i className="short" /></div> : paragraphs.length ? <div className="controladoria-text">{paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div> : <p className="controladoria-empty">Esta intimação não trouxe texto. Abra a fonte oficial.</p>}
+        {detail?.truncated && <p className="controladoria-empty">Texto muito extenso: mostrando os primeiros 150.000 caracteres de {(detail.textLength ?? 0).toLocaleString("pt-BR")}. Abra a fonte oficial para ler o restante.</p>}
+      </section>}
     </div>
     <ModalActions>
       {copied && <span className="controladoria-copied" role="status">{copied}</span>}

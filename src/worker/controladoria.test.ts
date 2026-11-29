@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { businessDaysBetween, controladoriaOverview, requestRedistribution } from "./controladoria";
+import { businessDaysBetween, controladoriaOverview, controladoriaPublication, requestRedistribution } from "./controladoria";
 import { controladoriaAssignees, createControladoriaTasks, buildTaskDraft, similarUser, undoControladoriaTask } from "./controladoria-task";
 import { getProcess } from "./processes";
 import { listTasks } from "./tasks";
@@ -206,6 +206,26 @@ describe("responsáveis e intimações do dia", () => {
     expect(people.find((person) => person.nome === "Alysson Exemplo")).toMatchObject({ perdidos: 3 }); // Bianca recebe só a cópia do grupo
     expect(people.find((person) => person.nome === "Bianca Exemplo")).toMatchObject({ perdidos: 1 });
     expect(people.find((person) => person.nome === "Alysson Exemplo")!.atrasados[0]).toMatchObject({ processCode: expect.anything() });
+  });
+
+  it("leitura rápida da intimação para o modal: texto, prazos e resumo numa consulta só; texto gigante é cortado; sem acesso = 404", async () => {
+    const { sqlite, env, add, admin } = setup();
+    const today = manausDate();
+    const due = new Date(Date.parse(`${today}T00:00:00Z`) + 5 * 86_400_000).toISOString().slice(0, 10);
+    const id = add({ due, kind: "sentenca", category: "recurso", outcome: "improcedente" });
+    sqlite.prepare("UPDATE judicial_publications SET original_text = ?, official_url = 'https://exemplo.test/x' WHERE id = ?").run("SENTENÇA Julgo improcedente o pedido. Publique-se.", id);
+    const read = async (target: string, user = admin) => controladoriaPublication(env, user, new URL(`https://crm.test/api/controladoria/publication?id=${target}`));
+    const data = await (await read(id)).json() as { publication: Record<string, any> };
+    expect(data.publication).toMatchObject({ originalText: "SENTENÇA Julgo improcedente o pedido. Publique-se.", truncated: false, officialUrl: "https://exemplo.test/x" });
+    expect(data.publication.deadlines.legal).toBe(due);
+    expect(data.publication.insights).toBeTruthy();
+    sqlite.prepare("UPDATE judicial_publications SET original_text = ? WHERE id = ?").run("x".repeat(200_000), id);
+    const big = await (await read(id)).json() as { publication: { originalText: string; truncated: boolean; textLength: number } };
+    expect(big.publication).toMatchObject({ truncated: true, textLength: 200_000 });
+    expect(big.publication.originalText).toHaveLength(150_000);
+    await expect(read("nao-existe")).rejects.toMatchObject({ status: 404 });
+    const outsider = { id: "u-9", name: "Fora", role: "attendant", permissions: {} } as unknown as SessionUser;
+    await expect(read(id, outsider)).rejects.toMatchObject({ status: 404 });
   });
 
   it("navegar pelos dias de captura: lista os dias com contagem e abre o dia escolhido", async () => {

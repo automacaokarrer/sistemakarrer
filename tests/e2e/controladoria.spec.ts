@@ -47,7 +47,7 @@ for (const theme of ["dark", "light"] as const) {
           filtros: { tribunais: ["TJAM", "TJBA"], tipos: ["Intimação", "Sentença"] }, regras: { sugeridasNaoValidadas: 5 },
         };
       }
-      else if (p === "/api/publications/a") body = { publication: { originalText: "PODER JUDICI&Aacute;RIO DO ESTADO DO AMAZONAS\r\n\r\nSENTEN&Ccedil;A Trata-se de a&ccedil;&atilde;o de indeniza&ccedil;&atilde;o. Ante o exposto, JULGO PARCIALMENTE PROCEDENTE o pedido. Publique-se. Intime-se.", officialUrl: "https://exemplo.test/fonte" } };
+      else if (p === "/api/controladoria/publication" && url.searchParams.get("id") === "a") body = { publication: { originalText: "PODER JUDICI&Aacute;RIO DO ESTADO DO AMAZONAS\r\n\r\nSENTEN&Ccedil;A Trata-se de a&ccedil;&atilde;o de indeniza&ccedil;&atilde;o. Ante o exposto, JULGO PARCIALMENTE PROCEDENTE o pedido. Publique-se. Intime-se.", officialUrl: "https://exemplo.test/fonte" } };
       else if (p === "/api/publications/b/complete") { done.push(route.request().postDataJSON() as Record<string, unknown>); }
       else if (p === "/api/controladoria/assignees") body = { suggestedId: "u-k", users: [{ id: "u-k", name: "Dra. Kariny", lawyer: true }, { id: "u-a", name: "Andresa", lawyer: false }] };
       else if (p === "/api/controladoria/tasks/undo") { undone.push(route.request().postDataJSON() as Record<string, unknown>); body = { undone: true }; }
@@ -126,15 +126,15 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.locator(".controladoria-arrival").first()).toContainText("Do que se trata");
     await expect(page.locator(".controladoria-arrival").first()).toContainText("Pedido julgado parcialmente procedente");
     await expect(page.locator(".controladoria-arrival").first()).toContainText("Providência sugerida");
-    if (info.project.name === "desktop") await page.locator(".controladoria-arrival-grid").screenshot({ path: `tmp/controladoria-arrivals-${theme}.png` });
+    if (info.project.name === "desktop") await page.locator(".controladoria-arrivals").screenshot({ path: `tmp/controladoria-arrivals-${theme}.png` });
     // O cartão inteiro é clicável: abre a intimação para leitura.
     await page.locator(".controladoria-arrival").first().click({ position: { x: 40, y: 60 } });
     await expect(page.getByRole("dialog")).toContainText("Inteiro teor");
     await page.getByRole("dialog").getByRole("button", { name: "Fechar", exact: true }).last().click();
-    await expect(page.getByText("Mostrando as capturadas em 27/11/2026")).toBeVisible();
+    await expect(page.getByText("Capturadas em 27/11/2026. Clique para ler.")).toBeVisible();
     // Navegação por dia e filtros das intimações do dia.
     const dayChips = page.getByRole("tablist", { name: "Dia de captura" });
-    await expect(dayChips.getByRole("tab")).toHaveText([/27\/11.*2/, /26\/11.*1/, /Hoje.*0/]);
+    await expect(dayChips.getByRole("tab")).toHaveText([/Hoje.*0/, /27\/11.*2/, /26\/11.*1/]);
     await expect(dayChips.getByRole("tab", { name: /27\/11/ })).toHaveAttribute("aria-selected", "true");
     const filters = page.getByRole("group", { name: "Filtrar intimações" });
     await expect(filters).toContainText("Com prazo");
@@ -185,6 +185,8 @@ for (const theme of ["dark", "light"] as const) {
     // Inteiro teor formatado (entidades decodificadas, parágrafos separados).
     await rows.first().getByRole("button", { name: /Inteiro teor/ }).click();
     const modal = page.getByRole("dialog");
+    await expect(modal).toContainText("Prazo 30/11/2026"); // abre na hora com o que o cartão já sabe
+    await modal.getByRole("tab", { name: /Inteiro teor/ }).click();
     await expect(modal).toContainText("PODER JUDICIÁRIO DO ESTADO DO AMAZONAS");
     await expect(modal).toContainText("SENTENÇA");
     await expect(modal.locator(".controladoria-text p").first()).toContainText("PODER JUDICIÁRIO");

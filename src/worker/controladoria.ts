@@ -467,3 +467,36 @@ export async function requestRedistribution(request: Request, env: AppEnv, user:
   await audit(env, user, "controladoria.redistribution.request", "judicial_publication", publicationId, { reason: reason || null });
   return json({ ok: true });
 }
+
+const PUBLICATION_TEXT_CAP = 150_000;
+
+/**
+ * Leitura RÁPIDA de uma intimação para o modal da Controladoria: uma consulta só para o texto e os dados, a análise já gravada e o resumo
+ * (sem tarefas, histórico, agenda nem varredura de ata de sessão). Texto gigante é cortado e avisado.
+ */
+export async function controladoriaPublication(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
+  const id = (url.searchParams.get("id") ?? "").trim();
+  const values: Array<string | number> = [id];
+  const scope = scopeWhere(user, values);
+  const row = await env.DB.prepare(`SELECT p.id, p.original_text AS text, length(p.original_text) AS size, p.official_url AS officialUrl, p.cnj_number AS cnj, p.tribunal, p.court_body AS courtBody,
+      p.procedural_class AS proceduralClass, p.communication_type AS communicationType, p.published_on AS publishedOn, p.available_on AS availableOn, p.parties_json AS partiesJson,
+      (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'ideal' LIMIT 1) AS ideal,
+      (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'critical' LIMIT 1) AS critical,
+      (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal' LIMIT 1) AS legal,
+      (SELECT status FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal' LIMIT 1) AS legalStatus
+    FROM judicial_publications p WHERE p.id = ?1 AND ${scope}`).bind(...values).first<{ id: string; text: string | null; size: number | null; officialUrl: string | null; cnj: string | null; tribunal: string | null; courtBody: string | null; proceduralClass: string | null; communicationType: string | null; publishedOn: string | null; availableOn: string | null; partiesJson: string | null; ideal: string | null; critical: string | null; legal: string | null; legalStatus: string | null }>();
+  if (!row) throw new HttpError("Intimação não encontrada.", 404);
+  const analysis = await env.DB.prepare(`SELECT doc_kind AS docKind, category, event_name AS eventName, client_name AS clientName, counterparty_name AS counterpartyName,
+      deadline_days AS deadlineDays, deadline_method AS deadlineMethod, deadline_method_explicit AS deadlineMethodExplicit, deadline_on AS deadlineOn, deadline_generic AS deadlineGeneric,
+      deadline_origin AS deadlineOrigin, outcome, amounts_json AS amountsJson, hearing_on AS hearingOn, hearing_time AS hearingTime, hearing_kind AS hearingKind, session_from AS sessionFrom, session_to AS sessionTo
+    FROM publication_analysis WHERE publication_id = ?1`).bind(id).first<NonNullable<InsightInput["analysis"]>>().catch(() => null);
+  const fullText = row.text ?? "";
+  const text = fullText.length > PUBLICATION_TEXT_CAP ? fullText.slice(0, PUBLICATION_TEXT_CAP) : fullText;
+  let insights: ReturnType<typeof buildInsights> | null = null;
+  try { insights = buildInsights({ text: text.slice(0, 60_000), cnj: row.cnj, tribunal: row.tribunal, courtBody: row.courtBody, proceduralClass: row.proceduralClass, partiesJson: row.partiesJson, analysis }, false); } catch { /* sem o resumo, o modal mostra os dados e o texto */ }
+  return json({ publication: {
+    originalText: text, truncated: fullText.length > PUBLICATION_TEXT_CAP, textLength: Number(row.size ?? fullText.length), officialUrl: row.officialUrl, courtBody: row.courtBody, proceduralClass: row.proceduralClass,
+    communicationType: row.communicationType, publishedOn: row.publishedOn, availableOn: row.availableOn,
+    deadlines: { ideal: row.ideal, critical: row.critical, legal: row.legal, legalStatus: row.legalStatus }, insights,
+  } });
+}

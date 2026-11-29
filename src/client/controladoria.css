@@ -496,3 +496,49 @@
 .controladoria-people article:not(.controladoria-summary) > .controladoria-person-scroll { flex: 0 1 auto; max-height: 520px; min-height: 140px; }
 .controladoria-people article:not(.controladoria-summary) > .controladoria-person-empty { flex: 0 0 auto; }
 .controladoria-summary-list li small { white-space: normal !important; text-overflow: clip !important; overflow: visible !important; overflow-wrap: anywhere; }
+
+/* Intimações do dia: filtros no alto junto com a Central; datas em UMA linha só, ocupando toda a largura */
+.controladoria-arrivals { gap: 14px; }
+.controladoria-arrival-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; }
+.controladoria-arrival-head .title { display: grid; gap: 2px; min-width: 190px; }
+.controladoria-arrival-head h2 { display: flex; align-items: center; gap: 9px; margin: 0; color: var(--theme-text-strong); font-size: 17px; }
+.controladoria-arrival-head h2 b { display: inline-grid; min-width: 28px; height: 24px; padding: 0 8px; place-items: center; border-radius: 999px; background: var(--theme-accent-soft); color: var(--theme-accent); font-size: 12px; }
+.controladoria-arrival-head small { color: var(--theme-text-muted); font-size: 12px; }
+.controladoria-arrival-head .controladoria-arrival-filters { flex: 1 1 520px; justify-content: flex-end; }
+.controladoria-arrival-head .controladoria-central { flex: 0 0 auto; }
+.controladoria-day-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(78px, 1fr); gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.controladoria-day-strip button { display: grid; justify-items: center; gap: 2px; padding: 9px 6px 8px; border: 1px solid var(--theme-border-strong); border-radius: 14px; background: linear-gradient(170deg, var(--theme-surface-raised), var(--theme-surface-soft)); color: var(--theme-text-muted); font: inherit; cursor: pointer; transition: border-color .15s ease, transform .15s ease; }
+.controladoria-day-strip button:hover { border-color: var(--theme-accent); transform: translateY(-1px); }
+.controladoria-day-strip .dow { font-size: 9.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.controladoria-day-strip strong { color: var(--theme-text-strong); font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
+.controladoria-day-strip b { min-width: 28px; padding: 1px 9px; border-radius: 999px; background: var(--theme-accent-soft); color: var(--theme-accent); font-size: 11.5px; text-align: center; }
+.controladoria-day-strip button.empty b { background: var(--theme-surface); color: var(--theme-text-faint); } .controladoria-day-strip button.empty strong { color: var(--theme-text-muted); }
+.controladoria-day-strip button.active { border-color: var(--theme-accent); background: var(--theme-accent-soft); box-shadow: 0 0 0 2px rgb(224 180 91 / 28%); }
+.controladoria-day-strip button.active .dow, .controladoria-day-strip button.active strong { color: var(--theme-accent); }
+.controladoria-day-strip button.active b { background: var(--theme-accent); color: #1c150e; }
+@media (max-width: 900px) { .controladoria-arrival-head .controladoria-arrival-filters { flex-basis: 100%; justify-content: flex-start; order: 3; } }
+
+/* Modal da intimação: pílulas de situação, abas Resumo / Inteiro teor e carregamento com esqueleto */
+.controladoria-detail-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+.controladoria-detail-pills span { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border: 1px solid var(--theme-border-strong); border-radius: 999px; color: var(--theme-text-muted); font-size: 11.5px; font-weight: 800; }
+.controladoria-detail-pills .kind { color: var(--theme-text); } .controladoria-detail-pills .cat { color: #e0b45b; } .controladoria-detail-pills .out { color: #3f9a5a; }
+.controladoria-detail-pills .copies { border-style: dashed; color: var(--theme-accent); }
+.controladoria-detail-pills .due { margin-left: auto; background: var(--theme-surface); }
+.controladoria-detail-pills .due.lost { border-color: rgb(212 88 74 / 55%); background: rgb(212 88 74 / 14%); color: #d4584a; } .controladoria-detail-pills .due.hot { border-color: rgb(224 138 46 / 55%); background: rgb(224 138 46 / 14%); color: #e08a2e; }
+.controladoria-detail-pills .due.soon { border-color: rgb(224 180 91 / 55%); background: var(--theme-accent-soft); color: var(--theme-accent); } .controladoria-detail-pills .due.calm { border-color: rgb(63 154 90 / 55%); background: rgb(63 154 90 / 14%); color: #3f9a5a; }
+.controladoria-detail-tabs { display: flex; gap: 6px; margin: 8px 0 12px; border-bottom: 1px solid var(--theme-border); }
+.controladoria-detail-tabs button { display: inline-flex; align-items: baseline; gap: 8px; min-height: 40px; padding: 0 16px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--theme-text-muted); font: inherit; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+.controladoria-detail-tabs button small { color: var(--theme-text-faint); font-size: 10px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.controladoria-detail-tabs button.active { border-bottom-color: var(--theme-accent); color: var(--theme-accent); }
+.controladoria-skeleton { display: grid; gap: 10px; padding: 4px 0; }
+.controladoria-skeleton i { display: block; height: 14px; border-radius: 8px; background: linear-gradient(90deg, var(--theme-surface) 25%, var(--theme-border-strong) 50%, var(--theme-surface) 75%); background-size: 200% 100%; animation: controladoria-shimmer 1.2s ease-in-out infinite; }
+.controladoria-skeleton i.short { width: 55%; }
+@keyframes controladoria-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .controladoria-skeleton i { animation: none; } }
+.controladoria-day-strip { align-items: stretch; }
+.controladoria-day-strip button { align-content: center; min-height: 0; padding: 8px 6px; }
+.controladoria-day-strip b { justify-self: center; align-self: center; line-height: 1.5; }
+.controladoria-arrival-head { gap: 10px 16px; }
+.controladoria-arrival-head .title { min-width: 170px; flex: 0 0 auto; }
+.controladoria-arrival-head .controladoria-arrival-filters { gap: 6px; }
+.controladoria-arrival-head .controladoria-arrival-filters button { min-height: 32px; padding: 0 11px; font-size: 11.5px; }
