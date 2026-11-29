@@ -575,3 +575,7 @@
   .prt-block .prt-src { width: 78px; text-align: right; color: #6b6055; }
   .prt-block p.prt-muted { margin: 0; color: #8a7c69; font-size: 9px; font-style: italic; }
 }
+
+/* ProcessesPage aberta só como modal (de dentro da Controladoria): sem o cabeçalho/lista da página */
+.processes-chrome[hidden] { display: none !important; }
+.processes-modal-only { display: contents; }

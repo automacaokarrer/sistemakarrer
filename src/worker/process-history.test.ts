@@ -2,12 +2,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
-import { controladoriaStalled } from "./controladoria-stalled";
+import { controladoriaProcessMovements, controladoriaStalled, refreshProcessMovements } from "./controladoria-stalled";
 import { backfillProcessHistory, loadHistoryProgress } from "./process-history";
 import type { AppEnv, SessionUser } from "./types";
 
 vi.mock("./api-hub-secrets", () => ({ getApiHubSecret: vi.fn(async () => undefined) }));
-vi.mock("./socks-fetch-cf", () => ({ socksFetch: vi.fn(async () => ({ status: 200, body: JSON.stringify({ items: [] }) })) }));
+const djenMock = vi.hoisted(() => ({ items: [] as Array<Record<string, unknown>> }));
+vi.mock("./socks-fetch-cf", () => ({ socksFetch: vi.fn(async () => ({ status: 200, body: JSON.stringify({ items: djenMock.items }) })) }));
 
 function setup() {
   const sqlite = new DatabaseSync(":memory:");
@@ -83,5 +84,38 @@ describe("histórico dos processos (DataJud + DJEN)", () => {
     expect(after.kpis).toMatchObject({ parados: 1, nuncaMovimentados: 1 });
     expect(after.items[0]).toMatchObject({ id: "a", lastActivityKind: "linha do tempo", lastActivityOn: "2026-02-10" });
     expect(await loadHistoryProgress(env)).toMatchObject({ totalWithCnj: 2, synced: 1, notFound: 1, pending: 0, events: 1 });
+  });
+
+  it("últimas movimentações do cartão: junta DJEN, DataJud, equipe e intimações, da mais nova para a mais antiga, com o resumo do CNJ", async () => {
+    const { sqlite, env, addProcess } = setup();
+    addProcess("a", CNJ_A);
+    const timeline = (id: string, type: string, source: string, title: string, at: string) => sqlite.prepare("INSERT INTO process_timeline (id, process_id, event_type, title, source, happened_at) VALUES (?, 'a', ?, ?, ?, ?)").run(id, type, title, source, at);
+    timeline("t1", "datajud", "judicial", "Conclusão", "2026-10-01T12:00:00.000Z");
+    timeline("t2", "djen", "judicial", "Despacho publicada no DJEN", "2026-10-13T12:00:00.000Z");
+    timeline("t3", "note", "internal", "Cliente contatado", "2026-09-20T12:00:00.000Z");
+    sqlite.prepare("INSERT INTO judicial_publications (id, source, source_publication_id, content_hash, process_id, cnj_number, operational_status, published_on, classification, original_text) VALUES ('pub1', 'djen', 'x', 'h', 'a', ?, 'new', '2026-10-05', 'Sentença', 'texto')").run(CNJ_A);
+    sqlite.prepare("INSERT INTO process_datajud (cnj, grau, status, classe, assuntos_json, orgao_julgador, fetched_at) VALUES (?, 'G1', 'ok', 'Procedimento Comum', '[\"Indenização\"]', '1ª Vara de Anamã', '2026-11-29T10:00:00Z')").run(CNJ_A);
+    const data = await (await controladoriaProcessMovements(env, new URL("https://crm.test/api/controladoria/process-movements?processId=a"))).json() as Record<string, any>;
+    expect(data.movements.map((item: { kind: string; title: string }) => [item.kind, item.title])).toEqual([["djen", "Despacho publicada no DJEN"], ["intimacao", "Intimação recebida · Sentença"], ["datajud", "Conclusão"], ["equipe", "Cliente contatado"]]);
+    expect(data.totals).toEqual({ timeline: 3, publications: 1 });
+    expect(data.datajud).toMatchObject({ classe: "Procedimento Comum", assuntos: ["Indenização"], orgao: "1ª Vara de Anamã" });
+    await expect(controladoriaProcessMovements(env, new URL("https://crm.test/x?processId=nao-existe"))).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("Atualizar agora: traz o que o DJEN tem na hora, completa com o DataJud em segundo plano e não repete em menos de 3 minutos", async () => {
+    const { sqlite, env, addProcess } = setup();
+    addProcess("a", CNJ_A); addProcess("sem", null);
+    djenMock.items = [{ id: 55, dataDisponibilizacao: "2026-10-13", tipoDocumento: "Despacho", nomeOrgao: "1ª Vara", texto: "Despacho de mero expediente" }];
+    const user = { id: "u", name: "Ana", role: "admin", permissions: {} } as unknown as SessionUser;
+    const call = (processId: string) => refreshProcessMovements(new Request("https://crm.test/x", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ processId }) }), env, user, { waitUntil: (work: Promise<unknown>) => { void work; } } as unknown as ExecutionContext);
+    const first = await call("a");
+    expect(first.status).toBe(202);
+    expect(await first.json()).toMatchObject({ queued: true, djenInserted: 1, datajudQueued: true });
+    expect(sqlite.prepare("SELECT event_type AS t, title FROM process_timeline WHERE process_id = 'a'").all()).toEqual([{ t: "djen", title: "Despacho publicada no DJEN" }]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    sqlite.prepare("INSERT OR REPLACE INTO process_history_sync (process_id, cnj, status, last_try_at, next_try_at) VALUES ('a', ?, 'ok', ?, NULL)").run(CNJ_A, new Date().toISOString());
+    expect(await (await call("a")).json()).toMatchObject({ queued: false, reason: "recent" });
+    await expect(call("sem")).rejects.toMatchObject({ status: 422 });
+    djenMock.items = [];
   });
 });

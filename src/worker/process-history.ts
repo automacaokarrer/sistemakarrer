@@ -61,6 +61,38 @@ async function markSync(env: AppEnv, candidate: Candidate, status: "ok" | "not_f
     .bind(candidate.id, candidate.cnj, status, patch.datajud ?? 0, patch.djen ?? 0, status === "ok" ? 0 : attempts, patch.error?.slice(0, 300) ?? null, new Date().toISOString(), minutesFromNow(wait)).run();
 }
 
+/** Comunicações do DJEN do processo (pelo CNJ) viram lançamentos da linha do tempo; as que já existem como intimação capturada são puladas. */
+export async function pullDjenHistory(env: AppEnv, candidate: { id: string; cnj: string }, djen: typeof djenFetchItemsByCnj = djenFetchItemsByCnj): Promise<number> {
+  const items = await djen(env, candidate.cnj, 50) as unknown as Array<Record<string, unknown>>;
+  const known = new Set(((await env.DB.prepare("SELECT source_publication_id AS id FROM judicial_publications WHERE process_id = ?1").bind(candidate.id).all<{ id: string }>()).results ?? []).map((row) => String(row.id)));
+  const events = items.flatMap((item): HistoryEvent[] => {
+    const id = String(item.id ?? item.hash ?? "").trim();
+    const day = String(item.dataDisponibilizacao ?? item.data_disponibilizacao ?? item.datadisponibilizacao ?? "").slice(0, 10);
+    if (!id || known.has(id) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
+    const kind = String(item.tipoDocumento ?? item.tipoComunicacao ?? "Comunicação").trim();
+    const body = plain(String(item.texto ?? item.conteudoComunicacao ?? item.conteudo ?? ""));
+    return [{ key: `djen:${id}`, type: "djen", title: `${kind} publicada no DJEN`, description: [item.nomeOrgao ? String(item.nomeOrgao) : null, body ? body.slice(0, 500) : null].filter(Boolean).join(" — ") || null, at: `${day}T12:00:00.000Z` }];
+  });
+  const inserted = await insertEvents(env, candidate.id, events);
+  await env.DB.prepare("UPDATE process_history_sync SET djen_events = MAX(djen_events, ?1) WHERE process_id = ?2").bind(inserted, candidate.id).run().catch(() => undefined);
+  return inserted;
+}
+
+/** DataJud para UM processo (consulta o CNJ, guarda o cache e lança os movimentos). Devolve quantos movimentos novos entraram. */
+export async function pullDatajudHistory(env: AppEnv, candidate: { id: string; cnj: string }, fetcher?: typeof fetch): Promise<{ inserted: number; error: string | null }> {
+  const alias = datajudAlias(candidate.cnj);
+  if (!alias) return { inserted: 0, error: "Tribunal sem índice no DataJud." };
+  const fetched = await fetchDatajud(env, alias, [candidate.cnj], fetcher);
+  if (!fetched.ok) return { inserted: 0, error: fetched.message };
+  let inserted = 0;
+  for (const record of fetched.records.filter((item) => item.cnj === candidate.cnj)) {
+    await saveDatajudRecord(env, alias, record).catch(() => undefined);
+    inserted += await insertEvents(env, candidate.id, datajudEvents(record));
+  }
+  await markSync(env, { id: candidate.id, cnj: candidate.cnj, status: null, attempts: 0 }, fetched.records.length ? "ok" : "not_found", { datajud: inserted, error: fetched.records.length ? null : "Processo não localizado no DataJud." });
+  return { inserted, error: null };
+}
+
 export async function backfillProcessHistory(env: AppEnv, options: { datajudBatch?: number; djenBatch?: number; fetcher?: typeof fetch; djen?: typeof djenFetchItemsByCnj } = {}): Promise<HistoryRunResult> {
   const result: HistoryRunResult = { alias: null, candidates: 0, datajudRequested: 0, processesFilled: 0, eventsInserted: 0, notFound: 0, djenProcesses: 0, djenEvents: 0, error: null };
   const djen = options.djen ?? djenFetchItemsByCnj;
@@ -104,17 +136,7 @@ export async function backfillProcessHistory(env: AppEnv, options: { datajudBatc
     // DJEN como complemento (poucos por rodada; o DJEN passa por proxy e é mais lento): primeiro quem o DataJud não achou.
     for (const candidate of needDjen.slice(0, options.djenBatch ?? 2)) {
       try {
-        const items = await djen(env, candidate.cnj, 50) as unknown as Array<Record<string, unknown>>;
-        const known = new Set(((await env.DB.prepare("SELECT source_publication_id AS id FROM judicial_publications WHERE process_id = ?1").bind(candidate.id).all<{ id: string }>()).results ?? []).map((row) => String(row.id)));
-        const events = items.flatMap((item): HistoryEvent[] => {
-          const id = String(item.id ?? item.hash ?? "").trim();
-          const day = String(item.dataDisponibilizacao ?? item.data_disponibilizacao ?? item.datadisponibilizacao ?? "").slice(0, 10);
-          if (!id || known.has(id) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
-          const kind = String(item.tipoDocumento ?? item.tipoComunicacao ?? "Comunicação").trim();
-          const body = plain(String(item.texto ?? item.conteudoComunicacao ?? item.conteudo ?? ""));
-          return [{ key: `djen:${id}`, type: "djen", title: `${kind} publicada no DJEN`, description: [item.nomeOrgao ? String(item.nomeOrgao) : null, body ? body.slice(0, 500) : null].filter(Boolean).join(" — ") || null, at: `${day}T12:00:00.000Z` }];
-        });
-        const inserted = await insertEvents(env, candidate.id, events);
+        const inserted = await pullDjenHistory(env, candidate, djen);
         result.djenProcesses += 1;
         result.djenEvents += inserted;
         await env.DB.prepare("UPDATE process_history_sync SET djen_events = ?1 WHERE process_id = ?2").bind(inserted, candidate.id).run();

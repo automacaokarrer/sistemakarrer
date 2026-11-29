@@ -75,7 +75,7 @@ function dueLabel(item: { businessDays: number }): string {
   return `venceu há ${days} ${days === 1 ? "dia út." : "dias út."}`;
 }
 
-export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHistory }: { onOpenPublications: () => void; onOpenProcess?: (processId: string) => void; canRunHistory?: boolean }) {
+export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHistory, renderProcessModal }: { onOpenPublications: () => void; onOpenProcess?: (processId: string) => void; canRunHistory?: boolean; renderProcessModal?: (processId: string, onClose: () => void) => React.ReactNode }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -90,6 +90,8 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
   const [redistributionItem, setRedistributionItem] = useState<Item | null>(null);
   const [andamentoItem, setAndamentoItem] = useState<Item | null>(null);
   const [creating, setCreating] = useState(false);
+  const [modalProcessId, setModalProcessId] = useState<string | null>(null);
+  const [processReload, setProcessReload] = useState(0);
   const [tab, setTabState] = useState<TabId>(readStoredTab);
   const setTab = (next: TabId) => { setTabState(next); try { sessionStorage.setItem(TAB_KEY, next); } catch { /* ignore */ } };
   const [createFor, setCreateFor] = useState<string | null>(null);
@@ -197,7 +199,8 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
       {TABS.map((item) => <button key={item.id} id={`controladoria-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls="controladoria-panel" tabIndex={tab === item.id ? 0 : -1} className={tab === item.id ? "active" : ""} onClick={() => setTab(item.id)}>{item.label}{!item.ready && <em>em breve</em>}</button>)}
     </nav>
 
-    {tab === "parados" && <StalledTab onOpenProcess={onOpenProcess} canRunHistory={canRunHistory} />}
+    {tab === "parados" && <StalledTab onOpenProcess={renderProcessModal ? setModalProcessId : onOpenProcess} canRunHistory={canRunHistory} reloadKey={processReload} />}
+    {modalProcessId && renderProcessModal?.(modalProcessId, () => { setModalProcessId(null); setProcessReload((value) => value + 1); })}
 
     {tab !== "prazos" && tab !== "parados" && (() => {
       const current = TABS.find((item) => item.id === tab) ?? TABS[1];

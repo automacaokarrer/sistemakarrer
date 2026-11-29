@@ -1,4 +1,4 @@
-import { BriefcaseBusiness, CalendarClock, CircleAlert, ExternalLink, Hourglass, ListTodo, LoaderCircle, Search, User } from "lucide-react";
+import { BriefcaseBusiness, CalendarClock, CircleAlert, ExternalLink, History, Hourglass, Landmark, ListTodo, LoaderCircle, RefreshCw, Search, User } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Dropdown, formatCnj, isoLabel, PAGE_SIZE, Pager } from "./controladoria-shared";
@@ -8,6 +8,8 @@ interface StalledProcess {
   phase: string | null; stage: string | null; situation: string | null; lawyers: string[];
   lastActivityOn: string; lastActivityKind: "linha do tempo" | "intimação" | "cadastro"; stalledDays: number; neverMoved: boolean;
   openTasks: number; nextTask: { title: string; dueAt: string | null } | null;
+  activeParties: string[]; passiveParties: string[]; court: string | null; comarca: string | null; lastTitle: string | null;
+  movementCount: number; publicationCount: number; classe: string | null; assunto: string | null; orgaoJulgador: string | null;
 }
 interface HistoryProgress { totalWithCnj: number; synced: number; pending: number; failing: number; notFound: number; events: number; lastRunAt: string | null }
 interface StalledData {
@@ -24,7 +26,7 @@ const KIND_LABEL: Record<StalledProcess["lastActivityKind"], string> = { "linha 
 function severity(days: number): "warn" | "high" | "critical" { return days >= 90 ? "critical" : days >= 60 ? "high" : "warn"; }
 
 /** Controladoria › Processos parados: processos ativos sem movimentação há N dias (linha do tempo ou intimação), com quem cuida e se há tarefa aberta. */
-export function StalledTab({ onOpenProcess, canRunHistory }: { onOpenProcess?: (processId: string) => void; canRunHistory?: boolean }) {
+export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { onOpenProcess?: (processId: string) => void; canRunHistory?: boolean; reloadKey?: number }) {
   const [days, setDays] = useState(30);
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
@@ -76,7 +78,7 @@ export function StalledTab({ onOpenProcess, canRunHistory }: { onOpenProcess?: (
     } finally {
       if (current === sequence.current) setLoading(false);
     }
-  }, [days, applied, responsibleId, withoutTask, scope, page]);
+  }, [days, applied, responsibleId, withoutTask, scope, page, reloadKey]);
   useEffect(() => { void load(); }, [load]);
 
   const kpis = data?.kpis;
@@ -119,7 +121,7 @@ export function StalledTab({ onOpenProcess, canRunHistory }: { onOpenProcess?: (
 
     <div className="card controladoria-block">
       <header className="controladoria-block-head"><div><h2>Processos <b>{data?.pagination.total ?? 0}</b></h2><small>Do mais parado para o menos parado.</small></div>{loading && <LoaderCircle className="spin" size={18} />}</header>
-      {data?.items.length ? <div className="controladoria-stalled-list">{data.items.map((item) => <StalledCard key={item.id} item={item} onOpen={onOpenProcess} />)}</div>
+      {data?.items.length ? <div className="controladoria-stalled-list">{data.items.map((item) => <StalledCard key={item.id} item={item} onOpen={onOpenProcess} onRefreshed={() => { void load(); void loadProgress(); }} />)}</div>
         : <p className="controladoria-empty">{loading ? "Carregando..." : filtersActive ? "Nenhum processo parado com estes filtros." : scope === "historico" ? `Nenhum processo com histórico está parado há ${days} dias ou mais.` : `Nenhum processo nesta seleção.`}</p>}
       {data && <Pager page={page} total={data.pagination.total} size={PAGE_SIZE} onPage={setPage} />}
     </div>
@@ -130,23 +132,90 @@ function StalledKpi({ label, value, hint, tone, onClick, active }: { label: stri
   return <div className={`controladoria-kpi${tone ? ` ${tone}` : ""}${onClick ? " clickable" : ""}${active ? " selected" : ""}`} role={onClick ? "button" : undefined} tabIndex={onClick ? 0 : undefined} onClick={onClick} onKeyDown={onClick ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onClick(); } } : undefined}><span>{label}</span><strong>{value ?? <LoaderCircle className="spin" size={22} />}</strong><small>{hint}</small></div>;
 }
 
-function StalledCard({ item, onOpen }: { item: StalledProcess; onOpen?: (processId: string) => void }) {
+interface Movement { id: string; date: string; kind: "djen" | "datajud" | "intimacao" | "equipe" | "sistema" | "judicial"; title: string; description: string | null }
+interface MovementsData {
+  process: { id: string; code: string; title: string; cnj: string | null };
+  movements: Movement[]; totals: { timeline: number; publications: number };
+  datajud: { status: string; classe: string | null; assuntos: string[]; orgao: string | null; ajuizamento: string | null; atualizacao: string | null; fetchedAt: string | null; message: string | null } | null;
+  sync: { status: string; lastTryAt: string; message: string | null } | null;
+}
+const KIND_BADGE: Record<Movement["kind"], string> = { djen: "DJEN", datajud: "DataJud", intimacao: "Intimação", equipe: "Equipe", sistema: "Sistema", judicial: "Judicial" };
+
+function dayLabel(value: string): string { return isoLabel(value.slice(0, 10)); }
+
+/** Últimas movimentações do processo: DJEN primeiro, completadas pelo DataJud; "Atualizar agora" consulta as duas fontes. */
+function MovementsPanel({ processId, hasCnj, onRefreshed }: { processId: string; hasCnj: boolean; onRefreshed: () => void }) {
+  const [data, setData] = useState<MovementsData | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [info, setInfo] = useState("");
+  const timers = useRef<number[]>([]);
+  const load = useCallback(async () => {
+    try {
+      const result = await api<MovementsData>(`/api/controladoria/process-movements?processId=${encodeURIComponent(processId)}`);
+      if (!result || !Array.isArray(result.movements)) throw new Error("Resposta inesperada.");
+      setData(result); setError("");
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível carregar as movimentações."); }
+  }, [processId]);
+  useEffect(() => { void load(); const pending = timers.current; return () => pending.forEach((timer) => window.clearTimeout(timer)); }, [load]);
+  async function refresh() {
+    setBusy(true); setInfo("");
+    try {
+      const result = await api<{ queued?: boolean; reason?: string; djenInserted?: number; djenError?: string | null }>("/api/controladoria/process-movements/refresh", { method: "POST", body: JSON.stringify({ processId }) });
+      if (result?.reason === "recent") setInfo("Este processo foi consultado há poucos minutos. Tente de novo daqui a pouco.");
+      else {
+        setInfo(`${result?.djenError ? `DJEN: ${result.djenError} ` : `DJEN: ${result?.djenInserted ?? 0} ${result?.djenInserted === 1 ? "movimento novo" : "movimentos novos"}. `}Completando com o DataJud em segundo plano (pode levar de 1 a 3 minutos)…`);
+        await load();
+        timers.current.push(window.setTimeout(() => void load(), 45_000), window.setTimeout(() => { void load(); onRefreshed(); }, 110_000));
+      }
+    } catch (reason) { setInfo(reason instanceof Error ? reason.message : "Não foi possível atualizar."); } finally { setBusy(false); }
+  }
+  const dj = data?.datajud;
+  return <div className="controladoria-movements" role="region" aria-label="Últimas movimentações do processo">
+    <div className="controladoria-movements-head">
+      <strong>Últimas movimentações</strong>
+      {data && <span>{data.totals.timeline} na linha do tempo · {data.totals.publications} {data.totals.publications === 1 ? "intimação" : "intimações"}</span>}
+      <button type="button" className="outline" disabled={busy || !hasCnj} title={hasCnj ? "Consulta o DJEN e completa com o DataJud" : "Processo sem número CNJ"} onClick={() => void refresh()}><RefreshCw size={13} className={busy ? "spin" : ""} /> Atualizar agora</button>
+    </div>
+    {dj && dj.status === "ok" && <p className="controladoria-movements-datajud"><Landmark size={12} /> <b>DataJud:</b> {[dj.classe, dj.assuntos[0], dj.orgao].filter(Boolean).join(" · ")}{dj.atualizacao ? ` · atualizado no CNJ em ${dayLabel(dj.atualizacao)}` : ""}</p>}
+    {info && <p className="controladoria-movements-info" role="status">{info}</p>}
+    {error ? <p className="controladoria-empty" role="alert">{error}</p>
+      : !data ? <p className="controladoria-empty"><LoaderCircle className="spin" size={14} /> Carregando...</p>
+      : data.movements.length === 0 ? <p className="controladoria-empty">Ainda não há movimentos deste processo no sistema.{hasCnj ? " Clique em “Atualizar agora” para buscar no DJEN e no DataJud." : ""}</p>
+      : <ol className="controladoria-movements-list">{data.movements.map((move) => <li key={move.id}>
+          <time>{dayLabel(move.date)}</time><span className={`badge kind-${move.kind}`}>{KIND_BADGE[move.kind]}</span>
+          <div><strong>{move.title}</strong>{move.description && <small>{move.description}</small>}</div></li>)}</ol>}
+  </div>;
+}
+
+function StalledCard({ item, onOpen, onRefreshed }: { item: StalledProcess; onOpen?: (processId: string) => void; onRefreshed: () => void }) {
+  const [expanded, setExpanded] = useState(false);
   const level = severity(item.stalledDays);
   const progress = [item.phase, item.stage, item.situation].filter(Boolean).join(" · ");
-  return <article className={`controladoria-stalled-card level-${level}`}>
+  const where = [item.court, item.comarca, item.orgaoJulgador].filter(Boolean).join(" · ");
+  const parties = item.activeParties.length || item.passiveParties.length ? `${item.activeParties.join(", ") || item.clientNames || "—"}${item.passiveParties.length ? ` × ${item.passiveParties.join(", ")}` : ""}` : null;
+  const about = [item.classe, item.assunto].filter(Boolean).join(" · ");
+  return <article className={`controladoria-stalled-card level-${level}${expanded ? " expanded" : ""}`}>
     <div className="controladoria-stalled-days"><strong>{item.stalledDays}</strong><span>dias parado</span></div>
     <div className="controladoria-stalled-body">
       <div className="controladoria-stalled-title"><strong>{item.title}</strong><em>{item.internalCode}</em></div>
-      <p className="controladoria-stalled-meta"><BriefcaseBusiness size={13} /> {formatCnj(item.cnj) === "Processo sem número" ? "Sem número CNJ" : formatCnj(item.cnj)}{item.clientNames ? ` · ${item.clientNames}` : ""}{progress ? ` · ${progress}` : ""}</p>
-      <p className="controladoria-stalled-meta"><CalendarClock size={13} /> {item.neverMoved ? <>Nenhuma movimentação desde o cadastro ({isoLabel(item.lastActivityOn)})</> : <>{KIND_LABEL[item.lastActivityKind]}: <b>{isoLabel(item.lastActivityOn)}</b></>}</p>
+      <p className="controladoria-stalled-meta"><BriefcaseBusiness size={13} /> {formatCnj(item.cnj) === "Processo sem número" ? "Sem número CNJ" : formatCnj(item.cnj)}{parties ? ` · ${parties}` : item.clientNames ? ` · ${item.clientNames}` : ""}</p>
+      {(about || where || progress) && <p className="controladoria-stalled-meta"><Landmark size={13} /> {[about, where, progress].filter(Boolean).join(" · ")}</p>}
+      <p className="controladoria-stalled-meta"><CalendarClock size={13} /> {item.neverMoved ? <>Nenhuma movimentação desde o cadastro ({isoLabel(item.lastActivityOn)})</> : <>{KIND_LABEL[item.lastActivityKind]}: <b>{isoLabel(item.lastActivityOn)}</b>{item.lastTitle && item.lastActivityKind === "linha do tempo" ? <> — {item.lastTitle}</> : null}</>}</p>
       <div className="controladoria-stalled-tags">
         <span className="who"><User size={12} /> {item.responsible ?? "Sem responsável"}</span>
         {item.lawyers.length > 0 && <span>{item.lawyers.slice(0, 2).join(", ")}{item.lawyers.length > 2 ? ` +${item.lawyers.length - 2}` : ""}</span>}
+        <span title="Movimentos lançados na linha do tempo">{item.movementCount} {item.movementCount === 1 ? "movimento" : "movimentos"}</span>
+        <span title="Intimações recebidas">{item.publicationCount} {item.publicationCount === 1 ? "intimação" : "intimações"}</span>
         {item.openTasks > 0
           ? <span className="task"><ListTodo size={12} /> {item.openTasks} {item.openTasks === 1 ? "tarefa aberta" : "tarefas abertas"}{item.nextTask ? ` · próxima: ${item.nextTask.title.slice(0, 48)}${item.nextTask.dueAt ? ` (${isoLabel(item.nextTask.dueAt.slice(0, 10))})` : ""}` : ""}</span>
           : <span className="no-task"><CircleAlert size={12} /> Sem tarefa aberta</span>}
       </div>
     </div>
-    {onOpen && <div className="controladoria-stalled-actions"><button type="button" onClick={() => onOpen(item.id)}><ExternalLink size={13} /> Abrir processo</button></div>}
+    <div className="controladoria-stalled-actions">
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}><History size={13} /> {expanded ? "Ocultar movimentações" : "Ver movimentações"}</button>
+      {onOpen && <button type="button" onClick={() => onOpen(item.id)}><ExternalLink size={13} /> Abrir processo</button>}
+    </div>
+    {expanded && <MovementsPanel processId={item.id} hasCnj={Boolean(item.cnj && item.cnj.replace(/\D/g, "").length === 20)} onRefreshed={onRefreshed} />}
   </article>;
 }

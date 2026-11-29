@@ -57,6 +57,7 @@ import { legalReferralHistory, listLegalReferrals, listLegalTeam, updateLegalRef
 import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
 import { isContractsReportHour, sendContractsReports } from "./contracts-report";
 import { isMorningReportHour, sendMorningReports } from "./morning-report";
+import { sendStalledReports } from "./stalled-report";
 import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
 import { listZApiChannels } from "./zapi-channels";
 import { handleMcpRoute } from "./mcp";
@@ -64,7 +65,7 @@ import { clientIp, consumeHit } from "./rate-limit";
 import { appOrigin, listMcpConnections, revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
 import { requestAiCredit } from "./ai-credits";
-import { controladoriaStalled } from "./controladoria-stalled";
+import { controladoriaProcessMovements, controladoriaStalled, refreshProcessMovements } from "./controladoria-stalled";
 import { controladoriaAssignees, createControladoriaTasks, undoControladoriaTask } from "./controladoria-task";
 import { controladoriaDatajud, controladoriaOverview, requestDatajudRefresh, requestRedistribution } from "./controladoria";
 import { backfillPublicationAnalysis } from "./publication-analysis";
@@ -480,6 +481,14 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && pathname === "/api/controladoria/datajud/refresh") {
     requireAnyPermission(user, ["publications", "settings"]);
     return requestDatajudRefresh(request, env, user, ctx);
+  }
+  if (method === "GET" && pathname === "/api/controladoria/process-movements") {
+    requireAnyPermission(user, ["processes", "publications", "settings"]);
+    return controladoriaProcessMovements(env, url);
+  }
+  if (method === "POST" && pathname === "/api/controladoria/process-movements/refresh") {
+    requireAnyPermission(user, ["processes", "publications", "settings"]);
+    return refreshProcessMovements(request, env, user, ctx);
   }
   if (method === "GET" && pathname === "/api/controladoria/history-sync") {
     requireAnyPermission(user, ["processes", "publications", "settings"]);
@@ -905,6 +914,12 @@ export default {
     if (isMorningReportHour(controller.scheduledTime)) {
       ctx.waitUntil(sendMorningReports(env).catch((reason) => {
         console.error(JSON.stringify({ event: "morning_whatsapp_report.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+      }));
+    }
+    // 8h (Manaus), segunda a sexta: processos que passaram de 30/60/90/180 dias sem movimentação (Dra. Kariny e Dr. Alysson).
+    if (isMorningReportHour(controller.scheduledTime)) {
+      ctx.waitUntil(sendStalledReports(env).catch((reason) => {
+        console.error(JSON.stringify({ event: "stalled_whatsapp_report.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
       }));
     }
     // 16h (Manaus): relatório de CONTRATOS para a Dra. Kariny e o Dr. Alysson — independente da sincronização e do relatório das 17h.

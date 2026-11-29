@@ -3,7 +3,8 @@
  * lançamentos da linha do tempo (internos, judiciais e do sistema) e intimações recebidas. Se nada disso existe, conta desde o cadastro.
  * Tarefa aberta NÃO conta como movimentação: ela aparece ao lado para separar "parado e sem ninguém cuidando" de "parado, mas com tarefa".
  */
-import { json } from "./http";
+import { HttpError, json, readJson } from "./http";
+import { audit } from "./repository";
 import { manausDate } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -15,12 +16,17 @@ export interface StalledProcess {
   phase: string | null; stage: string | null; situation: string | null; lawyers: string[];
   lastActivityOn: string; lastActivityKind: "linha do tempo" | "intimação" | "cadastro"; stalledDays: number; neverMoved: boolean;
   openTasks: number; nextTask: { title: string; dueAt: string | null } | null;
+  /** Partes, onde corre e o que já se sabe do andamento (tudo do banco; DataJud só se já consultado). */
+  activeParties: string[]; passiveParties: string[]; court: string | null; comarca: string | null; lastTitle: string | null;
+  movementCount: number; publicationCount: number; classe: string | null; assunto: string | null; orgaoJulgador: string | null;
 }
 
 interface Row {
   id: string; internalCode: string; cnj: string | null; title: string; clientNames: string | null; responsible: string | null; responsibleId: string | null;
   phase: string | null; stage: string | null; situation: string | null; lawyerNames: string | null; createdOn: string;
   timelineOn: string | null; publicationOn: string | null; openTasks: number; nextTaskTitle: string | null; nextTaskDueAt: string | null;
+  activeNames: string | null; passiveNames: string | null; court: string | null; comarca: string | null; lastTitle: string | null; movementCount: number; publicationCount: number;
+  djClasse: string | null; djAssuntos: string | null; djOrgao: string | null;
 }
 
 /** Dias corridos entre duas datas YYYY-MM-DD. */
@@ -40,7 +46,38 @@ export function toStalled(row: Row, today: string): StalledProcess {
     phase: row.phase, stage: row.stage, situation: row.situation, lawyers: row.lawyerNames ? row.lawyerNames.split("|").filter(Boolean) : [],
     lastActivityOn, lastActivityKind: kind, stalledDays: daysBetween(lastActivityOn, today), neverMoved: kind === "cadastro",
     openTasks: Number(row.openTasks ?? 0), nextTask: row.nextTaskTitle ? { title: row.nextTaskTitle, dueAt: row.nextTaskDueAt } : null,
+    activeParties: row.activeNames ? row.activeNames.split(" | ").filter(Boolean) : [], passiveParties: row.passiveNames ? row.passiveNames.split(" | ").filter(Boolean) : [],
+    court: row.court, comarca: row.comarca, lastTitle: row.lastTitle, movementCount: Number(row.movementCount ?? 0), publicationCount: Number(row.publicationCount ?? 0),
+    classe: row.djClasse, assunto: (() => { try { const list = row.djAssuntos ? JSON.parse(row.djAssuntos) as string[] : []; return list[0] ?? null; } catch { return null; } })(), orgaoJulgador: row.djOrgao,
   };
+}
+
+/** Todos os processos ativos com os dados de movimentação (consulta única, usada pela tela e pelo aviso por WhatsApp). */
+export async function loadStalledProcesses(env: AppEnv, today: string): Promise<StalledProcess[]> {
+  return (await loadStalledRows(env)).map((row) => toStalled(row, today));
+}
+
+async function loadStalledRows(env: AppEnv): Promise<Row[]> {
+  const rows = await env.DB.prepare(`SELECT p.id, p.internal_code AS internalCode, p.cnj_number AS cnj, p.title, p.phase, p.stage, p.situation,
+      p.responsible_user_id AS responsibleId, u.name AS responsible, substr(p.created_at, 1, 10) AS createdOn,
+      (SELECT GROUP_CONCAT(pp.name, ', ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'client') AS clientNames,
+      (SELECT GROUP_CONCAT(ml.full_name, '|') FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.process_id = p.id) AS lawyerNames,
+      (SELECT substr(MAX(pt.happened_at), 1, 10) FROM process_timeline pt WHERE pt.process_id = p.id) AS timelineOn,
+      (SELECT MAX(COALESCE(jp.published_on, substr(jp.created_at, 1, 10))) FROM judicial_publications jp WHERE jp.process_id = p.id AND jp.cancelled_at IS NULL) AS publicationOn,
+      (SELECT GROUP_CONCAT(pp.name, ' | ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'active') AS activeNames,
+      (SELECT GROUP_CONCAT(pp.name, ' | ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'passive') AS passiveNames,
+      p.court AS court, p.comarca AS comarca,
+      (SELECT pt.title FROM process_timeline pt WHERE pt.process_id = p.id ORDER BY pt.happened_at DESC LIMIT 1) AS lastTitle,
+      (SELECT COUNT(*) FROM process_timeline pt WHERE pt.process_id = p.id) AS movementCount,
+      (SELECT COUNT(*) FROM judicial_publications jp WHERE jp.process_id = p.id AND jp.cancelled_at IS NULL) AS publicationCount,
+      (SELECT d.classe FROM process_datajud d WHERE d.cnj = p.normalized_cnj ORDER BY d.fetched_at DESC LIMIT 1) AS djClasse,
+      (SELECT d.assuntos_json FROM process_datajud d WHERE d.cnj = p.normalized_cnj ORDER BY d.fetched_at DESC LIMIT 1) AS djAssuntos,
+      (SELECT d.orgao_julgador FROM process_datajud d WHERE d.cnj = p.normalized_cnj ORDER BY d.fetched_at DESC LIMIT 1) AS djOrgao,
+      (SELECT COUNT(*) FROM tasks t WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled')) AS openTasks,
+      (SELECT t.title FROM tasks t WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled') ORDER BY t.due_at IS NULL, t.due_at ASC LIMIT 1) AS nextTaskTitle,
+      (SELECT t.due_at FROM tasks t WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled') ORDER BY t.due_at IS NULL, t.due_at ASC LIMIT 1) AS nextTaskDueAt
+    FROM legal_processes p LEFT JOIN users u ON u.id = p.responsible_user_id WHERE p.status = 'active' LIMIT 5000`).all<Row>();
+  return rows.results ?? [];
 }
 
 export async function controladoriaStalled(env: AppEnv, _user: SessionUser, url: URL): Promise<Response> {
@@ -56,18 +93,10 @@ export async function controladoriaStalled(env: AppEnv, _user: SessionUser, url:
   const scope = rawScope === "sem-registro" || rawScope === "todos" ? rawScope : "historico";
   const page = Math.max(1, Math.min(Number(url.searchParams.get("page") ?? 1) || 1, 500));
 
-  const rows = await env.DB.prepare(`SELECT p.id, p.internal_code AS internalCode, p.cnj_number AS cnj, p.title, p.phase, p.stage, p.situation,
-      p.responsible_user_id AS responsibleId, u.name AS responsible, substr(p.created_at, 1, 10) AS createdOn,
-      (SELECT GROUP_CONCAT(pp.name, ', ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'client') AS clientNames,
-      (SELECT GROUP_CONCAT(ml.full_name, '|') FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.process_id = p.id) AS lawyerNames,
-      (SELECT substr(MAX(pt.happened_at), 1, 10) FROM process_timeline pt WHERE pt.process_id = p.id) AS timelineOn,
-      (SELECT MAX(COALESCE(jp.published_on, substr(jp.created_at, 1, 10))) FROM judicial_publications jp WHERE jp.process_id = p.id AND jp.cancelled_at IS NULL) AS publicationOn,
-      (SELECT COUNT(*) FROM tasks t WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled')) AS openTasks,
-      (SELECT t.title FROM tasks t WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled') ORDER BY t.due_at IS NULL, t.due_at ASC LIMIT 1) AS nextTaskTitle,
-      (SELECT t.due_at FROM tasks t WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled') ORDER BY t.due_at IS NULL, t.due_at ASC LIMIT 1) AS nextTaskDueAt
-    FROM legal_processes p LEFT JOIN users u ON u.id = p.responsible_user_id WHERE p.status = 'active' LIMIT 5000`).all<Row>();
+  const everyoneRows = await loadStalledRows(env);
 
-  const everyone = (rows.results ?? []).map((row) => toStalled(row, today)).filter((item) => item.stalledDays >= days);
+
+  const everyone = everyoneRows.map((row) => toStalled(row, today)).filter((item) => item.stalledDays >= days);
   const all = everyone.filter((item) => scope === "todos" || (scope === "sem-registro" ? item.neverMoved : !item.neverMoved));
   const byResponsible = new Map<string, { id: string | null; name: string; total: number }>();
   for (const item of all) {
@@ -95,4 +124,54 @@ export async function controladoriaStalled(env: AppEnv, _user: SessionUser, url:
     pagination: { page, limit: STALLED_PAGE_SIZE, total: filtered.length, pages: Math.max(1, Math.ceil(filtered.length / STALLED_PAGE_SIZE)) },
     items: filtered.slice((page - 1) * STALLED_PAGE_SIZE, page * STALLED_PAGE_SIZE),
   });
+}
+
+export interface ProcessMovement { id: string; date: string; kind: "djen" | "datajud" | "intimacao" | "equipe" | "sistema" | "judicial"; title: string; description: string | null }
+
+/** Últimas movimentações do processo para o cartão: linha do tempo (DJEN, DataJud, equipe, sistema) + intimações recebidas, da mais nova para a mais antiga. */
+export async function controladoriaProcessMovements(env: AppEnv, url: URL): Promise<Response> {
+  const processId = (url.searchParams.get("processId") ?? "").trim();
+  const process = await env.DB.prepare("SELECT id, internal_code AS code, title, normalized_cnj AS cnj FROM legal_processes WHERE id = ?1").bind(processId).first<{ id: string; code: string; title: string; cnj: string | null }>();
+  if (!process) throw new HttpError("Processo não encontrado.", 404);
+  const timeline = (await env.DB.prepare("SELECT id, event_type AS type, source, title, description, happened_at AS at FROM process_timeline WHERE process_id = ?1 ORDER BY happened_at DESC LIMIT 25").bind(processId).all<{ id: string; type: string; source: string; title: string; description: string | null; at: string }>()).results ?? [];
+  const publications = (await env.DB.prepare(`SELECT id, COALESCE(published_on, substr(created_at, 1, 10)) AS day, COALESCE(NULLIF(classification, ''), communication_type, 'Intimação') AS title, court_body AS body
+    FROM judicial_publications WHERE process_id = ?1 AND cancelled_at IS NULL ORDER BY COALESCE(published_on, created_at) DESC LIMIT 10`).bind(processId).all<{ id: string; day: string; title: string; body: string | null }>()).results ?? [];
+  const kindOf = (row: { type: string; source: string }): ProcessMovement["kind"] => row.type === "djen" ? "djen" : row.type === "datajud" ? "datajud" : row.source === "internal" ? "equipe" : row.source === "system" ? "sistema" : "judicial";
+  const movements: ProcessMovement[] = [
+    ...timeline.map((row) => ({ id: row.id, date: row.at, kind: kindOf(row), title: row.title, description: row.description })),
+    ...publications.map((row) => ({ id: `pub-${row.id}`, date: `${row.day.slice(0, 10)}T12:00:00.000Z`, kind: "intimacao" as const, title: `Intimação recebida · ${row.title}`, description: row.body })),
+  ].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 25);
+  const counts = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM process_timeline WHERE process_id = ?1) AS timeline, (SELECT COUNT(*) FROM judicial_publications WHERE process_id = ?1 AND cancelled_at IS NULL) AS publications").bind(processId).first<{ timeline: number; publications: number }>();
+  const datajud = process.cnj ? await env.DB.prepare(`SELECT status, classe, assuntos_json AS assuntos, orgao_julgador AS orgao, data_ajuizamento AS ajuizamento, ultima_atualizacao AS atualizacao, fetched_at AS fetchedAt, error_message AS message
+    FROM process_datajud WHERE cnj = ?1 ORDER BY CASE grau WHEN 'G2' THEN 0 ELSE 1 END, fetched_at DESC LIMIT 1`).bind(process.cnj).first<Record<string, string | null>>().catch(() => null) : null;
+  const sync = await env.DB.prepare("SELECT status, last_try_at AS lastTryAt, error_message AS message, datajud_events AS datajudEvents, djen_events AS djenEvents FROM process_history_sync WHERE process_id = ?1").bind(processId).first<Record<string, string | number | null>>().catch(() => null);
+  let assuntos: string[] = [];
+  try { assuntos = datajud?.assuntos ? JSON.parse(datajud.assuntos) as string[] : []; } catch { /* cache corrompido */ }
+  return json({
+    process: { id: process.id, code: process.code, title: process.title, cnj: process.cnj },
+    movements, totals: { timeline: Number(counts?.timeline ?? 0), publications: Number(counts?.publications ?? 0) },
+    datajud: datajud ? { status: datajud.status, classe: datajud.classe, assuntos, orgao: datajud.orgao, ajuizamento: datajud.ajuizamento, atualizacao: datajud.atualizacao, fetchedAt: datajud.fetchedAt, message: datajud.message } : null,
+    sync,
+  });
+}
+
+/** "Atualizar agora": busca o que o DJEN tem do processo (rápido, na hora) e, em segundo plano, completa com o DataJud. */
+export async function refreshProcessMovements(request: Request, env: AppEnv, user: SessionUser, ctx?: ExecutionContext): Promise<Response> {
+  const input = await readJson<{ processId?: unknown }>(request);
+  const processId = typeof input.processId === "string" ? input.processId.trim() : "";
+  const process = await env.DB.prepare("SELECT id, normalized_cnj AS cnj FROM legal_processes WHERE id = ?1").bind(processId).first<{ id: string; cnj: string | null }>();
+  if (!process) throw new HttpError("Processo não encontrado.", 404);
+  if (!process.cnj || process.cnj.length !== 20) throw new HttpError("Este processo não tem número CNJ válido para consultar o DJEN e o DataJud.", 422);
+  const { pullDatajudHistory, pullDjenHistory } = await import("./process-history");
+  const candidate = { id: process.id, cnj: process.cnj };
+  const recent = await env.DB.prepare("SELECT last_try_at AS at FROM process_history_sync WHERE process_id = ?1").bind(processId).first<{ at: string }>().catch(() => null);
+  if (recent?.at && Date.now() - Date.parse(recent.at) < 3 * 60_000) return json({ queued: false, reason: "recent", djenInserted: 0 });
+  let djenInserted = 0;
+  let djenError: string | null = null;
+  try { djenInserted = await Promise.race([pullDjenHistory(env, candidate), new Promise<number>((_, reject) => setTimeout(() => reject(new Error("O DJEN demorou demais para responder.")), 28_000))]); }
+  catch (reason) { djenError = reason instanceof Error ? reason.message : "Falha ao consultar o DJEN."; }
+  const work = pullDatajudHistory(env, candidate).catch(() => undefined);
+  if (ctx) ctx.waitUntil(work); else await work;
+  await audit(env, user, "controladoria.process.history_refresh", "legal_process", processId, { djenInserted, djenError });
+  return json({ queued: true, djenInserted, djenError, datajudQueued: true }, { status: 202 });
 }
