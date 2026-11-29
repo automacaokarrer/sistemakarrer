@@ -19,8 +19,21 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-  if (!response.ok) throw new ApiError(payload?.error ?? "Não foi possível concluir a operação.", response.status);
+  if (!response.ok) {
+    if (response.status === 401 && /^Sessão expirada/.test(payload?.error ?? "")) reloadToSignIn();
+    throw new ApiError(payload?.error ?? "Não foi possível concluir a operação.", response.status);
+  }
   return payload as T;
+}
+
+/** A sessão dura 12 h. Com a aba aberta além disso, as telas ficavam com "Sessão expirada" sem saída: recarrega uma vez para cair no login. */
+function reloadToSignIn(): void {
+  try {
+    const last = Number(sessionStorage.getItem("karrer.session-reload") ?? 0);
+    if (Date.now() - last < 30_000) return;
+    sessionStorage.setItem("karrer.session-reload", String(Date.now()));
+  } catch { /* sem sessionStorage: recarrega mesmo assim */ }
+  window.setTimeout(() => window.location.reload(), 300);
 }
 
 export async function downloadApi(path: string): Promise<Blob> {
