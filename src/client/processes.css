@@ -534,3 +534,44 @@
 /* Linhas de tarefa do processo são clicáveis: abrem a tarefa na página Tarefas */
 .process-linked-row-clickable { cursor: pointer; transition: background .15s ease, box-shadow .15s ease; }
 .process-linked-row-clickable:hover, .process-linked-row-clickable:focus-visible { background: rgba(176, 138, 87, .12); outline: none; box-shadow: inset 0 0 0 1px rgba(176, 138, 87, .45); }
+
+/* ===== Seletor de processos do relatório (busca no servidor) ===== */
+.process-multiselect-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 4px 8px; }
+.process-multiselect-bar small { margin-right: auto; color: #6d6154; font-size: 11px; }
+.process-multiselect-bar button { padding: 0; border: 0; background: none; color: #8a6c23; font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; text-decoration: underline; }
+:root[data-theme="dark"] .process-multiselect-bar small { color: var(--theme-text-muted); }
+:root[data-theme="dark"] .process-multiselect-bar button { color: #e8c277; }
+.process-report-modal .report-include-text { display: flex; align-items: flex-start; gap: 12px; padding: 11px 13px; border: 1px solid #e2d9ce; border-radius: 12px; background: #fffdfa; cursor: pointer; }
+.process-report-modal .report-include-text input[type="checkbox"] { flex: 0 0 18px; width: 18px !important; min-width: 18px; height: 18px !important; min-height: 0 !important; margin: 3px 0 0; padding: 0 !important; accent-color: #c9972f; }
+.process-report-modal .report-include-text > span { display: grid; flex: 1; min-width: 0; gap: 3px; }
+.process-report-modal .report-include-text strong { color: #3a2f24; font-size: 13px; }
+.process-report-modal .report-include-text small { color: #6d6154; font-size: 11.5px; line-height: 1.45; }
+:root[data-theme="dark"] .process-report-modal .report-include-text { border-color: var(--theme-border-strong); background: var(--theme-surface-raised); }
+:root[data-theme="dark"] .process-report-modal .report-include-text strong { color: var(--theme-text-strong); }
+:root[data-theme="dark"] .process-report-modal .report-include-text small { color: var(--theme-text-muted); }
+
+/* ===== PDF de processos: mesma identidade do PDF de intimações (faixa escura, logo, dourado) ===== */
+@media print {
+  .process-report-print { -webkit-print-color-adjust: exact; print-color-adjust: exact; max-width: none; padding: 0; }
+  .process-report-print .prt-band { display: flex; align-items: center; gap: 22px; margin: 0 0 12px; padding: 14px 20px; border: 0; border-bottom: 4px solid #c9972f; border-radius: 10px 10px 0 0; background: #211a14; color: #f4e6c4; }
+  .process-report-print .prt-band img { width: 150px; height: auto; flex: 0 0 auto; }
+  .process-report-print .prt-band span { color: #d9b45a; font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+  .process-report-print .prt-band h1 { margin: 3px 0 5px; color: #fff3d6; font-size: 24px; font-weight: 600; }
+  .process-report-print .prt-band p { margin: 0; color: #e6d3a6; font-size: 11px; }
+  .process-report-print .prt-filters { margin: 0 0 14px; padding: 8px 12px; border-left: 3px solid #c9972f; background: #f7f1e4; color: #51473c; font-size: 10px; line-height: 1.5; }
+  .process-report-print-kpis div { border: 1px solid #e4d3a8; border-top: 3px solid #c9972f; background: #fffaf0; }
+  .process-report-print-table h2 { border-bottom: 2px solid #c9972f; color: #2b2118; }
+  .process-report-print-table th { border-bottom: 2px solid #c9972f; color: #2b2118; }
+  .prt-dossier { break-before: page; }
+  .prt-dossier > header h3 { font-size: 13px; }
+  .prt-status { padding: 1px 9px; border-radius: 999px; background: #211a14; color: #f4e6c4; font-size: 9px; font-style: normal; font-weight: 700; }
+  .prt-block { margin: 8px 12px 0; }
+  .prt-block > b { display: block; margin-bottom: 3px; padding-bottom: 2px; border-bottom: 1px solid #c9972f; color: #8a6c23; font-size: 8.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; break-after: avoid; }
+  .prt-block table { width: 100%; border-collapse: collapse; font-size: 9px; }
+  .prt-block td { padding: 3px 4px; border-bottom: 1px solid #ece4d8; vertical-align: top; color: #2b2522; overflow-wrap: anywhere; }
+  .prt-block td small { display: block; margin-top: 1px; color: #6b6055; font-size: 8.5px; line-height: 1.4; }
+  .prt-block tr { break-inside: avoid; }
+  .prt-block .prt-date { width: 86px; color: #8a6c23; font-weight: 700; white-space: nowrap; }
+  .prt-block .prt-src { width: 78px; text-align: right; color: #6b6055; }
+  .prt-block p.prt-muted { margin: 0; color: #8a7c69; font-size: 9px; font-style: italic; }
+}

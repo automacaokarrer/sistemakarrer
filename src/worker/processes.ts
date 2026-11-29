@@ -471,8 +471,15 @@ export async function processesReport(env: AppEnv, url: URL): Promise<Response> 
 
 /** `viewer`: quem está abrindo a ficha. Tarefa da Controladoria só aparece para o responsável dela e para administradores. */
 export async function getProcess(env: AppEnv, processId: string, viewer?: SessionUser): Promise<Response> {
+  const detail = await loadProcessDetail(env, processId, viewer);
+  if (!detail) throw new HttpError("Processo não encontrado.", 404);
+  return json({ process: detail });
+}
+
+/** Ficha completa do processo (partes, advogados, tarefas, intimações, agenda, movimentações...). Usada pela tela e pelo PDF detalhado. */
+async function loadProcessDetail(env: AppEnv, processId: string, viewer?: SessionUser): Promise<Record<string, unknown> | null> {
   const process = await processQuery(env, processId);
-  if (!process) throw new HttpError("Processo não encontrado.", 404);
+  if (!process) return null;
   const [parties, lawyers, tasks, publications, events, timeline, childProcesses, deletedTasks] = await Promise.all([
     env.DB.prepare("SELECT id, contact_id AS contactId, name, role, document, email, phone, notes, created_at AS createdAt FROM process_parties WHERE process_id = ?1 ORDER BY CASE role WHEN 'client' THEN 1 WHEN 'active' THEN 2 WHEN 'passive' THEN 3 ELSE 4 END, name COLLATE NOCASE").bind(processId).all(),
     env.DB.prepare("SELECT ml.id, ml.full_name AS fullName, ml.oab_number AS oabNumber, ml.oab_state AS oabState, pl.relation_type AS relationType FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.process_id = ?1 ORDER BY pl.relation_type, ml.full_name").bind(processId).all(),
@@ -493,8 +500,7 @@ export async function getProcess(env: AppEnv, processId: string, viewer?: Sessio
     env.DB.prepare("SELECT id, title, description, status, priority, due_at AS dueAt, assignee_name AS assigneeName, created_by_name AS createdByName, completed_at AS completedAt, deleted_at AS deletedAt, deleted_by_name AS deletedByName FROM deleted_tasks WHERE process_id = ?1 ORDER BY deleted_at DESC LIMIT 100").bind(processId).all(),
   ]);
   const { processTypeDetailsJson: processDetailsJson, ...processRest } = process;
-  return json({
-    process: {
+  return {
       ...processRest,
       cnjNumber: process.cnjNumber ?? null,
       lawyers: process.lawyerNames ? process.lawyerNames.split(",").filter(Boolean) : [],
@@ -512,8 +518,7 @@ export async function getProcess(env: AppEnv, processId: string, viewer?: Sessio
       events: events.results,
       timeline: timeline.results,
       childProcesses: childProcesses.results,
-    },
-  });
+  };
 }
 
 async function validateOriginProcess(env: AppEnv, processId: string, originProcessId: string | null): Promise<void> {
@@ -843,4 +848,29 @@ export async function backfillImportedProcesses(env: AppEnv, user: SessionUser):
   const pendingCheck = await env.DB.prepare(`SELECT COUNT(DISTINCT lp.id) AS pending FROM legal_processes lp LEFT JOIN process_parties pp ON pp.process_id = lp.id WHERE lp.internal_code LIKE 'ASTR-%' AND lp.parties_json IS NOT NULL AND pp.id IS NULL`).first<{ pending: number }>();
   await audit(env, user, "process.import.backfill", "legal_process", null, { processesTouched, partiesInserted, aindaPendentes: Number(pendingCheck?.pending ?? 0) });
   return json({ ok: true, processesTouched, partiesInserted, aindaPendentes: Number(pendingCheck?.pending ?? 0), batchedStatements: statements.length });
+}
+
+const REPORT_DETAILS_LIMIT = 40;
+const REPORT_PUBLICATION_EXCERPT = 700;
+
+/**
+ * GET /api/processes/report/details?processIds=a,b,c — a ficha COMPLETA de cada processo (até 40) para o PDF detalhado:
+ * dados, partes, advogados, tarefas (inclusive as excluídas), intimações (com trecho do texto), agenda, processos vinculados e TODAS as movimentações.
+ */
+export async function processesReportDetails(env: AppEnv, url: URL, viewer?: SessionUser): Promise<Response> {
+  const ids = [...new Set((cleanText(url.searchParams.get("processIds"), 6000) ?? "").split(",").map((value) => value.trim()).filter(Boolean))];
+  const limited = ids.slice(0, REPORT_DETAILS_LIMIT);
+  const items: Array<Record<string, unknown>> = [];
+  for (const id of limited) {
+    const detail = await loadProcessDetail(env, id, viewer);
+    if (!detail) continue;
+    const timeline = (detail.timeline as unknown[]) ?? [];
+    let fullTimeline = timeline;
+    if (timeline.length >= 100) {
+      fullTimeline = (await env.DB.prepare("SELECT pt.id, pt.event_type AS eventType, pt.title, pt.description, pt.source, pt.happened_at AS happenedAt, u.name AS createdByName FROM process_timeline pt LEFT JOIN users u ON u.id = pt.created_by WHERE pt.process_id = ?1 ORDER BY pt.happened_at DESC LIMIT 600").bind(id).all()).results ?? timeline;
+    }
+    const publications = ((detail.publications as Array<Record<string, unknown>>) ?? []).map(({ originalText, ...row }) => ({ ...row, excerpt: typeof originalText === "string" ? originalText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, REPORT_PUBLICATION_EXCERPT) : "" }));
+    items.push({ ...detail, publications, timeline: fullTimeline });
+  }
+  return json({ total: ids.length, shown: items.length, truncated: ids.length > REPORT_DETAILS_LIMIT, items });
 }

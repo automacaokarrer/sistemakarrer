@@ -335,9 +335,14 @@ function SearchComboField<T>({ items, value, onChange, onSelect, getId, getLabel
   </div>;
 }
 
-function ProcessMultiSelectField({ processes, selectedIds, onChange }: { processes: ProcessSummary[]; selectedIds: string[]; onChange: (ids: string[]) => void }) {
+/** Seletor de processos do relatório: a busca vai ao servidor (número, código, título, nome/CPF/telefone das partes, vara, fase...) — não só entre os primeiros 50. */
+function ProcessMultiSelectField({ selectedIds, onChange }: { selectedIds: string[]; onChange: (ids: string[]) => void }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [results, setResults] = useState<ProcessSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [searching, setSearching] = useState(false);
+  const [known, setKnown] = useState<Record<string, ProcessSummary>>({});
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -346,25 +351,50 @@ function ProcessMultiSelectField({ processes, selectedIds, onChange }: { process
     return () => document.removeEventListener("pointerdown", closeOutside);
   }, [open]);
   const trimmed = query.trim();
-  const visible = (trimmed ? processes.filter((process) => matchesSearch(`${process.internalCode} ${process.cnjNumber ?? ""} ${process.title}`, trimmed)) : processes).slice(0, 50);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      void api<{ processes?: ProcessSummary[]; pagination?: { total: number } }>(`/api/processes?limit=50${trimmed ? `&q=${encodeURIComponent(trimmed)}` : ""}`, { signal: controller.signal })
+        .then((data) => {
+          if (controller.signal.aborted || !Array.isArray(data?.processes)) return;
+          setResults(data.processes);
+          setTotal(Number(data.pagination?.total ?? data.processes.length));
+          setKnown((current) => ({ ...current, ...Object.fromEntries(data.processes!.map((process) => [process.id, process])) }));
+        })
+        .catch(() => undefined)
+        .finally(() => { if (!controller.signal.aborted) setSearching(false); });
+    }, trimmed ? 280 : 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [open, trimmed]);
   function toggle(id: string) { onChange(selectedIds.includes(id) ? selectedIds.filter((item) => item !== id) : [...selectedIds, id]); }
-  const selectedProcesses = processes.filter((process) => selectedIds.includes(process.id));
+  const allShownSelected = results.length > 0 && results.every((process) => selectedIds.includes(process.id));
+  function toggleAllShown() {
+    if (allShownSelected) onChange(selectedIds.filter((id) => !results.some((process) => process.id === id)));
+    else onChange([...selectedIds, ...results.filter((process) => !selectedIds.includes(process.id)).map((process) => process.id)]);
+  }
   return <div ref={rootRef} className="process-multiselect">
     <button type="button" className="process-multiselect-trigger" onClick={() => setOpen((value) => !value)}>
       <span>{selectedIds.length === 0 ? "Selecionar processos" : `${selectedIds.length} ${selectedIds.length === 1 ? "processo selecionado" : "processos selecionados"}`}</span>
       <ChevronDown size={14} />
     </button>
     {open && <div className="client-autocomplete-menu process-multiselect-menu" role="listbox">
-      <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar código, número ou título" autoFocus />
+      <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por número, nome da parte, CPF, código, vara, título..." autoFocus />
+      <div className="process-multiselect-bar">
+        <small>{searching ? "Buscando..." : `${results.length}${total > results.length ? ` de ${total}` : ""} ${total === 1 ? "processo" : "processos"}${trimmed ? " encontrados" : ""}`}</small>
+        {results.length > 0 && <button type="button" onClick={toggleAllShown}>{allShownSelected ? "Desmarcar os listados" : `Selecionar os ${results.length} listados`}</button>}
+        {selectedIds.length > 0 && <button type="button" onClick={() => onChange([])}>Limpar seleção</button>}
+      </div>
       <div className="process-multiselect-options">
-        {visible.length === 0 ? <p className="process-multiselect-empty">Nenhum processo encontrado.</p> : visible.map((process) => <label key={process.id} className="process-multiselect-option">
+        {results.length === 0 ? <p className="process-multiselect-empty">{searching ? "Buscando..." : "Nenhum processo encontrado."}</p> : results.map((process) => <label key={process.id} className="process-multiselect-option">
           <input type="checkbox" checked={selectedIds.includes(process.id)} onChange={() => toggle(process.id)} />
-          <span><strong>{process.internalCode} · {process.cnjNumber ?? "CNJ não informado"}</strong><small>{process.title}</small></span>
+          <span><strong>{process.internalCode} · {process.cnjNumber ?? "CNJ não informado"}</strong><small>{process.clientNames ? `${process.clientNames} · ` : ""}{process.title}</small></span>
         </label>)}
       </div>
     </div>}
-    {selectedProcesses.length > 0 && <div className="process-multiselect-chips">
-      {selectedProcesses.map((process) => <span key={process.id} className="process-multiselect-chip">{process.internalCode}<button type="button" onClick={() => toggle(process.id)} aria-label={`Remover ${process.internalCode}`}><X size={11} /></button></span>)}
+    {selectedIds.length > 0 && <div className="process-multiselect-chips">
+      {selectedIds.map((id) => <span key={id} className="process-multiselect-chip" title={known[id]?.title}>{known[id]?.internalCode ?? "Processo"}<button type="button" onClick={() => toggle(id)} aria-label={`Remover ${known[id]?.internalCode ?? "processo"}`}><X size={11} /></button></span>)}
     </div>}
   </div>;
 }
@@ -400,12 +430,12 @@ function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [printing, setPrinting] = useState(false);
-  const [codeOptions, setCodeOptions] = useState<ProcessSummary[]>([]);
+  const [includeDetails, setIncludeDetails] = useState(true);
+  const [building, setBuilding] = useState(false);
+  const [details, setDetails] = useState<ProcessReportDetails | null>(null);
   const [selectedProcessIds, setSelectedProcessIds] = useState<string[]>([]);
   const { cnjNumber, party, status, processType, phase, stage, situation, responsibleUserId, lawyerId, createdFrom, createdTo, updatedFrom, updatedTo } = filters;
   function setFilter<K extends keyof ProcessReportFilters>(key: K, value: string) { setFilters((current) => ({ ...current, [key]: value })); }
-
-  useEffect(() => { void api<{ processes: ProcessSummary[] }>("/api/processes?limit=50").then((result) => setCodeOptions(result.processes)).catch(() => undefined); }, []);
 
   const load = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
@@ -447,9 +477,31 @@ function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; 
     document.title = "Relatorio de processos";
     const finish = () => { setPrinting(false); document.title = previousTitle; };
     window.addEventListener("afterprint", finish);
-    const frame = requestAnimationFrame(() => window.print());
-    return () => { cancelAnimationFrame(frame); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
+    // Espera o logo carregar antes de imprimir (senão o PDF sai sem a imagem).
+    let cancelled = false;
+    const images = Array.from(document.querySelectorAll<HTMLImageElement>(".process-report-print img"));
+    const ready = Promise.race([Promise.all(images.map((image) => image.complete ? Promise.resolve() : new Promise<void>((resolve) => { image.onload = () => resolve(); image.onerror = () => resolve(); }))), new Promise<void>((resolve) => window.setTimeout(resolve, 2500))]);
+    const frame = requestAnimationFrame(() => { void ready.then(() => { if (!cancelled) window.print(); }); });
+    return () => { cancelled = true; cancelAnimationFrame(frame); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
   }, [printing]);
+
+  async function generate() {
+    setError("");
+    if (!includeDetails || !report) { setDetails(null); setPrinting(true); return; }
+    const ids = selectedProcessIds.length > 0 ? selectedProcessIds : report.processes.map((process) => process.id);
+    if (ids.length === 0) { setDetails(null); setPrinting(true); return; }
+    setBuilding(true);
+    try {
+      const data = await api<ProcessReportDetails>(`/api/processes/report/details?processIds=${encodeURIComponent(ids.slice(0, 40).join(","))}`);
+      if (!data || !Array.isArray(data.items)) throw new Error("Resposta inesperada ao montar o PDF.");
+      setDetails({ ...data, total: ids.length, truncated: ids.length > 40 });
+      setPrinting(true);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível montar o PDF detalhado.");
+    } finally {
+      setBuilding(false);
+    }
+  }
 
   const hasFilters = Boolean(selectedProcessIds.length > 0 || cnjNumber || party || status || processType || phase || stage || situation || responsibleUserId || lawyerId || createdFrom || createdTo || updatedFrom || updatedTo);
   const responsibleName = responsibleUserId ? users.find((user) => user.id === responsibleUserId)?.name ?? null : null;
@@ -460,7 +512,7 @@ function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; 
       <section className="process-form-modal process-report-modal" role="dialog" aria-modal="true" aria-label="Gerar relatório de processos">
         <header><div><span className="eyebrow">Cadastro de processo</span><h2>Gerar relatório em PDF</h2><p>Selecione os processos específicos que deseja incluir, ou use os filtros abaixo para refinar por número, partes e outros critérios antes de gerar o PDF.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fechar"><X size={18} /></button></header>
         <div className="process-form-scroll">
-          <fieldset><legend>Processos</legend><ProcessMultiSelectField processes={codeOptions} selectedIds={selectedProcessIds} onChange={setSelectedProcessIds} /><p className="process-form-hint">Clique para ver e marcar os processos que deseja incluir no relatório, ou busque por código interno, número ou título. Sem nenhum marcado, o relatório considera todos os processos (filtrados pelos critérios abaixo).</p></fieldset>
+          <fieldset><legend>Processos</legend><ProcessMultiSelectField selectedIds={selectedProcessIds} onChange={setSelectedProcessIds} /><p className="process-form-hint">Clique para ver e marcar os processos que deseja incluir no relatório, ou busque por código interno, número ou título. Sem nenhum marcado, o relatório considera todos os processos (filtrados pelos critérios abaixo).</p></fieldset>
           <fieldset><legend>Número do processo</legend><div className="process-form-grid">
             <label>Número do processo (CNJ)<input value={cnjNumber} onChange={(event) => setFilter("cnjNumber", event.target.value)} placeholder="0000000-00.0000.0.00.0000" /></label>
           </div></fieldset>
@@ -483,6 +535,9 @@ function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; 
           </div>
           {hasFilters && <button type="button" className="report-clear-filters" onClick={() => { setFilters(emptyProcessReportFilters); setSelectedProcessIds([]); }}><X size={12} /> Limpar filtros</button>}
           </fieldset>
+          <fieldset><legend>Conteúdo do PDF</legend>
+            <label className="report-include-text"><input type="checkbox" checked={includeDetails} onChange={(event) => setIncludeDetails(event.target.checked)} /><span><strong>Incluir a ficha completa e todo o histórico de cada processo</strong><small>Dados do processo, partes, advogados, todas as movimentações, tarefas (inclusive as excluídas), intimações, agenda e processos vinculados. Até 40 processos por PDF; sem esta opção, o PDF traz só o resumo e a lista.</small></span></label>
+          </fieldset>
           {error && <p className="process-task-form-error">{error}</p>}
           {!loading && report && <div className="publication-report-preview-box">
             <div className="process-report-preview-heading"><div><span>Prévia em tempo real</span><strong>{report.total} {report.total === 1 ? "processo encontrado" : "processos encontrados"}</strong></div><small>{report.movements.length} movimentações carregadas</small></div>
@@ -491,17 +546,17 @@ function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; 
             {report.processes.length > 0 && <div className="process-report-preview-list">{report.processes.slice(0, 3).map((process) => <article key={process.id}><div><strong>{process.internalCode} · {process.title}</strong><small>{[process.phase, process.stage, process.situation].filter(Boolean).join(" · ") || "Andamento não informado"}</small></div><span>{process.latestMovementTitle ? `Último: ${process.latestMovementTitle}` : "Sem movimentações"}</span></article>)}{report.processes.length > 3 && <small className="process-report-preview-more">+ {report.processes.length - 3} processos no PDF</small>}</div>}
           </div>}
         </div>
-        <footer><button type="button" className="outline" onClick={onClose}>Cancelar</button><button type="button" className="primary" disabled={loading || !report} onClick={() => setPrinting(true)}><Printer size={15} /> Gerar PDF</button></footer>
+        <footer><button type="button" className="outline" onClick={onClose}>Cancelar</button><button type="button" className="primary" disabled={loading || !report || building} onClick={() => void generate()}><Printer size={15} /> {building ? "Montando o PDF..." : "Gerar PDF"}</button></footer>
       </section>
     </div>
     {printing && report && createPortal(
-      <ProcessReportPrintView report={report} filters={filters} selectedCount={selectedProcessIds.length} responsibleName={responsibleName} lawyerName={lawyerName} />,
+      <ProcessReportPrintView report={report} filters={filters} selectedCount={selectedProcessIds.length} responsibleName={responsibleName} lawyerName={lawyerName} details={details} />,
       document.body,
     )}
   </>;
 }
 
-function ProcessReportPrintView({ report, filters, selectedCount, responsibleName, lawyerName }: { report: ProcessReport; filters: ProcessReportFilters; selectedCount: number; responsibleName: string | null; lawyerName: string | null }) {
+function ProcessReportPrintView({ report, filters, selectedCount, responsibleName, lawyerName, details }: { report: ProcessReport; filters: ProcessReportFilters; selectedCount: number; responsibleName: string | null; lawyerName: string | null; details?: ProcessReportDetails | null }) {
   const activeFilters = [
     selectedCount > 0 && `Processos selecionados manualmente: ${selectedCount}`,
     filters.cnjNumber && `Número do processo: ${filters.cnjNumber}`,
@@ -519,12 +574,11 @@ function ProcessReportPrintView({ report, filters, selectedCount, responsibleNam
     filters.updatedTo && `Atualizado até: ${formatDate(filters.updatedTo)}`,
   ].filter(Boolean) as string[];
   return <div className="process-report-print">
-    <header>
-      <strong>Karrer — Processos</strong>
-      <h1>Relatório de processos</h1>
-      <p>Filtros — {activeFilters.length > 0 ? activeFilters.join(" · ") : "Todos os processos"}</p>
-      <p>Gerado em {new Date().toLocaleString("pt-BR")}</p>
+    <header className="prt-band">
+      <img src="/karrer-logo.png" alt="Karrer & Advogados" />
+      <div><span>Processos</span><h1>Relatório de processos</h1><p>Gerado em {new Date().toLocaleString("pt-BR")}</p></div>
     </header>
+    <p className="prt-filters">Filtros — {activeFilters.length > 0 ? activeFilters.join(" · ") : "Todos os processos"}</p>
     <section className="process-report-print-kpis">
       <div><strong>{report.total}</strong><span>Processos encontrados</span></div>
       {report.byStatus.map((item) => <div key={item.status}><strong>{item.total}</strong><span>{statusLabels[item.status] ?? item.status}</span></div>)}
@@ -558,8 +612,63 @@ function ProcessReportPrintView({ report, filters, selectedCount, responsibleNam
         <tbody>{report.movements.map((movement) => <tr key={movement.id}><td>{formatDateTime(movement.happenedAt)}</td><td><strong>{movement.internalCode}</strong><br />{movement.processTitle}</td><td><strong>{movement.title}</strong>{movement.description ? <><br /><small>{movement.description}</small></> : null}</td><td>{movement.source}</td><td>{movement.createdByName}</td></tr>)}</tbody>
       </table>}
     </section>
+    {details && <section className="prt-items">
+      <h2 className="prt-items-title">Fichas completas <span>{details.items.length}{details.truncated ? ` de ${details.total}` : ""}</span></h2>
+      {details.truncated && <p className="prt-note">Este PDF traz as {details.items.length} primeiras fichas (de {details.total}). Selecione menos processos para incluir os demais.</p>}
+      {details.items.map((item, index) => <ProcessReportPrintDossier key={item.id} item={item} index={index + 1} />)}
+    </section>}
+    <footer className="prt-footer">Karrer &amp; Advogados — Relatório de processos · documento interno e confidencial.</footer>
   </div>;
 }
+
+type ReportDetailItem = ProcessSummary & {
+  lawyerDetails: Array<{ id: string; fullName: string; oabNumber: string; oabState: string; relationType: string }>;
+  parties: ProcessParty[];
+  deletedTasks?: Array<{ id: string; title: string; status: string; assigneeName: string | null; dueAt: string | null; deletedAt: string; deletedByName: string | null }>;
+  tasks: Array<{ id: string; title: string; description: string | null; status: string; priority: string; dueAt: string | null; assigneeName: string | null; createdByName: string | null; creationSource: "contract_signed" | "controladoria" | null }>;
+  publications: Array<{ id: string; cnjNumber: string | null; tribunal: string | null; courtBody: string | null; proceduralClass: string | null; communicationType: string | null; status: string; publishedOn: string | null; excerpt: string; isCriminal: boolean }>;
+  events: Array<{ id: string; title: string; startsAt: string; endsAt: string; allDay: number }>;
+  timeline: Array<{ id: string; eventType: string; title: string; description: string | null; source: string; happenedAt: string; createdByName: string | null }>;
+  childProcesses: Array<{ id: string; internalCode: string; cnjNumber: string | null; title: string; status: ProcessStatus }>;
+};
+type ProcessReportDetails = { total: number; shown: number; truncated: boolean; items: ReportDetailItem[] };
+
+const partyRoleLabels: Record<string, string> = { client: "Cliente", active: "Polo ativo", passive: "Polo passivo", third_party: "Terceiro", representative: "Representante", other: "Outro" };
+const reportTaskStatus: Record<string, string> = { todo: "A fazer", in_progress: "Em andamento", done: "Concluída", cancelled: "Cancelada" };
+const reportSourceLabels: Record<string, string> = { internal: "Interno", judicial: "Judicial", system: "Sistema" };
+
+/** Ficha completa de UM processo no PDF: dados, partes, advogados e tudo o que aconteceu nele. */
+function ProcessReportPrintDossier({ item, index }: { item: ReportDetailItem; index: number }) {
+  const fields: Array<[string, string | null]> = [
+    ["Número (CNJ)", item.cnjNumber ?? "Não informado"], ["Protocolo", item.protocolNumber], ["Natureza", item.nature === "judicial" ? "Judicial" : "Administrativo"],
+    ["Tipo de processo", item.processType ? processTypeLabel(item.processType) : null], ["Área", item.legalArea], ["Grupo / ação", [item.actionGroup, item.actionType].filter(Boolean).join(" · ") || null],
+    ["Assunto", item.subject], ["Fase", item.phase], ["Etapa", item.stage], ["Situação", item.situation],
+    ["Tribunal / vara", [item.court, item.branch, item.courtDivision, item.courtBody].filter(Boolean).join(" · ") || null], ["Comarca / instância", [item.comarca, item.instance].filter(Boolean).join(" · ") || null],
+    ["Distribuição", item.distributionDate ? formatDate(item.distributionDate) : null], ["Ajuizamento", item.filingDate ? formatDate(item.filingDate) : null], ["Solicitação", item.requestDate ? formatDate(item.requestDate) : null],
+    ["Responsável operacional", item.responsibleUserName ?? "Sem responsável"],
+    ["Advogados", item.lawyerDetails.length ? item.lawyerDetails.map((lawyer) => `${lawyer.fullName} (OAB/${lawyer.oabState} ${lawyer.oabNumber})`).join("; ") : null],
+    ["Cliente(s)", item.clientNames], ["Origem do cliente", item.clientOrigin === "instagram" ? "Instagram" : item.clientOrigin === "facebook" ? "Facebook" : item.clientOrigin === "person_referral" ? `Indicação${item.clientReferrerName ? ` de ${item.clientReferrerName}` : ""}` : null],
+    ["Processo de origem", item.originProcessInternalCode ? `${item.originProcessInternalCode}${item.originProcessCnjNumber ? ` · ${item.originProcessCnjNumber}` : ""}` : null],
+    ["Cadastrado em", formatDateTime(item.createdAt)], ["Atualizado em", formatDateTime(item.updatedAt)],
+  ];
+  const shown = fields.filter((entry): entry is [string, string] => Boolean(entry[1]));
+  return <article className="prt-item prt-dossier">
+    <header><span className="prt-index">{index}</span><h3>{item.internalCode} · {item.title}</h3><em className="prt-status">{statusLabels[item.status] ?? item.status}</em></header>
+    <dl>{shown.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    {item.notes && <div className="prt-about"><b>Observações</b><p>{item.notes}</p></div>}
+    {item.internalNotes && <div className="prt-about"><b>Observações internas</b><p>{item.internalNotes}</p></div>}
+    {item.parties.length > 0 && <div className="prt-block"><b>Partes ({item.parties.length})</b><table><tbody>{item.parties.map((party) => <tr key={party.id}><td><strong>{party.name}</strong></td><td>{partyRoleLabels[party.role] ?? party.role}</td><td>{[party.document, party.phone, party.email].filter(Boolean).join(" · ") || "—"}</td></tr>)}</tbody></table></div>}
+    <div className="prt-block"><b>Movimentações e histórico ({item.timeline.length})</b>
+      {item.timeline.length === 0 ? <p className="prt-muted">Nenhuma movimentação registrada.</p> : <table className="prt-timeline"><tbody>{item.timeline.map((move) => <tr key={move.id}><td className="prt-date">{formatDateTime(move.happenedAt)}</td><td><strong>{move.title}</strong>{move.description ? <small>{move.description}</small> : null}</td><td className="prt-src">{reportSourceLabels[move.source] ?? move.source}{move.createdByName ? <small>{move.createdByName}</small> : null}</td></tr>)}</tbody></table>}
+    </div>
+    {item.tasks.length > 0 && <div className="prt-block"><b>Tarefas ({item.tasks.length})</b><table><tbody>{item.tasks.map((task) => <tr key={task.id}><td><strong>{task.title}</strong>{task.creationSource === "controladoria" ? <small>Criada pela Controladoria</small> : null}{task.description ? <small>{task.description.slice(0, 400)}</small> : null}</td><td>{reportTaskStatus[task.status] ?? task.status}</td><td>{task.assigneeName ?? "Sem responsável"}{task.dueAt ? <small>prazo {formatDate(task.dueAt)}</small> : null}</td></tr>)}</tbody></table></div>}
+    {(item.deletedTasks?.length ?? 0) > 0 && <div className="prt-block"><b>Tarefas excluídas ({item.deletedTasks!.length})</b><table><tbody>{item.deletedTasks!.map((task) => <tr key={task.id}><td><strong>{task.title}</strong></td><td>{reportTaskStatus[task.status] ?? task.status}</td><td>excluída em {formatDate(task.deletedAt)}{task.deletedByName ? <small>por {task.deletedByName}</small> : null}</td></tr>)}</tbody></table></div>}
+    {item.publications.length > 0 && <div className="prt-block"><b>Intimações vinculadas ({item.publications.length})</b><table><tbody>{item.publications.map((publication) => <tr key={publication.id}><td className="prt-date">{publication.publishedOn ? formatDate(publication.publishedOn) : "—"}</td><td><strong>{[publication.communicationType, publication.tribunal, publication.courtBody].filter(Boolean).join(" · ") || "Intimação"}{publication.isCriminal ? " · Criminal" : ""}</strong>{publication.excerpt ? <small>{publication.excerpt}{publication.excerpt.length >= 700 ? "…" : ""}</small> : null}</td></tr>)}</tbody></table></div>}
+    {item.events.length > 0 && <div className="prt-block"><b>Agenda ({item.events.length})</b><table><tbody>{item.events.map((event) => <tr key={event.id}><td className="prt-date">{event.allDay ? formatDate(event.startsAt) : formatDateTime(event.startsAt)}</td><td><strong>{event.title}</strong></td></tr>)}</tbody></table></div>}
+    {item.childProcesses.length > 0 && <div className="prt-block"><b>Processos vinculados (recursos / desdobramentos)</b><table><tbody>{item.childProcesses.map((child) => <tr key={child.id}><td><strong>{child.internalCode}</strong></td><td>{child.cnjNumber ?? "CNJ não informado"}</td><td>{child.title}</td><td>{statusLabels[child.status] ?? child.status}</td></tr>)}</tbody></table></div>}
+  </article>;
+}
+
 
 function ProcessReportPrintSummaryTable({ title, rows }: { title: string; rows: Array<[string, number]> }) {
   return <section className="process-report-print-table">

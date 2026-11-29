@@ -51,7 +51,7 @@ import { calendarReport, confirmCalendarSuggestion, createCalendarEvent, deleteC
 import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
 import { backfillCriminalAlerts, backfillPublicationDeadlines, backfillPublicationParties, scheduledPublicationMaintenance, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationsReportItems, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
-import { backfillImportedProcesses, createProcess, deleteProcess, getProcess, importProcesses, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, updateProcess } from "./processes";
+import { backfillImportedProcesses, createProcess, deleteProcess, getProcess, importProcesses, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, processesReportDetails, updateProcess } from "./processes";
 import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process-drafts";
 import { legalReferralHistory, listLegalReferrals, listLegalTeam, updateLegalReferral } from "./legal-referrals";
 import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
@@ -372,6 +372,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/processes/alerts") {
     requireAnyPermission(user, ["processes", "publications", "settings"]);
     return processAlerts(env, user, url.searchParams.get("team") === "1");
+  }
+  if (method === "GET" && pathname === "/api/processes/report/details") {
+    requireAnyPermission(user, ["processes", "settings"]);
+    return processesReportDetails(env, url, user);
   }
   if (method === "GET" && pathname === "/api/processes/report") {
     requireAnyPermission(user, ["processes", "settings"]);
