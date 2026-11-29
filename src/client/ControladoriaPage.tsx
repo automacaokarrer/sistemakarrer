@@ -333,7 +333,7 @@ function PersonCard({ person, today, onText }: { person: Person; today: string; 
   const shownTasks = taskList.slice(page * PERSON_PAGE, (page + 1) * PERSON_PAGE);
   const select = (next: "abertos" | "vencidos" | "tarefas") => { setTab(next); setPage(0); };
   const totalDeadlines = person.abertos + person.perdidos;
-  return <article className={`${person.perdidos > 0 ? "has-lost" : ""}${person.origem === "equipe" ? " is-team" : ""}`}>
+  return <article className={`person-card ${person.perdidos > 0 ? "has-lost" : ""}${person.origem === "equipe" ? " is-team" : ""}`}>
     <header><span className="controladoria-avatar" aria-hidden="true">{initials(person.nome)}</span><div><strong title={person.nome}>{person.nome}</strong><small>{person.origem === "equipe" ? "Equipe · " : ""}{totalDeadlines} {totalDeadlines === 1 ? "prazo de intimação" : "prazos de intimação"}{tasks ? ` · ${tasks.abertas} ${tasks.abertas === 1 ? "tarefa" : "tarefas"}` : ""}</small></div></header>
     <dl>
       <div><dd>{person.abertos}</dd><dt>em aberto</dt></div>
@@ -341,8 +341,8 @@ function PersonCard({ person, today, onText }: { person: Person; today: string; 
       <div><dd className={person.perdidos ? "danger" : ""}>{person.perdidos}</dd><dt>perdidos</dt></div>
       {person.origem === "equipe" && tasks ? <div><dd className={tasks.vencidas ? "danger" : ""}>{tasks.abertas}</dd><dt>tarefas abertas</dt></div> : <div><dd>{person.audiencias}</dd><dt>audiências 7d</dt></div>}
     </dl>
-    {person.audienciasLista && person.audienciasLista.length > 0 && <div className="controladoria-person-hearings" aria-label="Próximas audiências"><h4><CalendarDays size={12} /> Próximas audiências <b>{person.audienciasLista.length}</b></h4><ul>{person.audienciasLista.slice(0, 3).map((hearing) => <li key={hearing.id}><b>{isoLabel(hearing.quando.slice(0, 10)).slice(0, 5)}{hearing.quando.length > 10 ? ` ${hearing.quando.slice(11)}` : ""}</b><span><strong>{hearing.cliente ?? hearing.titulo}</strong><small>{formatCnj(hearing.cnj)}{hearing.processCode ? ` · ${hearing.processCode}` : ""}</small></span></li>)}</ul>{person.audienciasLista.length > 3 && <small className="controladoria-more-note">+ {person.audienciasLista.length - 3} audiências</small>}</div>}
-    {person.tipos.length > 0 && <div className="controladoria-person-types">{person.tipos.map((entry) => <span key={entry.tipo}>{entry.tipo} <b>{entry.total}</b></span>)}</div>}
+    <div className="controladoria-person-types controladoria-person-slot">{person.tipos.map((entry) => <span key={entry.tipo}>{entry.tipo} <b>{entry.total}</b></span>)}</div>
+    <div className="controladoria-person-slot controladoria-person-hearings-slot">{person.audienciasLista && person.audienciasLista.length > 0 && <div className="controladoria-person-hearings" aria-label="Próximas audiências"><h4><CalendarDays size={12} /> Próximas audiências <b>{person.audienciasLista.length}</b></h4><ul>{person.audienciasLista.slice(0, 3).map((hearing) => <li key={hearing.id}><b>{isoLabel(hearing.quando.slice(0, 10)).slice(0, 5)}{hearing.quando.length > 10 ? ` ${hearing.quando.slice(11)}` : ""}</b><span><strong>{hearing.cliente ?? hearing.titulo}</strong><small>{formatCnj(hearing.cnj)}{hearing.processCode ? ` · ${hearing.processCode}` : ""}</small></span></li>)}</ul>{person.audienciasLista.length > 3 && <small className="controladoria-more-note">+ {person.audienciasLista.length - 3} audiências</small>}</div>}</div>
     <div className={`controladoria-person-tabs${tasks ? " three" : ""}`} role="tablist" aria-label={`Prazos de ${person.nome}`}>
       <button type="button" role="tab" aria-selected={tab === "abertos"} className={tab === "abertos" ? "active" : ""} onClick={() => select("abertos")}>Em aberto <b>{person.abertos}</b></button>
       <button type="button" role="tab" aria-selected={tab === "vencidos"} className={`${tab === "vencidos" ? "active " : ""}danger`} onClick={() => select("vencidos")}>Vencidos <b>{person.perdidos}</b></button>
@@ -355,9 +355,11 @@ function PersonCard({ person, today, onText }: { person: Person; today: string; 
       : shown.length ? <div className="controladoria-person-scroll" tabIndex={0} aria-label="Lista de prazos (role para ver todos)"><ul>{shown.map((item) => <li key={item.id}><button type="button" onClick={() => onText(slimToItem(item))} title="Abrir o inteiro teor">
         <b>{shortLabel(item.dueOn)}</b><span className="deadline-info"><strong>{item.titulo}</strong><small className="prazo">{isoLabel(item.dueOn)}{item.prazoDias ? ` · prazo de ${item.prazoDias} ${item.prazoMetodo === "calendar" ? "dias corridos" : "dias úteis"}` : ""}{item.copias > 1 ? ` · ${item.copias} intimações iguais` : ""}</small><small>{item.cliente ?? "Parte não identificada"}{item.contraparte ? ` × ${item.contraparte}` : ""}</small><small className="proc">{formatCnj(item.cnj)}{item.processCode ? ` · ${item.processCode}` : ""}</small></span><em className={item.businessDays < 0 ? "danger" : ""}>{dueLabel(item)}</em></button></li>)}</ul></div>
         : <p className="controladoria-empty controladoria-person-empty">{tab === "abertos" ? (person.origem === "equipe" ? "Nenhuma intimação com prazo nos processos dele(a)." : "Nenhum prazo em aberto.") : "Nenhum prazo vencido."}</p>}
+    <div className="controladoria-person-foot">
     <Pager page={page} total={listLength} size={PERSON_PAGE} onPage={setPage} compact />
     {tab !== "tarefas" && total > list.length && <small className="controladoria-more-note">Mostrando os {list.length} mais {tab === "abertos" ? "próximos" : "antigos"} de {total}. Use os filtros da página para ver os demais.</small>}
     {person.origem === "equipe" && tab !== "tarefas" && <small className="controladoria-more-note">Prazos das intimações dos processos em que {person.nome.split(" ")[0]} é o responsável. As tarefas dele(a) ficam na aba Tarefas.</small>}
+    </div>
   </article>;
 }
 
