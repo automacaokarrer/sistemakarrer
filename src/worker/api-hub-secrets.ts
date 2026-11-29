@@ -212,7 +212,7 @@ const SECRET_DEFINITIONS: Record<string, ApiHubSecretDefinition> = {
     critical: false,
     editable: true,
     whereToGet: "Formato internacional, só dígitos. Ex.: 55 92 99XXX XXXX → 5592999XXXXXX",
-    usedFor: "Destino do relatório diário automático de 17h (Manaus) sobre processos, atendimentos e intimações.",
+    usedFor: "Destino do relatório diário das 17h (Manaus: intimações do dia, processos, movimentações, atendimentos e prazos), do relatório de contratos das 16h e do resumo semanal de sexta.",
   },
   THIAGO_WHATSAPP_PHONE: {
     integration: "WhatsApp",
@@ -231,7 +231,7 @@ const SECRET_DEFINITIONS: Record<string, ApiHubSecretDefinition> = {
     editable: true,
     showWhenMissing: true,
     whereToGet: "Formato internacional, só dígitos. Ex.: 55 92 99125 9399 → 5592991259399",
-    usedFor: "Terceiro destinatário do relatório diário + alerta imediato toda vez que uma intimação criminal nova é capturada no DJEN.",
+    usedFor: "Destino do relatório diário das 17h, do relatório de contratos das 16h (e resumo semanal de sexta) + alerta imediato toda vez que uma intimação criminal nova é capturada no DJEN.",
   },
   API_HUB_ENCRYPTION_KEY: {
     integration: "Sistema",

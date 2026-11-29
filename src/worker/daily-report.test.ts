@@ -59,23 +59,39 @@ describe("relatório diário por WhatsApp", () => {
     expect(isDailyReportHour(new Date("2026-10-28T16:00:00.000Z"))).toBe(false);
   });
 
-  it("monta exatamente três mensagens com seções e itens formatados", () => {
-    const messages = buildDailyReportMessages(snapshot());
-
-    expect(messages).toHaveLength(3);
-    expect(messages[0]).toContain("\n\n📁 *PROCESSOS CADASTRADOS HOJE*");
-    expect(messages[0]).toContain("\n📌 CNJ:");
-    expect(messages[0]).toContain("\n\n_1/3 · Processos cadastrados hoje_");
-    expect(messages[0]).toContain("1/3 · Processos cadastrados hoje");
-    expect(messages[0]).toContain("KRR-000123");
-    expect(messages[0]).toContain("0001234-56.2026.8.04.0001");
-    expect(messages[1]).toContain("2/3 · Clientes atendidos no chat");
-    expect(messages[1]).toContain("Maria da Silva");
-    expect(messages[1]).toContain("\n👤 Atendente: Atendente Karrer");
-    expect(messages[2]).toContain("Intimações não lidas: 1");
-    expect(messages[2]).toContain("Tarefas urgentes/próximas: 1");
-    expect(messages[2]).toContain("Prazos judiciais críticos/legais: 1");
-    expect(messages[2]).toContain("PRAZO FATAL");
+  it("monta cinco cartões: painel, intimações do dia, processos e movimentações, atendimentos e prazos urgentes", () => {
+    const base = snapshot();
+    const messages = buildDailyReportMessages({
+      ...base,
+      arrivalTotal: 2, movementTotal: 3, tasksDoneToday: 4,
+      arrivals: [
+        { cnjNumber: "00012345620268040001", tribunal: "TJAM", classification: null, communicationType: "Intimação", summaryJson: null, docKind: "sentenca", client: "MARIA DA SILVA", counterparty: "BANCO X S.A.", dueOn: "2026-11-30", lawyers: "Kariny Bianca" },
+        { cnjNumber: null, tribunal: "TRT11", classification: null, communicationType: "Intimação", summaryJson: null, docKind: null, client: null, counterparty: null, dueOn: null, lawyers: null },
+      ],
+      movements: [{ internalCode: "KRR-000123", title: "Juntada de petição", processTitle: "Ação X", source: "judicial", happenedAt: "2026-10-28T14:00:00.000Z" }],
+    });
+    expect(messages).toHaveLength(5);
+    expect(messages[0]).toContain("📋 *PAINEL DO DIA*");
+    expect(messages[0]).toContain("Intimações que chegaram hoje: *2*");
+    expect(messages[0]).toContain("Tarefas concluídas hoje: *4*");
+    expect(messages[0]).toContain("1/5 · Painel do dia");
+    expect(messages[1]).toContain("📬 *INTIMAÇÕES QUE CHEGARAM HOJE*");
+    expect(messages[1]).toContain("Sentença");
+    expect(messages[1]).toContain("MARIA DA SILVA × BANCO X S.A.");
+    expect(messages[1]).toContain("0001234-56.2026.8.04.0001");
+    expect(messages[1]).toContain("Prazo: 30/11/2026");
+    expect(messages[1]).toContain("Sem prazo identificado no texto");
+    expect(messages[2]).toContain("📁 *PROCESSOS CADASTRADOS HOJE*");
+    expect(messages[2]).toContain("KRR-000123");
+    expect(messages[2]).toContain("🧾 *MOVIMENTAÇÕES DOS PROCESSOS HOJE*");
+    expect(messages[2]).toContain("Juntada de petição");
+    expect(messages[3]).toContain("4/5 · Clientes atendidos no chat");
+    expect(messages[3]).toContain("Maria da Silva");
+    expect(messages[3]).toContain("👤 Atendente: Atendente Karrer");
+    expect(messages[4]).toContain("Intimações não lidas: 1");
+    expect(messages[4]).toContain("Tarefas urgentes/próximas: 1");
+    expect(messages[4]).toContain("PRAZO FATAL");
+    for (const message of messages) expect(message.length).toBeLessThan(4000);
   });
 
   it("informa quando não há itens sem deixar a mensagem vazia", () => {
@@ -89,9 +105,11 @@ describe("relatório diário por WhatsApp", () => {
     };
     const messages = buildDailyReportMessages(empty);
 
-    expect(messages[0]).toContain("Nenhum processo cadastrado hoje.");
-    expect(messages[1]).toContain("Nenhum cliente com atendimento humano registrado hoje.");
-    expect(messages[2]).toContain("Nenhuma intimação pendente de leitura.");
-    expect(messages[2]).toContain("Nenhum prazo judicial crítico ou legal nos próximos dias.");
+    expect(messages[1]).toContain("Nenhuma intimação nova chegou hoje.");
+    expect(messages[2]).toContain("Nenhum processo cadastrado hoje.");
+    expect(messages[2]).toContain("Nenhuma movimentação registrada nos processos hoje.");
+    expect(messages[3]).toContain("Nenhum cliente com atendimento humano registrado hoje.");
+    expect(messages[4]).toContain("Nenhuma intimação pendente de leitura.");
+    expect(messages[4]).toContain("Nenhum prazo judicial crítico ou legal nos próximos dias.");
   });
 });

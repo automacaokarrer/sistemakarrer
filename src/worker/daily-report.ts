@@ -1,6 +1,5 @@
-import { HttpError } from "./http";
 import { formatCnj, manausDate, publicationSubject } from "./publications";
-import { sendTextDetailed } from "./zapi";
+import { deliverReportMessages, type ReportRecipient } from "./report-delivery";
 import type { AppEnv } from "./types";
 import { getApiHubSecret } from "./api-hub-secrets";
 
@@ -53,6 +52,27 @@ type UrgentDeadlineReportRow = {
   communicationType: string | null;
 };
 
+type ArrivalReportRow = {
+  cnjNumber: string | null;
+  tribunal: string | null;
+  classification: string | null;
+  communicationType: string | null;
+  summaryJson: string | null;
+  docKind: string | null;
+  client: string | null;
+  counterparty: string | null;
+  dueOn: string | null;
+  lawyers: string | null;
+};
+
+type MovementReportRow = {
+  internalCode: string;
+  title: string;
+  processTitle: string;
+  source: string;
+  happenedAt: string;
+};
+
 export interface DailyReportSnapshot {
   reportDate: string;
   processes: ProcessReportRow[];
@@ -65,6 +85,11 @@ export interface DailyReportSnapshot {
   urgentTaskTotal: number;
   urgentDeadlines: UrgentDeadlineReportRow[];
   urgentDeadlineTotal: number;
+  arrivals?: ArrivalReportRow[];
+  arrivalTotal?: number;
+  movements?: MovementReportRow[];
+  movementTotal?: number;
+  tasksDoneToday?: number;
 }
 
 export interface DailyReportDeliverySummary {
@@ -75,11 +100,6 @@ export interface DailyReportDeliverySummary {
   messagesFailed: number;
 }
 
-type ReportRecipient = {
-  key: "karine" | "thiago" | "alysson";
-  label: string;
-  phone: string | undefined;
-};
 
 function parseSummary(value: string | null): { subject?: string } {
   if (!value) return {};
@@ -148,17 +168,49 @@ export function isDailyReportHour(value: Date | number): boolean {
   return hour === "17";
 }
 
-export function buildDailyReportMessages(snapshot: DailyReportSnapshot): [string, string, string] {
-  const heading = `🏛️ *KARRER ADVOGADOS*\n📊 *Relatório diário · ${dateLabel(snapshot.reportDate)} · 17h (Manaus)*`;
+const RULE = "━━━━━━━━━━━━━━━━━━━━";
+const DOC_KIND_LABELS: Record<string, string> = {
+  sentenca: "Sentença", acordao: "Acórdão", decisao_monocratica: "Decisão monocrática", decisao: "Decisão", despacho: "Despacho",
+  ato_ordinatorio: "Ato ordinatório", notificacao: "Notificação", intimacao: "Intimação", distribuicao: "Distribuição", ata: "Ata de sessão",
+};
+
+function longDateLabel(reportDate: string): string {
+  const date = new Date(`${reportDate}T12:00:00Z`);
+  const weekday = new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", weekday: "long" }).format(date);
+  return `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${dateLabel(reportDate)}`;
+}
+
+/** Cinco mensagens em "cartões": painel do dia, intimações que chegaram, processos e movimentações, atendimentos e leitura/prazos urgentes. */
+export function buildDailyReportMessages(snapshot: DailyReportSnapshot): string[] {
+  const heading = `🏛️ *KARRER ADVOGADOS*\n📊 *RELATÓRIO DIÁRIO*\n📅 ${longDateLabel(snapshot.reportDate)} · 17h (Manaus)\n${RULE}`;
+  const total = 5;
+  const footer = (index: number, title: string) => `${RULE}\n_${index}/${total} · ${title}_`;
+  const arrivals = snapshot.arrivals ?? [];
+  const arrivalTotal = snapshot.arrivalTotal ?? arrivals.length;
+  const movements = snapshot.movements ?? [];
+  const movementTotal = snapshot.movementTotal ?? movements.length;
+
   const processes = formatList(snapshot.processes, snapshot.processTotal, (process, index) => {
     const number = formatCnj(process.cnjNumber) ?? process.cnjNumber ?? "CNJ não informado";
     return `*${index}. ${shorten(process.internalCode, 32)}*\n${shorten(process.title, 72)}\n📌 CNJ: ${number}\n🕐 Cadastro: ${dateTimeLabel(process.createdAt)}`;
   }, "Nenhum processo cadastrado hoje.");
+  const movementLines = formatList(movements, movementTotal, (movement, index) => {
+    const origin = movement.source === "judicial" ? "⚖️ Judicial" : movement.source === "system" ? "🤖 Sistema" : "✍️ Equipe";
+    return `*${index}. ${shorten(movement.internalCode, 28)}* · ${shorten(movement.title, 56)}\n${origin} · ${dateTimeLabel(movement.happenedAt)}`;
+  }, "Nenhuma movimentação registrada nos processos hoje.");
   const clients = formatList(snapshot.attendedClients, snapshot.attendedTotal, (client, index) => {
     const name = cleanLabel(client.clientName, client.clientPhone);
     const attendants = client.attendantNames ? shorten(client.attendantNames.replace(/,/g, ", "), 48) : "Não identificado";
     return `*${index}. ${shorten(name, 58)}*\n💬 ${client.messageCount} mensagem${client.messageCount === 1 ? "" : "s"}\n👤 Atendente: ${attendants}\n🕐 Último atendimento: ${dateTimeLabel(client.lastAt)}`;
   }, "Nenhum cliente com atendimento humano registrado hoje.");
+  const arrivalLines = formatList(arrivals, arrivalTotal, (arrival, index) => {
+    const kind = (arrival.docKind && DOC_KIND_LABELS[arrival.docKind]) ?? publicationSubjectFromRow({ classification: arrival.classification, communicationType: arrival.communicationType, summaryJson: arrival.summaryJson });
+    const number = formatCnj(arrival.cnjNumber) ?? arrival.cnjNumber ?? "CNJ não informado";
+    const parties = arrival.client ? `${shorten(arrival.client, 40)}${arrival.counterparty ? ` × ${shorten(arrival.counterparty, 36)}` : ""}` : "Partes não identificadas";
+    const due = arrival.dueOn ? `⏰ Prazo: ${dateLabel(arrival.dueOn)}` : "⏰ Sem prazo identificado no texto";
+    const lawyers = arrival.lawyers ? `\n👤 ${shorten(arrival.lawyers.replace(/,\s*/g, ", "), 56)}` : "";
+    return `*${index}. ${shorten(kind, 40)}* · ${arrival.tribunal ?? "Tribunal não informado"}\n👥 ${parties}\n📌 ${number}\n${due}${lawyers}`;
+  }, "Nenhuma intimação nova chegou hoje.");
   const unread = formatList(snapshot.unreadPublications, snapshot.unreadTotal, (publication, index) => {
     const number = formatCnj(publication.cnjNumber) ?? publication.cnjNumber ?? "CNJ não informado";
     const internalCode = publication.processInternalCode ?? "Processo não vinculado";
@@ -179,10 +231,27 @@ export function buildDailyReportMessages(snapshot: DailyReportSnapshot): [string
     return `*${index}. ${kind} · ${shorten(subject, 42)}*\n📌 CNJ: ${number}\n🗂 Processo: ${process}\n⏰ ${deadlineState(deadline.dueOn, snapshot.reportDate)}`;
   }, "Nenhum prazo judicial crítico ou legal nos próximos dias.");
 
+  const panel = [
+    "📋 *PAINEL DO DIA*",
+    "",
+    `📬 Intimações que chegaram hoje: *${arrivalTotal}*`,
+    `🔴 Intimações ainda não lidas: *${snapshot.unreadTotal}*`,
+    `⚖️ Prazos críticos/legais (próx. ${URGENT_WINDOW_DAYS} dias): *${snapshot.urgentDeadlineTotal}*`,
+    "",
+    `📁 Processos cadastrados: *${snapshot.processTotal}*`,
+    `🧾 Movimentações registradas: *${movementTotal}*`,
+    "",
+    `💬 Clientes atendidos no chat: *${snapshot.attendedTotal}*`,
+    `✅ Tarefas concluídas hoje: *${snapshot.tasksDoneToday ?? 0}*`,
+    `⚠️ Tarefas urgentes/próximas: *${snapshot.urgentTaskTotal}*`,
+  ].join("\n");
+
   return [
-    `${heading}\n\n📁 *PROCESSOS CADASTRADOS HOJE*\nTotal: *${snapshot.processTotal}*\n\n${processes.join("\n\n")}\n\n_1/3 · Processos cadastrados hoje_`,
-    `${heading}\n\n💬 *CLIENTES ATENDIDOS NO CHAT*\nTotal: *${snapshot.attendedTotal}*\n\n${clients.join("\n\n")}\n\n_2/3 · Clientes atendidos no chat_`,
-    `${heading}\n\n⚖️ *LEITURA E PRAZOS URGENTES*\n\n🔴 *Intimações não lidas: ${snapshot.unreadTotal}*\n\n${unread.join("\n\n")}\n\n⚠️ *Tarefas urgentes/próximas: ${snapshot.urgentTaskTotal}*\n\n${tasks.join("\n\n")}\n\n⚖️ *Prazos judiciais críticos/legais: ${snapshot.urgentDeadlineTotal}*\n\n${deadlines.join("\n\n")}\n\n_3/3 · Leitura e prazos urgentes_`,
+    `${heading}\n\n${panel}\n\n${footer(1, "Painel do dia")}`,
+    `${heading}\n\n📬 *INTIMAÇÕES QUE CHEGARAM HOJE*\nTotal: *${arrivalTotal}*\n\n${arrivalLines.join("\n\n")}\n\n${footer(2, "Intimações que chegaram")}`,
+    `${heading}\n\n📁 *PROCESSOS CADASTRADOS HOJE*\nTotal: *${snapshot.processTotal}*\n\n${processes.join("\n\n")}\n\n🧾 *MOVIMENTAÇÕES DOS PROCESSOS HOJE*\nTotal: *${movementTotal}*\n\n${movementLines.join("\n\n")}\n\n${footer(3, "Processos e movimentações")}`,
+    `${heading}\n\n💬 *CLIENTES ATENDIDOS NO CHAT*\nTotal: *${snapshot.attendedTotal}*\n\n${clients.join("\n\n")}\n\n${footer(4, "Clientes atendidos no chat")}`,
+    `${heading}\n\n⚖️ *LEITURA E PRAZOS URGENTES*\n\n🔴 *Intimações não lidas: ${snapshot.unreadTotal}*\n\n${unread.join("\n\n")}\n\n⚠️ *Tarefas urgentes/próximas: ${snapshot.urgentTaskTotal}*\n\n${tasks.join("\n\n")}\n\n⚖️ *Prazos judiciais críticos/legais: ${snapshot.urgentDeadlineTotal}*\n\n${deadlines.join("\n\n")}\n\n${footer(5, "Leitura e prazos urgentes")}`,
   ];
 }
 
@@ -250,8 +319,27 @@ export async function loadDailyReportSnapshot(env: AppEnv, reportDate: string): 
     ORDER BY d.due_on ASC, CASE d.kind WHEN 'critical' THEN 1 ELSE 2 END
     LIMIT ${MAX_ITEMS_PER_SECTION}`).bind(reportDate).all<UrgentDeadlineReportRow>();
 
+  const arrivalWhere = "p.cancelled_at IS NULL AND p.processing_status <> 'cancelled' AND date(p.created_at, '-4 hours') = ?1";
+  const arrivalCount = await env.DB.prepare(`SELECT COUNT(*) AS total FROM judicial_publications p WHERE ${arrivalWhere}`).bind(reportDate).first<{ total: number }>().catch(() => null);
+  const arrivals = await env.DB.prepare(`SELECT p.cnj_number AS cnjNumber, p.tribunal, p.classification, p.communication_type AS communicationType, p.summary_json AS summaryJson,
+      a.doc_kind AS docKind, a.client_name AS client, a.counterparty_name AS counterparty,
+      (SELECT d.due_on FROM publication_deadlines d WHERE d.publication_id = p.id AND d.kind = 'legal' AND d.due_on IS NOT NULL LIMIT 1) AS dueOn,
+      (SELECT group_concat(ml.full_name, ', ') FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = p.id) AS lawyers
+    FROM judicial_publications p LEFT JOIN publication_analysis a ON a.publication_id = p.id
+    WHERE ${arrivalWhere} ORDER BY p.created_at ASC LIMIT ${MAX_ITEMS_PER_SECTION}`).bind(reportDate).all<ArrivalReportRow>().catch(() => ({ results: [] as ArrivalReportRow[] }));
+  const movementWhere = "date(pt.happened_at, '-4 hours') = ?1";
+  const movementCount = await env.DB.prepare(`SELECT COUNT(*) AS total FROM process_timeline pt WHERE ${movementWhere}`).bind(reportDate).first<{ total: number }>().catch(() => null);
+  const movements = await env.DB.prepare(`SELECT lp.internal_code AS internalCode, pt.title, COALESCE(NULLIF(lp.title, ''), 'Processo') AS processTitle, pt.source, pt.happened_at AS happenedAt
+    FROM process_timeline pt JOIN legal_processes lp ON lp.id = pt.process_id WHERE ${movementWhere} ORDER BY pt.happened_at DESC LIMIT 8`).bind(reportDate).all<MovementReportRow>().catch(() => ({ results: [] as MovementReportRow[] }));
+  const doneToday = await env.DB.prepare("SELECT COUNT(*) AS total FROM tasks WHERE status = 'done' AND date(completed_at, '-4 hours') = ?1").bind(reportDate).first<{ total: number }>().catch(() => null);
+
   return {
     reportDate,
+    arrivals: arrivals.results,
+    arrivalTotal: Number(arrivalCount?.total ?? 0),
+    movements: movements.results,
+    movementTotal: Number(movementCount?.total ?? 0),
+    tasksDoneToday: Number(doneToday?.total ?? 0),
     processes: processes.results,
     processTotal: Number(processCount?.total ?? 0),
     attendedClients: attendedClients.results,
@@ -265,43 +353,6 @@ export async function loadDailyReportSnapshot(env: AppEnv, reportDate: string): 
   };
 }
 
-async function sha256(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function reserveMessage(env: AppEnv, reportDate: string, recipientKey: ReportRecipient["key"], messageIndex: number, contentHash: string): Promise<boolean> {
-  const id = crypto.randomUUID();
-  const inserted = await env.DB.prepare(`INSERT OR IGNORE INTO daily_whatsapp_report_deliveries
-    (id, report_date, recipient_key, message_index, content_hash, status)
-    VALUES (?1, ?2, ?3, ?4, ?5, 'pending')`)
-    .bind(id, reportDate, recipientKey, messageIndex, contentHash).run();
-  if (Number(inserted.meta?.changes ?? 0) > 0) return true;
-  const retry = await env.DB.prepare(`UPDATE daily_whatsapp_report_deliveries
-    SET status = 'pending', content_hash = ?1, error_message = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-    WHERE report_date = ?2 AND recipient_key = ?3 AND message_index = ?4 AND status = 'failed'`)
-    .bind(contentHash, reportDate, recipientKey, messageIndex).run();
-  return Number(retry.meta?.changes ?? 0) > 0;
-}
-
-async function completeMessage(env: AppEnv, reportDate: string, recipientKey: ReportRecipient["key"], messageIndex: number, result: { messageId: string | null }): Promise<void> {
-  await env.DB.prepare(`UPDATE daily_whatsapp_report_deliveries
-    SET status = 'sent', provider_message_id = ?1, error_message = NULL,
-      sent_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-    WHERE report_date = ?2 AND recipient_key = ?3 AND message_index = ?4`)
-    .bind(result.messageId, reportDate, recipientKey, messageIndex).run();
-}
-
-async function failMessage(env: AppEnv, reportDate: string, recipientKey: ReportRecipient["key"], messageIndex: number, reason: unknown): Promise<void> {
-  const status = reason instanceof HttpError && reason.status === 504 ? "uncertain" : "failed";
-  const errorMessage = reason instanceof Error ? reason.message.slice(0, 500) : "Falha desconhecida no envio.";
-  await env.DB.prepare(`UPDATE daily_whatsapp_report_deliveries
-    SET status = ?1, error_message = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-    WHERE report_date = ?3 AND recipient_key = ?4 AND message_index = ?5`)
-    .bind(status, errorMessage, reportDate, recipientKey, messageIndex).run();
-}
-
 export async function sendDailyWhatsAppReports(env: AppEnv, generatedAt: Date = new Date()): Promise<DailyReportDeliverySummary> {
   const reportDate = manausDate(generatedAt);
   const snapshot = await loadDailyReportSnapshot(env, reportDate);
@@ -312,33 +363,6 @@ export async function sendDailyWhatsAppReports(env: AppEnv, generatedAt: Date = 
     { key: "thiago", label: "Thiago", phone: thiagoPhone },
     { key: "alysson", label: "Dr. Alysson", phone: alyssonPhone },
   ];
-  const summary: DailyReportDeliverySummary = { reportDate, recipientsConfigured: 0, messagesSent: 0, messagesSkipped: 0, messagesFailed: 0 };
-
-  for (const recipient of recipients) {
-    if (!recipient.phone) {
-      console.error(JSON.stringify({ event: "daily_whatsapp_report.recipient_not_configured", recipient: recipient.key }));
-      continue;
-    }
-    summary.recipientsConfigured += 1;
-    for (const [index, message] of messages.entries()) {
-      const messageIndex = index + 1;
-      const contentHash = await sha256(message);
-      const reserved = await reserveMessage(env, reportDate, recipient.key, messageIndex, contentHash);
-      if (!reserved) {
-        summary.messagesSkipped += 1;
-        continue;
-      }
-      try {
-        const result = await sendTextDetailed(env, recipient.phone, message);
-        await completeMessage(env, reportDate, recipient.key, messageIndex, result);
-        summary.messagesSent += 1;
-      } catch (reason) {
-        await failMessage(env, reportDate, recipient.key, messageIndex, reason);
-        summary.messagesFailed += 1;
-        console.error(JSON.stringify({ event: "daily_whatsapp_report.send_failed", recipient: recipient.key, messageIndex, reason: reason instanceof Error ? reason.message : "unknown" }));
-      }
-    }
-  }
-  console.log(JSON.stringify({ event: "daily_whatsapp_report.completed", ...summary }));
-  return summary;
+  const result = await deliverReportMessages(env, { kind: "daily", reportDate, recipients, messages, event: "daily_whatsapp_report" });
+  return { reportDate, recipientsConfigured: result.recipientsConfigured, messagesSent: result.messagesSent, messagesSkipped: result.messagesSkipped, messagesFailed: result.messagesFailed };
 }

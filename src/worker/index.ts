@@ -55,6 +55,7 @@ import { backfillImportedProcesses, createProcess, deleteProcess, getProcess, im
 import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process-drafts";
 import { legalReferralHistory, listLegalReferrals, listLegalTeam, updateLegalReferral } from "./legal-referrals";
 import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
+import { isContractsReportHour, sendContractsReports } from "./contracts-report";
 import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
 import { listZApiChannels } from "./zapi-channels";
 import { handleMcpRoute } from "./mcp";
@@ -884,6 +885,12 @@ export default {
     const sync = scheduledPublicationSync(env).catch((reason) => {
       console.error(JSON.stringify({ event: "publications.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
     });
+    // 16h (Manaus): relatório de CONTRATOS para a Dra. Kariny e o Dr. Alysson — independente da sincronização e do relatório das 17h.
+    if (isContractsReportHour(controller.scheduledTime)) {
+      ctx.waitUntil(sendContractsReports(env).catch((reason) => {
+        console.error(JSON.stringify({ event: "contracts_whatsapp_report.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+      }));
+    }
     if (isDailyReportHour(controller.scheduledTime)) {
       ctx.waitUntil(sync.then(() => sendDailyWhatsAppReports(env)).catch((reason) => {
         console.error(JSON.stringify({ event: "daily_whatsapp_report.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
