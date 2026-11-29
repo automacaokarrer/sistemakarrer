@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, FileText, Gavel, Landmark, ListTodo, LoaderCircle, RefreshCw, Repeat2, Scale, Search, ShieldAlert, Users } from "lucide-react";
+import { AlertTriangle, CalendarCheck, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, FileText, Gavel, Hourglass, Inbox, Landmark, LayoutDashboard, ListTodo, LoaderCircle, RefreshCw, Repeat2, Scale, Search, ShieldAlert, Users } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { legalTextParagraphs } from "./legal-text";
@@ -34,6 +34,21 @@ interface Overview {
   regras: { sugeridasNaoValidadas: number };
 }
 interface Filters { q: string; tribunal: string; tipo: string; desfecho: string }
+
+type TabId = "prazos" | "parados" | "caixas" | "painel" | "meus";
+const TABS: Array<{ id: TabId; label: string; ready: boolean; icon: typeof Hourglass; title: string; text: string }> = [
+  { id: "prazos", label: "Prazos e intimações", ready: true, icon: CalendarDays, title: "Prazos e intimações", text: "" },
+  { id: "parados", label: "Processos parados", ready: false, icon: Hourglass, title: "Processos parados", text: "Vai mostrar os processos que estão há muito tempo sem movimentação, para a equipe agir antes que algo se perca." },
+  { id: "caixas", label: "Caixas", ready: false, icon: Inbox, title: "Caixas", text: "Vai organizar os processos em caixas por fase de trabalho, para cada setor ver o que está na sua fila." },
+  { id: "painel", label: "Painel", ready: false, icon: LayoutDashboard, title: "Painel", text: "Vai reunir os números gerais da operação jurídica em um só lugar, com a visão da equipe inteira." },
+  { id: "meus", label: "Meus prazos", ready: false, icon: CalendarCheck, title: "Meus prazos", text: "Vai listar só os prazos direcionados a você, com o que vence primeiro no topo." },
+];
+const TAB_KEY = "karrer.controladoria.tab";
+
+function readStoredTab(): TabId {
+  try { const value = sessionStorage.getItem(TAB_KEY); if (TABS.some((tab) => tab.id === value)) return value as TabId; } catch { /* sem sessionStorage */ }
+  return "prazos";
+}
 
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
@@ -76,6 +91,8 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
   const [redistributionItem, setRedistributionItem] = useState<Item | null>(null);
   const [andamentoItem, setAndamentoItem] = useState<Item | null>(null);
   const [creating, setCreating] = useState(false);
+  const [tab, setTabState] = useState<TabId>(readStoredTab);
+  const setTab = (next: TabId) => { setTabState(next); try { sessionStorage.setItem(TAB_KEY, next); } catch { /* ignore */ } };
   const [createFor, setCreateFor] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ message: string; tone: "success" | "error" } | null>(null);
   const sequence = useRef(0);
@@ -171,6 +188,30 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
     {notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}
     {error && <div className="client-notice error" role="alert">{error}</div>}
 
+    <nav className="controladoria-tabs" role="tablist" aria-label="Seções da Controladoria" onKeyDown={(event) => {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      const index = TABS.findIndex((item) => item.id === tab);
+      const next = TABS[(index + (event.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+      setTab(next.id);
+      window.requestAnimationFrame(() => document.getElementById(`controladoria-tab-${next.id}`)?.focus());
+    }}>
+      {TABS.map((item) => <button key={item.id} id={`controladoria-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls="controladoria-panel" tabIndex={tab === item.id ? 0 : -1} className={tab === item.id ? "active" : ""} onClick={() => setTab(item.id)}>{item.label}{!item.ready && <em>em breve</em>}</button>)}
+    </nav>
+
+    {tab !== "prazos" && (() => {
+      const current = TABS.find((item) => item.id === tab) ?? TABS[1];
+      const Icon = current.icon;
+      return <section id="controladoria-panel" role="tabpanel" className="card controladoria-soon" aria-label={current.title}>
+        <span className="controladoria-soon-icon"><Icon size={28} /></span>
+        <span className="eyebrow">Controladoria</span>
+        <h2>{current.title}</h2>
+        <p>{current.text}</p>
+        <b>Disponível em breve</b>
+        <small>Estamos construindo cada seção por vez, com dados reais do sistema. Por enquanto, use <button type="button" onClick={() => setTab("prazos")}>Prazos e intimações</button>.</small>
+      </section>;
+    })()}
+
+    {tab === "prazos" && <div id="controladoria-panel" role="tabpanel" className="controladoria-tab-body">
     <div className="controladoria-kpis" aria-label="Indicadores">
       <Kpi label="Intimações do dia" value={kpis?.intimacoesDoDia} hint="capturadas hoje" />
       <Kpi label="Vencem hoje · amanhã" value={kpis ? `${kpis.venceHoje} · ${kpis.venceAmanha}` : undefined} tone={kpis && kpis.venceHoje > 0 ? "warn" : undefined} hint="prazos em aberto" />
@@ -211,6 +252,8 @@ export function ControladoriaPage({ onOpenPublications }: { onOpenPublications: 
       {overview?.lost.items.length ? <><div className="controladoria-list">{overview.lost.items.map((item) => <DeadlineRow key={item.id} item={item} lost onText={setTextItem} onDone={setDoneItem} onRedistribute={setRedistributionItem} onAndamento={setAndamentoItem} onCreate={openCreate} onUndo={(id) => void undoTask(id)} creating={creating} />)}</div><Pager page={lostPage} total={overview.lost.total} onPage={setLostPage} /></> : <p className="controladoria-empty">{loading ? "Carregando..." : "Nenhum prazo perdido."}</p>}
 
     </div>
+
+    </div>}
 
     {textItem && <TextModal item={textItem} creating={creating} onClose={() => setTextItem(null)} onCreate={(ids) => { setTextItem(null); openCreate(ids); }} onDone={(target) => { setTextItem(null); setDoneItem(target); }} onAndamento={(target) => { setTextItem(null); setAndamentoItem(target); }} />}
     {doneItem && <DoneModal item={doneItem} onClose={() => setDoneItem(null)} onDone={async () => { setDoneItem(null); setNotice({ message: "Prazo baixado como cumprido.", tone: "success" }); await load(); }} />}
