@@ -473,3 +473,26 @@
 .controladoria-people article:not(.controladoria-summary) > .controladoria-person-scroll { flex: 1 1 0; min-height: 140px; }
 .controladoria-people article:not(.controladoria-summary) > .controladoria-person-empty { flex: 1 1 auto; }
 @media (max-width: 640px) { .controladoria-people article:not(.controladoria-summary) { height: auto; max-height: 780px; } }
+
+/* Ajuste fino dos cartões: nada cortado (audiências, abas e nomes), um pouco mais altos e proporcionais */
+.controladoria-people article:not(.controladoria-summary) { height: 830px; }
+.controladoria-people article > header strong { display: -webkit-box; overflow: hidden; white-space: normal; line-height: 1.2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-overflow: clip; }
+.controladoria-person-hearings { gap: 6px; padding: 9px 11px; }
+.controladoria-person-hearings li { grid-template-columns: 58px minmax(0, 1fr); gap: 9px; padding-top: 4px; border-top: 1px solid rgb(156 123 224 / 22%); }
+.controladoria-person-hearings li:first-child { padding-top: 0; border-top: 0; }
+.controladoria-person-hearings li > b { min-width: 0; font-size: 11px; line-height: 1.3; white-space: normal; }
+.controladoria-person-hearings li strong { display: -webkit-box; overflow: hidden; font-size: 11.5px; line-height: 1.3; white-space: normal; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.controladoria-person-hearings li small { font-size: 10px; line-height: 1.35; white-space: normal; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; }
+.controladoria-person-tabs.three button { flex-wrap: nowrap; white-space: nowrap; gap: 3px; padding: 0 3px; font-size: 10px; letter-spacing: -.02em; }
+.controladoria-person-tabs button { white-space: nowrap; }
+.controladoria-person-tabs.three button b { padding: 0 4px; font-size: 9.5px; }
+.controladoria-person-types span { font-size: 10px; padding: 2px 7px; }
+.controladoria-people dt { font-size: 8.5px; letter-spacing: .02em; }
+.controladoria-people { grid-template-columns: repeat(auto-fill, minmax(285px, 1fr)); }
+.controladoria-people article:not(.controladoria-summary) { height: 800px; }
+@media (max-width: 640px) { .controladoria-people { grid-template-columns: 1fr; } }
+/* Altura pelo conteúdo (rolagem interna só quando a lista é longa): sem cartões enormes e vazios */
+.controladoria-people article:not(.controladoria-summary) { height: auto; min-height: 460px; max-height: none; }
+.controladoria-people article:not(.controladoria-summary) > .controladoria-person-scroll { flex: 0 1 auto; max-height: 520px; min-height: 140px; }
+.controladoria-people article:not(.controladoria-summary) > .controladoria-person-empty { flex: 0 0 auto; }
+.controladoria-summary-list li small { white-space: normal !important; text-overflow: clip !important; overflow: visible !important; overflow-wrap: anywhere; }

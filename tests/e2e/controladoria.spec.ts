@@ -97,7 +97,7 @@ for (const theme of ["dark", "light"] as const) {
     const cards = page.locator(".controladoria-people article");
     expect(await cards.count()).toBe(8); // 6 advogados + Rodrigo (equipe) + cartão Panorama da equipe
     const firstRowTops = await cards.evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
-    expect(firstRowTops.slice(0, 5).every((top) => top === firstRowTops[0])).toBe(true);
+    expect(firstRowTops.slice(0, 3).every((top) => top === firstRowTops[0])).toBe(true);
     await expect(cards.first()).toContainText("Em aberto");
     await expect(cards.first()).toContainText("Vencidos");
     // Rodrigo: não é advogado monitorado, mas tem cartão de equipe com as tarefas dele.
@@ -115,8 +115,10 @@ for (const theme of ["dark", "light"] as const) {
     await cards.first().getByRole("tab", { name: /Vencidos/ }).click();
     await expect(cards.first().locator(".controladoria-person-scroll li").first()).toContainText("venceu há 1 dia út.");
     await cards.first().getByRole("tab", { name: /^Em aberto/ }).click();
-    const heights = await page.locator(".controladoria-people article:not(.controladoria-summary)").evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().height)));
-    expect(new Set(heights).size).toBe(1); // todos do mesmo tamanho, a lista rola por dentro
+    const heights = await page.locator(".controladoria-people article:not(.controladoria-summary)").evaluateAll((nodes) => nodes.map((node) => { const box = node.getBoundingClientRect(); return `${Math.round(box.top + window.scrollY)}:${Math.round(box.height)}`; }));
+    const byRow = new Map<string, Set<string>>();
+    for (const entry of heights) { const [top, height] = entry.split(":"); byRow.set(top, (byRow.get(top) ?? new Set()).add(height)); }
+    expect([...byRow.values()].every((set) => set.size === 1)).toBe(true); // na mesma linha, todos do mesmo tamanho (a lista rola por dentro)
     await expect(page.locator(".controladoria-summary")).toContainText("Quem tem mais prazos vencidos");
     await expect(cards.first()).toContainText("PAULA FRANCINETE PEREIRA DE SOUZA");
     await expect(page.locator(".controladoria-arrival").first()).toContainText("1ª Vara Cível");
@@ -147,6 +149,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(lawyerCard.locator("li .deadline-info").first()).toContainText("30/11/2026 · prazo de 10 dias úteis");
     await expect(lawyerCard.locator("li .deadline-info").first()).toContainText("KRR-2026-AB12");
     await expect(page.locator(".controladoria-summary")).toContainText("Próximas audiências da equipe");
+    if (info.project.name === "desktop") await page.locator(".controladoria-people").screenshot({ path: `tmp/controladoria-cards-${theme}.png` });
     // Prazo reúne intimações iguais e explica de onde vem.
     await expect(rows.first()).toContainText("3 intimações iguais reunidas");
     await expect(rows.first()).toContainText("10 dias úteis a partir da publicação de 20/11/2026");
