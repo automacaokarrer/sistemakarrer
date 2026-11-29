@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 export function isoLabel(value: string): string { const [year, month, day] = value.split("-"); return `${day}/${month}/${year}`; }
 
@@ -27,3 +28,41 @@ export function Pager({ page, total, onPage, size = PAGE_SIZE, compact }: { page
   </nav>;
 }
 
+
+export interface DropdownOption { value: string; label: string; hint?: string; count?: number | string }
+
+/** Menu suspenso elegante (no lugar do <select> nativo): rótulo, opções com descrição e contagem, teclado e fechamento ao clicar fora. */
+export function Dropdown({ label, value, options, onChange, className = "" }: { label: string; value: string; options: DropdownOption[]; onChange: (value: string) => void; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [cursor, setCursor] = useState(0);
+  const selected = options.find((option) => option.value === value) ?? options[0];
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
+  const choose = (next: string) => { onChange(next); setOpen(false); };
+  const id = `dd-${label.replace(/\W+/g, "-").toLowerCase()}`;
+  return <div ref={rootRef} className={`controladoria-dropdown ${className}`} onKeyDown={(event) => {
+    if (event.key === "Escape") { setOpen(false); return; }
+    if (!open && (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ")) { event.preventDefault(); setCursor(Math.max(0, options.findIndex((option) => option.value === value))); setOpen(true); return; }
+    if (!open) return;
+    if (event.key === "ArrowDown") { event.preventDefault(); setCursor((current) => Math.min(options.length - 1, current + 1)); }
+    else if (event.key === "ArrowUp") { event.preventDefault(); setCursor((current) => Math.max(0, current - 1)); }
+    else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(options[cursor]?.value ?? value); }
+  }}>
+    <span id={`${id}-label`} className="controladoria-dropdown-label">{label}</span>
+    <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-labelledby={`${id}-label ${id}-value`} onClick={() => { setCursor(Math.max(0, options.findIndex((option) => option.value === value))); setOpen((current) => !current); }}>
+      <span id={`${id}-value`}>{selected?.label}</span><ChevronDown size={15} />
+    </button>
+    {open && <ul role="listbox" aria-labelledby={`${id}-label`} className="controladoria-dropdown-menu">
+      {options.map((option, index) => <li key={option.value} role="option" aria-selected={option.value === value} className={`${option.value === value ? "selected" : ""}${index === cursor ? " cursor" : ""}`} onMouseEnter={() => setCursor(index)} onClick={() => choose(option.value)}>
+        <span className="mark">{option.value === value ? <Check size={14} /> : null}</span>
+        <span className="text"><strong>{option.label}</strong>{option.hint && <small>{option.hint}</small>}</span>
+        {option.count !== undefined && <b>{option.count}</b>}
+      </li>)}
+    </ul>}
+  </div>;
+}

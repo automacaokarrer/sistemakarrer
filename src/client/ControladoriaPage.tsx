@@ -75,7 +75,7 @@ function dueLabel(item: { businessDays: number }): string {
   return `venceu há ${days} ${days === 1 ? "dia út." : "dias út."}`;
 }
 
-export function ControladoriaPage({ onOpenPublications, onOpenProcess }: { onOpenPublications: () => void; onOpenProcess?: (processId: string) => void }) {
+export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHistory }: { onOpenPublications: () => void; onOpenProcess?: (processId: string) => void; canRunHistory?: boolean }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -197,7 +197,7 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess }: { onOpe
       {TABS.map((item) => <button key={item.id} id={`controladoria-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls="controladoria-panel" tabIndex={tab === item.id ? 0 : -1} className={tab === item.id ? "active" : ""} onClick={() => setTab(item.id)}>{item.label}{!item.ready && <em>em breve</em>}</button>)}
     </nav>
 
-    {tab === "parados" && <StalledTab onOpenProcess={onOpenProcess} />}
+    {tab === "parados" && <StalledTab onOpenProcess={onOpenProcess} canRunHistory={canRunHistory} />}
 
     {tab !== "prazos" && tab !== "parados" && (() => {
       const current = TABS.find((item) => item.id === tab) ?? TABS[1];

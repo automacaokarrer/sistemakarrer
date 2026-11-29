@@ -1,7 +1,7 @@
 import { BriefcaseBusiness, CalendarClock, CircleAlert, ExternalLink, Hourglass, ListTodo, LoaderCircle, Search, User } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { formatCnj, isoLabel, PAGE_SIZE, Pager } from "./controladoria-shared";
+import { Dropdown, formatCnj, isoLabel, PAGE_SIZE, Pager } from "./controladoria-shared";
 
 interface StalledProcess {
   id: string; internalCode: string; cnj: string | null; title: string; clientNames: string | null; responsible: string | null; responsibleId: string | null;
@@ -9,6 +9,7 @@ interface StalledProcess {
   lastActivityOn: string; lastActivityKind: "linha do tempo" | "intimação" | "cadastro"; stalledDays: number; neverMoved: boolean;
   openTasks: number; nextTask: { title: string; dueAt: string | null } | null;
 }
+interface HistoryProgress { totalWithCnj: number; synced: number; pending: number; failing: number; notFound: number; events: number; lastRunAt: string | null }
 interface StalledData {
   today: string; days: number;
   kpis: { parados: number; semTarefaAberta: number; maisDe90: number; nuncaMovimentados: number };
@@ -23,7 +24,7 @@ const KIND_LABEL: Record<StalledProcess["lastActivityKind"], string> = { "linha 
 function severity(days: number): "warn" | "high" | "critical" { return days >= 90 ? "critical" : days >= 60 ? "high" : "warn"; }
 
 /** Controladoria › Processos parados: processos ativos sem movimentação há N dias (linha do tempo ou intimação), com quem cuida e se há tarefa aberta. */
-export function StalledTab({ onOpenProcess }: { onOpenProcess?: (processId: string) => void }) {
+export function StalledTab({ onOpenProcess, canRunHistory }: { onOpenProcess?: (processId: string) => void; canRunHistory?: boolean }) {
   const [days, setDays] = useState(30);
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
@@ -35,6 +36,24 @@ export function StalledTab({ onOpenProcess }: { onOpenProcess?: (processId: stri
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const sequence = useRef(0);
+  const [progress, setProgress] = useState<HistoryProgress | null>(null);
+  const [running, setRunning] = useState(false);
+  const [runInfo, setRunInfo] = useState("");
+  const loadProgress = useCallback(async () => {
+    try {
+      const result = await api<HistoryProgress>("/api/controladoria/history-sync");
+      if (result && typeof result.totalWithCnj === "number") setProgress(result);
+    } catch { /* o andamento é informativo: a lista continua funcionando */ }
+  }, []);
+  useEffect(() => { void loadProgress(); const timer = window.setInterval(() => void loadProgress(), 120_000); return () => window.clearInterval(timer); }, [loadProgress]);
+  async function runNow() {
+    setRunning(true); setRunInfo("");
+    try {
+      await api("/api/controladoria/history-sync/run", { method: "POST", body: "{}" });
+      setRunInfo("Rodada iniciada em segundo plano. O DataJud pode levar alguns minutos.");
+      window.setTimeout(() => { void loadProgress(); void load(); }, 90_000);
+    } catch (reason) { setRunInfo(reason instanceof Error ? reason.message : "Não foi possível iniciar a rodada."); } finally { setRunning(false); }
+  }
 
   useEffect(() => { const timer = window.setTimeout(() => setApplied(query.trim()), 350); return () => window.clearTimeout(timer); }, [query]);
   useEffect(() => { setPage(0); }, [days, applied, responsibleId, withoutTask, scope]);
@@ -65,6 +84,17 @@ export function StalledTab({ onOpenProcess }: { onOpenProcess?: (processId: stri
   return <div id="controladoria-panel" role="tabpanel" className="controladoria-tab-body" aria-label="Processos parados">
     <div className="controladoria-intro"><Hourglass size={18} /><p><strong>Processos parados:</strong> processos <b>ativos</b> sem movimentação há {days} dias ou mais. Conta como movimentação o que foi lançado na linha do tempo do processo e as intimações recebidas; se nada disso existe, conta desde o cadastro. Por padrão a lista traz só os processos que <b>têm histórico</b> (linha do tempo ou intimação); os que nunca tiveram nenhum registro — muitos foram cadastrados sem histórico — ficam separados em "Sem nenhum registro". Tarefa aberta não conta como movimentação — ela aparece ao lado, para separar "parado e sem ninguém cuidando" de "parado, mas com tarefa".</p></div>
 
+    {progress && progress.totalWithCnj > 0 && (() => {
+      const done = progress.synced + progress.notFound;
+      const percent = Math.min(100, Math.round((done / progress.totalWithCnj) * 100));
+      return <div className="card controladoria-history" role="status" aria-label="Andamento do preenchimento do histórico">
+        <div className="controladoria-history-head"><strong>Preenchendo o histórico dos processos</strong><span>{done.toLocaleString("pt-BR")} de {progress.totalWithCnj.toLocaleString("pt-BR")} consultados ({percent}%)</span></div>
+        <div className="controladoria-history-bar" aria-hidden="true"><i style={{ width: `${percent}%` }} /></div>
+        <small>O sistema busca os movimentos de cada processo no DataJud (CNJ) e no DJEN, em lotes pequenos a cada hora, para não sobrecarregar as fontes. Já entraram <b>{progress.events.toLocaleString("pt-BR")}</b> movimentos reais{progress.synced > 0 ? ` em ${progress.synced.toLocaleString("pt-BR")} processos` : ""}. {progress.notFound > 0 ? `${progress.notFound.toLocaleString("pt-BR")} não foram encontrados nas fontes (segredo de justiça ou ainda não enviados). ` : ""}{progress.failing > 0 ? `${progress.failing.toLocaleString("pt-BR")} aguardam nova tentativa (fonte ocupada). ` : ""}{progress.lastRunAt ? `Última rodada: ${new Date(progress.lastRunAt).toLocaleString("pt-BR", { timeZone: "America/Manaus", dateStyle: "short", timeStyle: "short" })}.` : "Primeira rodada na próxima hora cheia."}</small>
+        {canRunHistory && <div className="controladoria-history-actions"><button type="button" className="outline" disabled={running} onClick={() => void runNow()}>{running ? "Iniciando..." : "Buscar agora"}</button>{runInfo && <span role="status">{runInfo}</span>}</div>}
+      </div>;
+    })()}
+
     {error && <div className="client-notice error" role="alert">{error}</div>}
 
     <div className="controladoria-kpis controladoria-kpis-4" aria-label="Indicadores">
@@ -75,10 +105,14 @@ export function StalledTab({ onOpenProcess }: { onOpenProcess?: (processId: stri
     </div>
 
     <div className="card controladoria-filters controladoria-stalled-filters" role="search" aria-label="Filtros de processos parados">
-      <label className="controladoria-filter-wide"><span>Processo, parte ou código</span><div className="controladoria-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Número, nome do cliente, título ou código interno" /></div></label>
-      <label><span>Parado há pelo menos</span><select value={days} onChange={(event) => setDays(Number(event.target.value))}>{DAY_OPTIONS.map((value) => <option key={value} value={value}>{value} dias</option>)}</select></label>
-      <label><span>Responsável</span><select value={responsibleId} onChange={(event) => setResponsibleId(event.target.value)}><option value="">Todos</option><option value="none">Sem responsável</option>{data?.byResponsible.filter((entry) => entry.id).map((entry) => <option key={entry.id} value={entry.id as string}>{entry.name} ({entry.total})</option>)}</select></label>
-      <label><span>Mostrar</span><select value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="historico">Com histórico de movimentação</option><option value="sem-registro">Sem nenhum registro</option><option value="todos">Todos</option></select></label>
+      <label className="controladoria-filter-wide"><span>Processo, parte ou código</span><div className="controladoria-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Número, parte, título ou código" /></div></label>
+      <Dropdown className="narrow" label="Parado há" value={String(days)} onChange={(value) => setDays(Number(value))} options={DAY_OPTIONS.map((value) => ({ value: String(value), label: `${value} dias` }))} />
+      <Dropdown label="Responsável" value={responsibleId} onChange={setResponsibleId} options={[{ value: "", label: "Todos" }, { value: "none", label: "Sem responsável" }, ...(data?.byResponsible.filter((entry) => entry.id).map((entry) => ({ value: entry.id as string, label: entry.name, count: entry.total })) ?? [])]} />
+      <Dropdown className="wide" label="Mostrar" value={scope} onChange={(value) => setScope(value as typeof scope)} options={[
+        { value: "historico", label: "Com histórico de movimentação", hint: "Já têm linha do tempo ou intimação", count: kpis?.parados },
+        { value: "sem-registro", label: "Sem nenhum registro", hint: "Só o cadastro — o sistema está buscando o histórico no DataJud e no DJEN", count: kpis?.nuncaMovimentados },
+        { value: "todos", label: "Todos", hint: "Com e sem histórico", count: kpis ? kpis.parados + kpis.nuncaMovimentados : undefined },
+      ]} />
       <label className="controladoria-check"><input type="checkbox" checked={withoutTask} onChange={(event) => setWithoutTask(event.target.checked)} /><span>Só os sem tarefa aberta</span></label>
       {(filtersActive || scope !== "historico") && <button type="button" className="outline controladoria-filter-clear" onClick={() => { setQuery(""); setResponsibleId(""); setWithoutTask(false); setScope("historico"); }}>Limpar filtros</button>}
     </div>

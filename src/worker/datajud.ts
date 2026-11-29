@@ -154,7 +154,7 @@ export async function fetchDatajud(env: AppEnv, alias: string, cnjs: string[], f
 
 function minutesFromNow(minutes: number): string { return new Date(Date.now() + minutes * 60_000).toISOString(); }
 
-async function saveRecord(env: AppEnv, alias: string, record: DatajudRecord): Promise<void> {
+export async function saveDatajudRecord(env: AppEnv, alias: string, record: DatajudRecord): Promise<void> {
   const now = new Date().toISOString();
   await env.DB.prepare(`INSERT INTO process_datajud (cnj, grau, tribunal_alias, status, classe, assuntos_json, orgao_julgador, sistema, data_ajuizamento, nivel_sigilo, ultima_atualizacao,
       movimentos_json, total_movimentos, facts_json, error_message, attempts, fetched_at, next_try_at)
@@ -213,7 +213,7 @@ export async function refreshDatajudBatch(env: AppEnv, options: { batchSize?: nu
       return result;
     }
     const seen = new Set<string>();
-    for (const record of fetched.records) { await saveRecord(env, alias, record); seen.add(record.cnj); result.saved += 1; }
+    for (const record of fetched.records) { await saveDatajudRecord(env, alias, record); seen.add(record.cnj); result.saved += 1; }
     for (const cnj of batch) if (!seen.has(cnj)) { await markFailure(env, cnj, alias, "not_found", "Processo não localizado no DataJud (pode estar sob sigilo ou ainda não carregado)."); result.notFound += 1; }
   } catch (reason) {
     result.error = reason instanceof Error ? reason.message : "erro";

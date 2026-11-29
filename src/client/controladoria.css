@@ -373,3 +373,37 @@
 .controladoria-summary-text { line-height: 1.55; }
 .controladoria-summary .controladoria-more-note { margin-top: 0; }
 @media (max-width: 640px) { .controladoria-people .controladoria-summary { height: auto; max-height: none; } }
+
+/* Filtros de Processos parados: menus suspensos próprios (no lugar do <select> nativo) */
+.controladoria-stalled-filters { position: relative; z-index: 5; overflow: visible; grid-template-columns: minmax(250px, 2.3fr) minmax(120px, .7fr) minmax(150px, 1fr) minmax(240px, 1.3fr) auto auto; }
+.controladoria-dropdown { position: relative; display: grid; gap: 6px; min-width: 0; }
+.controladoria-dropdown-label { color: var(--theme-text-muted); font-size: 10.5px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+.controladoria-dropdown > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 42px; padding: 0 12px; border: 1px solid var(--theme-border-strong); border-radius: 11px; background: var(--theme-control); color: var(--theme-text); font: inherit; font-size: 13px; font-weight: 700; text-align: left; cursor: pointer; }
+.controladoria-dropdown > button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.controladoria-dropdown > button:hover, .controladoria-dropdown > button[aria-expanded="true"], .controladoria-dropdown > button:focus-visible { border-color: var(--theme-accent); outline: 0; box-shadow: 0 0 0 3px rgb(224 180 91 / 18%); }
+.controladoria-dropdown-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; display: grid; gap: 2px; min-width: 100%; width: max-content; max-width: min(420px, 90vw); max-height: 320px; margin: 0; padding: 6px; overflow-y: auto; list-style: none; border: 1px solid var(--theme-border-strong); border-radius: 14px; background: var(--theme-surface-raised, var(--theme-surface)); box-shadow: 0 18px 44px rgb(0 0 0 / 38%); scrollbar-width: thin; }
+.controladoria-dropdown-menu li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 9px; color: var(--theme-text); cursor: pointer; }
+.controladoria-dropdown-menu li.cursor, .controladoria-dropdown-menu li:hover { background: var(--theme-accent-soft); }
+.controladoria-dropdown-menu li.selected strong { color: var(--theme-accent); }
+.controladoria-dropdown-menu .mark { color: var(--theme-accent); }
+.controladoria-dropdown-menu .text { display: grid; min-width: 0; }
+.controladoria-dropdown-menu strong { font-size: 13px; font-weight: 700; }
+.controladoria-dropdown-menu small { color: var(--theme-text-muted); font-size: 11px; line-height: 1.35; white-space: normal; }
+.controladoria-dropdown-menu b { padding: 1px 9px; border-radius: 999px; background: var(--theme-surface); color: var(--theme-text-muted); font-size: 11px; }
+.controladoria-dropdown.wide .controladoria-dropdown-menu { min-width: 340px; }
+.controladoria-stalled-filters .controladoria-search { min-width: 0; }
+/* Andamento do preenchimento do histórico */
+.controladoria-history { display: grid; gap: 8px; padding: 14px 18px; border-radius: 16px; }
+.controladoria-history-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+.controladoria-history-head strong { color: var(--theme-text-strong); font-size: 14px; }
+.controladoria-history-head span { color: var(--theme-accent); font-size: 12.5px; font-weight: 800; }
+.controladoria-history-bar { height: 8px; overflow: hidden; border-radius: 999px; background: var(--theme-surface); }
+.controladoria-history-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #c9972f, #f6dc98); transition: width .4s ease; }
+.controladoria-history small { color: var(--theme-text-muted); font-size: 11.5px; line-height: 1.55; } .controladoria-history small b { color: var(--theme-text); }
+.controladoria-history-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; } .controladoria-history-actions span { color: var(--theme-text-muted); font-size: 12px; }
+@media (max-width: 1100px) { .controladoria-stalled-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.controladoria-stalled-filters { grid-template-columns: minmax(200px, 1.7fr) 150px minmax(150px, .9fr) minmax(250px, 1.1fr) auto auto; }
+.controladoria-stalled-filters .controladoria-check { white-space: nowrap; padding-top: 22px; }
+.controladoria-stalled-filters .controladoria-filter-clear { margin-top: 22px; }
+@media (max-width: 1100px) { .controladoria-stalled-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .controladoria-stalled-filters .controladoria-check, .controladoria-stalled-filters .controladoria-filter-clear { padding-top: 0; margin-top: 0; } }
+.controladoria-stalled-filters .controladoria-check { padding-left: 12px; }

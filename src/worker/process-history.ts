@@ -1,0 +1,147 @@
+/**
+ * Preenche, aos poucos e de forma gentil, o HISTÓRICO dos processos que foram cadastrados sem nenhum registro: movimentos do DataJud (CNJ)
+ * e comunicações do DJEN viram lançamentos da linha do tempo do processo (source 'judicial', com `external_key` para nunca duplicar).
+ * Por rodada (cron das :30): UMA consulta ao DataJud (até 20 processos do mesmo tribunal) + poucas consultas ao DJEN. Nada aqui lança erro
+ * para fora: falha do CNJ/DJEN só adia o processo (espera crescente) e a rodada seguinte continua. Dados vêm só das fontes oficiais.
+ */
+import { datajudAlias, fetchDatajud, saveDatajudRecord, type DatajudRecord } from "./datajud";
+import { djenFetchItemsByCnj } from "./publications";
+import type { AppEnv } from "./types";
+
+const RETRY_MINUTES = [30, 120, 480, 1440, 4320];
+const REFRESH_DAYS = 7;
+const NOT_FOUND_DAYS = 3;
+const MAX_EVENTS_PER_PROCESS = 120;
+
+export interface HistoryRunResult {
+  alias: string | null; candidates: number; datajudRequested: number; processesFilled: number; eventsInserted: number; notFound: number;
+  djenProcesses: number; djenEvents: number; error: string | null;
+}
+
+interface Candidate { id: string; cnj: string; status: string | null; attempts: number }
+interface HistoryEvent { key: string; type: string; title: string; description: string | null; at: string }
+
+function minutesFromNow(minutes: number): string { return new Date(Date.now() + minutes * 60_000).toISOString(); }
+function plain(value: string): string { return value.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim(); }
+
+/** Quem precisa de histórico: nunca tentado primeiro; depois os que falharam (na hora de repetir) e os já preenchidos (atualização semanal). */
+async function loadCandidates(env: AppEnv, limit: number): Promise<Candidate[]> {
+  const now = new Date().toISOString();
+  const rows = await env.DB.prepare(`SELECT p.id, p.normalized_cnj AS cnj, s.status, COALESCE(s.attempts, 0) AS attempts
+    FROM legal_processes p LEFT JOIN process_history_sync s ON s.process_id = p.id
+    WHERE p.status = 'active' AND length(p.normalized_cnj) = 20 AND (s.process_id IS NULL OR (s.next_try_at IS NOT NULL AND s.next_try_at <= ?1))
+    ORDER BY CASE WHEN s.process_id IS NULL THEN 0 ELSE 1 END, s.next_try_at ASC, p.updated_at DESC LIMIT ${limit}`).bind(now).all<Candidate>();
+  return rows.results ?? [];
+}
+
+async function insertEvents(env: AppEnv, processId: string, events: HistoryEvent[]): Promise<number> {
+  let inserted = 0;
+  for (const event of events.slice(0, MAX_EVENTS_PER_PROCESS)) {
+    const result = await env.DB.prepare(`INSERT OR IGNORE INTO process_timeline (id, process_id, event_type, title, description, source, happened_at, external_key)
+      VALUES (?1, ?2, ?3, ?4, ?5, 'judicial', ?6, ?7)`).bind(crypto.randomUUID(), processId, event.type, event.title.slice(0, 240), event.description?.slice(0, 1200) ?? null, event.at, event.key).run();
+    inserted += Number(result.meta?.changes ?? 0);
+  }
+  return inserted;
+}
+
+function datajudEvents(record: DatajudRecord): HistoryEvent[] {
+  return record.movimentos.filter((move) => move.nome && move.dataHora && !Number.isNaN(Date.parse(move.dataHora))).slice(-MAX_EVENTS_PER_PROCESS).map((move) => ({
+    key: `datajud:${record.grau}:${move.codigo}:${move.dataHora}`, type: "datajud", title: move.nome, description: move.complementos.length ? move.complementos.join("; ") : null,
+    at: new Date(Date.parse(move.dataHora)).toISOString(),
+  }));
+}
+
+async function markSync(env: AppEnv, candidate: Candidate, status: "ok" | "not_found" | "unsupported" | "error", patch: { datajud?: number; djen?: number; error?: string | null }): Promise<void> {
+  const attempts = candidate.attempts + 1;
+  const wait = status === "ok" ? REFRESH_DAYS * 1440 : status === "not_found" ? NOT_FOUND_DAYS * 1440 : status === "unsupported" ? 14 * 1440 : RETRY_MINUTES[Math.min(attempts - 1, RETRY_MINUTES.length - 1)];
+  await env.DB.prepare(`INSERT INTO process_history_sync (process_id, cnj, status, datajud_events, djen_events, attempts, error_message, last_try_at, next_try_at)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+    ON CONFLICT(process_id) DO UPDATE SET status = excluded.status, datajud_events = MAX(process_history_sync.datajud_events, excluded.datajud_events), djen_events = MAX(process_history_sync.djen_events, excluded.djen_events),
+      attempts = excluded.attempts, error_message = excluded.error_message, last_try_at = excluded.last_try_at, next_try_at = excluded.next_try_at`)
+    .bind(candidate.id, candidate.cnj, status, patch.datajud ?? 0, patch.djen ?? 0, status === "ok" ? 0 : attempts, patch.error?.slice(0, 300) ?? null, new Date().toISOString(), minutesFromNow(wait)).run();
+}
+
+export async function backfillProcessHistory(env: AppEnv, options: { datajudBatch?: number; djenBatch?: number; fetcher?: typeof fetch; djen?: typeof djenFetchItemsByCnj } = {}): Promise<HistoryRunResult> {
+  const result: HistoryRunResult = { alias: null, candidates: 0, datajudRequested: 0, processesFilled: 0, eventsInserted: 0, notFound: 0, djenProcesses: 0, djenEvents: 0, error: null };
+  const djen = options.djen ?? djenFetchItemsByCnj;
+  try {
+    const candidates = await loadCandidates(env, 300);
+    result.candidates = candidates.length;
+    if (!candidates.length) return result;
+    // Um tribunal por rodada (a API do CNJ é lenta): o que tem mais processos na fila.
+    const byAlias = new Map<string, Candidate[]>();
+    const noIndex: Candidate[] = [];
+    for (const candidate of candidates) {
+      const alias = datajudAlias(candidate.cnj);
+      if (!alias) { noIndex.push(candidate); continue; }
+      byAlias.set(alias, [...(byAlias.get(alias) ?? []), candidate]);
+    }
+    for (const candidate of noIndex.slice(0, 50)) await markSync(env, candidate, "unsupported", { error: "Tribunal sem índice no DataJud." });
+    const [alias, list] = [...byAlias.entries()].sort((a, b) => b[1].length - a[1].length)[0] ?? [null, [] as Candidate[]];
+    const needDjen: Candidate[] = [];
+    if (alias) {
+      const batch = list.slice(0, options.datajudBatch ?? 20);
+      result.alias = alias;
+      result.datajudRequested = batch.length;
+      const fetched = await fetchDatajud(env, alias, batch.map((item) => item.cnj), options.fetcher);
+      if (!fetched.ok) {
+        result.error = fetched.message;
+        for (const candidate of batch) { await markSync(env, candidate, fetched.unsupported ? "unsupported" : "error", { error: fetched.message }); needDjen.push(candidate); }
+      } else {
+        const byCnj = new Map<string, DatajudRecord[]>();
+        for (const record of fetched.records) byCnj.set(record.cnj, [...(byCnj.get(record.cnj) ?? []), record]);
+        for (const candidate of batch) {
+          const records = byCnj.get(candidate.cnj) ?? [];
+          if (!records.length) { await markSync(env, candidate, "not_found", { error: "Processo não localizado no DataJud (sigilo ou ainda não enviado ao CNJ)." }); result.notFound += 1; needDjen.push(candidate); continue; }
+          let inserted = 0;
+          for (const record of records) { await saveDatajudRecord(env, alias, record).catch(() => undefined); inserted += await insertEvents(env, candidate.id, datajudEvents(record)); }
+          await markSync(env, candidate, "ok", { datajud: inserted });
+          result.processesFilled += 1;
+          result.eventsInserted += inserted;
+        }
+      }
+    }
+    // DJEN como complemento (poucos por rodada; o DJEN passa por proxy e é mais lento): primeiro quem o DataJud não achou.
+    for (const candidate of needDjen.slice(0, options.djenBatch ?? 2)) {
+      try {
+        const items = await djen(env, candidate.cnj, 50) as unknown as Array<Record<string, unknown>>;
+        const known = new Set(((await env.DB.prepare("SELECT source_publication_id AS id FROM judicial_publications WHERE process_id = ?1").bind(candidate.id).all<{ id: string }>()).results ?? []).map((row) => String(row.id)));
+        const events = items.flatMap((item): HistoryEvent[] => {
+          const id = String(item.id ?? item.hash ?? "").trim();
+          const day = String(item.dataDisponibilizacao ?? item.data_disponibilizacao ?? item.datadisponibilizacao ?? "").slice(0, 10);
+          if (!id || known.has(id) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
+          const kind = String(item.tipoDocumento ?? item.tipoComunicacao ?? "Comunicação").trim();
+          const body = plain(String(item.texto ?? item.conteudoComunicacao ?? item.conteudo ?? ""));
+          return [{ key: `djen:${id}`, type: "djen", title: `${kind} publicada no DJEN`, description: [item.nomeOrgao ? String(item.nomeOrgao) : null, body ? body.slice(0, 500) : null].filter(Boolean).join(" — ") || null, at: `${day}T12:00:00.000Z` }];
+        });
+        const inserted = await insertEvents(env, candidate.id, events);
+        result.djenProcesses += 1;
+        result.djenEvents += inserted;
+        await env.DB.prepare("UPDATE process_history_sync SET djen_events = ?1 WHERE process_id = ?2").bind(inserted, candidate.id).run();
+      } catch (reason) {
+        console.error(JSON.stringify({ event: "process_history.djen_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+      }
+    }
+  } catch (reason) {
+    result.error = reason instanceof Error ? reason.message : "erro";
+    console.error(JSON.stringify({ event: "process_history.failed", reason: result.error }));
+  }
+  return result;
+}
+
+export interface HistoryProgress { totalWithCnj: number; synced: number; pending: number; failing: number; notFound: number; events: number; lastRunAt: string | null }
+
+/** Andamento do preenchimento, para a tela. */
+export async function loadHistoryProgress(env: AppEnv): Promise<HistoryProgress> {
+  const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM legal_processes WHERE status = 'active' AND length(normalized_cnj) = 20").first<{ n: number }>();
+  const by = await env.DB.prepare(`SELECT s.status, COUNT(*) AS n, COALESCE(SUM(s.datajud_events + s.djen_events), 0) AS events, MAX(s.last_try_at) AS lastRunAt
+    FROM process_history_sync s JOIN legal_processes p ON p.id = s.process_id WHERE p.status = 'active' GROUP BY s.status`).all<{ status: string; n: number; events: number; lastRunAt: string | null }>().catch(() => ({ results: [] as Array<{ status: string; n: number; events: number; lastRunAt: string | null }> }));
+  const rows = by.results ?? [];
+  const count = (status: string) => Number(rows.find((row) => row.status === status)?.n ?? 0);
+  const attempted = rows.reduce((sum, row) => sum + Number(row.n), 0);
+  return {
+    totalWithCnj: Number(total?.n ?? 0), synced: count("ok"), failing: count("error"), notFound: count("not_found") + count("unsupported"),
+    pending: Math.max(0, Number(total?.n ?? 0) - attempted) + count("error"), events: rows.reduce((sum, row) => sum + Number(row.events), 0),
+    lastRunAt: rows.map((row) => row.lastRunAt).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null,
+  };
+}

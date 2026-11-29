@@ -481,6 +481,16 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAnyPermission(user, ["publications", "settings"]);
     return requestDatajudRefresh(request, env, user, ctx);
   }
+  if (method === "GET" && pathname === "/api/controladoria/history-sync") {
+    requireAnyPermission(user, ["processes", "publications", "settings"]);
+    return json(await (await import("./process-history")).loadHistoryProgress(env));
+  }
+  if (method === "POST" && pathname === "/api/controladoria/history-sync/run") {
+    requireSettings(user);
+    const work = import("./process-history").then((module) => module.backfillProcessHistory(env)).catch(() => undefined);
+    ctx.waitUntil(work);
+    return json({ queued: true }, { status: 202 });
+  }
   if (method === "GET" && pathname === "/api/controladoria/stalled") {
     requireAnyPermission(user, ["processes", "publications", "settings"]);
     return controladoriaStalled(env, user, url);
