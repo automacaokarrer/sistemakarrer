@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { requireAdmin, requireAnyPermission, requirePermission, requireSettings } from "./auth";
+import { currentUser, requireAdmin, requireAnyPermission, requirePermission, requireSettings, SESSION_IDLE_MS } from "./auth";
+import type { AppEnv } from "./types";
 import { HttpError } from "./http";
 import type { SessionUser } from "./types";
 
@@ -33,5 +34,37 @@ describe("autorização por módulo", () => {
     expect(() => requireSettings(user)).toThrow(HttpError);
     expect(() => requireSettings({ ...user, role: "manager" })).toThrow(HttpError);
     expect(() => requireSettings({ ...user, role: "admin" })).not.toThrow();
+  });
+});
+
+describe("sessão deslizante", () => {
+  const baseRow = { id: "u1", name: "Ana", email: "a@k.t", role: "admin", avatarKey: null, professionalRole: null, canChat: 1, canLeads: 1, canClients: 1, canPublications: 1, canSettings: 1, canAgenda: 1, canTasks: 1, canProcesses: 1, canLegal: 1, canAccessory: 1, canDrive: 1 };
+  const run = async (sessionExpiresAt: string | undefined, session = true) => {
+    const updates: unknown[][] = [];
+    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: unknown[]) => ({
+      first: async () => session ? { ...baseRow, sessionExpiresAt } : null,
+      run: async () => { if (sql.startsWith("UPDATE sessions")) updates.push(values); return {}; },
+    }) }) } } as unknown as AppEnv;
+    const result = await currentUser(new Request("https://crm.test/x", { headers: { Cookie: "karrer_session=abc" } }), env);
+    return { result, updates };
+  };
+
+  it("sessão com uso recente (renovada há pouco) não escreve no banco", async () => {
+    const { result, updates } = await run(new Date(Date.now() + SESSION_IDLE_MS - 60_000).toISOString());
+    expect(result?.id).toBe("u1");
+    expect(updates).toHaveLength(0);
+  });
+
+  it("depois de algumas horas de uso, renova por mais 30 dias", async () => {
+    const { result, updates } = await run(new Date(Date.now() + SESSION_IDLE_MS - 7 * 3_600_000).toISOString());
+    expect(result?.id).toBe("u1");
+    expect(updates).toHaveLength(1);
+    expect(Date.parse(String(updates[0][0])) - Date.now()).toBeGreaterThan(SESSION_IDLE_MS - 60_000);
+  });
+
+  it("sessão inexistente ou vencida continua recusada e nada é renovado", async () => {
+    const { result, updates } = await run(undefined, false);
+    expect(result).toBeNull();
+    expect(updates).toHaveLength(0);
   });
 });

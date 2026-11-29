@@ -6,6 +6,12 @@ import type { AppEnv, Permissions, SessionUser } from "./types";
 
 const encoder = new TextEncoder();
 const SESSION_COOKIE = "karrer_session";
+/** Sessão deslizante: vale 30 dias SEM uso e é renovada a cada uso (o sistema é usado todo dia e não pode derrubar ninguém no meio do trabalho). */
+export const SESSION_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
+/** Renova no máximo a cada 6 h por sessão (evita uma escrita no banco por requisição). */
+const SESSION_RENEW_AFTER_MS = 6 * 60 * 60 * 1000;
+/** O cookie vive bem mais que a sessão; quem manda é o expires_at do banco, que o servidor renova. */
+const SESSION_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
 const ITERATIONS = 100_000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_FAILURES_PER_EMAIL = 5;
@@ -110,11 +116,19 @@ export async function currentUser(request: Request, env: AppEnv): Promise<Sessio
   const row = await env.DB.prepare(`
     SELECT u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole, u.can_chat AS canChat, u.can_leads AS canLeads,
       u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
-      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive
+      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive,
+      s.expires_at AS sessionExpiresAt
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.active = 1 AND u.email_verified = 1
-  `).bind(tokenHash, new Date().toISOString()).first<UserRow>();
-  return row ? sessionUser(row) : null;
+  `).bind(tokenHash, new Date().toISOString()).first<UserRow & { sessionExpiresAt?: string }>();
+  if (!row) return null;
+  // Sessão deslizante: quem está usando o sistema não é derrubado. Falha na renovação nunca impede a requisição.
+  const remaining = Date.parse(row.sessionExpiresAt ?? "") - Date.now();
+  if (Number.isFinite(remaining) && remaining < SESSION_IDLE_MS - SESSION_RENEW_AFTER_MS) {
+    await env.DB.prepare("UPDATE sessions SET expires_at = ?1, last_seen_at = ?2 WHERE token_hash = ?3")
+      .bind(new Date(Date.now() + SESSION_IDLE_MS).toISOString(), new Date().toISOString(), tokenHash).run().catch(() => undefined);
+  }
+  return sessionUser(row);
 }
 
 /** Carrega o usuário ativo pelo id (usado pelo MCP: o token identifica a pessoa, as permissões são sempre as atuais). */
@@ -158,14 +172,14 @@ async function createSession(userId: string, env: AppEnv): Promise<{ cookie: str
   const tokenHash = await digest(token);
   const sessionId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
-  const expires = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+  const expires = new Date(Date.now() + SESSION_IDLE_MS).toISOString();
   await env.DB.batch([
     env.DB.prepare("INSERT INTO sessions (id, user_id, token_hash, expires_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?5)")
       .bind(sessionId, userId, tokenHash, expires, startedAt),
     env.DB.prepare("INSERT INTO user_login_sessions (id, user_id, started_at, last_seen_at) VALUES (?1, ?2, ?3, ?4)")
       .bind(sessionId, userId, startedAt, startedAt),
   ]);
-  return { cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200` };
+  return { cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_COOKIE_MAX_AGE}` };
 }
 
 export async function authStatus(request: Request, env: AppEnv) {
