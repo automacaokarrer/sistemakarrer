@@ -5,10 +5,10 @@ const item = (id: string, over: Record<string, unknown> = {}) => ({
   id, dueOn: "2026-11-30", businessDays: 1, done: false, titulo: "Embargos de declaração (sugerido)", tipo: "Sentença", categoria: "recurso", categoriaLabel: "Recurso",
   desfecho: "parcialmente_procedente", desfechoLabel: "Procedente em parte", cliente: "PAULA FRANCINETE PEREIRA DE SOUZA", contraparte: "MANAUS AMBIENTAL S.A.",
   cnj: "03026964720268041000", tribunal: "TJAM", responsavel: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", origem: "regra", baseLegal: "CPC, art. 1.023 — prazo padrão, não validado",
-  processId: null, officialUrl: null, audiencia: null, advogados: ["ALYSSONN ANTONIO KARRER DE MELO MONTEIRO"], tarefa: null, ...over,
+  processId: null, officialUrl: null, audiencia: null, advogados: ["ALYSSONN ANTONIO KARRER DE MELO MONTEIRO"], tarefa: null, processCode: "KRR-2026-AB12", prazoDias: 10, prazoMetodo: "business", publicadaEm: "2026-11-20", copias: 1, ids: [id], ...over,
 });
 const dayItems = [
-  item("a"),
+  item("a", { copias: 3, ids: ["a", "a2", "a3"] }),
   item("b", { titulo: "Prazo do texto · JUNTADA DE CERTIDÃO", tipo: "Intimação", categoria: "diligencia", categoriaLabel: "Diligência", desfecho: null, desfechoLabel: null, origem: "texto", baseLegal: null, contraparte: null, cnj: "00609248820268041000" }),
   item("c", { titulo: "Audiência de conciliação designada", tipo: "Despacho", categoria: "audiencia", categoriaLabel: "Audiência", desfecho: null, desfechoLabel: null, origem: "texto", baseLegal: null, audiencia: "2026-12-10 09:30" }),
 ];
@@ -35,12 +35,12 @@ for (const theme of ["dark", "light"] as const) {
           month: { ref: "2026-11", total: 18, days: [{ date: "2026-11-17", open: 0, done: 3 }, { date: "2026-11-26", open: 0, done: 4 }, { date: "2026-11-30", open: 18, done: 0 }] },
           selectedDay: { date: url.searchParams.get("day") ?? "2026-11-30", items: dayItems },
           lost: { total: 73, items: lostItems }, responsaveis: [
-            { nome: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", abertos: 114, hojeAmanha: 0, perdidos: 73, audiencias: 1, tipos: [{ tipo: "Intimação", total: 80 }, { tipo: "Sentença", total: 30 }], proximos: Array.from({ length: 60 }, (_, index) => ({ ...dayItems[index % 3], id: `px${index}`, dueOn: "2026-11-30", businessDays: 1 })), atrasados: lostItems },
+            { nome: "ALYSSONN ANTONIO KARRER DE MELO MONTEIRO", abertos: 114, hojeAmanha: 0, perdidos: 73, audiencias: 1, audienciasLista: [{ id: "h1", quando: "2026-12-10 09:30", titulo: "Audiência de conciliação designada", cliente: "PAULA FRANCINETE PEREIRA DE SOUZA", contraparte: "MANAUS AMBIENTAL S.A.", cnj: "03026964720268041000", processCode: "KRR-2026-AB12", tribunal: "TJAM" }], tipos: [{ tipo: "Intimação", total: 80 }, { tipo: "Sentença", total: 30 }], proximos: Array.from({ length: 60 }, (_, index) => ({ ...dayItems[index % 3], id: `px${index}`, dueOn: "2026-11-30", businessDays: 1 })), atrasados: lostItems },
             { nome: "Sem responsável", abertos: 18, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: [{ tipo: "Intimação", total: 18 }], proximos: [], atrasados: [] },
             { nome: "RODRIGO ALENCAR DE ARRUDA CAMARA", origem: "equipe", userId: "u-r", abertos: 1, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: [{ tipo: "Intimação", total: 1 }], proximos: [item("rod1", { advogados: [], responsavel: null })], atrasados: [], tarefas: { abertas: 3, vencidas: 1, hoje: 0, lista: [{ id: "tk1", title: "Minutar réplica", dueOn: "2026-11-30", status: "todo", processCode: "KRR-2026-AB12", client: "CLIENTE DO RODRIGO", priority: "high" }, { id: "tk2", title: "Tarefa atrasada", dueOn: "2026-11-20", status: "todo", processCode: null, client: null, priority: "normal" }] } },
             ...["Dra. Kariny Exemplo", "Andresa Exemplo", "Rodrigo Exemplo", "Celine Exemplo"].map((nome) => ({ nome, abertos: 3, hojeAmanha: 1, perdidos: 0, audiencias: 0, tipos: [{ tipo: "Despacho", total: 3 }], proximos: [item("z-" + nome, { advogados: [nome], responsavel: nome })], atrasados: [] })),
           ],
-          chegadas: { dia: "2026-11-27", hoje: false, total: 2, itens: [
+          chegadas: { dia: "2026-11-27", hoje: false, total: 2, dias: [{ dia: "2026-11-27", total: 2 }, { dia: "2026-11-26", total: 1 }], itens: [
             { ...item("arr1", { advogados: ["ALYSSONN ANTONIO KARRER DE MELO MONTEIRO"] }), capturadaEm: "2026-11-27T15:10:00.000Z", publicadaEm: "2026-11-27", orgao: "1ª Vara Cível", classe: "PROCEDIMENTO COMUM CÍVEL", determinacao: "Pedido julgado parcialmente procedente; condena o réu ao pagamento de indenização.", providencia: "Avaliar embargos de declaração ou apelação.", atencao: ["Prazo sugerido por regra padrão: confira a contagem."] },
             { ...item("arr2", { titulo: "Despacho", tipo: "Despacho", dueOn: null, businessDays: null, origem: "texto", baseLegal: null, advogados: [] , responsavel: null }), dueOn: null, businessDays: null, capturadaEm: "2026-11-27T14:00:00.000Z", publicadaEm: "2026-11-27", orgao: null, classe: null, determinacao: null, providencia: null, atencao: [] },
           ] },
@@ -129,7 +129,27 @@ for (const theme of ["dark", "light"] as const) {
     await page.locator(".controladoria-arrival").first().click({ position: { x: 40, y: 60 } });
     await expect(page.getByRole("dialog")).toContainText("Inteiro teor");
     await page.getByRole("dialog").getByRole("button", { name: "Fechar", exact: true }).last().click();
-    await expect(page.getByText("Mostrando as do último dia com captura: 27/11/2026")).toBeVisible();
+    await expect(page.getByText("Mostrando as capturadas em 27/11/2026")).toBeVisible();
+    // Navegação por dia e filtros das intimações do dia.
+    const dayChips = page.getByRole("tablist", { name: "Dia de captura" });
+    await expect(dayChips.getByRole("tab")).toHaveText([/27\/11.*2/, /26\/11.*1/, /Hoje.*0/]);
+    await expect(dayChips.getByRole("tab", { name: /27\/11/ })).toHaveAttribute("aria-selected", "true");
+    const filters = page.getByRole("group", { name: "Filtrar intimações" });
+    await expect(filters).toContainText("Com prazo");
+    await filters.getByRole("button", { name: /Sem prazo/ }).click();
+    await expect(page.locator(".controladoria-arrival")).toHaveCount(1);
+    await filters.getByRole("button", { name: /^Todas/ }).click();
+    await expect(page.locator(".controladoria-arrival")).toHaveCount(2);
+    // Prazos dos advogados: título, prazo exato, partes, CNJ e processo; audiências no cartão.
+    const lawyerCard = page.locator(".controladoria-people article").first();
+    await expect(lawyerCard.locator(".controladoria-person-hearings")).toContainText("10/12 09:30");
+    await expect(lawyerCard.locator(".controladoria-person-hearings")).toContainText("PAULA FRANCINETE PEREIRA DE SOUZA");
+    await expect(lawyerCard.locator("li .deadline-info").first()).toContainText("30/11/2026 · prazo de 10 dias úteis");
+    await expect(lawyerCard.locator("li .deadline-info").first()).toContainText("KRR-2026-AB12");
+    await expect(page.locator(".controladoria-summary")).toContainText("Próximas audiências da equipe");
+    // Prazo reúne intimações iguais e explica de onde vem.
+    await expect(rows.first()).toContainText("3 intimações iguais reunidas");
+    await expect(rows.first()).toContainText("10 dias úteis a partir da publicação de 20/11/2026");
 
     // Criar tarefa (uma e em lote do dia).
     await rows.first().getByRole("button", { name: /Criar tarefa/ }).click();

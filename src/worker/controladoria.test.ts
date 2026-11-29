@@ -182,6 +182,44 @@ describe("responsáveis e intimações do dia", () => {
     expect(people.filter((person) => person.origem === "equipe")).toHaveLength(1); // "Pessoa Sem Nada" e o Alysson não viram cartão de equipe
   });
 
+  it("intimações IGUAIS (mesmo processo, data e prazo — uma por parte no PJe) viram UM prazo; números e listas contam prazos de verdade", async () => {
+    const { sqlite, add, call } = setup();
+    const today = manausDate();
+    const day = (offset: number) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+    sqlite.prepare("INSERT INTO monitored_lawyers (id, full_name, oab_number, oab_state, normalized_identifier) VALUES ('l2', 'Bianca Exemplo', '2', 'AM', 'am2')").run();
+    sqlite.prepare("INSERT INTO legal_processes (id, internal_code, title) VALUES ('proc-x', 'KRR-X', 'Processo X')").run();
+    const same = "02165062320168040001";
+    const copies = [add({ due: day(-5), cnj: same }), add({ due: day(-5), cnj: same }), add({ due: day(-5), cnj: same })];
+    sqlite.prepare("INSERT INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?, 'l2', 'recipient')").run(copies[2]);
+    sqlite.prepare("UPDATE judicial_publications SET process_id = 'proc-x', published_on = '2026-11-10' WHERE id IN (?, ?, ?)").run(...copies);
+    add({ due: day(-5), cnj: "00001110120268040001" }); // outro processo, mesma data: continua separado
+    add({ due: day(-4), cnj: same }); // mesmo processo, outra data: separado
+    const result = await call();
+    expect(result.kpis.perdidos).toBe(3); // 5 intimações = 3 prazos
+    const lostItems = result.lost.items as Array<Record<string, any>>;
+    const group = lostItems.find((item) => item.cnj === same && item.dueOn === day(-5));
+    expect(group).toMatchObject({ copias: 3, processCode: "KRR-X", publicadaEm: "2026-11-10", prazoDias: 15 });
+    expect([...group!.ids].sort()).toEqual([...copies].sort());
+    expect(group!.advogados.sort()).toEqual(["Alysson Exemplo", "Bianca Exemplo"]);
+    expect(lostItems.filter((item) => item.cnj === same)).toHaveLength(2);
+    const people = result.responsaveis as Array<Record<string, any>>;
+    expect(people.find((person) => person.nome === "Alysson Exemplo")).toMatchObject({ perdidos: 3 }); // Bianca recebe só a cópia do grupo
+    expect(people.find((person) => person.nome === "Bianca Exemplo")).toMatchObject({ perdidos: 1 });
+    expect(people.find((person) => person.nome === "Alysson Exemplo")!.atrasados[0]).toMatchObject({ processCode: expect.anything() });
+  });
+
+  it("navegar pelos dias de captura: lista os dias com contagem e abre o dia escolhido", async () => {
+    const { add, call } = setup();
+    add({ due: null, created: "2026-11-20T15:00:00Z" }); add({ due: null, created: "2026-11-20T16:00:00Z" }); add({ due: null, created: "2026-11-18T12:00:00Z" });
+    const latest = await call();
+    expect(latest.chegadas.dia).toBe("2026-11-20");
+    expect(latest.chegadas.dias).toEqual([{ dia: "2026-11-20", total: 2 }, { dia: "2026-11-18", total: 1 }]);
+    const older = await call("?arrivalDay=2026-11-18");
+    expect(older.chegadas).toMatchObject({ dia: "2026-11-18", total: 1 });
+    expect(older.chegadas.itens).toHaveLength(1);
+    expect((await call("?arrivalDay=2026-11-19")).chegadas).toMatchObject({ dia: "2026-11-19", total: 0 });
+  });
+
   it("lista as intimações capturadas no último dia com captura, com prazo quando houver", async () => {
     const { add, call } = setup();
     const today = manausDate();
@@ -309,7 +347,7 @@ describe("tarefas criadas pela Controladoria", () => {
 
   it("prioridade segue a urgência e o texto avisa quando o prazo é só uma sugestão por regra", () => {
     const base = { insights: null, orgao: "Vara Única", classe: "PROCEDIMENTO COMUM", disponibilizadaEm: "2026-11-20", responsavelTarefa: null, today: "2026-11-28" };
-    const item = { id: "p", dueOn: "2026-11-30", businessDays: 1, done: false, titulo: "Embargos de declaração (sugerido)", tipo: "Sentença", categoria: "recurso", categoriaLabel: "Recurso", desfecho: null, desfechoLabel: null, cliente: "A", contraparte: "B", cnj: "00001110120268040001", tribunal: "TJAM", responsavel: null, advogados: [], origem: "regra" as const, baseLegal: "CPC art. 1.023", processId: null, officialUrl: null, audiencia: null };
+    const item = { id: "p", dueOn: "2026-11-30", businessDays: 1, done: false, titulo: "Embargos de declaração (sugerido)", tipo: "Sentença", categoria: "recurso", categoriaLabel: "Recurso", desfecho: null, desfechoLabel: null, cliente: "A", contraparte: "B", cnj: "00001110120268040001", tribunal: "TJAM", responsavel: null, advogados: [], processCode: null, prazoDias: null, prazoMetodo: null, publicadaEm: null, copias: 1, ids: ["p"], origem: "regra" as const, baseLegal: "CPC art. 1.023", processId: null, officialUrl: null, audiencia: null };
     const draft = buildTaskDraft({ ...base, item });
     expect(draft.priority).toBe("urgent");
     expect(draft.description).toContain("SUGERIDO");

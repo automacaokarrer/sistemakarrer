@@ -31,7 +31,7 @@ export interface Row {
   publishedOn: string | null; availableOn: string | null; createdAt: string; status: string; processId: string | null; partiesJson: string | null; officialUrl: string | null;
   dueOn: string | null; days: number | null; method: string | null; deadlineStatus: string | null; lawyers: string | null;
   docKind: string | null; category: string | null; eventName: string | null; client: string | null; counterparty: string | null; outcome: string | null;
-  ruleKey: string | null; sourceText: string | null; deadlineOrigin: string | null; hearingOn: string | null; hearingTime: string | null;
+  processCode: string | null; ruleKey: string | null; sourceText: string | null; deadlineOrigin: string | null; hearingOn: string | null; hearingTime: string | null;
 }
 
 export interface ControladoriaItem {
@@ -39,6 +39,8 @@ export interface ControladoriaItem {
   titulo: string; tipo: string; categoria: string | null; categoriaLabel: string | null; desfecho: string | null; desfechoLabel: string | null;
   cliente: string | null; contraparte: string | null; cnj: string | null; tribunal: string | null; responsavel: string | null; advogados: string[];
   origem: "texto" | "regra"; baseLegal: string | null; processId: string | null; officialUrl: string | null; audiencia: string | null;
+  /** Código interno do processo, tamanho e contagem do prazo, data da publicação e quantas intimações IGUAIS (mesmo processo, mesma data e mesmo prazo) foram reunidas neste item. */
+  processCode: string | null; prazoDias: number | null; prazoMetodo: string | null; publicadaEm: string | null; copias: number; ids: string[];
   /** Resumo do DataJud já em cache (nunca consulta o CNJ na abertura da tela). */
   /** Tarefa já ligada a esta intimação (qualquer origem). */
   tarefa?: { id: string; status: string; origem: string | null; responsavel: string | null } | null;
@@ -46,14 +48,17 @@ export interface ControladoriaItem {
 }
 
 /** Versão enxuta do prazo para as listas dentro do cartão de cada advogado (até 100 por lista). */
-export interface SlimDeadline { id: string; dueOn: string; businessDays: number; titulo: string; tipo: string; cliente: string | null; contraparte: string | null; cnj: string | null; origem: "texto" | "regra" }
+export interface SlimDeadline { id: string; dueOn: string; businessDays: number; titulo: string; tipo: string; cliente: string | null; contraparte: string | null; cnj: string | null; origem: "texto" | "regra"; processCode: string | null; prazoDias: number | null; prazoMetodo: string | null; publicadaEm: string | null; copias: number }
+/** Audiência marcada (data e hora do texto da intimação) com o processo a que pertence. */
+export interface SlimHearing { id: string; quando: string; titulo: string; cliente: string | null; contraparte: string | null; cnj: string | null; processCode: string | null; tribunal: string | null }
 const PERSON_LIST_CAP = 100;
-const slim = (item: ControladoriaItem): SlimDeadline => ({ id: item.id, dueOn: item.dueOn, businessDays: item.businessDays, titulo: item.titulo, tipo: item.tipo, cliente: item.cliente, contraparte: item.contraparte, cnj: item.cnj, origem: item.origem });
+const slim = (item: ControladoriaItem): SlimDeadline => ({ id: item.id, dueOn: item.dueOn, businessDays: item.businessDays, titulo: item.titulo, tipo: item.tipo, cliente: item.cliente, contraparte: item.contraparte, cnj: item.cnj, origem: item.origem, processCode: item.processCode, prazoDias: item.prazoDias, prazoMetodo: item.prazoMetodo, publicadaEm: item.publicadaEm, copias: item.copias });
+const hearingOf = (item: ControladoriaItem): SlimHearing | null => item.audiencia ? { id: item.id, quando: item.audiencia, titulo: item.titulo, cliente: item.cliente, contraparte: item.contraparte, cnj: item.cnj, processCode: item.processCode, tribunal: item.tribunal } : null;
 
 /** Tarefa aberta de um membro da equipe (prazo da tarefa, não da intimação). */
 export interface SlimTask { id: string; title: string; dueOn: string | null; status: string; processCode: string | null; client: string | null; priority: string }
 interface TeamTasks { abertas: number; vencidas: number; hoje: number; lista: SlimTask[] }
-interface ResponsibleEntry { nome: string; abertos: number; hojeAmanha: number; perdidos: number; audiencias: number; tipos: Map<string, number>; proximos: SlimDeadline[]; atrasados: SlimDeadline[]; userId?: string | null; origem?: "advogado" | "equipe"; tarefas?: TeamTasks }
+interface ResponsibleEntry { nome: string; abertos: number; hojeAmanha: number; perdidos: number; audiencias: number; tipos: Map<string, number>; proximos: SlimDeadline[]; atrasados: SlimDeadline[]; userId?: string | null; origem?: "advogado" | "equipe"; tarefas?: TeamTasks; audienciasLista: SlimHearing[] }
 
 /** Data (Manaus) de um instante ISO. */
 function manausDay(iso: string): string { return new Date(Date.parse(iso) - 4 * 3_600_000).toISOString().slice(0, 10); }
@@ -96,11 +101,13 @@ async function attachTeam(env: AppEnv, responsibles: Map<string, ResponsibleEntr
     const candidates = new Set<string>([...tasksByUser.keys(), ...owners.values()]);
     for (const userId of candidates) {
       if (matchedUsers.has(userId) || !userById.has(userId)) continue;
-      const entry: ResponsibleEntry = { nome: userById.get(userId)!.name, abertos: 0, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: new Map(), proximos: [], atrasados: [], userId, origem: "equipe" };
+      const entry: ResponsibleEntry = { nome: userById.get(userId)!.name, abertos: 0, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: new Map(), proximos: [], atrasados: [], userId, origem: "equipe", audienciasLista: [] };
       for (const item of openAll.slice().sort((x, y) => x.dueOn.localeCompare(y.dueOn))) {
         if (!item.processId || owners.get(item.processId) !== userId) continue;
         if (item.dueOn < today) { entry.perdidos += 1; if (entry.atrasados.length < PERSON_LIST_CAP) entry.atrasados.push(slim(item)); } else { entry.abertos += 1; if (entry.proximos.length < PERSON_LIST_CAP) entry.proximos.push(slim(item)); }
         if (item.dueOn === today || item.dueOn === tomorrow) entry.hojeAmanha += 1;
+        const hearing = hearingOf(item);
+        if (hearing && hearing.quando.slice(0, 10) >= today && entry.audienciasLista.length < 12) entry.audienciasLista.push(hearing);
         entry.tipos.set(item.tipo, (entry.tipos.get(item.tipo) ?? 0) + 1);
       }
       responsibles.set(`equipe:${userId}`, entry);
@@ -121,7 +128,7 @@ export interface ControladoriaArrival extends Omit<ControladoriaItem, "dueOn" | 
 export const SELECT = `SELECT p.id, p.cnj_number AS cnj, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass, p.document_type AS documentType,
     p.published_on AS publishedOn, p.available_on AS availableOn, p.created_at AS createdAt, p.operational_status AS status, p.process_id AS processId,
     p.parties_json AS partiesJson, p.official_url AS officialUrl,
-    d.due_on AS dueOn, d.days_count AS days, d.counting_method AS method, d.status AS deadlineStatus, d.rule_key AS ruleKey, d.source_text AS sourceText,
+    d.due_on AS dueOn, d.days_count AS days, d.counting_method AS method, d.status AS deadlineStatus, (SELECT lp.internal_code FROM legal_processes lp WHERE lp.id = p.process_id) AS processCode, d.rule_key AS ruleKey, d.source_text AS sourceText,
     (SELECT group_concat(ml.full_name, '|') FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = p.id) AS lawyers,
     a.doc_kind AS docKind, a.category, a.event_name AS eventName, a.client_name AS client, a.counterparty_name AS counterparty, a.outcome,
     a.deadline_origin AS deadlineOrigin, a.hearing_on AS hearingOn, a.hearing_time AS hearingTime
@@ -131,6 +138,32 @@ export const SELECT = `SELECT p.id, p.cnj_number AS cnj, p.tribunal, p.court_bod
   WHERE p.cancelled_at IS NULL AND p.processing_status <> 'cancelled'`;
 
 /** Dias úteis entre duas datas (positivo = futuro, negativo = passado), sem contar o dia de partida. */
+/**
+ * O PJe manda UMA comunicação por parte/advogado para o MESMO ato: 34 intimações iguais do mesmo processo, com o mesmo prazo, não são 34 prazos.
+ * Reúne as que têm o mesmo processo + mesma data + mesmo título num item só (`copias` e `ids` guardam quantas e quais), para os números e as
+ * listas mostrarem prazos de verdade. Sem número de processo, nada é reunido.
+ */
+export function groupDuplicates(items: ControladoriaItem[]): ControladoriaItem[] {
+  const groups = new Map<string, ControladoriaItem>();
+  const out: ControladoriaItem[] = [];
+  for (const item of items) {
+    const digits = (item.cnj ?? "").replace(/\D/g, "");
+    if (digits.length !== 20) { out.push(item); continue; }
+    const key = `${digits}|${item.dueOn}|${item.titulo}|${item.origem}`;
+    const known = groups.get(key);
+    if (!known) { groups.set(key, item); out.push(item); continue; }
+    known.copias += 1;
+    known.ids.push(...item.ids);
+    known.done = known.done && item.done;
+    for (const lawyer of item.advogados) if (!known.advogados.includes(lawyer)) known.advogados.push(lawyer);
+    if (known.advogados.length) known.responsavel = known.advogados.join(", ");
+    if (!known.cliente && item.cliente) known.cliente = item.cliente;
+    if (!known.contraparte && item.contraparte) known.contraparte = item.contraparte;
+    if (!known.audiencia && item.audiencia) known.audiencia = item.audiencia;
+  }
+  return out;
+}
+
 export function businessDaysBetween(from: string, to: string, holidays: ReadonlySet<string>): number {
   if (from === to) return 0;
   const sign = to > from ? 1 : -1;
@@ -169,6 +202,7 @@ function toItem(row: Row, dueOn: string, today: string, holidays: ReadonlySet<st
     cliente: client, contraparte: counterparty, cnj: row.cnj, tribunal: row.tribunal, responsavel: lawyersOf(row).join(", ") || null, advogados: lawyersOf(row),
     origem: rule ? "regra" : "texto", baseLegal: rule?.basis ?? null, processId: row.processId, officialUrl: row.officialUrl,
     audiencia: row.hearingOn ? `${row.hearingOn}${row.hearingTime ? ` ${row.hearingTime}` : ""}` : null,
+    processCode: row.processCode, prazoDias: row.days, prazoMetodo: row.method, publicadaEm: row.publishedOn ?? row.availableOn, copias: 1, ids: [row.id],
   };
 }
 
@@ -303,7 +337,8 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
   const rows = await env.DB.prepare(`${SELECT} AND ${scope} ORDER BY COALESCE(d.due_on, p.published_on) DESC LIMIT 3000`).bind(...values).all<Row>();
   const holidays = holidaysFromDate(today);
 
-  const items = buildItems(rows.results ?? [], today, holidays);
+  const rawItems = buildItems(rows.results ?? [], today, holidays);
+  const items = groupDuplicates(rawItems);
 
   const matches = (item: ControladoriaItem): boolean => {
     if (tribunal && item.tribunal !== tribunal) return false;
@@ -349,10 +384,12 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
   const responsibles = new Map<string, ResponsibleEntry>();
   for (const item of openAll.slice().sort((x, y) => x.dueOn.localeCompare(y.dueOn))) {
     for (const name of item.advogados.length ? item.advogados : ["Sem responsável"]) {
-      const entry: ResponsibleEntry = responsibles.get(name) ?? { nome: name, abertos: 0, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: new Map(), proximos: [], atrasados: [] };
+      const entry: ResponsibleEntry = responsibles.get(name) ?? { nome: name, abertos: 0, hojeAmanha: 0, perdidos: 0, audiencias: 0, tipos: new Map(), proximos: [], atrasados: [], audienciasLista: [] };
       if (item.dueOn < today) { entry.perdidos += 1; if (entry.atrasados.length < PERSON_LIST_CAP) entry.atrasados.push(slim(item)); } else { entry.abertos += 1; if (entry.proximos.length < PERSON_LIST_CAP) entry.proximos.push(slim(item)); }
       if (item.dueOn === today || item.dueOn === tomorrow) entry.hojeAmanha += 1;
       if (item.audiencia && item.audiencia.slice(0, 10) >= today && item.audiencia.slice(0, 10) <= weekEnd) entry.audiencias += 1;
+      const hearing = hearingOf(item);
+      if (hearing && hearing.quando.slice(0, 10) >= today && entry.audienciasLista.length < 12) entry.audienciasLista.push(hearing);
       entry.tipos.set(item.tipo, (entry.tipos.get(item.tipo) ?? 0) + 1);
       responsibles.set(name, entry);
     }
@@ -363,11 +400,18 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
   // "Intimações do dia": as capturadas hoje; se hoje ainda não chegou nada, as do último dia com captura (a data vem junto).
   const arrivalListValues: Array<string | number> = [];
   const arrivalListScope = scopeWhere(user, arrivalListValues);
-  const recent = await env.DB.prepare(`${SELECT} AND ${arrivalListScope} ORDER BY p.created_at DESC LIMIT 60`).bind(...arrivalListValues).all<Row>().catch(() => ({ results: [] as Row[] }));
+  const wantedParam = url.searchParams.get("arrivalDay") ?? "";
+  const wantedDay = /^\d{4}-\d{2}-\d{2}$/.test(wantedParam) ? wantedParam : null;
+  const dayFilter = wantedDay ? ` AND substr(datetime(p.created_at, '-4 hours'), 1, 10) = ?${arrivalListValues.length + 1}` : "";
+  if (wantedDay) arrivalListValues.push(wantedDay);
+  const recent = await env.DB.prepare(`${SELECT} AND ${arrivalListScope}${dayFilter} ORDER BY p.created_at DESC LIMIT ${wantedDay ? 150 : 100}`).bind(...arrivalListValues).all<Row>().catch(() => ({ results: [] as Row[] }));
+  const dayValues: Array<string | number> = [];
+  const dayScope = scopeWhere(user, dayValues);
+  const arrivalDays = (await env.DB.prepare(`SELECT substr(datetime(p.created_at, '-4 hours'), 1, 10) AS day, COUNT(*) AS total FROM judicial_publications p WHERE p.cancelled_at IS NULL AND p.processing_status <> 'cancelled' AND ${dayScope} GROUP BY day ORDER BY day DESC LIMIT 10`).bind(...dayValues).all<{ day: string; total: number }>().catch(() => ({ results: [] as Array<{ day: string; total: number }> }))).results ?? [];
   const recentRows = recent.results ?? [];
-  const captureDay = (value: string): string => new Date(Date.parse(/[zZ]|[+-]dd:?dd$/.test(value) ? value : `${value.replace(" ", "T")}Z`) - 4 * 3_600_000).toISOString().slice(0, 10);
-  const arrivalDay = recentRows.length ? captureDay(recentRows[0].createdAt) : today;
-  const itemById = new Map(items.map((item) => [item.id, item]));
+  const captureDay = (value: string): string => new Date(Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(" ", "T")}Z`) - 4 * 3_600_000).toISOString().slice(0, 10);
+  const arrivalDay = wantedDay ?? (recentRows.length ? captureDay(recentRows[0].createdAt) : today);
+  const itemById = new Map(rawItems.map((item) => [item.id, item]));
   const arrivalItems: ControladoriaArrival[] = recentRows.filter((row) => captureDay(row.createdAt) === arrivalDay).map((row) => {
     const known = itemById.get(row.id);
     const base = known ?? toItem(row, row.dueOn ?? today, today, holidays, null);
@@ -389,13 +433,18 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
       venceAmanha: openAll.filter((item) => item.dueOn === tomorrow).length,
       abertos: openAll.filter((item) => item.dueOn >= today).length,
       perdidos: openAll.filter((item) => item.dueOn < today).length,
+      // De onde vem o número: prazos lidos do texto da intimação, prazos padrão sugeridos por regra e quantas intimações iguais foram reunidas.
+      perdidosDetalhe: (() => {
+        const lostAll = openAll.filter((item) => item.dueOn < today);
+        return { texto: lostAll.filter((item) => item.origem === "texto").length, regra: lostAll.filter((item) => item.origem === "regra").length, copiasReunidas: lostAll.reduce((sum, item) => sum + item.copias - 1, 0) };
+      })(),
       audiencias7d: Number(hearings?.total ?? 0),
     },
     month: { ref: month, total: [...monthDays.values()].reduce((sum, entry) => sum + entry.open, 0), days: [...monthDays.entries()].map(([date, entry]) => ({ date, ...entry })).sort((a, b) => a.date.localeCompare(b.date)) },
     selectedDay: { date: defaultDay, items: dayItems },
     lost: { total: lost.length, items: lost.slice(lostOffset, lostOffset + PAGE_SIZE) },
     responsaveis: [...responsibles.values()].sort((a, b) => b.perdidos + b.abertos + (b.tarefas?.abertas ?? 0) - (a.perdidos + a.abertos + (a.tarefas?.abertas ?? 0))).map((entry) => ({ ...entry, tipos: [...entry.tipos.entries()].map(([tipo, total]) => ({ tipo, total })).sort((x, y) => y.total - x.total).slice(0, 4) })),
-    chegadas: { dia: arrivalDay, hoje: arrivalDay === today, total: arrivalItems.length, itens: arrivalItems },
+    chegadas: { dia: arrivalDay, hoje: arrivalDay === today, total: arrivalItems.length, itens: arrivalItems, dias: arrivalDays.map((entry) => ({ dia: entry.day, total: Number(entry.total) })) },
     filtros: { tribunais, tipos },
     regras: { sugeridasNaoValidadas: items.filter((item) => item.origem === "regra" && !item.done).length },
   });

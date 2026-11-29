@@ -431,3 +431,45 @@
 .controladoria-movements-list strong { color: var(--theme-text); font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .controladoria-movements-list small { color: var(--theme-text-muted); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 @media (max-width: 640px) { .controladoria-movements-list li { grid-template-columns: 70px minmax(0, 1fr); } .controladoria-movements-list .badge { grid-column: 2; grid-row: 1; } .controladoria-movements-list div { grid-column: 1 / -1; } }
+
+/* Prazos dos advogados: título, prazo exato, partes, CNJ e processo */
+.controladoria-people li .deadline-info { gap: 2px; }
+.controladoria-people li .deadline-info strong { -webkit-line-clamp: 3; }
+.controladoria-people li .deadline-info small { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; overflow-wrap: anywhere; }
+.controladoria-people li .deadline-info small.prazo { color: var(--theme-accent); font-weight: 700; }
+.controladoria-people li .deadline-info small.proc { color: var(--theme-text-faint); font-size: 10px; }
+.controladoria-person-hearings { display: grid; gap: 5px; padding: 8px 10px; border: 1px solid rgb(156 123 224 / 40%); border-radius: 11px; background: rgb(156 123 224 / 8%); }
+.controladoria-person-hearings h4 { display: flex; align-items: center; gap: 6px; margin: 0; color: #9c7be0; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.controladoria-person-hearings h4 b { margin-left: auto; padding: 0 7px; border-radius: 999px; background: rgb(156 123 224 / 18%); }
+.controladoria-person-hearings ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.controladoria-person-hearings li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; }
+.controladoria-person-hearings li > b { min-width: 74px; color: #9c7be0; font-size: 11.5px; }
+.controladoria-person-hearings li span { display: grid; min-width: 0; }
+.controladoria-person-hearings li strong { overflow: hidden; color: var(--theme-text); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.controladoria-person-hearings li small { overflow: hidden; color: var(--theme-text-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.controladoria-summary-list small.prazo { color: var(--theme-accent); font-weight: 700; white-space: normal; }
+.controladoria-summary-list small.prazo.danger { color: #d4584a; }
+.controladoria-summary-list small.proc { color: var(--theme-text-faint); font-size: 10px; }
+.controladoria-summary-list small { white-space: normal; overflow: visible; }
+.controladoria-prazo-origin { color: var(--theme-text-muted) !important; font-size: 11.5px !important; }
+.controladoria-prazo-origin b { color: var(--theme-text); } .controladoria-prazo-origin .copies { color: var(--theme-accent); font-weight: 700; }
+.controladoria-howto { margin-top: 4px; color: var(--theme-text-muted); font-size: 12px; }
+.controladoria-howto summary { width: max-content; color: var(--theme-accent); font-weight: 700; cursor: pointer; }
+.controladoria-howto p { max-width: 900px; margin: 6px 0 0; padding: 10px 14px; border: 1px solid var(--theme-border); border-radius: 11px; background: var(--theme-surface); line-height: 1.6; }
+
+/* Intimações do dia: navegação por dia, filtros e paginação */
+.controladoria-day-chips, .controladoria-arrival-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.controladoria-day-chips button, .controladoria-arrival-filters button { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 13px; border: 1px solid var(--theme-border-strong); border-radius: 999px; background: var(--theme-control); color: var(--theme-text-muted); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.controladoria-day-chips button b, .controladoria-arrival-filters button b { padding: 0 7px; border-radius: 999px; background: var(--theme-surface); color: var(--theme-text); font-size: 11px; }
+.controladoria-day-chips button:hover, .controladoria-arrival-filters button:hover:not(:disabled) { border-color: var(--theme-accent); color: var(--theme-accent); }
+.controladoria-day-chips button.active, .controladoria-arrival-filters button.active { border-color: var(--theme-accent); background: var(--theme-accent-soft); color: var(--theme-accent); }
+.controladoria-day-chips button.active b, .controladoria-arrival-filters button.active b { background: var(--theme-accent); color: #1c150e; }
+.controladoria-arrival-filters button.batch { margin-left: auto; border-color: rgb(107 143 240 / 55%); background: rgb(107 143 240 / 12%); color: #6b8ff0; }
+:root:not([data-theme="dark"]) .controladoria-arrival-filters button.batch { color: #2f4fb3; }
+
+/* Cartão do advogado em coluna flexível: o bloco de audiências (ou qualquer outro) não desalinha as linhas da grade */
+.controladoria-people article:not(.controladoria-summary) { display: flex; flex-direction: column; gap: 10px; height: 780px; grid-template-rows: none; }
+.controladoria-people article:not(.controladoria-summary) > * { flex: 0 0 auto; }
+.controladoria-people article:not(.controladoria-summary) > .controladoria-person-scroll { flex: 1 1 0; min-height: 140px; }
+.controladoria-people article:not(.controladoria-summary) > .controladoria-person-empty { flex: 1 1 auto; }
+@media (max-width: 640px) { .controladoria-people article:not(.controladoria-summary) { height: auto; max-height: 780px; } }
