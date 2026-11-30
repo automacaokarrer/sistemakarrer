@@ -6,7 +6,7 @@ import { Dropdown, formatCnj, isoLabel, PAGE_SIZE, Pager } from "./controladoria
 interface StalledProcess {
   id: string; internalCode: string; cnj: string | null; title: string; clientNames: string | null; responsible: string | null; responsibleId: string | null;
   phase: string | null; stage: string | null; situation: string | null; lawyers: string[];
-  lastActivityOn: string; lastActivityKind: "linha do tempo" | "intimação" | "cadastro"; stalledDays: number; neverMoved: boolean;
+  lastActivityOn: string; lastActivityKind: "linha do tempo" | "intimação" | "cadastro"; stalledDays: number; stalledMonths?: number; stalledRestDays?: number; neverMoved: boolean;
   openTasks: number; nextTask: { title: string; dueAt: string | null } | null;
   activeParties: string[]; passiveParties: string[]; court: string | null; comarca: string | null; lastTitle: string | null;
   movementCount: number; publicationCount: number; classe: string | null; assunto: string | null; orgaoJulgador: string | null;
@@ -196,7 +196,7 @@ function StalledCard({ item, onOpen, onRefreshed }: { item: StalledProcess; onOp
   const parties = item.activeParties.length || item.passiveParties.length ? `${item.activeParties.join(", ") || item.clientNames || "—"}${item.passiveParties.length ? ` × ${item.passiveParties.join(", ")}` : ""}` : null;
   const about = [item.classe, item.assunto].filter(Boolean).join(" · ");
   return <article className={`controladoria-stalled-card level-${level}${expanded ? " expanded" : ""}`}>
-    <div className="controladoria-stalled-days"><strong>{item.stalledDays}</strong><span>dias parado</span></div>
+    <div className="controladoria-stalled-days">{item.stalledMonths ? <><strong>{item.stalledMonths}</strong><span>{item.stalledMonths === 1 ? "mês" : "meses"}{item.stalledRestDays ? ` e ${item.stalledRestDays} ${item.stalledRestDays === 1 ? "dia" : "dias"}` : ""} parado</span></> : <><strong>{item.stalledDays}</strong><span>{item.stalledDays === 1 ? "dia" : "dias"} parado</span></>}</div>
     <div className="controladoria-stalled-body">
       <div className="controladoria-stalled-title"><strong>{item.title}</strong><em>{item.internalCode}</em></div>
       <p className="controladoria-stalled-meta"><BriefcaseBusiness size={13} /> {formatCnj(item.cnj) === "Processo sem número" ? "Sem número CNJ" : formatCnj(item.cnj)}{parties ? ` · ${parties}` : item.clientNames ? ` · ${item.clientNames}` : ""}</p>

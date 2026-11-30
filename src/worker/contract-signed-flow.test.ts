@@ -87,6 +87,37 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
     expect(sqlite.prepare("SELECT stage FROM conversation_channels WHERE id = ?").get(client.channelId)).toEqual({ stage: "contract_signed" });
   });
 
+  it("cliente do tráfego: o Dr. Alysson recebe um aviso curto (uma vez só); a quantidade de contratos entra no relatório e nas mensagens; sem alarme falso de Drive", async () => {
+    const { sqlite, env, ana, customer, json } = setup();
+    (env as unknown as Record<string, unknown>).ALYSSON_WHATSAPP_PHONE = "5592999990002";
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ messageId: `z-${Math.random()}` }), { status: 200 }));
+    const client = await customer("5592984078295", "Marcelle Salviano");
+    const sends = () => fetchMock.mock.calls.filter((call) => String(call[0]).includes("send-text")).map((call) => JSON.parse(String(call[1]?.body)) as { phone: string; message: string });
+    await updateConversationStatus(json({ status: "in_progress", stage: "contract_signed", contractCount: 3 }), env, ana, client.channelId);
+    await updateConversationStatus(json({ status: "in_progress", stage: "contract_signed", contractCount: 3 }), env, ana, client.channelId);
+    expect(sends().map((item) => item.phone)).toEqual([KARINY_PHONE, "5592999990002"]);
+    expect(sends()[0].message).toContain("Contratos assinados: 3");
+    expect(sends()[1].message).toContain("Contrato assinado (Tráfego)");
+    expect(sends()[1].message).toContain("Marcelle Salviano");
+    expect(sends()[1].message).toContain("Já foi encaminhado para a Dra. Kariny");
+    expect(sqlite.prepare("SELECT kind, quantity, instance_ref AS ref FROM contract_events").all()).toEqual([{ kind: "signed", quantity: 3, ref: "env-default" }]);
+    const notice = sqlite.prepare("SELECT body FROM team_messages ORDER BY id DESC LIMIT 1").get() as { body: string };
+    expect(notice.body).not.toContain("⚠️");
+    expect(notice.body).toContain("Documentação: já está na pasta do Drive do cliente");
+    expect(notice.body).toContain("Contratos assinados: 3");
+
+    // Cliente do outro número (Karrer): só a Dra. Kariny é avisada.
+    const other = await customer("5592981112222", "Cliente Karrer");
+    sqlite.prepare("UPDATE conversation_channels SET instance_ref = 'outra-instancia' WHERE id = ?").run(other.channelId);
+    await updateConversationStatus(json({ status: "in_progress", stage: "contract_signed" }), env, ana, other.channelId);
+    expect(sends().filter((item) => item.phone === "5592999990002")).toHaveLength(1);
+    expect(sends().filter((item) => item.phone === KARINY_PHONE)).toHaveLength(2);
+    // Corrigir a quantidade depois não manda aviso de novo.
+    await updateConversationStatus(json({ status: "in_progress", stage: "contract_signed", contractCount: 2 }), env, ana, client.channelId);
+    expect(sqlite.prepare("SELECT quantity FROM contract_events WHERE channel_id = ?").get(client.channelId)).toEqual({ quantity: 2 });
+    expect(sends()).toHaveLength(3);
+  });
+
   it("marcar a etiqueta 'Contrato assinado' também avisa a Dra. Kariny (e desmarcar/remarcar não duplica)", async () => {
     const { env, ana, customer, json } = setup();
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ messageId: `z-${Math.random()}` }), { status: 200 }));
@@ -193,7 +224,8 @@ describe("tarefa de protocolo: Dra. Kariny ou rodízio quando ela está ausente"
     expect(notice.body).toContain("Tem processo para dar entrada");
     expect(notice.body).toContain("Responsável: Dra. Kariny");
     expect(notice.body).toContain("Situação: aguardando protocolo");
-    expect(notice.body).toContain("ainda não há arquivos deste cliente no Drive");
+    expect(notice.body).toContain("Documentação: já está na pasta do Drive do cliente");
+    expect(notice.body).not.toContain("ainda não há arquivos");
     expect(notice.body).not.toMatch(/https?:|www./); // sem links
     const mentioned = (ctx.sqlite.prepare("SELECT user_id AS u FROM team_message_mentions WHERE message_id = ?").all(notice.id) as Array<{ u: string }>).map((row) => row.u).sort();
     expect(mentioned).toEqual(["andrezza", "cellyne", "kariny", "rodrigo"]);

@@ -14,7 +14,7 @@ const ALLOWED_DAYS = [15, 30, 60, 90, 180];
 export interface StalledProcess {
   id: string; internalCode: string; cnj: string | null; title: string; clientNames: string | null; responsible: string | null; responsibleId: string | null;
   phase: string | null; stage: string | null; situation: string | null; lawyers: string[];
-  lastActivityOn: string; lastActivityKind: "linha do tempo" | "intimação" | "cadastro"; stalledDays: number; neverMoved: boolean;
+  lastActivityOn: string; lastActivityKind: "linha do tempo" | "intimação" | "cadastro"; stalledDays: number; stalledMonths: number; stalledRestDays: number; neverMoved: boolean;
   openTasks: number; nextTask: { title: string; dueAt: string | null } | null;
   /** Partes, onde corre e o que já se sabe do andamento (tudo do banco; DataJud só se já consultado). */
   activeParties: string[]; passiveParties: string[]; court: string | null; comarca: string | null; lastTitle: string | null;
@@ -34,6 +34,29 @@ export function daysBetween(from: string, to: string): number {
   return Math.max(0, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000));
 }
 
+/** Meses corridos de calendário e dias que sobram entre duas datas YYYY-MM-DD (ex.: 2259 dias ≈ 74 meses e 9 dias). */
+export function monthsAndDays(from: string, to: string): { months: number; days: number } {
+  const [fy, fm, fd] = from.split("-").map(Number);
+  const [ty, tm, td] = to.split("-").map(Number);
+  if (!fy || !ty || from >= to) return { months: 0, days: daysBetween(from, to) };
+  let months = (ty - fy) * 12 + (tm - fm);
+  if (td < fd) months -= 1;
+  // Marco = "from" + months meses (o dia é limitado ao último dia do mês de chegada).
+  const targetIndex = fy * 12 + (fm - 1) + months;
+  const anchorYear = Math.floor(targetIndex / 12);
+  const anchorMonth = (targetIndex % 12) + 1;
+  const lastDay = new Date(Date.UTC(anchorYear, anchorMonth, 0)).getUTCDate();
+  const anchor = `${anchorYear}-${String(anchorMonth).padStart(2, "0")}-${String(Math.min(fd, lastDay)).padStart(2, "0")}`;
+  return { months: Math.max(0, months), days: daysBetween(anchor, to) };
+}
+
+/** "74 meses e 9 dias", "1 mês", "12 dias". */
+export function stalledText(months: number, days: number): string {
+  const monthPart = months > 0 ? `${months} ${months === 1 ? "mês" : "meses"}` : "";
+  const dayPart = days > 0 || months === 0 ? `${days} ${days === 1 ? "dia" : "dias"}` : "";
+  return [monthPart, dayPart].filter(Boolean).join(" e ");
+}
+
 export function toStalled(row: Row, today: string): StalledProcess {
   const timeline = row.timelineOn?.slice(0, 10) ?? null;
   const publication = row.publicationOn?.slice(0, 10) ?? null;
@@ -44,7 +67,7 @@ export function toStalled(row: Row, today: string): StalledProcess {
   return {
     id: row.id, internalCode: row.internalCode, cnj: row.cnj, title: row.title, clientNames: row.clientNames, responsible: row.responsible, responsibleId: row.responsibleId,
     phase: row.phase, stage: row.stage, situation: row.situation, lawyers: row.lawyerNames ? row.lawyerNames.split("|").filter(Boolean) : [],
-    lastActivityOn, lastActivityKind: kind, stalledDays: daysBetween(lastActivityOn, today), neverMoved: kind === "cadastro",
+    lastActivityOn, lastActivityKind: kind, stalledDays: daysBetween(lastActivityOn, today), stalledMonths: monthsAndDays(lastActivityOn, today).months, stalledRestDays: monthsAndDays(lastActivityOn, today).days, neverMoved: kind === "cadastro",
     openTasks: Number(row.openTasks ?? 0), nextTask: row.nextTaskTitle ? { title: row.nextTaskTitle, dueAt: row.nextTaskDueAt } : null,
     activeParties: row.activeNames ? row.activeNames.split(" | ").filter(Boolean) : [], passiveParties: row.passiveNames ? row.passiveNames.split(" | ").filter(Boolean) : [],
     court: row.court, comarca: row.comarca, lastTitle: row.lastTitle, movementCount: Number(row.movementCount ?? 0), publicationCount: Number(row.publicationCount ?? 0),

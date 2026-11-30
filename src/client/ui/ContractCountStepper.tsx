@@ -1,0 +1,4 @@
+/** Seletor de quantidade de contratos (1 a 20): botões rápidos e ajuste fino. */
+export function ContractCountStepper({ value, onChange, disabled }: { value: number; onChange: (value: number) => void; disabled?: boolean }) {
+  return <div className="contract-stepper" role="group" aria-label="Quantidade de contratos"><button type="button" aria-label="Diminuir" disabled={disabled || value <= 1} onClick={() => onChange(Math.max(1, value - 1))}>−</button><output aria-live="polite">{value}</output><button type="button" aria-label="Aumentar" disabled={disabled || value >= 20} onClick={() => onChange(Math.min(20, value + 1))}>+</button><div className="contract-stepper-quick">{[1, 2, 3, 4, 5].map((option) => <button type="button" key={option} className={value === option ? "selected" : ""} aria-pressed={value === option} disabled={disabled} onClick={() => onChange(option)}>{option}</button>)}</div></div>;
+}

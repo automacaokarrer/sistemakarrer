@@ -4,7 +4,7 @@
  * nenhum registro não entram (não dá para saber há quanto tempo estão parados); eles saem dessa condição conforme o histórico é preenchido.
  */
 import { getApiHubSecret } from "./api-hub-secrets";
-import { loadStalledProcesses, type StalledProcess } from "./controladoria-stalled";
+import { loadStalledProcesses, stalledText, type StalledProcess } from "./controladoria-stalled";
 import { manausDate } from "./publications";
 import { deliverReportMessages, type ReportDeliverySummary, type ReportRecipient } from "./report-delivery";
 import type { AppEnv } from "./types";
@@ -55,7 +55,7 @@ export function buildStalledMessages(reportDate: string, alerts: StalledAlert[],
     const where = [process.court, process.comarca].filter(Boolean).join(" · ");
     const last = process.lastActivityKind === "intimação" ? `última intimação em ${br(process.lastActivityOn)}` : `última movimentação${process.lastTitle ? ` (${shorten(process.lastTitle, 34)})` : ""} em ${br(process.lastActivityOn)}`;
     const task = process.openTasks > 0 ? `✅ ${process.openTasks} ${process.openTasks === 1 ? "tarefa aberta" : "tarefas abertas"}${process.nextTask ? ` · próxima: ${shorten(process.nextTask.title, 40)}` : ""}` : "⚠️ *Sem tarefa aberta* — ninguém com providência";
-    return `${icon} *${index + 1}. Parado há ${process.stalledDays} dias*\n👥 ${parties}\n📌 ${formatCnj(process.cnj)} · 🗂 ${process.internalCode}${where ? `\n🏛 ${shorten(where, 60)}` : ""}\n🕐 ${last}\n👤 ${process.responsible ?? "Sem responsável"}${process.lawyers.length ? ` · ${shorten(process.lawyers.join(", "), 40)}` : ""}\n${task}`;
+    return `${icon} *${index + 1}. Parado há ${stalledText(process.stalledMonths, process.stalledRestDays)}*\n👥 ${parties}\n📌 ${formatCnj(process.cnj)} · 🗂 ${process.internalCode}${where ? `\n🏛 ${shorten(where, 60)}` : ""}\n🕐 ${last}\n👤 ${process.responsible ?? "Sem responsável"}${process.lawyers.length ? ` · ${shorten(process.lawyers.join(", "), 40)}` : ""}\n${task}`;
   });
   const pages = Math.max(1, Math.ceil(cards.length / PER_MESSAGE));
   return Array.from({ length: pages }, (_, page) => {

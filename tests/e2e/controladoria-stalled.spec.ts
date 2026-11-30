@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const card = (id: string, n: number, over: Record<string, unknown> = {}) => ({
   id, internalCode: `KRR-2026-${n}A`, cnj: `000047${n}-75.2025.8.04.2200`.replace(/\D/g, "").padEnd(20, "0"), title: `CLIENTE ${n} x AMBAR ENERGIA AMAZONAS S.A.`, clientNames: `CLIENTE ${n}`, responsible: "Rodrigo", responsibleId: "u-r",
-  phase: "Conhecimento", stage: "Instrução", situation: "Aguardando sentença", lawyers: ["Kariny Bianca Rodrigues da Silva"], lastActivityOn: "2026-08-20", lastActivityKind: "linha do tempo", stalledDays: 100 - n, neverMoved: false,
+  phase: "Conhecimento", stage: "Instrução", situation: "Aguardando sentença", lawyers: ["Kariny Bianca Rodrigues da Silva"], lastActivityOn: "2026-08-20", lastActivityKind: "linha do tempo", stalledDays: 100 - n, stalledMonths: Math.floor((100 - n) / 30), stalledRestDays: (100 - n) % 30, neverMoved: false,
   activeParties: [`CLIENTE ${n}`], passiveParties: ["AMBAR ENERGIA AMAZONAS S.A."], court: "TJAM", comarca: "Anamã", lastTitle: "Juntada de petição", movementCount: 4, publicationCount: 2,
   classe: "Procedimento Comum Cível", assunto: "Indenização por Dano Moral", orgaoJulgador: "Vara Única de Anamã",
   openTasks: n % 2, nextTask: n % 2 ? { title: "Conferir andamento no tribunal", dueAt: "2026-12-02T12:00:00Z" } : null, ...over,
@@ -48,7 +48,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByRole("tab", { name: "Processos parados" })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".controladoria-stalled-card")).toHaveCount(10);
     await expect(page.locator(".controladoria-kpi").first()).toContainText("23");
-    await expect(page.locator(".controladoria-stalled-card").first()).toContainText("dias parado");
+    await expect(page.locator(".controladoria-stalled-card").first()).toContainText(/\d+ ?meses? (e \d+ dias? )?parado/);
     await expect(page.locator(".controladoria-stalled-card").first()).toContainText("1 tarefa aberta");
     await expect(page.locator(".controladoria-stalled-card").nth(1)).toContainText("Sem tarefa aberta");
     await expect(page.locator(".controladoria-stalled-card").nth(1)).toContainText("Nenhuma movimentação desde o cadastro");

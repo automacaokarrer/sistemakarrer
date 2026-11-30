@@ -48,7 +48,8 @@ describe("aviso de processos parados", () => {
     const text = zapi.sent[0].text;
     expect(text).toContain("PROCESSOS PARADOS");
     expect(text).toContain("Segunda-feira, 30/11/2026 · 8h (Manaus)");
-    expect(text).toContain("Parado há 200 dias");
+    expect(text).toMatch(/Parado há 6 meses e \d+ dias/);
+    expect(text).not.toContain("Parado há 200 dias");
     expect(text).toContain("última movimentação (Juntada de petição) em");
     expect(text).toContain("Rodrigo");
     expect(text).toContain("Sem tarefa aberta");

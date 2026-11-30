@@ -55,7 +55,7 @@ describe("etiquetas do lead = estado do lead", () => {
     expect(sqlite.prepare("SELECT stage FROM conversation_channels WHERE id = 'conversation-1'").get()).toEqual({ stage: "contract_sent" });
     await updateConversationTag(patch("contract_sent", false), env, user, "conversation-1");
     expect(sqlite.prepare("SELECT stage FROM conversation_channels WHERE id = 'conversation-1'").get()).toEqual({ stage: "Primeiro contato" });
-    expect(sqlite.prepare("SELECT COUNT(*) AS total FROM audit_logs WHERE entity_id = 'conversation-1'").get()).toEqual({ total: 3 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS total FROM audit_logs WHERE entity_id = 'conversation-1' AND action = 'lead.stage.update'").get()).toEqual({ total: 3 });
   });
 
   it("etiqueta nova é aceita pela etapa; etiqueta que não existe dá 404; mudar a etapa pelo status também muda a etiqueta", async () => {

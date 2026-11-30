@@ -2528,3 +2528,15 @@ body:has(.chat-layout) .sidebar .task-alert-launcher { bottom: auto; }
 :root[data-theme="dark"] .status-flow-options button.status-flow-lost { background: rgba(200,55,55,.16) !important; border-color: rgba(230,110,110,.55) !important; color: #f1a8a8 !important; }
 :root[data-theme="dark"] .status-flow-options button.status-flow-lost:hover:not(:disabled), :root[data-theme="dark"] .status-flow-options button.status-flow-lost.selected { background: rgba(200,55,55,.3) !important; border-color: #f1a8a8 !important; color: #ffd0d0 !important; }
 :root[data-theme="dark"] .status-flow-options button.status-flow-lost svg { color: #f1a8a8; }
+
+/* Janela "Quantos contratos?" e o seletor de quantidade (etiqueta e Status do atendimento) */
+.contract-count-modal { display: grid; gap: 18px; }
+.contract-stepper { display: grid; grid-template-columns: 44px minmax(60px, 90px) 44px; align-items: center; justify-content: start; gap: 10px; }
+.contract-stepper > button { height: 44px; border: 1px solid var(--theme-border-strong, #d8d0c4); border-radius: 12px; background: var(--theme-control, #fff); color: var(--theme-text-strong, #222); font-size: 22px; font-weight: 700; cursor: pointer; }
+.contract-stepper > button:disabled { opacity: .4; cursor: not-allowed; }
+.contract-stepper > output { display: grid; place-items: center; height: 44px; border-radius: 12px; background: var(--theme-surface-soft, #f4efe8); color: var(--theme-text-strong, #222); font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.contract-stepper-quick { display: flex; gap: 6px; grid-column: 1 / -1; }
+.contract-stepper-quick button { min-width: 42px; height: 34px; padding: 0 12px; border: 1px solid var(--theme-border-strong, #d8d0c4); border-radius: 9px; background: transparent; color: var(--theme-text, #333); font-size: 13px; font-weight: 700; cursor: pointer; }
+.contract-stepper-quick button.selected { border-color: #3e8f4f; background: rgb(62 143 79 / 16%); color: #3e8f4f; }
+:root[data-theme="dark"] .contract-stepper-quick button.selected { border-color: #5fbf74; color: #8fe0a2; background: rgb(95 191 116 / 20%); }
+

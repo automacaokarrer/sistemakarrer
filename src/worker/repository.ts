@@ -486,7 +486,7 @@ export async function updateConversationLuna(request: Request, env: AppEnv, user
 export async function updateConversationStatus(request: Request, env: AppEnv, user: SessionUser, conversationId: string,
   ctx?: ExecutionContext): Promise<Response> {
   const channel = await resolveConversationChannel(env, conversationId);
-  const input = await readJson<{ status?: unknown; stage?: unknown; legalNote?: unknown }>(request);
+  const input = await readJson<{ status?: unknown; stage?: unknown; legalNote?: unknown; contractCount?: unknown }>(request);
   const status = conversationStatus(input.status);
   const stage = typeof input.stage === "string" && input.stage.trim() ? leadStage(input.stage) : undefined;
   const updatedAt = new Date().toISOString();
@@ -499,6 +499,10 @@ export async function updateConversationStatus(request: Request, env: AppEnv, us
   await audit(env, user, stage ? "conversation.flow.update" : "conversation.status.update", "conversation", conversationId, stage ? { status, stage } : { status });
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
   if (status === "waiting_customer" || status === "resolved") scheduleHumanConversationMemoryFlush(env, ctx, conversationId);
+  // Contrato enviado/assinado: entra na página Contratos, com a quantidade informada (antes do aviso ao Jurídico, que a usa).
+  const contract = await import("./contracts");
+  const contractKind = contract.contractKindForStage(stage);
+  if (contractKind) await contract.recordContractEvent(env, user, channel, contractKind, contract.contractQuantity(input.contractCount), { keepExisting: stage === "forwarded_legal" });
   // Contrato assinado: a Dra. Kariny é avisada automaticamente (idempotente: reenviar não duplica a mensagem nem a tarefa).
   let legalForwardError: string | null = null;
   if (stage === "contract_signed" || stage === "forwarded_legal") {
@@ -912,13 +916,16 @@ export async function updateClassification(request: Request, env: AppEnv, user: 
 }
 
 export async function updateLeadStage(request: Request, env: AppEnv, user: SessionUser, conversationId: string): Promise<Response> {
-  const input = await readJson<{ stage?: unknown }>(request);
+  const input = await readJson<{ stage?: unknown; contractCount?: unknown }>(request);
   const value = leadStage(input.stage);
   const updatedAt = new Date().toISOString();
   const result = await env.DB.prepare("UPDATE conversation_channels SET stage = ?1, updated_at = ?2 WHERE id = ?3")
     .bind(value, updatedAt, conversationId).run();
   if (!result.meta.changes) throw new HttpError("Lead não encontrado.", 404);
   await audit(env, user, "lead.stage.update", "conversation", conversationId, { stage: value });
+  const contract = await import("./contracts");
+  const contractKind = contract.contractKindForStage(value);
+  if (contractKind) await contract.recordContractEvent(env, user, await resolveConversationChannel(env, conversationId), contractKind, contract.contractQuantity(input.contractCount), { keepExisting: value === "forwarded_legal" });
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
   return json({ ok: true, stage: value });
 }
@@ -1054,6 +1061,7 @@ export async function updateContact(request: Request, env: AppEnv, user: Session
     env.DB.prepare(`UPDATE conversation_channels SET stage = COALESCE(?1, stage), classification = ?2, classification_source = 'manual', score = ?3, updated_at = ?4 WHERE contact_id = ?5`)
       .bind(data.leadStage, data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25, updatedAt, contactId),
   ]);
+  if (data.leadStage) await (await import("./contracts")).recordContractsForContact(env, user, contactId, data.leadStage);
   const linkedProcesses = await linkOrphanPartiesToContact(env, contactId, data.cpf);
   await audit(env, user, "contact.update", "contact", contactId, { profileComplete: data.profileComplete, linkedProcesses });
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated" });

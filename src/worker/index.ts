@@ -57,6 +57,7 @@ import { legalReferralHistory, listLegalReferrals, listLegalTeam, updateLegalRef
 import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
 import { isContractsReportHour, sendContractsReports } from "./contracts-report";
 import { isMorningReportHour, resendMorningReport, sendMorningReports } from "./morning-report";
+import { contractClientReport, contractsReport, updateContractEvent } from "./contracts";
 import { sendStalledReports } from "./stalled-report";
 import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
 import { listZApiChannels } from "./zapi-channels";
@@ -486,6 +487,20 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireSettings(user);
     const body = await readJson<{ missingOnly?: unknown }>(request).catch(() => ({ missingOnly: false }));
     return resendMorningReport(env, user, ctx, { missingOnly: body.missingOnly === true });
+  }
+  const contractEvent = routeMatch(pathname, /^\/api\/contracts\/events\/([^/]+)$/);
+  if (contractEvent && method === "PATCH") {
+    requireAnyPermission(user, ["leads"]);
+    return updateContractEvent(request, env, user, contractEvent[1]);
+  }
+  const contractClient = routeMatch(pathname, /^\/api\/contracts\/client\/([^/]+)$/);
+  if (contractClient && method === "GET") {
+    requireAnyPermission(user, ["leads"]);
+    return contractClientReport(env, contractClient[1]);
+  }
+  if (method === "GET" && pathname === "/api/contracts/report") {
+    requireAnyPermission(user, ["leads"]);
+    return contractsReport(env, url);
   }
   if (method === "GET" && pathname === "/api/controladoria/publication") {
     requireAnyPermission(user, ["publications", "settings"]);

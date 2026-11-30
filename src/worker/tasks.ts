@@ -8,6 +8,7 @@ import type { AppEnv, SessionUser } from "./types";
 import { getApiHubSecret } from "./api-hub-secrets";
 import { postSystemNotice } from "./team-chat";
 import { ensureConversationChannel, resolveConversationChannel } from "./conversation-channels";
+import { contractCounts } from "./contracts";
 
 type TaskRow = {
   id: string;
@@ -339,7 +340,7 @@ export async function pickProtocolOwner(env: AppEnv, kariny: { id: string; name:
  * Avisa a equipe do protocolo no chat interno (uma vez por tarefa): marca quem protocola, informa a tarefa criada
  * e se a documentação do cliente já está no Drive. Independe do WhatsApp: se ele falhar, a equipe ainda é avisada.
  */
-async function announceContractToTeam(env: AppEnv, user: SessionUser, info: { conversationId: string; channelId: string; contactId: string; contactName: string; taskId: string; assignee: { id: string; name: string }; owner: ProtocolOwner }): Promise<void> {
+async function announceContractToTeam(env: AppEnv, user: SessionUser, info: { conversationId: string; channelId: string; contactId: string; contactName: string; taskId: string; assignee: { id: string; name: string }; owner: ProtocolOwner; contracts: number }): Promise<void> {
   try {
     const done = await env.DB.prepare(`SELECT id FROM audit_logs WHERE action = 'legal.contract.team_notice' AND entity_type = 'conversation' AND entity_id = ?1 AND metadata_json LIKE ?2 LIMIT 1`)
       .bind(info.conversationId, `%"taskId":"${info.taskId}"%`).first();
@@ -359,7 +360,9 @@ async function announceContractToTeam(env: AppEnv, user: SessionUser, info: { co
       `👤 Responsável: ${shortName(info.owner.name)}${info.owner.viaRotation ? ` (Dra. Kariny ausente · rodízio ${info.owner.position} de ${ROTATION_BLOCK})` : " · a Dra. Kariny distribui para a equipe"}`,
       "✅ Tarefa: Dar entrada no processo",
       "📍 Situação: aguardando protocolo (Jurídico)",
-      total > 0 ? `📁 Documentação: já está na pasta do Drive (${total} arquivo${total === 1 ? "" : "s"})` : "⚠️ Documentação: ainda não há arquivos deste cliente no Drive. Confira o chat do cliente.",
+      // Ao marcar "Contrato assinado" a documentação já está na pasta do Drive do cliente (regra da operação): sem alarme falso.
+      total > 0 ? `📁 Documentação: já está na pasta do Drive (${total} arquivo${total === 1 ? "" : "s"})` : "📁 Documentação: já está na pasta do Drive do cliente",
+      ...(info.contracts > 1 ? [`📑 Contratos assinados: ${info.contracts}`] : []),
     ];
     await postSystemNotice(env, lines.join("\n"), [info.assignee.id, ...(team.results ?? []).map((member) => member.id)]);
     await audit(env, user, "legal.contract.team_notice", "conversation", info.conversationId, { taskId: info.taskId, documents: total });
@@ -376,9 +379,9 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
       AND (lower(name) LIKE '%karin%' OR lower(email) LIKE '%karin%')
     ORDER BY name COLLATE NOCASE LIMIT 1`).first<{ id: string; name: string }>();
   if (!assignee) throw new HttpError("A conta institucional da Dra. Kariny não foi encontrada.", 503);
-  const conversation = await env.DB.prepare(`SELECT ch.id, ch.conversation_id AS parentId, ch.contact_id AS contactId, COALESCE(NULLIF(TRIM(ct.name), ''), ct.phone) AS contactName, ct.phone AS contactPhone
+  const conversation = await env.DB.prepare(`SELECT ch.id, ch.conversation_id AS parentId, ch.contact_id AS contactId, ch.instance_ref AS instanceRef, COALESCE(NULLIF(TRIM(ct.name), ''), ct.phone) AS contactName, ct.phone AS contactPhone
     FROM conversation_channels ch JOIN contacts ct ON ct.id = ch.contact_id WHERE ch.id = ?1`).bind(conversationId)
-    .first<{ id: string; parentId: string; contactId: string; contactName: string; contactPhone: string }>();
+    .first<{ id: string; parentId: string; contactId: string; instanceRef: string; contactName: string; contactPhone: string }>();
   if (!conversation) throw new HttpError("Conversa não encontrada.", 404);
   const storedConversationId = conversation.parentId;
 
@@ -391,7 +394,10 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
   const title = `Dar entrada no processo — ${conversation.contactName}`;
   const description = `Contrato assinado pelo cliente ${conversation.contactName}. Telefone: ${conversation.contactPhone}. Próximo passo: dar entrada no processo e registrar o andamento no Karrer.${attendantNote ? `\n\nObservação do atendente: ${attendantNote}` : ""}`;
   const previousTitle = `Elaborar contrato — ${conversation.contactName}`;
-  const message = `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}\n\nO contrato foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.${attendantNote ? `\n\nObservação do atendente:\n${attendantNote}` : ""}`;
+  const signedContracts = (await contractCounts(env, conversation.id)).signed ?? 1;
+  const quantityLine = signedContracts > 1 ? `\nContratos assinados: ${signedContracts}` : "";
+  const baseMessage = `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}\n\nO contrato foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.${attendantNote ? `\n\nObservação do atendente:\n${attendantNote}` : ""}`;
+  const message = `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}${quantityLine}\n\nO contrato foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.${attendantNote ? `\n\nObservação do atendente:\n${attendantNote}` : ""}`;
   const legacyMessage = `Olá, Dra. Kariny! O contrato de ${conversation.contactName} foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.`;
   // A tarefa pode já ter sido redistribuída pela Dra. Kariny: procura por conversa e título, sem exigir o mesmo responsável.
   const existingTask = await env.DB.prepare(`SELECT t.id, t.assignee_id AS assigneeId, u.name AS assigneeName FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
@@ -424,7 +430,7 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
       .bind(crypto.randomUUID(), storedConversationId, conversation.contactId, taskId, attendantNote, user.id, referralNow).run();
   }
 
-  await announceContractToTeam(env, user, { conversationId: storedConversationId, channelId: conversation.id, contactId: conversation.contactId, contactName: conversation.contactName, taskId, assignee, owner });
+  await announceContractToTeam(env, user, { conversationId: storedConversationId, channelId: conversation.id, contactId: conversation.contactId, contactName: conversation.contactName, taskId, assignee, owner, contracts: signedContracts });
 
   const marker = await env.DB.prepare(`SELECT id FROM audit_logs
     WHERE action = 'legal.contract.forward.message' AND entity_type = 'conversation' AND entity_id = ?1
@@ -447,12 +453,41 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
   } else {
     const recipientConversation = await findOrCreateLegalConversation(env, phone, assignee.name);
     const existingMessage = await env.DB.prepare(`SELECT id FROM messages
-      WHERE conversation_id = ?1 AND direction = 'outbound' AND type = 'text' AND body IN (?2, ?3)
-      ORDER BY created_at DESC LIMIT 1`).bind(recipientConversation.id, message, legacyMessage).first<{ id: string }>();
+      WHERE conversation_id = ?1 AND direction = 'outbound' AND type = 'text' AND body IN (?2, ?3, ?4)
+      ORDER BY created_at DESC LIMIT 1`).bind(recipientConversation.id, message, legacyMessage, baseMessage).first<{ id: string }>();
     if (!existingMessage) {
       const messageId = await recordLegalNotification(env, recipientConversation.id, user.id, legacyMessage, "sent", new Date().toISOString(), null, null, null);
       await broadcastLegalNotification(env, recipientConversation.id, messageId);
     }
   }
+  await notifyAlysson(env, user, { conversationId: storedConversationId, taskId, contactName: conversation.contactName, contactPhone: conversation.contactPhone, instanceRef: conversation.instanceRef, contracts: signedContracts });
   return json({ ok: true, taskId, assigneeId: assignee.id, assigneeName: assignee.name, notified: true });
+}
+
+/**
+ * O Dr. Alysson recebe só o essencial: o cliente DO TRÁFEGO assinou o contrato e já foi encaminhado à Dra. Kariny. Uma vez por tarefa; se falhar,
+ * não derruba o aviso da Dra. Kariny (fica no registro e é tentado de novo na próxima vez).
+ */
+async function notifyAlysson(env: AppEnv, user: SessionUser, info: { conversationId: string; taskId: string; contactName: string; contactPhone: string; instanceRef: string; contracts: number }): Promise<void> {
+  if (info.instanceRef !== "env-default") return;
+  try {
+    const phone = cleanText(await getApiHubSecret(env, "ALYSSON_WHATSAPP_PHONE"), 40);
+    if (!phone) { console.error(JSON.stringify({ event: "contract.alysson_notice.skipped", reason: "ALYSSON_WHATSAPP_PHONE ausente" })); return; }
+    const done = await env.DB.prepare(`SELECT id FROM audit_logs WHERE action = 'legal.contract.alysson.message' AND entity_type = 'conversation' AND entity_id = ?1 AND metadata_json LIKE ?2 LIMIT 1`)
+      .bind(info.conversationId, `%"taskId":"${info.taskId}"%`).first();
+    if (done) return;
+    const text = `Olá, Dr. Alysson!\n\n📄 Contrato assinado (Tráfego)\nCliente: ${info.contactName}\nTelefone: ${info.contactPhone}${info.contracts > 1 ? `\nContratos assinados: ${info.contracts}` : ""}\n\nJá foi encaminhado para a Dra. Kariny dar entrada no processo.`;
+    const recipientConversation = await findOrCreateLegalConversation(env, phone, "Dr. Alysson");
+    const messageId = await recordLegalNotification(env, recipientConversation.id, user.id, text, "sending", new Date().toISOString(), null, null, null);
+    try {
+      const sent = await sendTextDetailed(env, phone, text);
+      await updateLegalNotification(env, messageId, "sent", sent.messageId, sent.recipientPhone, null);
+      await audit(env, user, "legal.contract.alysson.message", "conversation", info.conversationId, { taskId: info.taskId, messageId });
+    } catch (reason) {
+      await updateLegalNotification(env, messageId, "failed", null, null, reason instanceof Error ? reason.message : "Falha no envio");
+      throw reason;
+    } finally { await broadcastLegalNotification(env, recipientConversation.id, messageId); }
+  } catch (reason) {
+    console.error(JSON.stringify({ event: "contract.alysson_notice.failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+  }
 }

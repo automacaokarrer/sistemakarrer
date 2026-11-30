@@ -9,6 +9,7 @@ import { audit } from "./repository";
 import { INBOX_ROOM } from "./realtime";
 import type { AppEnv, SessionUser } from "./types";
 import { resolveConversationChannel } from "./conversation-channels";
+import { contractCounts, contractKindForStage, contractQuantity, recordContractEvent } from "./contracts";
 
 /** Etapa guardada quando o lead ainda não foi classificado (padrão do banco). */
 export const DEFAULT_STAGE = "Primeiro contato";
@@ -40,7 +41,7 @@ export function stateForStage(stage: string | null | undefined): LeadState {
   return LEAD_STATES.find((state) => state.stage === stage) ?? LEAD_STATES[0];
 }
 
-interface TagInput { tagId?: unknown; active?: unknown }
+interface TagInput { tagId?: unknown; active?: unknown; contractCount?: unknown }
 
 function tagId(value: unknown): string {
   const result = typeof value === "string" ? value.trim() : "";
@@ -67,6 +68,7 @@ export async function listConversationTags(env: AppEnv, conversationId: string):
   });
   const lastForSelected = history.find((entry) => entry.tagId === selected.id);
   return json({
+    contracts: await contractCounts(env, channel.channelId),
     tags: [...LEAD_STATES, LOST_TAG].map((state) => ({
       id: state.id, name: state.name, color: state.color, selected: state.id === selected.id,
       assignedAt: state.id === selected.id ? lastForSelected?.createdAt ?? null : null,
@@ -90,9 +92,14 @@ export async function updateConversationTag(request: Request, env: AppEnv, user:
   // Ligar = o lead passa a esse estado. Desligar o estado atual = volta para "Novo contato". Desligar um estado que já não é o atual não muda nada.
   const next = input.active ? target : currentState.id === target.id ? LEAD_STATES[0] : currentState;
   let legalForwardError: string | null = null;
+  const contractKind = contractKindForStage(next.stage);
+  const quantity = contractQuantity(input.contractCount);
+  // Já estava em "Contrato enviado/assinado" e só a quantidade mudou: corrige a quantidade, sem mexer na etapa.
+  if (input.active && next.id === currentState.id && contractKind) await recordContractEvent(env, user, channel, contractKind, quantity);
   if (next.id !== currentState.id) {
     await env.DB.prepare("UPDATE conversation_channels SET stage = ?1, updated_at = ?2 WHERE id = ?3").bind(next.stage, new Date().toISOString(), channel.channelId).run();
     await audit(env, user, "lead.stage.update", "conversation", conversationId, { stage: next.stage, via: "tag" });
+    if (contractKind) await recordContractEvent(env, user, channel, contractKind, quantity, { keepExisting: next.stage === "forwarded_legal" });
     await Promise.all([
       env.CHAT_ROOMS.getByName(conversationId).broadcast({ type: "conversation.tags", conversationId }),
       env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId }),
