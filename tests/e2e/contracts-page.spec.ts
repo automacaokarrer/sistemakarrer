@@ -13,7 +13,7 @@ function report(origin: string) {
     daily,
     weekly: [4, 3, 2, 1, 0].map((back, index) => ({ weekStart: day(-7 * back - 6), signed: 8 + index, sent: 10 + index })),
     monthly: Array.from({ length: 12 }, (_, index) => ({ month: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - (11 - index), 1)).toISOString().slice(0, 7), signed: index * 3, sent: index * 4 })),
-    signed: [{ id: "s1", contactId: "k1", day: today, clientName: "ELISANGELA FIGUEIREDO MARINHO", clientPhone: "5592911946544", quantity: 2, origin: "traffic", byName: "Maninho Criativos", source: "chat" }, { id: "s2", contactId: "k2", day: day(-3), clientName: "Marcelle Salviano", clientPhone: "5592984078295", quantity: 1, origin: "karrer", byName: null, source: "backfill" }],
+    signed: [{ id: "s1", contactId: "k1", createdAt: new Date().toISOString(), day: today, clientName: "ELISANGELA FIGUEIREDO MARINHO", clientPhone: "5592911946544", quantity: 2, origin: "traffic", byName: "Maninho Criativos", source: "chat" }, { id: "s2", contactId: "k2", createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString(), day: day(-3), clientName: "Marcelle Salviano", clientPhone: "5592984078295", quantity: 1, origin: "karrer", byName: null, source: "backfill" }],
     pending: [{ id: "p1", contactId: "k3", day: day(-12), clientName: "João Pereira", clientPhone: "5592900000001", sent: 3, signed: 1, missing: 2, origin: "traffic", daysWaiting: 12 }, { id: "p2", contactId: "k4", day: today, clientName: "Maria Lima", clientPhone: "5592900000002", sent: 1, signed: 0, missing: 1, origin: "karrer", daysWaiting: 0 }],
   };
 }
@@ -187,5 +187,44 @@ test("relatório em PDF do cliente: folha de impressão legível (claro, fundo b
     await page.emulateMedia({ media: "print" });
     await page.screenshot({ path: "tmp/contracts-pdf.png", fullPage: true });
     await page.pdf({ path: "tmp/contracts-pdf.pdf", printBackground: true });
+  }
+});
+
+test("relatório geral em PDF: todos os contratos, horário, gráficos de dias e meses", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __printed: number }).__printed = 0; window.print = () => { (window as unknown as { __printed: number }).__printed += 1; };
+    const original = window.addEventListener.bind(window);
+    window.addEventListener = ((type: string, listener: EventListener, options?: unknown) => { if (type === "afterprint") return; original(type, listener, options as boolean); }) as typeof window.addEventListener;
+  });
+  page.on("pageerror", (error) => console.log("PAGEERROR", error.message));
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
+  const many = report("all");
+  many.signed = Array.from({ length: 38 }, (_, index) => ({ id: "m" + index, contactId: "k" + index, createdAt: new Date(Date.now() - (38 - index) * 20 * 3_600_000).toISOString(), day: day(-Math.floor((38 - index) / 1.3)), clientName: "Cliente Número " + (index + 1) + " da Silva", clientPhone: null, quantity: index % 7 === 0 ? 2 : 1, origin: "traffic" as const, byName: index % 3 === 0 ? null : "Maninho Criativos", source: index % 3 === 0 ? "backfill" : "chat" }));
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    let body: unknown = { ok: true };
+    if (url.pathname === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (url.pathname === "/api/contracts/report") body = many;
+    else if (url.pathname === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (url.pathname === "/api/contacts") body = { contacts: [] };
+    else if (url.pathname === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
+    else if (url.pathname === "/api/processes/alerts") body = { alerts: [] };
+    else if (url.pathname === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=contracts");
+  await page.getByRole("button", { name: "Relatório geral em PDF" }).click();
+  const sheet = page.locator(".contracts-overview-print");
+  await expect(sheet).toContainText("Relatório geral de contratos");
+  await expect(sheet).toContainText("Dias com mais contratos");
+  await expect(sheet).toContainText("crescimento e queda");
+  await expect(sheet).toContainText("Cliente Número 38 da Silva");
+  await expect(sheet.locator(".cop-rows tbody tr")).toHaveCount(38);
+  expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+  if (test.info().project.name === "desktop") {
+    await page.emulateMedia({ media: "print" });
+    await sheet.screenshot({ path: "tmp/contracts-overview.png" });
+    await page.pdf({ path: "tmp/contracts-overview.pdf", printBackground: true });
   }
 });

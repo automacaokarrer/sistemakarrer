@@ -77,7 +77,7 @@ export interface ContractsReport {
   daily: Array<{ day: string; signed: number; sent: number }>;
   weekly: Array<{ weekStart: string; signed: number; sent: number }>;
   monthly: Array<{ month: string; signed: number; sent: number }>;
-  signed: Array<{ id: string; contactId: string | null; day: string; clientName: string; clientPhone: string | null; quantity: number; origin: "traffic" | "karrer"; byName: string | null; source: string }>;
+  signed: Array<{ id: string; contactId: string | null; createdAt: string; day: string; clientName: string; clientPhone: string | null; quantity: number; origin: "traffic" | "karrer"; byName: string | null; source: string }>;
   pending: Array<{ id: string; contactId: string | null; day: string; clientName: string; clientPhone: string | null; sent: number; signed: number; missing: number; origin: "traffic" | "karrer"; daysWaiting: number }>;
 }
 
@@ -138,7 +138,7 @@ export function buildContractsReport(rows: EventRow[], input: { from: string; to
     weekly: [...weeklyMap].map(([week, value]) => ({ weekStart: week, ...value })).sort((a, b) => a.weekStart.localeCompare(b.weekStart)),
     monthly,
     signed: scoped.filter((row) => row.kind === "signed" && row.day >= from && row.day <= to).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 2000)
-      .map((row) => ({ id: row.id, contactId: row.contactId, day: row.day, clientName: row.clientName ?? row.clientPhone ?? "Cliente", clientPhone: row.clientPhone, quantity: row.quantity, origin: originOf(row), byName: row.byName, source: row.source })),
+      .map((row) => ({ id: row.id, contactId: row.contactId, createdAt: row.createdAt, day: row.day, clientName: row.clientName ?? row.clientPhone ?? "Cliente", clientPhone: row.clientPhone, quantity: row.quantity, origin: originOf(row), byName: row.byName, source: row.source })),
     pending,
   };
 }

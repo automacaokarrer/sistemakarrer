@@ -2,6 +2,7 @@ import { CalendarDays, CheckCircle2, FileSignature, FileText, Hourglass, LoaderC
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { ContractClientPdf, type ClientContractReport } from "./ContractClientPdf";
+import { ContractsOverviewPdf } from "./ContractsOverviewPdf";
 import { ContractCountStepper } from "./ui/ContractCountStepper";
 import { ModalActions, ModalShell } from "./ui/ModalShell";
 import "./contracts.css";
@@ -16,7 +17,7 @@ interface Report {
   daily: Array<{ day: string; signed: number; sent: number }>;
   weekly: Array<{ weekStart: string; signed: number; sent: number }>;
   monthly: Array<{ month: string; signed: number; sent: number }>;
-  signed: Array<{ id: string; contactId: string | null; day: string; clientName: string; clientPhone: string | null; quantity: number; origin: "traffic" | "karrer"; byName: string | null; source: string }>;
+  signed: Array<{ id: string; contactId: string | null; createdAt?: string; day: string; clientName: string; clientPhone: string | null; quantity: number; origin: "traffic" | "karrer"; byName: string | null; source: string }>;
   pending: Array<{ id: string; contactId: string | null; day: string; clientName: string; clientPhone: string | null; sent: number; signed: number; missing: number; origin: "traffic" | "karrer"; daysWaiting: number }>;
 }
 
@@ -130,6 +131,8 @@ export function ContractsPage() {
   const [pdfBusy, setPdfBusy] = useState<string | null>(null);
   const [pdf, setPdf] = useState<ClientContractReport | null>(null);
   const finishPdf = useCallback(() => setPdf(null), []);
+  const [overviewPdf, setOverviewPdf] = useState(false);
+  const finishOverview = useCallback(() => setOverviewPdf(false), []);
   async function saveEdit() {
     if (!editing || editBusy) return;
     setEditBusy(true); setEditError("");
@@ -156,7 +159,7 @@ export function ContractsPage() {
       <div className="contracts-hero-main"><span className="contracts-hero-icon"><FileSignature size={26} /></span>
         <div><span className="eyebrow">Relatório</span><h1>Contratos</h1><p>Contratos <b>assinados</b> e <b>enviados</b>, por dia, semana e mês. Cada vez que a equipe marca o contrato no chat, ele entra aqui com a quantidade informada.</p></div></div>
       <div className="contracts-hero-actions"><small>{updatedAt ? `Atualizado às ${updatedAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · automático` : "Carregando…"}</small>
-        <button className="outline" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} /> Atualizar</button></div>
+        <div className="contracts-hero-buttons"><button className="primary" onClick={() => setOverviewPdf(true)} disabled={!report} title="Relatório geral em PDF com todos os contratos assinados, gráficos e comparativos"><FileText size={15} /> Relatório geral em PDF</button><button className="outline" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} /> Atualizar</button></div></div>
     </header>
 
     <div className="contracts-filters" role="group" aria-label="Filtros">
@@ -210,5 +213,6 @@ export function ContractsPage() {
         <ModalActions><button type="button" className="outline" onClick={() => setEditing(null)} disabled={editBusy}>Cancelar</button><button type="button" className="primary" onClick={() => void saveEdit()} disabled={editBusy}>{editBusy ? "Salvando…" : "Salvar"}</button></ModalActions></div>
     </ModalShell>}
     {pdf && <ContractClientPdf report={pdf} onDone={finishPdf} />}
+    {overviewPdf && report && <ContractsOverviewPdf report={report} preset={preset} onDone={finishOverview} />}
   </section>;
 }
