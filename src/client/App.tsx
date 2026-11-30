@@ -540,7 +540,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
 
   return (
     <div className="app-shell">
-      <Sidebar view={view} user={user} unread={conversations.reduce((sum, item) => sum + item.unreadCount, 0)} teamUnread={teamUnread} teamMentions={teamMentions} teamChatOpen={teamChatOpen} onTeamChat={() => setTeamChatOpen((current) => !current)} onNavigate={navigate} onLogout={logout} />
+      <Sidebar view={view} user={user} unread={conversations.filter((item) => !item.lostAt).reduce((sum, item) => sum + item.unreadCount, 0)} teamUnread={teamUnread} teamMentions={teamMentions} teamChatOpen={teamChatOpen} onTeamChat={() => setTeamChatOpen((current) => !current)} onNavigate={navigate} onLogout={logout} />
       <main className="workspace">
         <Suspense fallback={<div className="page-loader"><LoaderCircle className="spin" /> Carregando...</div>}>
         {loading ? <div className="page-loader"><LoaderCircle className="spin" /> Carregando atendimento...</div> : null}
@@ -957,6 +957,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
     } finally { setTransferring(false); }
   }
   useEffect(() => setActionError(""), [selected?.id]);
+  useEffect(() => { if (selected?.lostAt) onSelect(null); }, [selected?.lostAt, selected?.id]);
   const searching = search.trim().length > 0;
   // Busca no banco (CPF, telefone 2, e-mail e texto das mensagens), além do nome/telefone já carregados na lista.
   const [serverMatch, setServerMatch] = useState<{ query: string; ids: Set<string> } | null>(null);
@@ -973,13 +974,15 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
   }, [search]);
   const serverIds = serverMatch && serverMatch.query === search.trim() ? serverMatch.ids : null;
   const filtered = conversations.filter((item) => {
+    // Lead perdido sai do chat: fica só no cartão do cliente (página Clientes), de onde pode ser reaberto.
+    if (item.lostAt) return false;
     if (!matchesSearch(`${item.name} ${item.phone}`, search) && !serverIds?.has(item.id)) return false;
     // Cliente apenas cadastrado (sem nenhuma mensagem) não é conversa: só aparece no chat se for buscado ou estiver aberto.
     if (!item.lastMessageAt && !searching && item.id !== selected?.id) return false;
     if (searching) return true;
     if (channelFilter === "traffic" && item.instanceRef !== "env-default") return false;
     if (channelFilter === "karrer" && item.instanceRef === "env-default") return false;
-    const archivedLike = Boolean(item.archived) || Boolean(item.lostAt);
+    const archivedLike = Boolean(item.archived);
     const matchesArchive = filter === "archived" ? archivedLike : !archivedLike;
     const matchesFilter = filter === "archived" || filter === "all"
       || (filter === "mine" && item.assigneeId === currentUser.id)
@@ -997,7 +1000,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
   return (
     <section className="chat-layout">
       <div className="conversation-list">
-        <header><h1>Conversas</h1><span>{conversations.filter((item) => !item.archived).reduce((sum, item) => sum + item.unreadCount, 0)} não lidas</span></header>
+        <header><h1>Conversas</h1><span>{conversations.filter((item) => !item.archived && !item.lostAt).reduce((sum, item) => sum + item.unreadCount, 0)} não lidas</span></header>
         <SearchBox value={search} onChange={setSearch} placeholder="Nome, telefone, CPF ou texto" />
         <div className="chips">
           <Chip active={filter === "all"} onClick={() => setFilter("all")}>Todas</Chip>
@@ -1077,6 +1080,7 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
       await api("/api/conversations/" + conversation.id + "/lead-loss", { method: "POST", body: JSON.stringify({ reasonCode, reasonText }) });
       setLossModal(false);
       await onRefresh();
+      onBack();
     } catch (reason) { setLossError(reason instanceof Error ? reason.message : "Não foi possível registrar a perda."); }
     finally { setLossBusy(false); }
   }
@@ -1592,8 +1596,8 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
         <button type="button" className="image-lightbox-close" aria-label="Fechar imagem" onClick={() => setOpenImage(null)}><X size={22} /></button>
         <img src={openImage.url} alt={openImage.alt} />
       </div>}
-      {tagModal && <Modal title="Etiquetas do lead" subtitle="Organize o atendimento. Toda alteração fica registrada no histórico." onClose={() => setTagModal(false)}><div className="tag-manager"><div className="tag-manager-grid">{tagData.tags.map((tag) => <button type="button" className="tag-choice" aria-pressed={tag.selected} style={{ "--stage-color": tag.color } as React.CSSProperties} disabled={Boolean(tagBusy)} onClick={() => void toggleTag(tag)} key={tag.id}><i style={{ backgroundColor: tag.color }} />{tag.name}{tag.selected && <Check size={13} />}</button>)}</div>{tagError && <p className="tag-manager-error" role="alert">{tagError}</p>}<h3>Histórico de alterações</h3><div className="tag-history">{tagData.history.map((entry) => <div className="tag-history-item" key={entry.id}><i style={{ backgroundColor: entry.color }} /><span><strong>{entry.name}</strong><small>{entry.action === "added" ? "Adicionada" : "Removida"} por {entry.actorName}</small></span><time>{new Date(entry.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</time></div>)}{!tagData.history.length && <p className="tag-history-empty">Nenhuma alteração registrada.</p>}</div></div></Modal>}
-      {statusFlowModal && <Modal className="status-flow-modal" title="Status do atendimento" subtitle="Atualize o andamento da conversa e a etapa do lead no mesmo lugar. As alterações serão refletidas no Chat e na ficha do lead." onClose={() => { if (!statusFlowSaving) setStatusFlowModal(false); }}><div className="status-flow-manager"><section className="status-flow-group"><header><div><span>Status da conversa</span><small>Indica em que ponto está o atendimento no Chat.</small></div><strong>{serviceStatusLabel[statusDraft]}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Status da conversa">{Object.entries(serviceStatusLabel).map(([value, label]) => <button type="button" key={value} className={statusDraft === value ? "selected" : ""} aria-pressed={statusDraft === value} onClick={() => { setStatusDraft(value as ServiceStatus); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{label}</span>{statusDraft === value && <Check size={16} />}</button>)}</div></section><section className="status-flow-group"><header><div><span>Etapa do lead</span><small>Essa etapa será atualizada no cadastro e exibida junto do status.</small></div><strong>{leadStageLabel(leadStageDraft)}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Etapa do lead"><button type="button" className={!leadStageDraft ? "selected" : ""} aria-pressed={!leadStageDraft} onClick={() => { setLeadStageDraft("");  setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Não classificado</span>{!leadStageDraft && <Check size={16} />}</button>{leadStageOptions.map((option) => <button type="button" key={option.value} className={leadStageDraft === option.value ? "selected" : ""} aria-pressed={leadStageDraft === option.value} onClick={() => { setLeadStageDraft(option.value);  setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{option.label}</span>{leadStageDraft === option.value && <Check size={16} />}</button>)}</div></section>{(leadStageDraft === "contract_signed" || leadStageDraft === "forwarded_legal") && <section className="status-flow-group"><header><div><span>Próximo passo</span><small>Avisa a Dra. Kariny pelo WhatsApp institucional e cria a tarefa.</small></div><strong>Automático</strong></header><p className="status-flow-auto-note">Ao salvar como <b>{leadStageLabel(leadStageDraft)}</b>, a Dra. Kariny recebe a mensagem e a tarefa "Dar entrada no processo" é criada. Ela só é enviada uma vez por contrato.</p><label className="status-flow-forward-message">Mensagem para a equipe jurídica (opcional)<textarea value={forwardMessageDraft} onChange={(event) => setForwardMessageDraft(event.target.value)} placeholder="Ex.: Cliente pediu urgência, documentos já estão no Drive." rows={3} disabled={statusFlowSaving} /></label></section>}{statusFlowError && <p className="tag-manager-error" role="alert">{statusFlowError}</p>}<div className="modal-actions"><button type="button" className="outline" onClick={() => setStatusFlowModal(false)} disabled={statusFlowSaving}>Cancelar</button><button type="button" className="primary" onClick={() => void saveStatusFlow()} disabled={statusFlowSaving}>{statusFlowSaving ? "Salvando..." : "Salvar status"}</button></div></div></Modal>}
+      {tagModal && <Modal title="Etiquetas do lead" subtitle="Organize o atendimento. Toda alteração fica registrada no histórico." onClose={() => setTagModal(false)}><div className="tag-manager"><div className="tag-manager-grid">{tagData.tags.map((tag) => <button type="button" className="tag-choice" aria-pressed={tag.selected} style={{ "--stage-color": tag.color } as React.CSSProperties} disabled={Boolean(tagBusy)} onClick={() => { if (tag.id === "lost") { if (!conversation.lostAt) { setTagModal(false); setLossError(""); setLossModal(true); } return; } void toggleTag(tag); }} key={tag.id}><i style={{ backgroundColor: tag.color }} />{tag.name}{tag.selected && <Check size={13} />}</button>)}</div>{tagError && <p className="tag-manager-error" role="alert">{tagError}</p>}<h3>Histórico de alterações</h3><div className="tag-history">{tagData.history.map((entry) => <div className="tag-history-item" key={entry.id}><i style={{ backgroundColor: entry.color }} /><span><strong>{entry.name}</strong><small>{entry.action === "added" ? "Adicionada" : "Removida"} por {entry.actorName}</small></span><time>{new Date(entry.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</time></div>)}{!tagData.history.length && <p className="tag-history-empty">Nenhuma alteração registrada.</p>}</div></div></Modal>}
+      {statusFlowModal && <Modal className="status-flow-modal" title="Status do atendimento" subtitle="Atualize o andamento da conversa e a etapa do lead no mesmo lugar. As alterações serão refletidas no Chat e na ficha do lead." onClose={() => { if (!statusFlowSaving) setStatusFlowModal(false); }}><div className="status-flow-manager"><section className="status-flow-group"><header><div><span>Status da conversa</span><small>Indica em que ponto está o atendimento no Chat.</small></div><strong>{serviceStatusLabel[statusDraft]}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Status da conversa">{Object.entries(serviceStatusLabel).map(([value, label]) => <button type="button" key={value} className={statusDraft === value ? "selected" : ""} aria-pressed={statusDraft === value} onClick={() => { setStatusDraft(value as ServiceStatus); setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{label}</span>{statusDraft === value && <Check size={16} />}</button>)}</div></section><section className="status-flow-group"><header><div><span>Etapa do lead</span><small>Essa etapa será atualizada no cadastro e exibida junto do status.</small></div><strong>{leadStageLabel(leadStageDraft)}</strong></header><div className="status-flow-options" role="radiogroup" aria-label="Etapa do lead"><button type="button" className={!leadStageDraft ? "selected" : ""} aria-pressed={!leadStageDraft} onClick={() => { setLeadStageDraft("");  setStatusFlowError(""); }} disabled={statusFlowSaving}><span>Não classificado</span>{!leadStageDraft && <Check size={16} />}</button><button type="button" className={`status-flow-lost ${conversation.lostAt ? "selected" : ""}`} aria-pressed={Boolean(conversation.lostAt)} onClick={() => { if (conversation.lostAt) return; setStatusFlowModal(false); setLossError(""); setLossModal(true); }} disabled={statusFlowSaving}><span>Lead perdido</span>{conversation.lostAt && <Check size={16} />}</button>{leadStageOptions.map((option) => <button type="button" key={option.value} className={leadStageDraft === option.value ? "selected" : ""} aria-pressed={leadStageDraft === option.value} onClick={() => { setLeadStageDraft(option.value);  setStatusFlowError(""); }} disabled={statusFlowSaving}><span>{option.label}</span>{leadStageDraft === option.value && <Check size={16} />}</button>)}</div></section>{(leadStageDraft === "contract_signed" || leadStageDraft === "forwarded_legal") && <section className="status-flow-group"><header><div><span>Próximo passo</span><small>Avisa a Dra. Kariny pelo WhatsApp institucional e cria a tarefa.</small></div><strong>Automático</strong></header><p className="status-flow-auto-note">Ao salvar como <b>{leadStageLabel(leadStageDraft)}</b>, a Dra. Kariny recebe a mensagem e a tarefa "Dar entrada no processo" é criada. Ela só é enviada uma vez por contrato.</p><label className="status-flow-forward-message">Mensagem para a equipe jurídica (opcional)<textarea value={forwardMessageDraft} onChange={(event) => setForwardMessageDraft(event.target.value)} placeholder="Ex.: Cliente pediu urgência, documentos já estão no Drive." rows={3} disabled={statusFlowSaving} /></label></section>}{statusFlowError && <p className="tag-manager-error" role="alert">{statusFlowError}</p>}<div className="modal-actions"><button type="button" className="outline" onClick={() => setStatusFlowModal(false)} disabled={statusFlowSaving}>Cancelar</button><button type="button" className="primary" onClick={() => void saveStatusFlow()} disabled={statusFlowSaving}>{statusFlowSaving ? "Salvando..." : "Salvar status"}</button></div></div></Modal>}
     </div>
   );
 }
@@ -2183,7 +2187,7 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
               const lead = row.lead;
               const channelNames = [...new Set(row.channels.map((item) => item.instanceRef === "env-default" ? "Tráfego" : "Karrer"))].join(" + ");
               const displayName = conversationDisplayName(lead);
-              return <article className={`lead-card lead-card-${lead.classification}`} key={`lead-${lead.id}`} onDoubleClick={() => onOpen(lead.id)}>
+              return <article className={`lead-card lead-card-${lead.classification}${lead.lostAt ? " lead-card-lost" : ""}`} key={`lead-${lead.id}`} onDoubleClick={() => onOpen(lead.id)}>
                 <header className="lead-card-header">
                   <Avatar name={displayName} imageUrl={lead.avatarUrl} online={lead.online} size="md" />
                   <div className="lead-card-identity">
@@ -2194,7 +2198,7 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
                   <span className={`lead-card-chip classification ${lead.classification}`}>{classificationLabel[lead.classification]}</span>
                 </header>
                 <dl className="lead-card-meta">
-                  <div><dt>Etapa</dt><dd><LeadStageBadge stage={lead.stage} /></dd></div>
+                  <div><dt>Etapa</dt><dd><LeadStageBadge stage={lead.stage} lost={Boolean(lead.lostAt)} /></dd></div>{lead.lostAt && <div className="lead-card-lost-info"><dt>Motivo da perda</dt><dd>{leadLossLabel(lead.lostReasonCode)}{lead.lostReasonText ? ` — ${lead.lostReasonText}` : ""}{lead.unreadCount > 0 && <b className="lead-card-lost-unread"> · {lead.unreadCount} {lead.unreadCount === 1 ? "mensagem nova" : "mensagens novas"} do cliente</b>}</dd></div>}
                   <div><dt>Último contato</dt><dd>{formatTime(lead.lastMessageAt)}</dd></div>
                   <div><dt>Responsável</dt><dd>{lead.assigneeName ?? <span className="lead-card-unassigned">Não atribuído</span>}</dd></div>
                   <div><dt>Canal</dt><dd>{channelNames}</dd></div>
@@ -2210,6 +2214,7 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
                   </label>
                   <div className="lead-card-actions">
                     {canEditContacts && <button type="button" className="outline lead-card-action" title="Editar cadastro completo do cliente" onClick={() => openEditor(lead.contactId, lead.contactId ? undefined : { name: displayName, phone: lead.phone, conversationId: lead.id })}><Pencil size={13} /> Editar</button>}
+                    {lead.lostAt && canEditContacts && <button type="button" className="outline lead-card-action lead-card-reopen" aria-label={`Reabrir lead de ${displayName}`} title="Reabrir este lead: ele volta para o chat" onClick={() => void reopenLostLead(lead.id, onRefresh)}><RefreshCw size={13} /> Reabrir lead</button>}
                     <button type="button" className="primary lead-card-action" aria-label={`Abrir ficha de ${displayName}`} onClick={() => onOpen(lead.id)}>Abrir ficha <ChevronRight size={14} /></button>
                   </div>
                 </footer>
@@ -2394,7 +2399,7 @@ function LeadDetail({ conversation, onBack, onChat, onEdit, canEdit, onRefresh }
   const timelineLabel: Record<string, string> = { "conversation.assign": "Atendimento atribuído", "conversation.status.update": "Status do atendimento atualizado", "conversation.flow.update": "Status e etapa atualizados", "lead.stage.update": "Etapa do lead atualizada", "lead.classification.update": "Classificação atualizada", "note.create": "Nota interna adicionada", "message.send": "Mensagem enviada", "message.edit": "Mensagem editada", "message.delete_for_everyone": "Mensagem apagada" };
   return (
     <section className="page detail-page">
-      <header className="lead-hero"><button onClick={onBack}><ArrowLeft size={17} /> Leads</button><Avatar name={displayName} /><div><h1>{displayName}</h1><p>{formatBrazilianPhone(conversation.phone)} · <em>{conversation.online ? "Online" : "Offline"}</em> · Origem: WhatsApp</p></div>{conversation.lastMessageAt ? <button className="primary" onClick={onChat}>Abrir chat</button> : <button className="primary" onClick={() => void openStartModal()}>Iniciar conversa</button>}{canEdit ? <button className="outline" onClick={onEdit}>Editar cadastro</button> : <button className="outline" disabled title="Você não tem permissão para editar o cadastro">Editar cadastro</button>}</header>
+      <header className="lead-hero"><button onClick={onBack}><ArrowLeft size={17} /> Leads</button><Avatar name={displayName} /><div><h1>{displayName}</h1><p>{formatBrazilianPhone(conversation.phone)} · <em>{conversation.online ? "Online" : "Offline"}</em> · Origem: WhatsApp</p></div>{conversation.lostAt ? <><span className="lead-hero-lost"><XCircle size={14} /> Lead perdido</span>{canEdit && <button className="primary" onClick={() => void reopenLostLead(conversation.id, onRefresh)}>Reabrir lead</button>}</> : conversation.lastMessageAt ? <button className="primary" onClick={onChat}>Abrir chat</button> : <button className="primary" onClick={() => void openStartModal()}>Iniciar conversa</button>}{canEdit ? <button className="outline" onClick={onEdit}>Editar cadastro</button> : <button className="outline" disabled title="Você não tem permissão para editar o cadastro">Editar cadastro</button>}</header>
       <div className="detail-grid"><div className="card history-card"><div className="tabs" role="tablist" aria-label="Detalhes do lead">
         {([ ["history", "Histórico da conversa"], ["media", "Mídias e documentos"], ["notes", "Anotações"], ["timeline", "Linha do tempo"] ] as const).map(([value, label]) => <button key={value} role="tab" aria-selected={tab === value} className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>)}
       </div>
@@ -4910,9 +4915,18 @@ function CompactSelect({ className, label, value, options, disabled, icon, onCha
   </div>;
 }
 function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) { return <label className="search-box"><Search size={16} /><input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} />{value && <button type="button" className="search-box-clear" aria-label="Limpar busca" onClick={(event) => { event.preventDefault(); onChange(""); }}><X size={14} /></button>}</label>; }
+/** Reabre um lead perdido (só pela página Clientes): volta para o chat e o histórico fica registrado. */
+async function reopenLostLead(conversationId: string, refresh: () => Promise<void>): Promise<void> {
+  if (!window.confirm("Reabrir este lead? Ele volta para o chat de atendimento.")) return;
+  try { await api("/api/conversations/" + conversationId + "/lead-loss", { method: "DELETE" }); await refresh(); }
+  catch (reason) { window.alert(reason instanceof Error ? reason.message : "Não foi possível reabrir o lead."); }
+}
+function leadLossLabel(code: string | null | undefined): string { return LEAD_LOSS_REASONS.find(([value]) => value === code)?.[1] ?? "Motivo não informado"; }
+
 /** Selo do estado do lead, colorido pela operação (verde = contrato assinado, laranja = contrato enviado, amarelo = aguardando…). */
-function LeadStageBadge({ stage }: { stage: string | null | undefined }) {
+function LeadStageBadge({ stage, lost = false }: { stage: string | null | undefined; lost?: boolean }) {
   const value = leadStageValue(stage);
+  if (lost) return <span className="stage-badge" style={{ "--stage-color": "#9b2c2c" } as React.CSSProperties}><i />Lead perdido</span>;
   return <span className="stage-badge" style={{ "--stage-color": leadStageColor(stage) } as React.CSSProperties}><i />{value ? leadStageLabel(value) : "Novo contato"}</span>;
 }
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) { return <button className={`chip ${active ? "active" : ""}`} onClick={onClick}>{children}</button>; }

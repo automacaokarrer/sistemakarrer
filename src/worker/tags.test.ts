@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { leadStageColors, leadStageOptions } from "../client/types";
 import { leadStage, listContacts } from "./repository";
-import { LEAD_STATES, listConversationTags, stateForStage, updateConversationTag } from "./tags";
+import { LEAD_STATES, LOST_TAG, listConversationTags, stateForStage, updateConversationTag } from "./tags";
 import type { AppEnv, SessionUser } from "./types";
 
 type TagsPayload = { tags: Array<{ id: string; selected: boolean }>; history: Array<{ action: string; actorName: string; tagId: string }> };
@@ -67,8 +67,20 @@ describe("etiquetas do lead = estado do lead", () => {
     expect(data.tags.find((tag) => tag.selected)?.id).toBe("contract_signed");
   });
 
+  it("Lead perdido: aparece como etiqueta selecionada, não pode ser marcado sem motivo pela etiqueta e o histórico mostra quem marcou", async () => {
+    const { sqlite, env, patch, user } = setup();
+    await expect(updateConversationTag(patch("lost", true), env, user, "conversation-1")).rejects.toMatchObject({ status: 422 });
+    sqlite.prepare("UPDATE conversation_channels SET lost_at = '2026-11-30T12:00:00Z', lost_reason_code = 'no_reply', lost_reason_text = 'sumiu' WHERE id = 'conversation-1'").run();
+    sqlite.prepare("INSERT INTO audit_logs (id, actor_id, action, entity_type, entity_id, metadata_json) VALUES ('a1', 'user-1', 'lead.lost', 'conversation', 'conversation-1', '{\"reasonCode\":\"no_reply\"}')").run();
+    const data = await (await listConversationTags(env, "conversation-1")).json() as TagsPayload;
+    expect(data.tags.filter((tag) => tag.selected).map((tag) => tag.id)).toEqual(["lost"]);
+    expect(data.tags.at(-1)).toMatchObject({ id: "lost", name: "Lead perdido" });
+    expect(data.history[0]).toMatchObject({ tagId: "lost", actorName: "Ana" });
+  });
+
   it("servidor e cliente usam as mesmas etapas, nomes e cores", () => {
     const fromClient = [{ id: "new_contact", label: "Novo contato" }, ...leadStageOptions.map((option) => ({ id: option.value, label: option.label }))];
+    expect(LOST_TAG.id).toBe("lost"); // "Lead perdido" não é etapa: vem do estado de perda
     expect([...LEAD_STATES.map((state) => state.id)].sort()).toEqual(fromClient.map((item) => item.id).sort());
     for (const state of LEAD_STATES) {
       expect(fromClient.find((item) => item.id === state.id)?.label).toBe(state.name);

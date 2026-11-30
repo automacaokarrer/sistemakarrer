@@ -2505,3 +2505,26 @@ body:has(.chat-layout) .sidebar .task-alert-launcher { bottom: auto; }
 :root[data-theme="dark"] .tag-manager .tag-choice[aria-pressed="true"], :root[data-theme="dark"] .tag-manager .tag-choice.selected { background: color-mix(in srgb, var(--stage-color) 30%, #1d1a17) !important; border-color: var(--stage-color) !important; color: color-mix(in srgb, var(--stage-color) 40%, #fff) !important; }
 :root[data-theme="dark"] .tag-manager .tag-choice:hover { border-color: var(--stage-color) !important; }
 .tag-manager .tag-choice[aria-pressed="true"] svg { color: currentColor; }
+
+/* Lead perdido: opção no Status do atendimento, cartão do cliente e ficha */
+.status-flow-options .status-flow-lost { order: 99; grid-column: 1 / -1; border-color: rgb(155 44 44 / 45%); color: #8f1818; background: rgb(155 44 44 / 7%); }
+.status-flow-options .status-flow-lost:hover:not(:disabled) { background: rgb(155 44 44 / 14%); border-color: #9b2c2c; }
+.status-flow-options .status-flow-lost.selected { background: rgb(155 44 44 / 18%); border-color: #9b2c2c; font-weight: 700; }
+:root[data-theme="dark"] .status-flow-options .status-flow-lost { color: #f1a8a8; background: rgba(200,55,55,.14); border-color: rgba(230,110,110,.5); }
+:root[data-theme="dark"] .status-flow-options .status-flow-lost:hover:not(:disabled), :root[data-theme="dark"] .status-flow-options .status-flow-lost.selected { background: rgba(200,55,55,.28); border-color: #f1a8a8; color: #ffd0d0; }
+.lead-card.lead-card-lost { border-left: 4px solid #9b2c2c; }
+.lead-card.lead-card-lost .lead-card-header { opacity: .8; }
+.lead-card-meta .lead-card-lost-info { grid-column: 1 / -1; }
+.lead-card-meta .lead-card-lost-info dd { font-size: 11px; line-height: 1.4; white-space: normal; }
+.lead-card-lost-unread { color: #b04545; }
+:root[data-theme="dark"] .lead-card-lost-unread { color: #f1a8a8; }
+.lead-card .lead-card-reopen { border-color: #9b2c2c; color: #9b2c2c; }
+:root[data-theme="dark"] .lead-card .lead-card-reopen { border-color: rgba(230,110,110,.6); color: #f1a8a8; background: rgba(200,55,55,.12); }
+.lead-hero-lost { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; background: rgb(155 44 44 / 12%); border: 1px solid rgb(155 44 44 / 40%); color: #8f1818; font-size: 12px; font-weight: 700; }
+:root[data-theme="dark"] .lead-hero-lost { color: #f1a8a8; background: rgba(200,55,55,.2); border-color: rgba(230,110,110,.5); }
+.status-flow-options button.status-flow-lost { order: 99; grid-column: 1 / -1; border-color: rgb(155 44 44 / 50%); color: #8f1818; background: rgb(155 44 44 / 8%); }
+.status-flow-options button.status-flow-lost:hover:not(:disabled), .status-flow-options button.status-flow-lost.selected { border-color: #9b2c2c; background: rgb(155 44 44 / 16%); color: #7a1d1d; box-shadow: none; }
+.status-flow-options button.status-flow-lost svg { color: #9b2c2c; }
+:root[data-theme="dark"] .status-flow-options button.status-flow-lost { background: rgba(200,55,55,.16) !important; border-color: rgba(230,110,110,.55) !important; color: #f1a8a8 !important; }
+:root[data-theme="dark"] .status-flow-options button.status-flow-lost:hover:not(:disabled), :root[data-theme="dark"] .status-flow-options button.status-flow-lost.selected { background: rgba(200,55,55,.3) !important; border-color: #f1a8a8 !important; color: #ffd0d0 !important; }
+:root[data-theme="dark"] .status-flow-options button.status-flow-lost svg { color: #f1a8a8; }

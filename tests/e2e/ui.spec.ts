@@ -569,7 +569,8 @@ test("nova conversa aparece em tempo real sem recarregar a página", async ({ pa
   await expect(page.getByRole("button", { name: /Contato em tempo real/ })).toBeVisible();
   await expect(page.getByLabel("1 mensagem não lida")).toBeVisible();
   await expect(page.getByRole("button", { name: /Contato em tempo real/ }).locator(".conversation-waiting")).toContainText(/Aguardando há \d+ min/);
-  await page.getByLabel("Ordenar conversas").selectOption("waiting");
+  await page.getByRole("button", { name: "Ordenar" }).click();
+  await page.getByRole("option", { name: "Maior espera" }).click();
   await expect(page.locator(".conversation-row").first()).toContainText("Contato em tempo real");
   await page.getByRole("button", { name: "Não atribuídas" }).click();
   await expect(page.getByRole("button", { name: /Maria Oliveira/ })).toHaveCount(0);

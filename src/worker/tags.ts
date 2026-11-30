@@ -32,6 +32,9 @@ export const LEAD_STATES: LeadState[] = [
   { id: "not_viable", stage: "not_viable", name: "Sem viabilidade", color: "#b04545" },
 ];
 
+/** "Lead perdido" não é etapa: é o estado de perda do canal (`lost_at`), com motivo obrigatório. Some do chat e fica só no cartão do cliente. */
+export const LOST_TAG: { id: string; name: string; color: string } = { id: "lost", name: "Lead perdido", color: "#9b2c2c" };
+
 /** Etapa guardada → estado (qualquer valor desconhecido, inclusive o padrão, é "Novo contato"). */
 export function stateForStage(stage: string | null | undefined): LeadState {
   return LEAD_STATES.find((state) => state.stage === stage) ?? LEAD_STATES[0];
@@ -48,21 +51,23 @@ function tagId(value: unknown): string {
 export async function listConversationTags(env: AppEnv, conversationId: string): Promise<Response> {
   const channel = await resolveConversationChannel(env, conversationId);
   const [current, events] = await Promise.all([
-    env.DB.prepare("SELECT stage FROM conversation_channels WHERE id = ?1").bind(channel.channelId).first<{ stage: string }>(),
+    env.DB.prepare("SELECT stage, lost_at AS lostAt FROM conversation_channels WHERE id = ?1").bind(channel.channelId).first<{ stage: string; lostAt: string | null }>(),
     env.DB.prepare(`SELECT a.id, a.created_at AS createdAt, json_extract(a.metadata_json, '$.stage') AS stage, COALESCE(u.name, 'Sistema') AS actorName
       FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
-      WHERE a.entity_type = 'conversation' AND a.entity_id IN (?1, ?2) AND a.action IN ('conversation.flow.update', 'lead.stage.update')
-        AND json_extract(a.metadata_json, '$.stage') IS NOT NULL
-      ORDER BY a.created_at DESC, a.rowid DESC LIMIT 100`).bind(channel.conversationId, channel.channelId).all<{ id: string; createdAt: string; stage: string; actorName: string }>(),
+      WHERE a.entity_type = 'conversation' AND a.entity_id IN (?1, ?2) AND (a.action = 'lead.lost' OR (a.action IN ('conversation.flow.update', 'lead.stage.update') AND json_extract(a.metadata_json, '$.stage') IS NOT NULL))
+      ORDER BY a.created_at DESC, a.rowid DESC LIMIT 100`).bind(channel.conversationId, channel.channelId).all<{ id: string; createdAt: string; stage: string | null; actorName: string }>(),
   ]);
-  const selected = stateForStage(current?.stage);
+  const lost = Boolean(current?.lostAt);
+  const stateSelected = stateForStage(current?.stage);
+  const selected = lost ? { id: LOST_TAG.id } : stateSelected;
   const history = (events.results ?? []).map((event) => {
+    if (event.stage === null) return { id: event.id, action: "added" as const, createdAt: event.createdAt, tagId: LOST_TAG.id, name: LOST_TAG.name, color: LOST_TAG.color, actorName: event.actorName };
     const state = stateForStage(event.stage);
     return { id: event.id, action: "added" as const, createdAt: event.createdAt, tagId: state.id, name: state.name, color: state.color, actorName: event.actorName };
   });
   const lastForSelected = history.find((entry) => entry.tagId === selected.id);
   return json({
-    tags: LEAD_STATES.map((state) => ({
+    tags: [...LEAD_STATES, LOST_TAG].map((state) => ({
       id: state.id, name: state.name, color: state.color, selected: state.id === selected.id,
       assignedAt: state.id === selected.id ? lastForSelected?.createdAt ?? null : null,
       assignedByName: state.id === selected.id ? lastForSelected?.actorName ?? null : null,
@@ -75,6 +80,7 @@ export async function updateConversationTag(request: Request, env: AppEnv, user:
   const input = await readJson<TagInput>(request);
   const id = tagId(input.tagId);
   if (typeof input.active !== "boolean") throw new HttpError("Informe se a etiqueta deve permanecer ativa.", 422);
+  if (id === LOST_TAG.id) throw new HttpError("Para marcar o lead como perdido é preciso informar o motivo: use a janela \"Lead perdido\". Para reabrir, use o cartão do cliente.", 422);
   const target = LEAD_STATES.find((state) => state.id === id);
   if (!target) throw new HttpError("Etiqueta não encontrada.", 404);
   const channel = await resolveConversationChannel(env, conversationId);
