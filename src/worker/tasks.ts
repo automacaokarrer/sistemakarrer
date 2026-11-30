@@ -313,19 +313,19 @@ async function broadcastLegalNotification(env: AppEnv, conversationId: string, m
 
 export type ProtocolOwner = { id: string; name: string; viaRotation: boolean; position: number | null };
 const ROTATION_BLOCK = 5;
-const ABSENCE_MINUTES = 60;
+
+/** Nome curto e legível (o cadastro guarda o nome completo, às vezes em maiúsculas). */
+function shortPersonName(name: string): string {
+  return name.toLowerCase().includes("karin") ? "Dra. Kariny" : name.trim().split(/\s+/)[0].toLowerCase().replace(/^./, (char) => char.toUpperCase());
+}
 
 /**
- * Quem recebe a tarefa de protocolo: a Dra. Kariny; se ela estiver ausente (sem atividade no CRM há mais de 60 minutos),
- * o rodízio da equipe do protocolo em blocos de 5 processos por pessoa (ordem: legal_protocol_team.position) e depois recomeça.
- * Sem equipe cadastrada, a tarefa fica com a Dra. Kariny.
+ * Quem ajuíza o processo (tarefa "Dar entrada no processo"): SEMPRE o rodízio da equipe do protocolo, em blocos de 5 processos por pessoa, na
+ * ordem de legal_protocol_team.position (Rodrigo, Andrezza, Cellyne) e depois recomeça o ciclo. A Dra. Kariny não recebe a tarefa: ela é avisada
+ * (WhatsApp e chat interno) de quem ficou com o processo. Sem equipe cadastrada, a tarefa fica com a Dra. Kariny.
  */
 export async function pickProtocolOwner(env: AppEnv, kariny: { id: string; name: string }): Promise<ProtocolOwner> {
   const fallback: ProtocolOwner = { id: kariny.id, name: kariny.name, viaRotation: false, position: null };
-  const since = new Date(Date.now() - ABSENCE_MINUTES * 60_000).toISOString();
-  const present = await env.DB.prepare("SELECT 1 AS ok FROM sessions WHERE user_id = ?1 AND last_seen_at > ?2 AND expires_at > ?3 LIMIT 1")
-    .bind(kariny.id, since, new Date().toISOString()).first();
-  if (present) return fallback;
   const team = await env.DB.prepare(`SELECT u.id, u.name FROM legal_protocol_team t JOIN users u ON u.id = t.user_id
     WHERE u.active = 1 AND u.email_verified = 1 AND u.id <> ?1 ORDER BY t.position, u.name COLLATE NOCASE`).bind(kariny.id).all<{ id: string; name: string }>();
   const members = team.results ?? [];
@@ -345,26 +345,24 @@ async function announceContractToTeam(env: AppEnv, user: SessionUser, info: { co
     const done = await env.DB.prepare(`SELECT id FROM audit_logs WHERE action = 'legal.contract.team_notice' AND entity_type = 'conversation' AND entity_id = ?1 AND metadata_json LIKE ?2 LIMIT 1`)
       .bind(info.conversationId, `%"taskId":"${info.taskId}"%`).first();
     if (done) return;
-    const team = await env.DB.prepare(`SELECT u.id, u.name FROM legal_protocol_team t JOIN users u ON u.id = t.user_id
-      WHERE u.active = 1 AND u.email_verified = 1 ORDER BY u.name COLLATE NOCASE`).all<{ id: string; name: string }>();
     const docs = await env.DB.prepare("SELECT COUNT(*) AS total FROM contact_documents WHERE contact_id = ?1").bind(info.contactId).first<{ total: number }>();
     const total = Number(docs?.total ?? 0);
-    // Nomes curtos e legíveis (o cadastro guarda o nome completo, às vezes em maiúsculas).
-    const shortName = (name: string) => name.toLowerCase().includes("karin") ? "Dra. Kariny" : name.trim().split(/\s+/)[0].toLowerCase().replace(/^./, (char) => char.toUpperCase());
+    const shortName = shortPersonName;
     // Mensagem do sistema: uma informação por linha, sem links.
     const lines = [
       "📄 CONTRATO ASSINADO",
       `Cliente: ${info.contactName}`,
       "",
-      "⚖️ Tem processo para dar entrada.",
-      `👤 Responsável: ${shortName(info.owner.name)}${info.owner.viaRotation ? ` (Dra. Kariny ausente · rodízio ${info.owner.position} de ${ROTATION_BLOCK})` : " · a Dra. Kariny distribui para a equipe"}`,
+      "⚖️ Tem processo para ajuizar.",
+      info.owner.viaRotation ? `👤 Ajuizar: ${shortName(info.owner.name)} (processo ${info.owner.position} de ${ROTATION_BLOCK} dela(e) neste ciclo)` : `👤 Responsável: ${shortName(info.owner.name)}`,
       "✅ Tarefa: Dar entrada no processo",
       "📍 Situação: aguardando protocolo (Jurídico)",
       // Ao marcar "Contrato assinado" a documentação já está na pasta do Drive do cliente (regra da operação): sem alarme falso.
       total > 0 ? `📁 Documentação: já está na pasta do Drive (${total} arquivo${total === 1 ? "" : "s"})` : "📁 Documentação: já está na pasta do Drive do cliente",
       ...(info.contracts > 1 ? [`📑 Contratos assinados: ${info.contracts}`] : []),
     ];
-    await postSystemNotice(env, lines.join("\n"), [info.assignee.id, ...(team.results ?? []).map((member) => member.id)]);
+    // Marca quem vai ajuizar e a Dra. Kariny (que recebe a comunicação e o nome de quem ficou com o processo).
+    await postSystemNotice(env, lines.join("\n"), [...new Set([info.assignee.id, info.owner.id])]);
     await audit(env, user, "legal.contract.team_notice", "conversation", info.conversationId, { taskId: info.taskId, documents: total });
   } catch (reason) {
     console.error(JSON.stringify({ event: "contract.team_notice.failed", reason: reason instanceof Error ? reason.message : "unknown" }));
@@ -397,7 +395,7 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
   const signedContracts = (await contractCounts(env, conversation.id)).signed ?? 1;
   const quantityLine = signedContracts > 1 ? `\nContratos assinados: ${signedContracts}` : "";
   const baseMessage = `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}\n\nO contrato foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.${attendantNote ? `\n\nObservação do atendente:\n${attendantNote}` : ""}`;
-  const message = `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}${quantityLine}\n\nO contrato foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.${attendantNote ? `\n\nObservação do atendente:\n${attendantNote}` : ""}`;
+  let message = `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}${quantityLine}\n\nO contrato foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.${attendantNote ? `\n\nObservação do atendente:\n${attendantNote}` : ""}`;
   const legacyMessage = `Olá, Dra. Kariny! O contrato de ${conversation.contactName} foi assinado. Próximo passo: dar entrada no processo. A tarefa já foi encaminhada para você no Karrer.`;
   // A tarefa pode já ter sido redistribuída pela Dra. Kariny: procura por conversa e título, sem exigir o mesmo responsável.
   const existingTask = await env.DB.prepare(`SELECT t.id, t.assignee_id AS assigneeId, u.name AS assigneeName FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
@@ -405,6 +403,11 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
     ORDER BY t.created_at DESC LIMIT 1`).bind(storedConversationId, title, previousTitle).first<{ id: string; assigneeId: string | null; assigneeName: string | null }>();
   let taskId = existingTask?.id ?? null;
   let owner: ProtocolOwner = existingTask ? { id: existingTask.assigneeId ?? assignee.id, name: existingTask.assigneeName ?? assignee.name, viaRotation: false, position: null } : await pickProtocolOwner(env, assignee);
+  // A Dra. Kariny recebe a comunicação e o nome de quem ficou com o processo (a tarefa de ajuizamento vai para a equipe do protocolo).
+  const ownerFirst = shortPersonName(owner.name);
+  const kariMessage = (position: string) => `Olá, Dra. Kariny!\n\nCliente: ${conversation.contactName}\nTelefone: ${conversation.contactPhone}${quantityLine}\n\nO contrato foi assinado.\n⚖️ Encaminhado para ajuizar: *${ownerFirst}*${position}\nA tarefa de ajuizamento já foi criada no Karrer para ${ownerFirst}.${attendantNote ? `\n\nObservação do atendente:\n${attendantNote}` : ""}`;
+  const stableMessage = kariMessage("");
+  message = kariMessage(owner.viaRotation && owner.position ? ` (processo ${owner.position} de ${ROTATION_BLOCK} dela(e) neste ciclo)` : "");
   if (taskId) {
     await env.DB.prepare("UPDATE tasks SET title = ?1, description = ?2, process_id = COALESCE(process_id, ?3), updated_at = ?4 WHERE id = ?5")
       .bind(title, description, processId, new Date().toISOString(), taskId).run();
@@ -453,8 +456,8 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
   } else {
     const recipientConversation = await findOrCreateLegalConversation(env, phone, assignee.name);
     const existingMessage = await env.DB.prepare(`SELECT id FROM messages
-      WHERE conversation_id = ?1 AND direction = 'outbound' AND type = 'text' AND body IN (?2, ?3, ?4)
-      ORDER BY created_at DESC LIMIT 1`).bind(recipientConversation.id, message, legacyMessage, baseMessage).first<{ id: string }>();
+      WHERE conversation_id = ?1 AND direction = 'outbound' AND type = 'text' AND body IN (?2, ?3, ?4, ?5)
+      ORDER BY created_at DESC LIMIT 1`).bind(recipientConversation.id, message, legacyMessage, baseMessage, stableMessage).first<{ id: string }>();
     if (!existingMessage) {
       const messageId = await recordLegalNotification(env, recipientConversation.id, user.id, legacyMessage, "sent", new Date().toISOString(), null, null, null);
       await broadcastLegalNotification(env, recipientConversation.id, messageId);
