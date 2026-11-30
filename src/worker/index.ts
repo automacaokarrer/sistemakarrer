@@ -48,7 +48,7 @@ import { getTeamAudio, getTeamImage, listTeamMessages, markTeamRead, postTeamMes
 import { listActivity } from "./activity";
 import { getZApiHealth } from "./zapi";
 import { calendarReport, confirmCalendarSuggestion, createCalendarEvent, deleteCalendarEvent, listCalendarEvents, rejectCalendarSuggestion, updateCalendarEvent, updateCalendarSuggestion } from "./calendar";
-import { createTask, deleteTask, forwardContractToLegal, listTasks, updateTask } from "./tasks";
+import { createTask, deleteTask, forwardContractToLegal, listTasks, sendMissedAlyssonNotices, updateTask } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
 import { backfillCriminalAlerts, backfillPublicationDeadlines, backfillPublicationParties, scheduledPublicationMaintenance, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationsReportItems, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
 import { backfillImportedProcesses, createProcess, deleteProcess, getProcess, importProcesses, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, processesReportDetails, updateProcess } from "./processes";
@@ -931,6 +931,8 @@ export default {
       ctx.waitUntil(scheduledPublicationMaintenance(env).catch((reason) => console.error(JSON.stringify({ event: "publications.maintenance_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
       return;
     }
+    // Contratos do tráfego assinados hoje que ainda não geraram o aviso ao Dr. Alysson (uma vez por contrato).
+    ctx.waitUntil(sendMissedAlyssonNotices(env).catch((reason) => console.error(JSON.stringify({ event: "contract.alysson_catchup.failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
     const sync = scheduledPublicationSync(env).catch((reason) => {
       console.error(JSON.stringify({ event: "publications.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
     });

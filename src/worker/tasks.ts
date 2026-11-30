@@ -8,7 +8,7 @@ import type { AppEnv, SessionUser } from "./types";
 import { getApiHubSecret } from "./api-hub-secrets";
 import { postSystemNotice } from "./team-chat";
 import { ensureConversationChannel, resolveConversationChannel } from "./conversation-channels";
-import { contractCounts } from "./contracts";
+import { contractCounts, manausDay } from "./contracts";
 
 type TaskRow = {
   id: string;
@@ -462,6 +462,28 @@ export async function forwardContractToLegal(env: AppEnv, user: SessionUser, con
   }
   await notifyAlysson(env, user, { conversationId: storedConversationId, taskId, contactName: conversation.contactName, contactPhone: conversation.contactPhone, instanceRef: conversation.instanceRef, contracts: signedContracts });
   return json({ ok: true, taskId, assigneeId: assignee.id, assigneeName: assignee.name, notified: true });
+}
+
+/**
+ * Cobre contratos de HOJE (Manaus), do tráfego, que foram encaminhados à Dra. Kariny e ainda não geraram o aviso ao Dr. Alysson (por exemplo,
+ * assinados antes de o aviso existir ou com o telefone dele ainda não cadastrado). Roda no cron de hora em hora; não repete (marcador por tarefa).
+ */
+export async function sendMissedAlyssonNotices(env: AppEnv): Promise<number> {
+  const since = `${manausDay()}T04:00:00.000Z`;
+  const rows = await env.DB.prepare(`SELECT r.conversation_id AS conversationId, r.task_id AS taskId, r.created_by AS createdBy, ch.id AS channelId, ch.instance_ref AS instanceRef,
+      COALESCE(NULLIF(TRIM(ct.name), ''), ct.phone) AS contactName, ct.phone AS contactPhone
+    FROM legal_referrals r JOIN contacts ct ON ct.id = r.contact_id JOIN conversation_channels ch ON ch.conversation_id = r.conversation_id AND ch.contact_id = r.contact_id
+    WHERE r.created_at >= ?1 AND r.task_id IS NOT NULL AND ch.instance_ref = 'env-default'
+      AND NOT EXISTS (SELECT 1 FROM audit_logs a WHERE a.action = 'legal.contract.alysson.message' AND a.entity_id = r.conversation_id AND a.metadata_json LIKE '%"taskId":"' || r.task_id || '"%')`)
+    .bind(since).all<{ conversationId: string; taskId: string; createdBy: string; channelId: string; instanceRef: string; contactName: string; contactPhone: string }>();
+  let sent = 0;
+  for (const row of rows.results ?? []) {
+    const contracts = (await contractCounts(env, row.channelId)).signed ?? 1;
+    await notifyAlysson(env, { id: row.createdBy, name: "Sistema Karrer" } as SessionUser, { conversationId: row.conversationId, taskId: row.taskId, contactName: row.contactName, contactPhone: row.contactPhone, instanceRef: row.instanceRef, contracts });
+    const done = await env.DB.prepare("SELECT 1 AS ok FROM audit_logs WHERE action = 'legal.contract.alysson.message' AND entity_id = ?1 AND metadata_json LIKE ?2 LIMIT 1").bind(row.conversationId, `%"taskId":"${row.taskId}"%`).first();
+    if (done) sent += 1;
+  }
+  return sent;
 }
 
 /**

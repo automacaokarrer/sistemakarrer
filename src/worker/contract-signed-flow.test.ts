@@ -118,6 +118,28 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
     expect(sends()).toHaveLength(3);
   });
 
+  it("contrato do tráfego assinado antes do aviso existir: o cron envia ao Dr. Alysson uma vez só (e ignora quem já recebeu e o outro número)", async () => {
+    const { sqlite, env, ana, customer, json } = setup();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ messageId: `z-${Math.random()}` }), { status: 200 }));
+    const sends = () => fetchMock.mock.calls.filter((call) => String(call[0]).includes("send-text")).map((call) => JSON.parse(String(call[1]?.body)) as { phone: string; message: string });
+    const client = await customer("5592984078295", "ELISANGELA FIGUEIREDO MARINHO");
+    await updateConversationStatus(json({ status: "in_progress", stage: "contract_signed", contractCount: 2 }), env, ana, client.channelId); // sem telefone do Dr. Alysson ainda
+    expect(sends().map((item) => item.phone)).toEqual([KARINY_PHONE]);
+    (env as unknown as Record<string, unknown>).ALYSSON_WHATSAPP_PHONE = "5592999990002";
+    const other = await customer("5592981112222", "Cliente Karrer");
+    sqlite.prepare("UPDATE conversation_channels SET instance_ref = 'outra-instancia' WHERE id = ?").run(other.channelId);
+    await updateConversationStatus(json({ status: "in_progress", stage: "contract_signed" }), env, ana, other.channelId);
+    const { sendMissedAlyssonNotices } = await import("./tasks");
+    expect(await sendMissedAlyssonNotices(env)).toBe(1);
+    const alysson = sends().filter((item) => item.phone === "5592999990002");
+    expect(alysson).toHaveLength(1);
+    expect(alysson[0].message).toContain("ELISANGELA FIGUEIREDO MARINHO");
+    expect(alysson[0].message).toContain("Contratos assinados: 2");
+    expect(await sendMissedAlyssonNotices(env)).toBe(0); // não repete
+    expect(sends().filter((item) => item.phone === "5592999990002")).toHaveLength(1);
+    expect(sends().filter((item) => item.phone === KARINY_PHONE)).toHaveLength(2); // Dra. Kariny não recebeu de novo
+  });
+
   it("marcar a etiqueta 'Contrato assinado' também avisa a Dra. Kariny (e desmarcar/remarcar não duplica)", async () => {
     const { env, ana, customer, json } = setup();
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ messageId: `z-${Math.random()}` }), { status: 200 }));
