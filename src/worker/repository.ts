@@ -12,8 +12,9 @@ import { DEFAULT_CHANNEL_REF, ensureConversationChannel, resolveConversationChan
 
 type Classification = "hot" | "warm" | "cold";
 export type ServiceStatus = "new" | "in_progress" | "waiting_customer" | "resolved";
-export type LeadStage = "documentation_received" | "awaiting_contract" | "awaiting_declaration" | "contract_sent" | "contract_received" | "contract_signed" | "forwarded_legal" | "not_viable";
+export type LeadStage = "in_analysis" | "awaiting_documents" | "awaiting_payment" | "follow_up" | "documentation_received" | "awaiting_contract" | "awaiting_declaration" | "contract_sent" | "contract_received" | "contract_signed" | "forwarded_legal" | "not_viable";
 const leadStageValues = new Set<LeadStage>([
+  "in_analysis", "awaiting_documents", "awaiting_payment", "follow_up",
   "documentation_received", "awaiting_contract", "awaiting_declaration",
   "contract_sent", "contract_received", "contract_signed", "forwarded_legal", "not_viable",
 ]);
@@ -925,13 +926,16 @@ export async function updateLeadStage(request: Request, env: AppEnv, user: Sessi
 // Quem só tem a permissão de leads vê nome/telefone/tipo, mas não os dados pessoais sensíveis do cadastro.
 const SENSITIVE_CONTACT_FIELDS = ["cpf", "rg", "rgIssuer", "birthDate", "email", "email2", "addressLine", "city", "state", "postalCode", "bank", "ccb", "referrerName"] as const;
 
+/** Etapa do lead exibida no cartão do cliente: a do canal de atendimento (a que o chat e as etiquetas alteram), preferindo a mais avançada/recente; cai na ficha antiga. */
+const CONTACT_LEAD_STAGE_SQL = `COALESCE((SELECT cc.stage FROM conversation_channels cc WHERE cc.contact_id = contacts.id ORDER BY (cc.stage <> 'Primeiro contato') DESC, cc.updated_at DESC LIMIT 1), (SELECT stage FROM conversations WHERE contact_id = contacts.id))`;
+
 export async function listContacts(env: AppEnv, includeSensitive = true): Promise<Response> {
   const result = await env.DB.prepare(`SELECT id, phone, phone2, name, cpf, rg, rg_issuer AS rgIssuer, birth_date AS birthDate, email, email2,
     origin, referrer_name AS referrerName, address_line AS addressLine, city, state, postal_code AS postalCode, bank, ccb,
     service_area AS serviceArea, service_area_details_json AS serviceAreaDetailsJson, profile_complete AS profileComplete,
     process_type AS processType, process_type_details_json AS processTypeDetailsJson, is_group AS isGroup, client_type AS clientType,
     created_at AS createdAt, (SELECT classification FROM conversations WHERE contact_id = contacts.id) AS classification,
-    (SELECT stage FROM conversations WHERE contact_id = contacts.id) AS leadStage
+    ${CONTACT_LEAD_STAGE_SQL} AS leadStage
     FROM contacts ORDER BY created_at DESC LIMIT 2000`).all<Record<string, unknown>>();
   return json({
     contacts: result.results.map(({ processTypeDetailsJson: detailsJson, serviceAreaDetailsJson: serviceAreaJson, ...rawRow }) => {
@@ -999,7 +1003,7 @@ export async function getContact(env: AppEnv, contactId: string): Promise<Respon
     service_area AS serviceArea, service_area_details_json AS serviceAreaDetailsJson, profile_complete AS profileComplete,
     process_type AS processType, process_type_details_json AS processTypeDetailsJson, is_group AS isGroup, client_type AS clientType, created_at AS createdAt,
     (SELECT classification FROM conversations WHERE contact_id = contacts.id) AS classification,
-    (SELECT stage FROM conversations WHERE contact_id = contacts.id) AS leadStage
+    ${CONTACT_LEAD_STAGE_SQL} AS leadStage
     FROM contacts WHERE id = ?1`).bind(contactId).first<Record<string, unknown>>();
   if (!row) throw new HttpError("Cliente não encontrado.", 404);
   const { processTypeDetailsJson: detailsJson, serviceAreaDetailsJson: serviceAreaJson, ...rest } = row;

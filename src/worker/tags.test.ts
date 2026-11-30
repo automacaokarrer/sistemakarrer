@@ -1,58 +1,80 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { listConversationTags, updateConversationTag } from "./tags";
+import { leadStageColors, leadStageOptions } from "../client/types";
+import { leadStage, listContacts } from "./repository";
+import { LEAD_STATES, listConversationTags, stateForStage, updateConversationTag } from "./tags";
 import type { AppEnv, SessionUser } from "./types";
 
-describe("etiquetas da conversa", () => {
-  it("registra inclusão e remoção, sem duplicar eventos idempotentes", async () => {
-    const sqlite = new DatabaseSync(":memory:");
-    try {
-      for (const migration of ["0001_initial.sql", "0006_conversation_waiting.sql", "0011_luna_conversation_control.sql"]) {
-        sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
-      }
-      sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0013_conversation_tags.sql"), "utf8"));
-      sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0064_zapi_channel_threads.sql"), "utf8"));
-      sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)")
-        .run("user-1", "Ana", "ana@example.test", "hash", "salt");
-      sqlite.prepare("INSERT INTO contacts (id, phone) VALUES (?, ?)").run("contact-1", "5592999999999");
-      sqlite.prepare("INSERT INTO conversations (id, contact_id) VALUES (?, ?)").run("conversation-1", "contact-1");
-      sqlite.prepare("INSERT INTO conversation_channels (id, conversation_id, contact_id, instance_ref) VALUES (?, ?, ?, 'env-default')")
-        .run("conversation-1", "conversation-1", "contact-1");
-      let broadcasts = 0;
-      const env = {
-        DB: { prepare: (query: string) => ({
-          bind: (...values: unknown[]) => ({
-            first: async () => sqlite.prepare(query).get(...values as []) ?? null,
-            all: async () => ({ results: sqlite.prepare(query).all(...values as []) }),
-            run: async () => {
-              const result = sqlite.prepare(query).run(...values as []);
-              return { meta: { changes: Number(result.changes) } };
-            },
-          }),
-        }) },
-        CHAT_ROOMS: { getByName: () => ({ broadcast: async () => { broadcasts += 1; } }) },
-      } as unknown as AppEnv;
-      const user = { id: "user-1" } as SessionUser;
-      const patch = (active: boolean) => new Request("https://crm.test/api/conversations/conversation-1/tags", {
-        method: "PATCH", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ tagId: "tag-waiting-contract", active }),
-      });
+type TagsPayload = { tags: Array<{ id: string; selected: boolean }>; history: Array<{ action: string; actorName: string; tagId: string }> };
 
-      await updateConversationTag(patch(true), env, user, "conversation-1");
-      await updateConversationTag(patch(true), env, user, "conversation-1");
-      let data = await (await listConversationTags(env, "conversation-1")).json() as { tags: Array<{ id: string; selected: boolean }>; history: Array<{ action: string; actorName: string }> };
-      expect(data.tags.find((tag) => tag.id === "tag-waiting-contract")?.selected).toBe(true);
-      expect(data.history).toEqual([{ action: "added", actorName: "Ana", createdAt: expect.any(String), id: expect.any(String), tagId: "tag-waiting-contract", name: "Aguardando contrato", color: "#9b6a35" }]);
+function setup() {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const file of readdirSync(join(process.cwd(), "migrations")).filter((name) => name.endsWith(".sql")).sort()) sqlite.exec(readFileSync(join(process.cwd(), "migrations", file), "utf8"));
+  sqlite.exec("PRAGMA foreign_keys = OFF");
+  sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES ('user-1', 'Ana', 'ana@example.test', 'hash', 'salt')").run();
+  sqlite.prepare("INSERT INTO contacts (id, phone) VALUES ('contact-1', '5592999999999')").run();
+  sqlite.prepare("INSERT INTO conversations (id, contact_id) VALUES ('conversation-1', 'contact-1')").run();
+  sqlite.prepare("INSERT INTO conversation_channels (id, conversation_id, contact_id, instance_ref) VALUES ('conversation-1', 'conversation-1', 'contact-1', 'env-default')").run();
+  const broadcasts: unknown[] = [];
+  const wrap = (query: string, values: unknown[]) => ({
+    first: async () => sqlite.prepare(query).get(...values as []) ?? null,
+    all: async () => ({ results: sqlite.prepare(query).all(...values as []) }),
+    run: async () => ({ meta: { changes: Number(sqlite.prepare(query).run(...values as []).changes) } }),
+  });
+  const env = {
+    DB: { prepare: (query: string) => ({ ...wrap(query, []), bind: (...values: unknown[]) => wrap(query, values) }) },
+    CHAT_ROOMS: { getByName: () => ({ broadcast: async (message: unknown) => { broadcasts.push(message); } }) },
+  } as unknown as AppEnv;
+  const patch = (tagId: string, active: boolean) => new Request("https://crm.test/api/conversations/conversation-1/tags", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ tagId, active }) });
+  return { sqlite, env, patch, broadcasts, user: { id: "user-1" } as SessionUser };
+}
 
-      await updateConversationTag(patch(false), env, user, "conversation-1");
-      data = await (await listConversationTags(env, "conversation-1")).json() as typeof data;
-      expect(data.tags.find((tag) => tag.id === "tag-waiting-contract")?.selected).toBe(false);
-      expect(data.history.map((entry) => entry.action)).toEqual(["removed", "added"]);
-      expect(broadcasts).toBe(4);
-      expect(sqlite.prepare("SELECT COUNT(*) AS total FROM audit_logs WHERE entity_id = ?").get("conversation-1"))
-        .toEqual({ total: 2 });
-    } finally { sqlite.close(); }
+describe("etiquetas do lead = estado do lead", () => {
+  it("escolher a etiqueta troca a etapa do lead (e só uma fica ativa); o histórico vem da auditoria", async () => {
+    const { sqlite, env, patch, user } = setup();
+    let data = await (await listConversationTags(env, "conversation-1")).json() as TagsPayload;
+    expect(data.tags.filter((tag) => tag.selected).map((tag) => tag.id)).toEqual(["new_contact"]);
+
+    await updateConversationTag(patch("awaiting_contract", true), env, user, "conversation-1");
+    expect(sqlite.prepare("SELECT stage FROM conversation_channels WHERE id = 'conversation-1'").get()).toEqual({ stage: "awaiting_contract" });
+    // o cartão do cliente lê a mesma etapa
+    const contacts = await (await listContacts(env)).json() as { contacts: Array<{ id: string; leadStage: string }> };
+    expect(contacts.contacts.find((item) => item.id === "contact-1")?.leadStage).toBe("awaiting_contract");
+
+    await updateConversationTag(patch("contract_sent", true), env, user, "conversation-1");
+    await updateConversationTag(patch("contract_sent", true), env, user, "conversation-1"); // repetir não duplica o evento
+    data = await (await listConversationTags(env, "conversation-1")).json() as TagsPayload;
+    expect(data.tags.filter((tag) => tag.selected).map((tag) => tag.id)).toEqual(["contract_sent"]);
+    expect(data.history.map((entry) => entry.tagId)).toEqual(["contract_sent", "awaiting_contract"]);
+    expect(data.history[0].actorName).toBe("Ana");
+
+    // desligar a etiqueta atual volta para "Novo contato"; desligar uma que já não é a atual não muda nada
+    await updateConversationTag(patch("awaiting_contract", false), env, user, "conversation-1");
+    expect(sqlite.prepare("SELECT stage FROM conversation_channels WHERE id = 'conversation-1'").get()).toEqual({ stage: "contract_sent" });
+    await updateConversationTag(patch("contract_sent", false), env, user, "conversation-1");
+    expect(sqlite.prepare("SELECT stage FROM conversation_channels WHERE id = 'conversation-1'").get()).toEqual({ stage: "Primeiro contato" });
+    expect(sqlite.prepare("SELECT COUNT(*) AS total FROM audit_logs WHERE entity_id = 'conversation-1'").get()).toEqual({ total: 3 });
+  });
+
+  it("etiqueta nova é aceita pela etapa; etiqueta que não existe dá 404; mudar a etapa pelo status também muda a etiqueta", async () => {
+    const { sqlite, env, patch, user } = setup();
+    await expect(updateConversationTag(patch("nao-existe", true), env, user, "conversation-1")).rejects.toMatchObject({ status: 404 });
+    for (const state of LEAD_STATES.filter((item) => item.id !== "new_contact")) expect(() => leadStage(state.stage)).not.toThrow();
+    sqlite.prepare("UPDATE conversation_channels SET stage = 'contract_signed' WHERE id = 'conversation-1'").run();
+    const data = await (await listConversationTags(env, "conversation-1")).json() as TagsPayload;
+    expect(data.tags.find((tag) => tag.selected)?.id).toBe("contract_signed");
+  });
+
+  it("servidor e cliente usam as mesmas etapas, nomes e cores", () => {
+    const fromClient = [{ id: "new_contact", label: "Novo contato" }, ...leadStageOptions.map((option) => ({ id: option.value, label: option.label }))];
+    expect([...LEAD_STATES.map((state) => state.id)].sort()).toEqual(fromClient.map((item) => item.id).sort());
+    for (const state of LEAD_STATES) {
+      expect(fromClient.find((item) => item.id === state.id)?.label).toBe(state.name);
+      expect(leadStageColors[state.id as keyof typeof leadStageColors]).toBe(state.color);
+    }
+    expect(stateForStage("qualquer coisa").id).toBe("new_contact");
+    expect(stateForStage("contract_signed").color).toBe("#3e8f4f"); // verde
   });
 });

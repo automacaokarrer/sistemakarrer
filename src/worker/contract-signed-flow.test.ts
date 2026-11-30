@@ -92,12 +92,12 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ messageId: `z-${Math.random()}` }), { status: 200 }));
     const client = await customer("5592984078295", "João Lima");
     const sends = () => fetchMock.mock.calls.filter((call) => String(call[0]).includes("send-text")).length;
-    await updateConversationTag(json({ tagId: "tag-waiting-contract", active: true }), env, ana, client.channelId);
+    await updateConversationTag(json({ tagId: "awaiting_contract", active: true }), env, ana, client.channelId);
     expect(sends()).toBe(0);
-    await updateConversationTag(json({ tagId: "tag-contract-signed", active: true }), env, ana, client.channelId);
+    await updateConversationTag(json({ tagId: "contract_signed", active: true }), env, ana, client.channelId);
     expect(sends()).toBe(1);
-    await updateConversationTag(json({ tagId: "tag-contract-signed", active: false }), env, ana, client.channelId);
-    await updateConversationTag(json({ tagId: "tag-contract-signed", active: true }), env, ana, client.channelId);
+    await updateConversationTag(json({ tagId: "contract_signed", active: false }), env, ana, client.channelId);
+    await updateConversationTag(json({ tagId: "contract_signed", active: true }), env, ana, client.channelId);
     expect(sends()).toBe(1);
   });
 

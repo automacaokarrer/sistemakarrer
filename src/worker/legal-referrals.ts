@@ -187,6 +187,10 @@ export async function updateLegalReferral(request: Request, env: AppEnv, user: S
 const noisyConversationActions = new Set(["message.send", "message.edit", "message.delete_for_everyone", "message.recipient_mismatch", "conversation.assign", "luna.weekend_auto_reply"]);
 
 const stageLabel: Record<string, string> = {
+  in_analysis: "Em análise",
+  awaiting_documents: "Aguardando documentos",
+  awaiting_payment: "Aguardando pagamento",
+  follow_up: "Retorno agendado",
   documentation_received: "Documentação recebida",
   awaiting_contract: "Aguardando contrato",
   awaiting_declaration: "Aguardando declaração",

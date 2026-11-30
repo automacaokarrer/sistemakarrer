@@ -2,6 +2,8 @@ export type Classification = "hot" | "warm" | "cold";
 export type ServiceStatus = "new" | "in_progress" | "waiting_customer" | "resolved";
 
 export const leadStageOptions = [
+  { value: "in_analysis", label: "Em análise" },
+  { value: "awaiting_documents", label: "Aguardando documentos" },
   { value: "documentation_received", label: "Documentação recebida" },
   { value: "awaiting_contract", label: "Aguardando contrato" },
   { value: "awaiting_declaration", label: "Aguardando declaração" },
@@ -9,8 +11,23 @@ export const leadStageOptions = [
   { value: "contract_received", label: "Contrato recebido" },
   { value: "contract_signed", label: "Contrato assinado" },
   { value: "forwarded_legal", label: "Encaminhado ao Jurídico" },
+  { value: "awaiting_payment", label: "Aguardando pagamento" },
+  { value: "follow_up", label: "Retorno agendado" },
   { value: "not_viable", label: "Sem viabilidade" },
 ] as const;
+
+/** Cor de cada estado do lead (selo no cartão do cliente, na conversa e nas etiquetas). Igual a LEAD_STATES do servidor (há teste de paridade). */
+export const leadStageColors: Record<LeadStage | "new_contact", string> = {
+  new_contact: "#72808a", in_analysis: "#4f6fb0", awaiting_documents: "#c79a1e", documentation_received: "#2f82b8", awaiting_declaration: "#c79a1e",
+  awaiting_contract: "#c79a1e", contract_sent: "#d9731c", contract_received: "#2f9a8a", contract_signed: "#3e8f4f", forwarded_legal: "#6b4fa0",
+  awaiting_payment: "#b5651d", follow_up: "#2b8aa0", not_viable: "#b04545",
+};
+
+/** Cor do estado; qualquer valor desconhecido (lead ainda não classificado) é "Novo contato". */
+export function leadStageColor(value: string | null | undefined): string {
+  const stage = leadStageValue(value);
+  return stage ? leadStageColors[stage] : leadStageColors.new_contact;
+}
 
 export type LeadStage = typeof leadStageOptions[number]["value"];
 

@@ -1,8 +1,41 @@
+/**
+ * Etiquetas do lead = ESTADO do lead. Cada etiqueta corresponde a uma etapa (`conversation_channels.stage`), a mesma que aparece no cartão do
+ * cliente, na lista de conversas e nos relatórios. Escolher uma etiqueta troca a etapa; trocar a etapa em qualquer outro lugar troca a etiqueta,
+ * porque a etapa é a única fonte da verdade (nada é guardado em duplicidade). O histórico vem do registro de auditoria.
+ * As cores seguem a operação: verde = contrato assinado; laranja = contrato enviado, pendente de assinatura; amarelo = aguardando algo; etc.
+ */
 import { HttpError, json, readJson } from "./http";
 import { audit } from "./repository";
 import { INBOX_ROOM } from "./realtime";
 import type { AppEnv, SessionUser } from "./types";
 import { resolveConversationChannel } from "./conversation-channels";
+
+/** Etapa guardada quando o lead ainda não foi classificado (padrão do banco). */
+export const DEFAULT_STAGE = "Primeiro contato";
+
+export interface LeadState { id: string; stage: string; name: string; color: string }
+
+/** Na ordem do atendimento. `id` = código da etapa (e da etiqueta). Manter igual a `leadStageOptions` do cliente (há teste de paridade). */
+export const LEAD_STATES: LeadState[] = [
+  { id: "new_contact", stage: DEFAULT_STAGE, name: "Novo contato", color: "#72808a" },
+  { id: "in_analysis", stage: "in_analysis", name: "Em análise", color: "#4f6fb0" },
+  { id: "awaiting_documents", stage: "awaiting_documents", name: "Aguardando documentos", color: "#c79a1e" },
+  { id: "documentation_received", stage: "documentation_received", name: "Documentação recebida", color: "#2f82b8" },
+  { id: "awaiting_declaration", stage: "awaiting_declaration", name: "Aguardando declaração", color: "#c79a1e" },
+  { id: "awaiting_contract", stage: "awaiting_contract", name: "Aguardando contrato", color: "#c79a1e" },
+  { id: "contract_sent", stage: "contract_sent", name: "Contrato enviado", color: "#d9731c" },
+  { id: "contract_received", stage: "contract_received", name: "Contrato recebido", color: "#2f9a8a" },
+  { id: "contract_signed", stage: "contract_signed", name: "Contrato assinado", color: "#3e8f4f" },
+  { id: "forwarded_legal", stage: "forwarded_legal", name: "Encaminhado ao Jurídico", color: "#6b4fa0" },
+  { id: "awaiting_payment", stage: "awaiting_payment", name: "Aguardando pagamento", color: "#b5651d" },
+  { id: "follow_up", stage: "follow_up", name: "Retorno agendado", color: "#2b8aa0" },
+  { id: "not_viable", stage: "not_viable", name: "Sem viabilidade", color: "#b04545" },
+];
+
+/** Etapa guardada → estado (qualquer valor desconhecido, inclusive o padrão, é "Novo contato"). */
+export function stateForStage(stage: string | null | undefined): LeadState {
+  return LEAD_STATES.find((state) => state.stage === stage) ?? LEAD_STATES[0];
+}
 
 interface TagInput { tagId?: unknown; active?: unknown }
 
@@ -14,55 +47,58 @@ function tagId(value: unknown): string {
 
 export async function listConversationTags(env: AppEnv, conversationId: string): Promise<Response> {
   const channel = await resolveConversationChannel(env, conversationId);
-  const [tags, history] = await Promise.all([
-    env.DB.prepare(`SELECT t.id, t.name, t.color, CASE WHEN ct.tag_id IS NULL THEN 0 ELSE 1 END AS selected,
-      ct.assigned_at AS assignedAt, u.name AS assignedByName
-      FROM lead_tags t LEFT JOIN conversation_tags ct ON ct.tag_id = t.id AND ct.conversation_id = ?1
-      LEFT JOIN users u ON u.id = ct.assigned_by WHERE t.active = 1 ORDER BY t.sort_order, t.name`)
-      .bind(channel.conversationId).all<Record<string, unknown>>(),
-    env.DB.prepare(`SELECT h.id, h.action, h.created_at AS createdAt, t.id AS tagId, t.name, t.color,
-      COALESCE(u.name, 'Sistema') AS actorName FROM conversation_tag_history h
-      JOIN lead_tags t ON t.id = h.tag_id LEFT JOIN users u ON u.id = h.actor_id
-      WHERE h.conversation_id = ?1 ORDER BY h.created_at DESC, h.id DESC LIMIT 100`)
-      .bind(channel.conversationId).all<Record<string, unknown>>(),
+  const [current, events] = await Promise.all([
+    env.DB.prepare("SELECT stage FROM conversation_channels WHERE id = ?1").bind(channel.channelId).first<{ stage: string }>(),
+    env.DB.prepare(`SELECT a.id, a.created_at AS createdAt, json_extract(a.metadata_json, '$.stage') AS stage, COALESCE(u.name, 'Sistema') AS actorName
+      FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
+      WHERE a.entity_type = 'conversation' AND a.entity_id IN (?1, ?2) AND a.action IN ('conversation.flow.update', 'lead.stage.update')
+        AND json_extract(a.metadata_json, '$.stage') IS NOT NULL
+      ORDER BY a.created_at DESC, a.rowid DESC LIMIT 100`).bind(channel.conversationId, channel.channelId).all<{ id: string; createdAt: string; stage: string; actorName: string }>(),
   ]);
+  const selected = stateForStage(current?.stage);
+  const history = (events.results ?? []).map((event) => {
+    const state = stateForStage(event.stage);
+    return { id: event.id, action: "added" as const, createdAt: event.createdAt, tagId: state.id, name: state.name, color: state.color, actorName: event.actorName };
+  });
+  const lastForSelected = history.find((entry) => entry.tagId === selected.id);
   return json({
-    tags: tags.results.map((tag) => ({ ...tag, selected: Boolean(tag.selected) })),
-    history: history.results,
+    tags: LEAD_STATES.map((state) => ({
+      id: state.id, name: state.name, color: state.color, selected: state.id === selected.id,
+      assignedAt: state.id === selected.id ? lastForSelected?.createdAt ?? null : null,
+      assignedByName: state.id === selected.id ? lastForSelected?.actorName ?? null : null,
+    })),
+    history,
   });
 }
-
-const CONTRACT_SIGNED_TAG_ID = "tag-contract-signed";
 
 export async function updateConversationTag(request: Request, env: AppEnv, user: SessionUser, conversationId: string): Promise<Response> {
   const input = await readJson<TagInput>(request);
   const id = tagId(input.tagId);
   if (typeof input.active !== "boolean") throw new HttpError("Informe se a etiqueta deve permanecer ativa.", 422);
+  const target = LEAD_STATES.find((state) => state.id === id);
+  if (!target) throw new HttpError("Etiqueta não encontrada.", 404);
   const channel = await resolveConversationChannel(env, conversationId);
-  const tag = await env.DB.prepare("SELECT id, name FROM lead_tags WHERE id = ?1 AND active = 1").bind(id).first<{ id: string; name: string }>();
-  if (!tag) throw new HttpError("Etiqueta não encontrada.", 404);
-  const now = new Date().toISOString();
-  const result = input.active
-    ? await env.DB.prepare(`INSERT INTO conversation_tags (conversation_id, tag_id, assigned_by, assigned_at)
-      VALUES (?1, ?2, ?3, ?4) ON CONFLICT(conversation_id, tag_id) DO NOTHING`).bind(channel.conversationId, id, user.id, now).run()
-    : await env.DB.prepare("DELETE FROM conversation_tags WHERE conversation_id = ?1 AND tag_id = ?2").bind(channel.conversationId, id).run();
-  if (result.meta.changes) {
-    await env.DB.prepare(`INSERT INTO conversation_tag_history (id, conversation_id, tag_id, action, actor_id, created_at)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6)`).bind(crypto.randomUUID(), channel.conversationId, id, input.active ? "added" : "removed", user.id, now).run();
-    await audit(env, user, input.active ? "conversation.tag.add" : "conversation.tag.remove", "conversation", conversationId, { tagId: id });
+  const current = await env.DB.prepare("SELECT stage FROM conversation_channels WHERE id = ?1").bind(channel.channelId).first<{ stage: string }>();
+  if (!current) throw new HttpError("Conversa não encontrada.", 404);
+  const currentState = stateForStage(current.stage);
+  // Ligar = o lead passa a esse estado. Desligar o estado atual = volta para "Novo contato". Desligar um estado que já não é o atual não muda nada.
+  const next = input.active ? target : currentState.id === target.id ? LEAD_STATES[0] : currentState;
+  let legalForwardError: string | null = null;
+  if (next.id !== currentState.id) {
+    await env.DB.prepare("UPDATE conversation_channels SET stage = ?1, updated_at = ?2 WHERE id = ?3").bind(next.stage, new Date().toISOString(), channel.channelId).run();
+    await audit(env, user, "lead.stage.update", "conversation", conversationId, { stage: next.stage, via: "tag" });
     await Promise.all([
       env.CHAT_ROOMS.getByName(conversationId).broadcast({ type: "conversation.tags", conversationId }),
       env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId }),
     ]);
-  }
-  // Etiqueta "Contrato assinado" ligada: a Dra. Kariny é avisada automaticamente (idempotente).
-  let legalForwardError: string | null = null;
-  if (input.active && result.meta.changes && id === CONTRACT_SIGNED_TAG_ID) {
-    try {
-      const { forwardContractToLegal } = await import("./tasks");
-      await forwardContractToLegal(env, user, conversationId, null);
-    } catch (reason) {
-      legalForwardError = reason instanceof Error ? reason.message : "Não foi possível avisar a Dra. Kariny.";
+    // Contrato assinado / encaminhado: a Dra. Kariny é avisada automaticamente (idempotente), como no seletor de status.
+    if (next.stage === "contract_signed" || next.stage === "forwarded_legal") {
+      try {
+        const { forwardContractToLegal } = await import("./tasks");
+        await forwardContractToLegal(env, user, conversationId, null);
+      } catch (reason) {
+        legalForwardError = reason instanceof Error ? reason.message : "Não foi possível avisar a Dra. Kariny.";
+      }
     }
   }
   const listed = await listConversationTags(env, conversationId);

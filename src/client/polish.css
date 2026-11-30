@@ -2490,3 +2490,18 @@ body:has(.chat-layout) .sidebar .task-alert-launcher { bottom: auto; }
 .conversation-list .sort-picker .compact-select-menu button { min-height: 42px; font-size: 12px; }
 :root[data-theme=dark] .compact-select-trigger { background: #2d2823; border-color: #4d4338; color: #eadfd4; }
 :root[data-theme=dark] .compact-select-copy small, :root[data-theme=dark] .compact-select-icon { color: #b9a98f; }
+
+/* Selo do estado do lead (etiqueta): a cor vem de --stage-color; mesmo visual no cartão do cliente, na conversa e na lista de leads */
+.stage-badge { --stage-color: #72808a; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 10px 3px 8px; border: 1px solid color-mix(in srgb, var(--stage-color) 45%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--stage-color) 15%, transparent); color: color-mix(in srgb, var(--stage-color) 72%, #000); font-size: 10px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-badge > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--stage-color); }
+:root[data-theme=dark] .stage-badge { color: color-mix(in srgb, var(--stage-color) 55%, #fff); background: color-mix(in srgb, var(--stage-color) 24%, transparent); border-color: color-mix(in srgb, var(--stage-color) 60%, transparent); }
+.conversation-meta em.conversation-lead-stage.stage-badge { padding: 2px 8px; font-style: normal; }
+.clients-page .recent-person .stage-badge { margin-top: 4px; width: fit-content; }
+.leads-page dd .stage-badge { font-size: 11px; }
+/* etiquetas no modal: ponto e contorno na cor do estado; a escolhida fica preenchida */
+.tag-choice { --stage-color: #72808a; }
+.tag-choice[aria-pressed="true"] { background: color-mix(in srgb, var(--stage-color) 18%, #fff) !important; border-color: var(--stage-color) !important; color: color-mix(in srgb, var(--stage-color) 70%, #000) !important; font-weight: 700; }
+:root[data-theme="dark"] .tag-choice[aria-pressed="true"] { background: color-mix(in srgb, var(--stage-color) 28%, #1d1a17) !important; border-color: var(--stage-color) !important; color: color-mix(in srgb, var(--stage-color) 45%, #fff) !important; }
+:root[data-theme="dark"] .tag-manager .tag-choice[aria-pressed="true"], :root[data-theme="dark"] .tag-manager .tag-choice.selected { background: color-mix(in srgb, var(--stage-color) 30%, #1d1a17) !important; border-color: var(--stage-color) !important; color: color-mix(in srgb, var(--stage-color) 40%, #fff) !important; }
+:root[data-theme="dark"] .tag-manager .tag-choice:hover { border-color: var(--stage-color) !important; }
+.tag-manager .tag-choice[aria-pressed="true"] svg { color: currentColor; }
