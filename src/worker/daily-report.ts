@@ -2,6 +2,7 @@ import { formatCnj, manausDate, publicationSubject } from "./publications";
 import { deliverReportMessages, type ReportRecipient } from "./report-delivery";
 import type { AppEnv } from "./types";
 import { getApiHubSecret } from "./api-hub-secrets";
+import { buildTeamAttendanceText, loadTeamAttendance, type TeamAttendance } from "./team-attendance";
 
 const MANAUS_TIME_ZONE = "America/Manaus";
 const MAX_ITEMS_PER_SECTION = 12;
@@ -90,6 +91,8 @@ export interface DailyReportSnapshot {
   movements?: MovementReportRow[];
   movementTotal?: number;
   tasksDoneToday?: number;
+  /** Atendimento da equipe (usuários do sistema, por número). Quando existe, substitui a lista de clientes atendidos na mensagem 4. */
+  team?: TeamAttendance;
 }
 
 export interface DailyReportDeliverySummary {
@@ -250,7 +253,9 @@ export function buildDailyReportMessages(snapshot: DailyReportSnapshot): string[
     `${heading}\n\n${panel}\n\n${footer(1, "Painel do dia")}`,
     `${heading}\n\n📬 *INTIMAÇÕES QUE CHEGARAM HOJE*\nTotal: *${arrivalTotal}*\n\n${arrivalLines.join("\n\n")}\n\n${footer(2, "Intimações que chegaram")}`,
     `${heading}\n\n📁 *PROCESSOS CADASTRADOS HOJE*\nTotal: *${snapshot.processTotal}*\n\n${processes.join("\n\n")}\n\n🧾 *MOVIMENTAÇÕES DOS PROCESSOS HOJE*\nTotal: *${movementTotal}*\n\n${movementLines.join("\n\n")}\n\n${footer(3, "Processos e movimentações")}`,
-    `${heading}\n\n💬 *CLIENTES ATENDIDOS NO CHAT*\nTotal: *${snapshot.attendedTotal}*\n\n${clients.join("\n\n")}\n\n${footer(4, "Clientes atendidos no chat")}`,
+    snapshot.team
+      ? `${heading}\n\n${buildTeamAttendanceText(snapshot.team)}\n\n${footer(4, "Atendimento da equipe")}`
+      : `${heading}\n\n💬 *CLIENTES ATENDIDOS NO CHAT*\nTotal: *${snapshot.attendedTotal}*\n\n${clients.join("\n\n")}\n\n${footer(4, "Clientes atendidos no chat")}`,
     `${heading}\n\n⚖️ *LEITURA E PRAZOS URGENTES*\n\n🔴 *Intimações não lidas: ${snapshot.unreadTotal}*\n\n${unread.join("\n\n")}\n\n⚠️ *Tarefas urgentes/próximas: ${snapshot.urgentTaskTotal}*\n\n${tasks.join("\n\n")}\n\n⚖️ *Prazos judiciais críticos/legais: ${snapshot.urgentDeadlineTotal}*\n\n${deadlines.join("\n\n")}\n\n${footer(5, "Leitura e prazos urgentes")}`,
   ];
 }
@@ -340,6 +345,7 @@ export async function loadDailyReportSnapshot(env: AppEnv, reportDate: string): 
     movements: movements.results,
     movementTotal: Number(movementCount?.total ?? 0),
     tasksDoneToday: Number(doneToday?.total ?? 0),
+    team: await loadTeamAttendance(env, reportDate).catch((reason) => { console.error(JSON.stringify({ event: "daily_report.team_failed", reason: reason instanceof Error ? reason.message : "unknown" })); return undefined; }),
     processes: processes.results,
     processTotal: Number(processCount?.total ?? 0),
     attendedClients: attendedClients.results,
