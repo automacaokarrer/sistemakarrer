@@ -35,6 +35,10 @@ async function fail(env: AppEnv, kind: string, reportDate: string, recipientKey:
     WHERE report_kind = ?3 AND report_date = ?4 AND recipient_key = ?5 AND message_index = ?6`).bind(status, message, kind, reportDate, recipientKey, index).run().catch(() => undefined);
 }
 
+/** Pausa entre mensagens do MESMO destinatário (0 nos testes). Rajadas de dezenas de mensagens em poucos segundos podem ser descartadas pelo WhatsApp mesmo quando a Z-API responde "enviada". */
+const PAUSE_MS = typeof (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.VITEST === "string" ? 0 : 1500;
+const sleep = (ms: number) => ms > 0 ? new Promise<void>((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+
 export async function deliverReportMessages(env: AppEnv, options: { kind: string; reportDate: string; recipients: ReportRecipient[]; messages: string[]; event: string }): Promise<ReportDeliverySummary> {
   const summary: ReportDeliverySummary = { reportDate: options.reportDate, recipientsConfigured: 0, messagesSent: 0, messagesSkipped: 0, messagesFailed: 0, missingRecipients: [] };
   for (const recipient of options.recipients) {
@@ -46,6 +50,7 @@ export async function deliverReportMessages(env: AppEnv, options: { kind: string
     summary.recipientsConfigured += 1;
     for (const [position, message] of options.messages.entries()) {
       const index = position + 1;
+      if (position > 0) await sleep(PAUSE_MS);
       try {
         if (!await reserve(env, options.kind, options.reportDate, recipient.key, index, await sha256(message))) { summary.messagesSkipped += 1; continue; }
         try {

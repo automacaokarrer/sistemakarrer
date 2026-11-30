@@ -4,11 +4,13 @@
  * (do texto da intimação ou, na falta dele, o prazo padrão sugerido — sempre dito como sugestão). Sábado e domingo só saem se chegou algo.
  */
 import { getApiHubSecret } from "./api-hub-secrets";
+import { json } from "./http";
+import { audit } from "./repository";
 import { buildItems, SELECT, type ControladoriaItem, type Row } from "./controladoria";
 import { holidaysFromDate } from "./holidays";
 import { manausDate } from "./publications";
 import { deliverReportMessages, type ReportDeliverySummary, type ReportRecipient } from "./report-delivery";
-import type { AppEnv } from "./types";
+import type { AppEnv, SessionUser } from "./types";
 
 const TIME_ZONE = "America/Manaus";
 const RULE = "━━━━━━━━━━━━━━━━━━━━";
@@ -132,4 +134,19 @@ export async function sendMorningReports(env: AppEnv, generatedAt: Date = new Da
     { key: "admin", label: "Administrador", phone: adminPhone },
   ];
   return deliverReportMessages(env, { kind: "morning", reportDate, recipients, messages, event: "morning_whatsapp_report" });
+}
+
+/**
+ * "Reenviar relatório das 8h" (administrador mestre): libera as mensagens de HOJE já marcadas como enviadas e manda de novo para todos os
+ * destinatários, em segundo plano e com pausa entre as mensagens. Usado quando a pessoa diz que não recebeu (a Z-API aceita, mas o WhatsApp
+ * pode descartar). Quem já está na lista continua com a mesma regra: sem telefone cadastrado, não recebe e isso aparece no registro.
+ */
+export async function resendMorningReport(env: AppEnv, user: SessionUser, ctx?: ExecutionContext): Promise<Response> {
+  const reportDate = manausDate();
+  const released = await env.DB.prepare("UPDATE daily_whatsapp_report_deliveries SET status = 'failed', error_message = 'Reenvio manual pedido pelo administrador', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE report_kind = 'morning' AND report_date = ?1 AND status IN ('sent', 'uncertain')")
+    .bind(reportDate).run();
+  const work = sendMorningReports(env).catch((reason) => { console.error(JSON.stringify({ event: "morning_whatsapp_report.resend_failed", reason: reason instanceof Error ? reason.message : "unknown" })); return null; });
+  if (ctx) ctx.waitUntil(work); else await work;
+  await audit(env, user, "report.morning.resend", "report", reportDate, { released: Number(released.meta?.changes ?? 0) });
+  return json({ queued: true, released: Number(released.meta?.changes ?? 0), reportDate }, { status: 202 });
 }

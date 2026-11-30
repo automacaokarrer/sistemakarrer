@@ -230,7 +230,7 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
     </div>
 
     <ResponsiblesBlock people={overview?.responsaveis ?? []} loading={loading && !overview} today={overview?.today ?? ""} onText={setTextItem} />
-    <ArrivalsBlock data={overview?.chegadas} loading={loading && !overview} creating={creating} today={overview?.today ?? ""} onDay={setArrivalDay} onText={(item) => setTextItem(item as Item)} onCreate={openCreate} onUndo={(id) => void undoTask(id)} onOpenPublications={onOpenPublications} />
+    <ArrivalsBlock data={overview?.chegadas} loading={loading && !overview} creating={creating} today={overview?.today ?? ""} canResend={canRunHistory} onDay={setArrivalDay} onText={(item) => setTextItem(item as Item)} onCreate={openCreate} onUndo={(id) => void undoTask(id)} onOpenPublications={onOpenPublications} />
 
     <div className="card controladoria-filters" role="search" aria-label="Filtros">
       <label className="controladoria-filter-wide"><span>Nº do processo ou parte</span><div className="controladoria-search"><Search size={15} /><input value={filters.q} onChange={(event) => setFilters({ ...filters, q: event.target.value })} placeholder="Número do processo, cliente ou parte contrária" /></div></label>
@@ -435,7 +435,27 @@ function ArrivalCard({ item, creating, onText, onCreate, onUndo }: { item: Arriv
 type ArrivalFilter = "todas" | "prazo" | "sem-prazo" | "urgentes" | "sem-tarefa";
 const ARRIVAL_PAGE = 6;
 
-function ArrivalsBlock({ data, loading, creating, today, onDay, onText, onCreate, onUndo, onOpenPublications }: { data: Overview["chegadas"] | undefined; loading: boolean; creating: boolean; today: string; onDay: (day: string) => void; onText: (item: Arrival) => void; onCreate: (ids: string[]) => void; onUndo: (id: string) => void; onOpenPublications: () => void }) {
+/** Administrador: reenvia HOJE o relatório das 8h (intimações que chegaram) para quem deve recebê-lo. Dois passos, para não mandar sem querer. */
+function ResendMorningReport() {
+  const [step, setStep] = useState<"idle" | "confirm" | "busy" | "done">("idle");
+  const [message, setMessage] = useState("");
+  async function resend() {
+    setStep("busy"); setMessage("");
+    try {
+      const result = await api<{ queued?: boolean; released?: number }>("/api/reports/morning/resend", { method: "POST", body: "{}" });
+      if (!result?.queued) throw new Error("Resposta inesperada ao reenviar.");
+      setMessage("Reenvio iniciado em segundo plano: as mensagens saem com pausa entre elas, em 1 a 2 minutos.");
+      setStep("done");
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : "Não foi possível reenviar."); setStep("idle"); }
+  }
+  return <div className="controladoria-resend">
+    {step === "confirm" ? <><span>Reenviar hoje o relatório das 8h para a Dra. Kariny, o Dr. Alysson e o administrador?</span><button type="button" className="primary" onClick={() => void resend()}>Sim, reenviar</button><button type="button" className="outline" onClick={() => setStep("idle")}>Cancelar</button></>
+      : <button type="button" className="outline" disabled={step === "busy"} onClick={() => { setMessage(""); setStep("confirm"); }}><RefreshCw size={13} className={step === "busy" ? "spin" : ""} /> {step === "busy" ? "Reenviando..." : "Reenviar relatório das 8h"}</button>}
+    {message && <small role="status">{message}</small>}
+  </div>;
+}
+
+function ArrivalsBlock({ data, loading, creating, today, canResend, onDay, onText, onCreate, onUndo, onOpenPublications }: { canResend?: boolean; data: Overview["chegadas"] | undefined; loading: boolean; creating: boolean; today: string; onDay: (day: string) => void; onText: (item: Arrival) => void; onCreate: (ids: string[]) => void; onUndo: (id: string) => void; onOpenPublications: () => void }) {
   const [filter, setFilter] = useState<ArrivalFilter>("todas");
   const [page, setPage] = useState(0);
   const items = data?.itens ?? [];
@@ -462,6 +482,7 @@ function ArrivalsBlock({ data, loading, creating, today, onDay, onText, onCreate
         {counts["sem-tarefa"] > 0 && <button type="button" className="batch" disabled={creating} onClick={() => onCreate(sorted.filter((item) => !item.tarefa && item.dueOn && !item.done).map((item) => item.id).slice(0, 40))}><ListTodo size={13} /> {creating ? "Criando..." : `Criar tarefas das ${counts["sem-tarefa"]} com prazo`}</button>}
       </div>}
       <button type="button" className="outline controladoria-central" onClick={onOpenPublications}><Gavel size={14} /> Central de Intimações</button>
+      {canResend && <ResendMorningReport />}
     </header>
     {tiles.length > 0 && <div className="controladoria-day-strip" role="tablist" aria-label="Dia de captura">
       {tiles.map((entry) => <button key={entry.dia} type="button" role="tab" aria-selected={entry.dia === data?.dia} className={`${entry.dia === data?.dia ? "active" : ""}${entry.total === 0 ? " empty" : ""}`} onClick={() => onDay(entry.dia)}>

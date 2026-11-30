@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { buildMorningMessages, isMorningReportHour, loadMorningSnapshot, sendMorningReports } from "./morning-report";
+import { buildMorningMessages, isMorningReportHour, loadMorningSnapshot, resendMorningReport, sendMorningReports } from "./morning-report";
 import type { AppEnv } from "./types";
 
 const hub = vi.hoisted(() => ({ phones: {} as Record<string, string | undefined> }));
@@ -108,5 +108,21 @@ describe("relatório das 8h", () => {
     hub.phones.ADMIN_WHATSAPP_PHONE = undefined;
     const result = await sendMorningReports(env, new Date("2026-11-30T12:00:00.000Z"));
     expect(result).toMatchObject({ recipientsConfigured: 2, messagesSent: 2, missingRecipients: ["admin"] });
+  });
+
+  it("reenvio manual do administrador: libera as mensagens de hoje e manda de novo para todos, e fica no registro de auditoria", async () => {
+    const { sqlite, env, add } = setup();
+    const today = new Date().toISOString().slice(0, 10);
+    add(`${today}T05:00:00Z`, { due: "2026-12-04" });
+    // Hoje (Manaus) = data do relógio; força o relatório de hoje no mesmo dia do reenvio.
+    const first = await sendMorningReports(env, new Date());
+    if (!first) return; // fim de semana sem intimação: nada a reenviar neste dia
+    const before = zapi.sent.length;
+    expect(before).toBeGreaterThan(0);
+    const admin = { id: "adm", name: "Admin", role: "admin", permissions: {} } as never;
+    const response = await resendMorningReport(env, admin);
+    expect(response.status).toBe(202);
+    expect(zapi.sent.length).toBe(before * 2);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'report.morning.resend'").get()).toEqual({ n: 1 });
   });
 });

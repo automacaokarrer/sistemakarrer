@@ -564,3 +564,7 @@
   .controladoria-people > article.person-card { grid-row: auto; grid-template-rows: none !important; display: flex !important; flex-direction: column; gap: 10px; }
   .controladoria-people > article.person-card > .controladoria-person-scroll { max-height: 360px; }
 }
+.controladoria-resend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; flex-basis: 100%; justify-content: flex-end; }
+.controladoria-resend > span { color: var(--theme-text); font-size: 12.5px; font-weight: 700; }
+.controladoria-resend small { color: var(--theme-accent); font-size: 12px; }
+.controladoria-resend button { min-height: 32px; font-size: 12px; }
