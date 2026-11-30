@@ -148,3 +148,22 @@
 :root:not([data-theme=light]) .api-hub-instance-card.enriched dd,
 :root[data-theme=dark] .api-hub-instance-card.enriched dd { color: #f3f1ec; }
 
+
+/* Cards de secrets no escuro: contraste dos botões, textos de apoio e campo de digitação */
+:root[data-theme="dark"] .api-hub-page .api-hub-icon-button { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.2); color: #ece6da; }
+:root[data-theme="dark"] .api-hub-page .api-hub-icon-button:hover:not(:disabled) { background: rgba(234,210,160,.18); border-color: #ead2a0; color: #ead2a0; }
+:root[data-theme="dark"] .api-hub-page .api-hub-icon-button.danger { background: rgba(200,55,55,.14); border-color: rgba(230,110,110,.5); color: #f1a8a8; }
+:root[data-theme="dark"] .api-hub-page .api-hub-icon-button.danger:hover:not(:disabled) { background: rgba(200,55,55,.3); border-color: #f1a8a8; color: #ffd0d0; }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-where-line span { color: #c4beb2; }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-where-line svg { color: #9fc88a; }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-current { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.14); }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-current small { color: #b9b3a7; }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-input { background: #151515; border-color: rgba(255,255,255,.22); }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-input input { color: #f3f1ec; }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-input input::placeholder { color: #9d978b; }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-input button { color: #c4beb2; }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-editor-collapsed .outline,
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-editor-actions .outline { background: rgba(255,255,255,.07); border-color: rgba(255,255,255,.22); color: #ece6da; }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-editor-collapsed .outline:hover,
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-editor-actions .outline:hover { border-color: #ead2a0; color: #ead2a0; }
+:root[data-theme="dark"] .api-hub-page .api-hub-secret-editor-actions .primary:disabled { opacity: .6; }

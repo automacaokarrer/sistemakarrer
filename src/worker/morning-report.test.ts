@@ -110,6 +110,18 @@ describe("relatório das 8h", () => {
     expect(result).toMatchObject({ recipientsConfigured: 2, messagesSent: 2, missingRecipients: ["admin"] });
   });
 
+  it("sem o campo do administrador, usa o número do Thiago já cadastrado; 'só quem falta' manda apenas ao que ainda não recebeu", async () => {
+    const { env, add } = setup();
+    add("2026-11-29T15:00:00Z");
+    hub.phones.ADMIN_WHATSAPP_PHONE = undefined;
+    hub.phones.THIAGO_WHATSAPP_PHONE = "5592986096874";
+    const result = await sendMorningReports(env, new Date("2026-11-30T12:00:00.000Z"));
+    expect(result).toMatchObject({ recipientsConfigured: 3, messagesSent: 3 });
+    expect(zapi.sent.map((item) => item.phone)).toContain("5592986096874");
+    // repetir sem liberar nada (modo "só quem falta") não duplica para ninguém
+    expect(await sendMorningReports(env, new Date("2026-11-30T12:00:00.000Z"))).toMatchObject({ messagesSent: 0, messagesSkipped: 3 });
+  });
+
   it("reenvio manual do administrador: libera as mensagens de hoje e manda de novo para todos, e fica no registro de auditoria", async () => {
     const { sqlite, env, add } = setup();
     const today = new Date().toISOString().slice(0, 10);

@@ -89,3 +89,31 @@
 .api-hub-secret-editor-actions .outline{height:36px;padding:0 14px;font-size:12px}
 .api-hub-secret-editor-collapsed{display:flex;align-items:center;justify-content:space-between;gap:7px}
 .api-hub-secret-editor-collapsed .outline{height:32px;padding:0 12px;font-size:11.5px;display:inline-flex;align-items:center;gap:6px}
+
+/* Cards de secrets: mesma altura por linha, rodapé (valor + botões) sempre alinhado embaixo, botões do mesmo tamanho */
+.api-hub-secret-grid { align-items: stretch; }
+.api-hub-secret-card { height: 100%; }
+.api-hub-secret-top { min-height: 38px; align-items: center; }
+.api-hub-secret-top-main { align-items: center; }
+.api-hub-secret-top-text strong { font-size: 14px; }
+.api-hub-secret-what { min-height: 2.6em; }
+.api-hub-secret-card > .api-hub-secret-current,
+.api-hub-secret-card > .api-hub-secret-editor,
+.api-hub-secret-card > .api-hub-secret-editor-collapsed,
+.api-hub-secret-card > .api-hub-secret-readonly { margin-top: auto; }
+.api-hub-secret-current ~ .api-hub-secret-editor,
+.api-hub-secret-current ~ .api-hub-secret-editor-collapsed,
+.api-hub-secret-current ~ .api-hub-secret-readonly { margin-top: 0; }
+.api-hub-secret-current { flex-direction: row; align-items: center; min-height: 58px; }
+.api-hub-secret-current > .api-hub-secret-current-actions { flex-direction: row; align-items: center; gap: 6px; }
+.api-hub-secret-current > .api-hub-secret-current-value { flex-direction: column; gap: 3px; }
+.api-hub-secret-editor { width: 100%; }
+.api-hub-secret-input { width: 100%; height: 38px; }
+.api-hub-secret-input input { height: 36px; font-size: 12px; }
+.api-hub-secret-editor-actions .primary, .api-hub-secret-editor-actions .outline,
+.api-hub-secret-editor-collapsed .outline { height: 34px; padding: 0 14px; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.api-hub-secret-editor-collapsed { min-height: 34px; }
+.api-hub-icon-button { height: 34px; width: 34px; flex: none; }
+.api-hub-secret-editor { align-items: stretch; }
+.api-hub-secret-editor-actions { justify-content: flex-start; align-self: flex-start; }
+.api-hub-secret-input input, .api-hub-secret-input input:focus { border: 0 !important; box-shadow: none !important; border-radius: 0; outline: 0; }

@@ -127,7 +127,9 @@ export async function sendMorningReports(env: AppEnv, generatedAt: Date = new Da
   // Fim de semana sem nenhuma intimação nova: não manda mensagem vazia.
   if (snapshot.total === 0 && isWeekend(reportDate)) return null;
   const messages = buildMorningMessages(snapshot);
-  const [karinyPhone, alyssonPhone, adminPhone] = await Promise.all([getApiHubSecret(env, "KARINY_WHATSAPP_PHONE"), getApiHubSecret(env, "ALYSSON_WHATSAPP_PHONE"), getApiHubSecret(env, "ADMIN_WHATSAPP_PHONE")]);
+  const [karinyPhone, alyssonPhone, adminOwn, thiagoPhone] = await Promise.all([getApiHubSecret(env, "KARINY_WHATSAPP_PHONE"), getApiHubSecret(env, "ALYSSON_WHATSAPP_PHONE"), getApiHubSecret(env, "ADMIN_WHATSAPP_PHONE"), getApiHubSecret(env, "THIAGO_WHATSAPP_PHONE")]);
+  // O administrador é o Thiago: enquanto o campo "WhatsApp do Administrador" estiver vazio, usa o número já cadastrado dele (THIAGO_WHATSAPP_PHONE).
+  const adminPhone = adminOwn || thiagoPhone;
   const recipients: ReportRecipient[] = [
     { key: "karine", label: "Dra. Karine", phone: karinyPhone },
     { key: "alysson", label: "Dr. Alysson", phone: alyssonPhone },
@@ -141,12 +143,13 @@ export async function sendMorningReports(env: AppEnv, generatedAt: Date = new Da
  * destinatários, em segundo plano e com pausa entre as mensagens. Usado quando a pessoa diz que não recebeu (a Z-API aceita, mas o WhatsApp
  * pode descartar). Quem já está na lista continua com a mesma regra: sem telefone cadastrado, não recebe e isso aparece no registro.
  */
-export async function resendMorningReport(env: AppEnv, user: SessionUser, ctx?: ExecutionContext): Promise<Response> {
+export async function resendMorningReport(env: AppEnv, user: SessionUser, ctx?: ExecutionContext, options: { missingOnly?: boolean } = {}): Promise<Response> {
   const reportDate = manausDate();
-  const released = await env.DB.prepare("UPDATE daily_whatsapp_report_deliveries SET status = 'failed', error_message = 'Reenvio manual pedido pelo administrador', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE report_kind = 'morning' AND report_date = ?1 AND status IN ('sent', 'uncertain')")
+  // "Só quem falta": não libera nada; o envio normal pula quem já recebeu e manda apenas para quem ainda não tem registro de envio.
+  const released = options.missingOnly ? { meta: { changes: 0 } } : await env.DB.prepare("UPDATE daily_whatsapp_report_deliveries SET status = 'failed', error_message = 'Reenvio manual pedido pelo administrador', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE report_kind = 'morning' AND report_date = ?1 AND status IN ('sent', 'uncertain')")
     .bind(reportDate).run();
   const work = sendMorningReports(env).catch((reason) => { console.error(JSON.stringify({ event: "morning_whatsapp_report.resend_failed", reason: reason instanceof Error ? reason.message : "unknown" })); return null; });
   if (ctx) ctx.waitUntil(work); else await work;
-  await audit(env, user, "report.morning.resend", "report", reportDate, { released: Number(released.meta?.changes ?? 0) });
+  await audit(env, user, "report.morning.resend", "report", reportDate, { released: Number(released.meta?.changes ?? 0), missingOnly: Boolean(options.missingOnly) });
   return json({ queued: true, released: Number(released.meta?.changes ?? 0), reportDate }, { status: 202 });
 }

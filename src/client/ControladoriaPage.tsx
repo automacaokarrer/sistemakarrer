@@ -439,17 +439,17 @@ const ARRIVAL_PAGE = 6;
 function ResendMorningReport() {
   const [step, setStep] = useState<"idle" | "confirm" | "busy" | "done">("idle");
   const [message, setMessage] = useState("");
-  async function resend() {
+  async function resend(missingOnly = false) {
     setStep("busy"); setMessage("");
     try {
-      const result = await api<{ queued?: boolean; released?: number }>("/api/reports/morning/resend", { method: "POST", body: "{}" });
+      const result = await api<{ queued?: boolean; released?: number }>("/api/reports/morning/resend", { method: "POST", body: JSON.stringify({ missingOnly }) });
       if (!result?.queued) throw new Error("Resposta inesperada ao reenviar.");
       setMessage("Reenvio iniciado em segundo plano: as mensagens saem com pausa entre elas, em 1 a 2 minutos.");
       setStep("done");
     } catch (reason) { setMessage(reason instanceof Error ? reason.message : "Não foi possível reenviar."); setStep("idle"); }
   }
   return <div className="controladoria-resend">
-    {step === "confirm" ? <><span>Reenviar hoje o relatório das 8h para a Dra. Kariny, o Dr. Alysson e o administrador?</span><button type="button" className="primary" onClick={() => void resend()}>Sim, reenviar</button><button type="button" className="outline" onClick={() => setStep("idle")}>Cancelar</button></>
+    {step === "confirm" ? <><span>Relatório das 8h de hoje: enviar só para quem ainda não recebeu, ou reenviar para a Dra. Kariny, o Dr. Alysson e o administrador?</span><button type="button" className="primary" onClick={() => void resend(true)}>Só quem falta</button><button type="button" className="outline" onClick={() => void resend(false)}>Reenviar para todos</button><button type="button" className="outline" onClick={() => setStep("idle")}>Cancelar</button></>
       : <button type="button" className="outline" disabled={step === "busy"} onClick={() => { setMessage(""); setStep("confirm"); }}><RefreshCw size={13} className={step === "busy" ? "spin" : ""} /> {step === "busy" ? "Reenviando..." : "Reenviar relatório das 8h"}</button>}
     {message && <small role="status">{message}</small>}
   </div>;

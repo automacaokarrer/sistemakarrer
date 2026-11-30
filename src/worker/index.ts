@@ -484,7 +484,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   }
   if (method === "POST" && pathname === "/api/reports/morning/resend") {
     requireSettings(user);
-    return resendMorningReport(env, user, ctx);
+    const body = await readJson<{ missingOnly?: unknown }>(request).catch(() => ({ missingOnly: false }));
+    return resendMorningReport(env, user, ctx, { missingOnly: body.missingOnly === true });
   }
   if (method === "GET" && pathname === "/api/controladoria/publication") {
     requireAnyPermission(user, ["publications", "settings"]);
