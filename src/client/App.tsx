@@ -17,6 +17,7 @@ import {
   ChevronDown,
   CircleUserRound,
   Clock3,
+  ArrowDownUp,
   CornerUpLeft,
   CornerUpRight,
   Download,
@@ -875,6 +876,7 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
   const messagesCacheRef = useRef<Map<string, Message[]>>(new Map());
   const [filter, setFilter] = useState<ConversationFilter>("all");
   const [sort, setSort] = useState<ConversationSort>("recent");
+  const [channelFilter, setChannelFilter] = useState<"all" | "traffic" | "karrer">("all");
   const [search, setSearch] = useState("");
   const [attendants, setAttendants] = useState<Array<{ id: string; name: string }>>([]);
   const [assigning, setAssigning] = useState(false);
@@ -975,6 +977,8 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
     // Cliente apenas cadastrado (sem nenhuma mensagem) não é conversa: só aparece no chat se for buscado ou estiver aberto.
     if (!item.lastMessageAt && !searching && item.id !== selected?.id) return false;
     if (searching) return true;
+    if (channelFilter === "traffic" && item.instanceRef !== "env-default") return false;
+    if (channelFilter === "karrer" && item.instanceRef === "env-default") return false;
     const archivedLike = Boolean(item.archived) || Boolean(item.lostAt);
     const matchesArchive = filter === "archived" ? archivedLike : !archivedLike;
     const matchesFilter = filter === "archived" || filter === "all"
@@ -1003,7 +1007,11 @@ function ChatPage({ currentUser, conversations, selected, onSelect, onOpenLead, 
           <Chip active={filter === "hot"} onClick={() => setFilter("hot")}>Quentes</Chip>
           <Chip active={filter === "archived"} onClick={() => setFilter("archived")}>Arquivadas</Chip>
         </div>
-        <label className="conversation-sort"><span>Ordenar</span><select aria-label="Ordenar conversas" value={sort} onChange={(event) => setSort(event.target.value as ConversationSort)}><option value="recent">Mais recentes</option><option value="waiting">Maior espera</option></select><ChevronDown size={14} /></label>
+        <div className="conversation-channel-filter" role="group" aria-label="Filtrar por número">
+          <button type="button" className={`channel-chip channel-trafego ${channelFilter === "traffic" ? "active" : ""}`} aria-pressed={channelFilter === "traffic"} onClick={() => setChannelFilter(channelFilter === "traffic" ? "all" : "traffic")}><i />Tráfego</button>
+          <button type="button" className={`channel-chip channel-managed ${channelFilter === "karrer" ? "active" : ""}`} aria-pressed={channelFilter === "karrer"} onClick={() => setChannelFilter(channelFilter === "karrer" ? "all" : "karrer")}><i />Karrer</button>
+        </div>
+        <CompactSelect className="sort-picker" label="Ordenar" value={sort} icon={<ArrowDownUp size={17} />} options={[{ value: "recent", label: "Mais recentes" }, { value: "waiting", label: "Maior espera" }]} onChange={(value) => setSort(value as ConversationSort)} />
         <div className="conversation-scroll">
           {filtered.map((conversation) => <ConversationRow key={conversation.id} conversation={conversation} channelLabel={channels.find((channel) => channel.instanceRef === conversation.instanceRef)?.label ?? (conversation.instanceRef === "env-default" ? "Tráfego" : "Canal Z-API")} active={selected?.id === conversation.id} now={now} onClick={() => onSelect(conversation.id)} />)}
           {filtered.length === 0 && <div className="conversation-empty"><span><MessageCircle size={19} /></span><strong>Nenhuma conversa</strong><p>{search || filter !== "all" ? "Tente alterar os filtros ou a busca." : "As novas conversas do WhatsApp aparecerão aqui."}</p></div>}
@@ -4895,7 +4903,7 @@ function CompactSelect({ className, label, value, options, disabled, icon, onCha
   return <div ref={rootRef} className={`compact-select ${className} ${open ? "open" : ""}`}>
     <button type="button" className="compact-select-trigger" aria-label={label} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} onClick={() => setOpen((current) => !current)}>
       {icon && <span className="compact-select-icon">{icon}</span>}
-      <span className="compact-select-copy"><small>{label === "Direcionar atendimento" ? "Atendente" : label === "Canal" ? "Canal" : "Status"}</small><strong>{selected?.label ?? "Selecione"}</strong></span>
+      <span className="compact-select-copy"><small>{label === "Direcionar atendimento" ? "Atendente" : label === "Canal" ? "Canal" : label === "Ordenar" ? "Ordenar por" : "Status"}</small><strong>{selected?.label ?? "Selecione"}</strong></span>
       <ChevronDown className="compact-select-chevron" size={15} />
     </button>
     {open && <div className="compact-select-menu" role="listbox" aria-label={`${label} — opções`}>{options.map((option) => <button type="button" role="option" aria-selected={option.value === value} className={option.value === value ? "selected" : ""} key={option.value || "empty"} onClick={() => { onChange(option.value); setOpen(false); }}><span>{option.label}</span><Check size={15} /></button>)}</div>}
