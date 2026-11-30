@@ -14,7 +14,8 @@ const MAX_QUANTITY = 50;
 
 /** Etapa do lead → tipo de contrato que ela representa (encaminhado ao Jurídico implica contrato assinado). */
 export function contractKindForStage(stage: string | null | undefined): ContractKind | null {
-  if (stage === "contract_sent") return "sent";
+  // Na prática da equipe, "Aguardando contrato" = contrato já enviado ao cliente, aguardando assinatura.
+  if (stage === "contract_sent" || stage === "awaiting_contract") return "sent";
   if (stage === "contract_signed" || stage === "forwarded_legal") return "signed";
   return null;
 }
@@ -62,7 +63,7 @@ export async function contractCounts(env: AppEnv, channelId: string): Promise<{ 
   return result;
 }
 
-interface EventRow { id: string; kind: ContractKind; quantity: number; channelId: string; contactId: string | null; instanceRef: string | null; createdAt: string; day: string; clientName: string | null; clientPhone: string | null; byName: string | null; source: string }
+interface EventRow { stage?: string | null; lostAt?: string | null; id: string; kind: ContractKind; quantity: number; channelId: string; contactId: string | null; instanceRef: string | null; createdAt: string; day: string; clientName: string | null; clientPhone: string | null; byName: string | null; source: string }
 
 function isDay(value: string | null): value is string { return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T12:00:00Z`))); }
 function addDays(day: string, delta: number): string { return new Date(Date.parse(`${day}T12:00:00Z`) + delta * 86_400_000).toISOString().slice(0, 10); }
@@ -119,6 +120,8 @@ export function buildContractsReport(rows: EventRow[], input: { from: string; to
   const pending: ContractsReport["pending"] = [];
   for (const [, entry] of byChannel) {
     if (!entry.sent) continue;
+    // Lead perdido ou sem viabilidade não está mais aguardando assinatura.
+    if (entry.sent.lostAt || entry.sent.stage === "not_viable") continue;
     const signed = entry.signed?.quantity ?? 0;
     const missing = Math.max(0, entry.sent.quantity - signed);
     if (!missing) continue;
@@ -155,8 +158,8 @@ export async function contractsReport(env: AppEnv, url: URL): Promise<Response> 
   const originParam = url.searchParams.get("origin");
   const origin: ContractOrigin = originParam === "traffic" || originParam === "karrer" ? originParam : "all";
   const result = await env.DB.prepare(`SELECT e.id, e.kind, e.quantity, e.channel_id AS channelId, e.contact_id AS contactId, e.instance_ref AS instanceRef, e.created_at AS createdAt,
-      e.occurred_on AS day, COALESCE(NULLIF(TRIM(ct.name), ''), ct.phone) AS clientName, ct.phone AS clientPhone, u.name AS byName, e.source
-    FROM contract_events e LEFT JOIN contacts ct ON ct.id = e.contact_id LEFT JOIN users u ON u.id = e.created_by
+      e.occurred_on AS day, COALESCE(NULLIF(TRIM(ct.name), ''), ct.phone) AS clientName, ct.phone AS clientPhone, u.name AS byName, e.source, ch.stage AS stage, ch.lost_at AS lostAt
+    FROM contract_events e LEFT JOIN contacts ct ON ct.id = e.contact_id LEFT JOIN users u ON u.id = e.created_by LEFT JOIN conversation_channels ch ON ch.id = e.channel_id
     ORDER BY e.created_at DESC LIMIT 6000`).all<EventRow>();
   const rows = result.results ?? [];
   // "Todo o período": começa no primeiro contrato registrado.

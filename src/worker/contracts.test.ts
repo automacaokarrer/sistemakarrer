@@ -31,7 +31,8 @@ const row = (over: Partial<Parameters<typeof buildContractsReport>[0][number]>) 
 describe("contratos: registro", () => {
   it("quantidade e etapa", () => {
     expect([contractQuantity(3), contractQuantity("2"), contractQuantity(0), contractQuantity(51), contractQuantity(1.5), contractQuantity(undefined)]).toEqual([3, 2, null, null, null, null]);
-    expect([contractKindForStage("contract_sent"), contractKindForStage("contract_signed"), contractKindForStage("forwarded_legal"), contractKindForStage("awaiting_contract")]).toEqual(["sent", "signed", "signed", null]);
+    expect([contractKindForStage("contract_sent"), contractKindForStage("contract_signed"), contractKindForStage("forwarded_legal"), contractKindForStage("awaiting_contract")]).toEqual(["sent", "signed", "signed", "sent"]); // "Aguardando contrato" = enviado
+    expect(contractKindForStage("contract_received")).toBeNull();
     expect(manausDay(new Date("2026-12-01T02:00:00Z"))).toBe("2026-11-30"); // 22h de Manaus ainda é dia 30
   });
 
@@ -104,6 +105,26 @@ describe("contratos: relatório", () => {
     const body = await (await contractsReport(env, new URL("https://crm.test/api/contracts/report?origin=traffic"))).json() as ReturnType<typeof buildContractsReport>;
     expect(body.cards.signedToday).toBe(2);
     expect(body.signed[0]).toMatchObject({ clientName: "Cliente Real", quantity: 2, origin: "traffic", byName: "Ana" });
+  });
+});
+
+describe("contratos enviados: 'Aguardando contrato' e a migration 0088", () => {
+  it("clientes hoje em 'Aguardando contrato' entram como enviados; perdido/sem viabilidade não aparecem como pendentes", async () => {
+    const { sqlite, env, addClient } = setup();
+    const a = addClient("20", "Aguardando A");
+    const b = addClient("21", "Aguardando B (perdido)");
+    addClient("22", "Recebido");
+    sqlite.prepare("UPDATE conversation_channels SET stage = 'awaiting_contract' WHERE id IN (?, ?)").run(a.channelId, b.channelId);
+    sqlite.prepare("UPDATE conversation_channels SET stage = 'contract_received' WHERE id = 'ch-22'").run();
+    sqlite.prepare("INSERT INTO audit_logs (id, action, entity_type, entity_id, metadata_json, created_at) VALUES ('w1', 'lead.stage.update', 'conversation', ?, '{\"stage\":\"awaiting_contract\"}', '2026-11-12T15:00:00Z')").run(a.channelId);
+    sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0088_contract_sent_backfill.sql"), "utf8"));
+    expect(sqlite.prepare("SELECT channel_id AS c, kind, quantity, occurred_on AS d FROM contract_events ORDER BY channel_id").all()).toEqual([
+      { c: "ch-20", kind: "sent", quantity: 1, d: "2026-11-12" }, { c: "ch-21", kind: "sent", quantity: 1, d: expect.any(String) },
+    ]);
+    sqlite.prepare("UPDATE conversation_channels SET lost_at = '2026-11-20T12:00:00Z' WHERE id = ?").run(b.channelId);
+    const body = await (await contractsReport(env, new URL("https://crm.test/api/contracts/report?all=1"))).json() as ReturnType<typeof buildContractsReport>;
+    expect(body.pending.map((item) => item.clientName)).toEqual(["Aguardando A"]);
+    expect(body.cards.pendingContracts).toBe(1);
   });
 });
 
