@@ -1890,3 +1890,38 @@ body {
   .conversation-panel .composer-message-field { order: 6; flex: 1 1 100%; }
   .conversation-panel .composer .send-button { order: 5; margin-left: auto; width: 44px; height: 44px; }
 }
+
+/* Prévia de arquivos/áudio antes de enviar: segue os tokens do tema (claro e escuro) e não vaza por cima do botão de remover. */
+.attachment-preview { gap: 20px; border-top-color: var(--theme-border); background: var(--theme-surface-soft); box-shadow: 0 -10px 28px var(--theme-shadow); }
+.attachment-preview .attachment-preview-item { border-color: var(--theme-border); background: var(--theme-surface); color: var(--theme-text); }
+.attachment-preview .attachment-preview-item.audio { flex: 1 1 440px; min-width: min(440px, 82vw); max-width: 560px; padding: 8px 10px 8px 8px; gap: 10px; border-radius: 18px; }
+.attachment-preview .attachment-preview-item.audio .attachment-preview-content { flex: 1; }
+.attachment-preview .attachment-preview-item.audio .attachment-remove { position: static; flex: none; }
+.attachment-preview .attachment-remove { background: var(--theme-control); color: var(--theme-text-muted); border: 1px solid var(--theme-border); cursor: pointer; transition: background .15s ease, color .15s ease; }
+.attachment-preview .attachment-remove:hover:not(:disabled) { background: var(--theme-danger-soft); color: var(--theme-text-strong); }
+.attachment-preview .audio-preview-player { display: grid; grid-template-columns: 44px 32px minmax(0, 1fr); width: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.attachment-preview .audio-preview-mic { background: var(--theme-accent-soft); color: var(--theme-accent); }
+.attachment-preview .audio-preview-play { background: linear-gradient(135deg, #f0cf86, #c9972f); color: #2b1f08; box-shadow: 0 6px 16px rgb(201 151 47 / 28%); }
+.attachment-preview .audio-preview-play:hover { background: linear-gradient(135deg, #f6d994, #d4a23a); }
+.attachment-preview .audio-preview-body strong { color: var(--theme-text-strong); white-space: nowrap; }
+.attachment-preview .audio-preview-body small { color: var(--theme-text-muted); white-space: nowrap; }
+.attachment-preview .audio-preview-track { grid-template-columns: minmax(80px, 1fr) auto; }
+.attachment-preview .audio-preview-track input { background: linear-gradient(to right, var(--theme-accent) var(--audio-progress), var(--theme-border-strong) var(--audio-progress)); }
+.attachment-preview .audio-preview-track input::-webkit-slider-thumb { border-color: var(--theme-surface); background: var(--theme-accent); }
+.attachment-preview .audio-preview-track input::-moz-range-thumb { border-color: var(--theme-surface); background: var(--theme-accent); }
+.attachment-preview .audio-preview-track time { color: var(--theme-text-muted); font-size: 11px; }
+.attachment-preview .attachment-copy strong { color: var(--theme-text-strong); }
+.attachment-preview .attachment-copy small, .attachment-preview-actions > span { color: var(--theme-text-muted); }
+.attachment-preview-actions { flex: none; gap: 10px; }
+.attachment-preview-actions > span { font-size: 12px; }
+.attachment-preview-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 18px; border-radius: 12px; font-size: 14px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.attachment-preview-actions button.outline { border: 1px solid var(--theme-border-strong); background: var(--theme-control); color: var(--theme-text); }
+.attachment-preview-actions button.outline:hover:not(:disabled) { background: var(--theme-control-hover); }
+.attachment-preview-actions button.primary { border: 0; background: linear-gradient(135deg, #f0cf86, #c9972f); color: #2b1f08; box-shadow: 0 6px 18px rgb(201 151 47 / 30%); }
+.attachment-preview-actions button.primary:hover:not(:disabled) { filter: brightness(1.06); }
+.attachment-preview-actions button:disabled { opacity: .6; cursor: not-allowed; }
+@media (max-width: 760px) {
+  .attachment-preview .attachment-preview-item.audio { flex-basis: 100%; min-width: 0; max-width: none; }
+  .attachment-preview .audio-preview-mic { display: none; }
+  .attachment-preview .audio-preview-player { grid-template-columns: 44px minmax(0, 1fr); }
+}
