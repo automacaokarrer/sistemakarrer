@@ -1,0 +1,137 @@
+import fs from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+
+const now = new Date().toISOString();
+
+function contractSvg(): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1200" viewBox="0 0 900 1200"><rect width="900" height="1200" fill="#fff"/>
+  <text x="60" y="110" font-family="Arial" font-size="26" font-weight="700">CUSTO EFETIVO TOTAL    PROPOSTA 122988625</text>
+  <text x="60" y="140" font-family="Arial" font-size="15">CRÉDITO DO TRABALHADOR - NOVO DIGITAL  CONTRATO 267786880000</text>
+  <rect x="60" y="170" width="480" height="440" fill="none" stroke="#999"/>
+  ${["Contrato                         122988625", "Valor liberado ao cliente      R$ 731,78", "Quitação da dívida              R$ 0,00", "Tarifa de cadastro               R$ 0,00", "Seguro Prestamista                R$ 95,13", "IOF                                      R$ 23,40", "Total financiado                R$ 850,31"].map((line, index) => `<text x="76" y="${210 + index * 58}" font-family="Arial" font-size="19">${line}</text>`).join("")}
+  <text x="60" y="760" font-family="Arial" font-size="14" fill="#888">(restante da página do contrato)</text></svg>`;
+}
+
+const izaura = {
+  court: "SANTA CECÍLIA/SC",
+  author: { name: "IZAURA GONÇALVES DOS SANTOS", cpf: "114.113.479-94", rg: "7265089 SSP/SC", gender: "F", maritalStatus: "Solteira", profession: "Atendente", street: "Rua VICENTE ALVES DA SILVA, 23 FUNDOS", district: "MARCLIANO FERNANDES", zip: "89540-000", city: "SANTA CECÍLIA", state: "SC" },
+  bank: { name: "FACTA FINANCEIRA S.A. CRÉDITO, FINANCIAMENTO E INVESTIMENTO", companyType: "Sociedade Anônima Fechada", cnpj: "15.581.638/0001-30", address: "Rua dos Andradas, n° 1409, Sala 701 e 702, bairro: Centro Histórico, Cep: 90020-011, Porto Alegre/RS" },
+  product: "Seguro Prestamista",
+  contracts: [{ contractNumber: "267786880000", proposalNumber: "122988625", insuranceCents: 9513, fileId: "f1", page: 1, crop: { x: 0.05, y: 0.08, w: 0.6, h: 0.42 }, highlight: { x: 0.07, y: 0.37, w: 0.55, h: 0.045 } }],
+};
+
+function detail(data: unknown, causeValueCents: number | null = null) {
+  return {
+    id: "c1", title: "Izaura Gonçalves", status: "read", createdBy: "admin-1", createdByName: "Ana Karrer", createdAt: now, updatedAt: now, readAt: now,
+    files: [{ id: "f1", fileName: "contrato-facta.pdf", mime: "application/pdf", size: 420_000, pages: 2, readPages: 2, pageList: [] }, { id: "f2", fileName: "rg.jpg", mime: "image/jpeg", size: 90_000, pages: 1, readPages: 1, pageList: [] }],
+    petitions: [{ id: "p1", position: 1, bankName: (data as typeof izaura).bank.name, bankCnpj: "15.581.638/0001-30", data, causeValueCents, reviewed: false, updatedAt: now }],
+  };
+}
+
+async function setup(page: Page, data: unknown, patches: unknown[]) {
+  await page.addInitScript(() => {
+    (window as unknown as { __printed: number }).__printed = 0; window.print = () => { (window as unknown as { __printed: number }).__printed += 1; };
+    // A emulação de mídia "print" dispara afterprint sozinha e desmontaria o documento: engole esse ouvinte.
+    const original = window.addEventListener.bind(window);
+    window.addEventListener = ((type: string, listener: EventListener, options?: unknown) => { if (type === "afterprint") return; original(type, listener, options as boolean); }) as typeof window.addEventListener;
+  });
+  await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
+  page.on("pageerror", (error) => console.log("PAGEERROR", error.message));
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  let current = detail(data);
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    let body: unknown = { ok: true };
+    if (url.pathname === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (url.pathname === "/api/initial-cases") body = { cases: [{ id: "c1", title: "Izaura Gonçalves", status: "read", createdByName: "Ana Karrer", updatedAt: now, files: 2, petitions: 1 }] };
+    else if (url.pathname === "/api/initial-cases/c1" && route.request().method() === "GET") body = current;
+    else if (/\/api\/initial-cases\/c1\/files\/f1\/content$/.test(url.pathname)) return route.fulfill({ contentType: "image/svg+xml", body: contractSvg() });
+    else if (/\/api\/initial-cases\/c1\/petitions\/p1$/.test(url.pathname) && route.request().method() === "PATCH") {
+      const sent = route.request().postDataJSON() as { data?: unknown; causeValueCents?: number | null };
+      patches.push(sent);
+      current = detail(sent.data ?? data, sent.causeValueCents ?? null);
+      body = current;
+    } else if (url.pathname === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (url.pathname === "/api/contacts") body = { contacts: [] };
+    else if (url.pathname === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
+    else if (url.pathname === "/api/processes/alerts") body = { alerts: [] };
+    else if (url.pathname === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Agentes", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Inicial de venda casada" })).toBeVisible();
+  await page.locator(".ia-cases li button").first().click();
+  await expect(page.locator(".ia-editor")).toBeVisible();
+}
+
+test("agente de inicial: revisão, valor da causa manual, recorte do contrato e geração do PDF", async ({ page }, testInfo) => {
+  const patches: Array<{ data?: unknown; causeValueCents?: number | null; reviewed?: boolean }> = [];
+  await setup(page, izaura, patches);
+  await expect(page.locator(".ia-files li")).toHaveCount(2);
+  await expect(page.locator(".ia-crop-preview img")).toBeVisible(); // recorte do quadro aplicado
+  const generate = page.getByRole("button", { name: "Gerar PDF" });
+  await expect(generate).toBeDisabled(); // falta o valor da causa
+  await expect(page.locator(".ia-missing")).toContainText("Informe o valor da causa");
+  await expect(page.getByLabel("Valor da causa")).toHaveValue(""); // nunca vem preenchido
+  await expect(page.locator(".ia-cause small")).toContainText("R$ 190,26");
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${testInfo.project.name}-ia-editor-${process.env.UI_THEME ?? "dark"}.png`, fullPage: true });
+
+  await page.getByLabel("Valor da causa").fill("20.190,26");
+  await expect(generate).toBeEnabled();
+  await generate.click();
+  await expect.poll(() => patches.length).toBeGreaterThan(0);
+  expect(patches.at(-1)?.causeValueCents).toBe(2019026);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+
+  await page.getByRole("button", { name: "Ver petição" }).click();
+  const sheet = page.locator(".ia-sheet");
+  await expect(sheet).toContainText("AO DOUTO JUÍZO DA __ VARA DO JUIZADO ESPECIAL CÍVEL DA COMARCA DE SANTA CECÍLIA/SC");
+  await expect(sheet).toContainText("IZAURA GONÇALVES DOS SANTOS");
+  await expect(sheet).toContainText("1 contrato de empréstimo consignado");
+  await expect(sheet).toContainText("R$ 95,13 (noventa e cinco reais, e treze centavos)");
+  await expect(sheet).toContainText("R$ 190,26 (cento e noventa reais, e vinte e seis centavos)");
+  await expect(sheet).toContainText("R$ 20.190,26 (vinte mil, cento e noventa reais, e vinte e seis centavos)");
+  await expect(sheet).not.toContainText("105,84");
+  await expect(sheet).not.toContainText("121824094");
+  await expect(sheet).not.toContainText("em ambas situações");
+  await expect(sheet.locator(".ip-figure img")).toBeVisible();
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${testInfo.project.name}-ia-preview-${process.env.UI_THEME ?? "dark"}.png` });
+});
+
+test("agente de inicial: vários contratos do mesmo banco, autor masculino e geração do PDF paginado com timbrado repetido", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "PDF só no desktop");
+  const patches: unknown[] = [];
+  const many = { ...izaura, author: { ...izaura.author, name: "JOSÉ DE SOUZA LIMA", gender: "M", maritalStatus: "Casado", profession: "Pedreiro" }, contracts: [izaura.contracts[0], { ...izaura.contracts[0], contractNumber: "555111", proposalNumber: "999", insuranceCents: 5000 }, { ...izaura.contracts[0], contractNumber: "777222", proposalNumber: null, insuranceCents: 12345 }] };
+  await setup(page, many, patches);
+  await page.getByLabel("Valor da causa").fill("22.000,00");
+  await page.getByRole("button", { name: "Ver petição" }).click();
+  const sheet = page.locator(".ia-sheet");
+  await expect(sheet).toContainText("3 (três) contratos de empréstimo consignado, aos quais fora vinculada");
+  await expect(sheet).toContainText("Residente e Domiciliado na");
+  await expect(sheet).toContainText("o autor viu-se compelido");
+  await expect(sheet).toContainText("vinculados aos contratos nº 267786880000, 555111 e 777222");
+  await expect(sheet).toContainText("em nenhum dos contratos");
+  await expect(sheet).toContainText("R$ 268,58 (duzentos e sessenta e oito reais, e cinquenta e oito centavos)"); // 95,13 + 50,00 + 123,45
+  await expect(sheet).toContainText("R$ 537,16 (quinhentos e trinta e sete reais, e dezesseis centavos)"); // em dobro
+  await expect(sheet.locator(".ip-figure")).toHaveCount(3);
+  await page.getByRole("button", { name: "Fechar" }).click();
+
+  // PDF real: gera com o CSS de impressão e confere páginas e timbrado repetido em todas.
+  await page.getByRole("button", { name: "Gerar PDF" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+  await page.emulateMedia({ media: "print" });
+  const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
+  fs.writeFileSync("tmp/ia-sample.pdf", pdf);
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf), useSystemFonts: true }).promise;
+  expect(doc.numPages).toBeGreaterThan(8);
+  for (let number = 1; number <= doc.numPages; number += 1) {
+    // O timbrado usa espaçamento entre letras: compara sem espaços.
+    const text = (await (await doc.getPage(number)).getTextContent()).items.map((item) => ("str" in item ? item.str : "")).join("").replace(/\s+/g, "");
+    expect(text, `página ${number}`).toContain("ADVOCACIAECONSULTORIAJURÍDICA");
+    expect(text, `página ${number}`).toContain("BUSINESSTOWER");
+  }
+  expect((await (await doc.getPage(doc.numPages)).getTextContent()).items.map((item) => ("str" in item ? item.str : "")).join("").replace(/\s+/g, "")).toContain("OAB/AM6.310");
+});

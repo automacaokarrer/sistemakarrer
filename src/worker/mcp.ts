@@ -18,6 +18,7 @@ const SERVER_INSTRUCTIONS = [
   "Análise de uma intimação: leia com ler_intimacao (use consultar_djen_processo para o histórico completo no DJEN); identifique a decisão do juiz e o prazo determinado; confirme as datas com calcular_prazo (regras do sistema); com 'Permitir ações' ligado na conexão, registre com sugerir_prazo (fica como SUGESTÃO para a Dra. Kariny validar). O modelo (template) de prazo do escritório será definido depois.",
   "Distribuição de tarefas: 1) listar_equipe; 2) propor_distribuicao_de_tarefas (só grava um plano); 3) MOSTRE a prévia à Dra. Kariny e pergunte se ela autoriza; 4) só com autorização expressa chame executar_distribuicao_de_tarefas, que cria as tarefas vinculadas ao processo da intimação e avisa cada responsável no chat interno.",
   "Os prazos do CRM são sugestões até a validação jurídica ('prazo_legal_confirmado'). Nunca afirme que um prazo é definitivo sem essa confirmação; indique a conferência no processo.",
+  "Petição inicial de venda casada (página Agentes do sistema): 1) inicial_casos; 2) para cada arquivo do caso, inicial_ler_arquivo em lotes de até 6 páginas (siga proxima_pagina); 3) inicial_salvar_dados com os DADOS extraídos (uma petição por banco/CNPJ; vários contratos do mesmo banco na mesma petição). Você não redige a petição: o sistema monta o PDF no timbrado. Nunca invente dados ausentes e nunca informe o valor da causa (o advogado digita na tela).",
 ].join("\n");
 
 function rpcResult(id: unknown, result: unknown): Record<string, unknown> {
@@ -52,6 +53,12 @@ async function handleMessage(env: AppEnv, principal: McpPrincipal, message: unkn
     await audit(env, principal.user, "mcp.tool", "mcp_tool", name, { client: principal.clientName }).catch(() => undefined);
     try {
       const result = await callMcpTool(env, principal, name, args);
+      // Ferramentas que devolvem imagens (ex.: inicial_ler_arquivo) entregam os blocos prontos em __content; o resumo segue como texto.
+      const extra = result && typeof result === "object" && Array.isArray((result as { __content?: unknown }).__content) ? (result as { __content: unknown[] }).__content : null;
+      if (extra) {
+        const { __content: _omit, ...summary } = result as Record<string, unknown>;
+        return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(summary) }, ...extra], structuredContent: summary, isError: false });
+      }
       return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result, isError: false });
     } catch (reason) {
       const text = reason instanceof HttpError ? reason.message : "Erro interno ao executar a ferramenta.";

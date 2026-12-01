@@ -11,6 +11,7 @@ import "./legal.css";
 import "./modal-theme.css";
 import "./welcome.css";
 import "./theme.css";
+import "./initial-agent.css";
 import "./publication-cards-v2.css";
 import "./api-hub.css";
 import "./api-hub-dark.css";

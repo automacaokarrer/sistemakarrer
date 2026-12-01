@@ -2,6 +2,7 @@
 // Nenhuma ferramenta altera intimações, processos, tarefas ou conversas, e nenhuma envia mensagem a clientes.
 
 import { getApiHubSecret } from "./api-hub-secrets";
+import { mcpInitialCases, mcpReadInitialFile, mcpSaveInitialPetitions } from "./initial-agent";
 import { HttpError } from "./http";
 import {
   computeDeadlineDates, createPublicationTask, criminalConditionSql, djenQueryByCnj, extractDeadline, findDeadlineRule, heuristicAnalysis, manausDate, processSuggestionsFor, publicationUrgencyLevel, suggestDeadlineFromAnalysis, mapPublication, normalizeCnj, publicationColumns, scopeWhere, type PublicationRow,
@@ -198,6 +199,83 @@ export const mcpTools: McpToolDefinition[] = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  {
+    name: "inicial_casos",
+    title: "Casos de petição inicial",
+    description: "Lista os casos da página Agentes → Inicial de venda casada com os documentos do cliente já enviados (por padrão só os que aguardam leitura). Cada caso traz caso_id, nome, situação e os arquivos (arquivo_id, nome, páginas). Use quando o usuário pedir 'gerar a inicial de <cliente>' ou 'processar as iniciais pendentes'. Depois leia cada arquivo com inicial_ler_arquivo e devolva os dados com inicial_salvar_dados.",
+    inputSchema: { type: "object", properties: { apenas_pendentes: { type: "boolean", description: "true (padrão) = só os que aguardam leitura; false = todos os recentes." } }, additionalProperties: false },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "inicial_ler_arquivo",
+    title: "Ler documento de um caso",
+    description: "Lê as páginas de um documento do caso (RG/CNH, comprovante de residência, contrato do banco, extrato). Cada página vem com o TEXTO extraído e a IMAGEM da página. Leia até 6 páginas por chamada e siga 'proxima_pagina' até acabar. Em fotos de documentos (RG/CNH) leia pela imagem. No contrato, localize o quadro 'Custo Efetivo Total' / resumo da operação com a linha do produto cobrado (ex.: Seguro Prestamista) e anote arquivo_id, a página e a posição do quadro.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        caso_id: { type: "string" },
+        arquivo_id: { type: "string" },
+        pagina_inicial: { type: "integer", minimum: 1, description: "Primeira página a ler (padrão 1)." },
+        quantidade: { type: "integer", minimum: 1, maximum: 6, description: "Quantas páginas (padrão 3, máximo 6)." },
+        incluir_imagem: { type: "boolean", description: "false = só texto (mais leve), quando o texto já basta." },
+      },
+      required: ["caso_id", "arquivo_id"],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "inicial_salvar_dados",
+    title: "Salvar dados da petição inicial",
+    description: "Grava os dados extraídos dos documentos para a petição inicial de venda casada. O sistema monta o PDF no papel timbrado do escritório: você NÃO redige a petição, só devolve dados. Regras: (1) UMA petição por banco (CNPJ); contratos do mesmo banco vão juntos em 'contratos' (pode haver 1, 2, 3 ou mais); contratos de outro banco viram outra petição; (2) 'comarca' é a cidade/UF do domicílio da autora, no formato 'SANTA CECÍLIA/SC'; (3) valor_do_seguro em reais (número, ex.: 95.13), exatamente como aparece no contrato na linha do produto; (4) recorte_do_quadro e destaque_da_linha em frações de 0 a 1 da página (x, y = canto superior esquerdo; largura, altura): o recorte cobre o quadro inteiro do resumo do contrato e o destaque só a linha do produto cobrado; informe arquivo_id e pagina do contrato; (5) NUNCA invente dado ausente nos documentos: use texto vazio e avise o usuário; (6) NÃO informe o valor da causa: o advogado digita na tela. Exige 'Permitir ações' ligado na conexão.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        caso_id: { type: "string" },
+        peticoes: {
+          type: "array", minItems: 1, maxItems: 10,
+          items: {
+            type: "object",
+            properties: {
+              comarca: { type: "string", description: "Ex.: SANTA CECÍLIA/SC (cidade/UF do domicílio da autora)." },
+              produto: { type: "string", description: "Nome do produto cobrado, como no contrato (ex.: Seguro Prestamista)." },
+              autora: {
+                type: "object",
+                properties: {
+                  nome: { type: "string" }, cpf: { type: "string" }, rg: { type: "string", description: "Número e órgão emissor, ex.: 7265089 SSP/SC." },
+                  sexo: { type: "string", enum: ["F", "M"] }, estado_civil: { type: "string" }, profissao: { type: "string" },
+                  endereco: { type: "string", description: "Logradouro e número (com complemento)." }, bairro: { type: "string" }, cep: { type: "string" }, cidade: { type: "string" }, uf: { type: "string" },
+                },
+                required: ["nome", "cpf", "endereco", "cidade", "uf"],
+              },
+              banco: {
+                type: "object",
+                properties: { razao_social: { type: "string" }, tipo_sociedade: { type: "string", description: "Ex.: Sociedade Anônima Fechada." }, cnpj: { type: "string" }, endereco: { type: "string" } },
+                required: ["razao_social", "cnpj"],
+              },
+              contratos: {
+                type: "array", minItems: 1, maxItems: 20,
+                items: {
+                  type: "object",
+                  properties: {
+                    numero_contrato: { type: "string" }, numero_proposta: { type: "string" }, valor_do_seguro: { type: "number", description: "Em reais. Ex.: 95.13" },
+                    arquivo_id: { type: "string" }, pagina: { type: "integer", minimum: 1 },
+                    recorte_do_quadro: { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, largura: { type: "number" }, altura: { type: "number" } }, required: ["x", "y", "largura", "altura"] },
+                    destaque_da_linha: { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, largura: { type: "number" }, altura: { type: "number" } }, required: ["x", "y", "largura", "altura"] },
+                  },
+                  required: ["numero_contrato", "valor_do_seguro", "arquivo_id", "pagina"],
+                },
+              },
+            },
+            required: ["comarca", "autora", "banco", "contratos"],
+          },
+        },
+      },
+      required: ["caso_id", "peticoes"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
 
@@ -749,6 +827,14 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "propor_distribuicao_de_tarefas": return proposePlanTool(env, principal, args);
     case "executar_distribuicao_de_tarefas": return executePlanTool(env, principal, args);
     case "enviar_relatorio_whatsapp": return sendReportTool(env, principal, args);
+    case "inicial_casos": return mcpInitialCases(env, args);
+    case "inicial_ler_arquivo": {
+      const { summary, blocks } = await mcpReadInitialFile(env, args);
+      return { ...summary, __content: blocks };
+    }
+    case "inicial_salvar_dados":
+      if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
+      return mcpSaveInitialPetitions(env, user, args);
     default: throw new HttpError(`Ferramenta desconhecida: ${name}`, 404);
   }
 }

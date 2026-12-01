@@ -62,6 +62,7 @@ import { sendStalledReports } from "./stalled-report";
 import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
 import { listZApiChannels } from "./zapi-channels";
 import { handleMcpRoute } from "./mcp";
+import { createInitialCase, deleteInitialCase, deleteInitialFile, downloadInitialFile, getInitialCase, listInitialCases, requireInitialAccess, setInitialCaseStatus, updateInitialPetition, uploadInitialFile, uploadInitialPage } from "./initial-agent";
 import { clientIp, consumeHit } from "./rate-limit";
 import { appOrigin, listMcpConnections, revokeMcpConnection, setMcpConnectionActions } from "./mcp-oauth";
 import { getMaintenanceSettings, isMaintenanceActive, updateMaintenanceSettings } from "./maintenance";
@@ -150,6 +151,31 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && mcpRevoke) {
     await revokeMcpConnection(env, user, decodeURIComponent(mcpRevoke[1]));
     return json({ ok: true });
+  }
+  if (pathname.startsWith("/api/initial-cases")) {
+    requireInitialAccess(user);
+    if (method === "GET" && pathname === "/api/initial-cases") return listInitialCases(env);
+    if (method === "POST" && pathname === "/api/initial-cases") return createInitialCase(request, env, user);
+    const initialCase = routeMatch(pathname, /^\/api\/initial-cases\/([^/]+)$/);
+    if (initialCase) {
+      const caseId = decodeURIComponent(initialCase[1]);
+      if (method === "GET") return getInitialCase(env, caseId);
+      if (method === "PATCH") return setInitialCaseStatus(request, env, user, caseId);
+      if (method === "DELETE") return deleteInitialCase(env, user, caseId);
+    }
+    const initialFiles = routeMatch(pathname, /^\/api\/initial-cases\/([^/]+)\/files$/);
+    if (method === "POST" && initialFiles) return uploadInitialFile(request, env, user, decodeURIComponent(initialFiles[1]), url);
+    const initialFile = routeMatch(pathname, /^\/api\/initial-cases\/([^/]+)\/files\/([^/]+)$/);
+    if (method === "DELETE" && initialFile) return deleteInitialFile(env, user, decodeURIComponent(initialFile[1]), decodeURIComponent(initialFile[2]));
+    const initialPage = routeMatch(pathname, /^\/api\/initial-cases\/([^/]+)\/files\/([^/]+)\/pages\/(\d+)$/);
+    if (method === "POST" && initialPage) return uploadInitialPage(request, env, decodeURIComponent(initialPage[1]), decodeURIComponent(initialPage[2]), Number(initialPage[3]));
+    const initialContent = routeMatch(pathname, /^\/api\/initial-cases\/([^/]+)\/files\/([^/]+)\/content$/);
+    if (method === "GET" && initialContent) {
+      const page = url.searchParams.get("page");
+      return downloadInitialFile(env, decodeURIComponent(initialContent[1]), decodeURIComponent(initialContent[2]), page ? Math.max(1, Math.trunc(Number(page)) || 1) : null);
+    }
+    const initialPetition = routeMatch(pathname, /^\/api\/initial-cases\/([^/]+)\/petitions\/([^/]+)$/);
+    if (method === "PATCH" && initialPetition) return updateInitialPetition(request, env, user, decodeURIComponent(initialPetition[1]), decodeURIComponent(initialPetition[2]));
   }
   if (pathname.startsWith("/api/api-hub/")) requireAdmin(user);
   if (method === "GET" && pathname === "/api/api-hub/summary") return getApiHubSummary(env);
