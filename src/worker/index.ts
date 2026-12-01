@@ -938,7 +938,13 @@ export default {
       const mcpResponse = await handleMcpRoute(request, env);
       if (mcpResponse) return mcpResponse;
       if ((request.method === "GET" || request.method === "HEAD") && !pathname.startsWith("/api/")) {
-        return await env.ASSETS.fetch(request);
+        const response = await env.ASSETS.fetch(request);
+        // Arquivo de /assets/ que não existe (ex.: instante de um deploy) cai no fallback do app e voltaria como HTML com cache de 1 ano
+        // (CSS/JS "quebrados" para todos). Aqui vira 404 sem cache, para nunca ser guardado no edge nem no service worker.
+        if (pathname.startsWith("/assets/") && /text\/html/i.test(response.headers.get("Content-Type") ?? "")) {
+          return new Response("Arquivo não encontrado.", { status: 404, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" } });
+        }
+        return response;
       }
       return await routeApi(request, env, ctx);
     } catch (reason) {

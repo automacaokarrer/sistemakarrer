@@ -1,4 +1,4 @@
-const CACHE = "karrer-shell-v4";
+const CACHE = "karrer-shell-v5";
 const SHELL = ["/", "/manifest.webmanifest", "/karrer-icon.png"];
 const MAX_ASSETS = 80;
 
@@ -23,7 +23,9 @@ self.addEventListener("fetch", (event) => {
       const hit = await cache.match(event.request);
       if (hit) return hit;
       const response = await fetch(event.request);
-      if (response.ok) {
+      // Nunca guarda HTML no lugar de CSS/JS (fallback do app durante um deploy): ficava preso e quebrava a tela inteira.
+      const isHtml = /text\/html/i.test(response.headers.get("content-type") ?? "");
+      if (response.ok && !isHtml) {
         await cache.put(event.request, response.clone());
         const keys = await cache.keys();
         const assets = keys.filter((request) => new URL(request.url).pathname.startsWith("/assets/"));

@@ -163,3 +163,5 @@
 .ia-editor input, .ia-editor select, .ia-new input { width: 100%; min-width: 0; box-sizing: border-box; }
 .ia-contract-fields > button { grid-column: 1 / -1; justify-self: start; white-space: nowrap; }
 .ia-contract-fields > .ia-danger { grid-column: auto; }
+
+.ia-page { isolation: isolate; }
