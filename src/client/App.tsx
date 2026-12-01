@@ -109,7 +109,7 @@ const ControladoriaPage = lazy(() => import("./ControladoriaPage").then((module)
 const PublicationsPage = lazy(() => import("./PublicationsPage").then((module) => ({ default: module.PublicationsPage })));
 const ProcessesPage = lazy(() => import("./ProcessesPage").then((module) => ({ default: module.ProcessesPage })));
 const LegalPage = lazy(() => import("./LegalPage").then((module) => ({ default: module.LegalPage })));
-const InitialAgentPage = lazy(() => import("./InitialAgentPage").then((module) => ({ default: module.InitialAgentPage })));
+const AgentsPage = lazy(() => import("./AgentsPage").then((module) => ({ default: module.AgentsPage })));
 const ContractsPage = lazy(() => import("./ContractsPage").then((module) => ({ default: module.ContractsPage })));
 const ApiHubPage = lazy(() => import("./ApiHubPage").then((module) => ({ default: module.ApiHubPage })));
 const AccessoryProcessesPage = lazy(() => import("./AccessoryProcessesPage").then((module) => ({ default: module.AccessoryProcessesPage })));
@@ -559,7 +559,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "drive" && (user.permissions.drive || user.role === "admin") && <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => navigate(user.permissions.leads ? "leads" : "clients")} />}
         {view === "calendar" && (user.permissions.agenda || user.role === "admin") && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "contracts" && user.permissions.leads && <ContractsPage />}
-        {view === "agents" && (user.permissions.legal || user.role === "admin") && <InitialAgentPage />}
+        {view === "agents" && (user.permissions.legal || user.role === "admin") && <AgentsPage />}
         {view === "tasks" && (user.permissions.tasks || user.role === "admin") && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "publications" && (user.permissions.publications || user.role === "admin") && <PublicationsPage currentUser={user} />}
         {view === "controladoria" && (user.permissions.publications || user.role === "admin") && <ControladoriaPage renderProcessModal={user.permissions.processes || user.role === "admin" ? (processId, onClose) => <ProcessesPage modalOnly currentUser={user} contacts={contacts} initialProcessId={processId} onInitialProcessOpened={() => undefined} onModalClosed={onClose} taskEditor={user.permissions.tasks || user.role === "admin" ? (editor) => <ProcessTaskEditor currentUser={user} {...editor} /> : undefined} /> : undefined} canRunHistory={user.role === "admin"} onOpenPublications={() => navigate("publications")} onOpenProcess={user.permissions.processes || user.role === "admin" ? (processId) => { setProcessOpenId(processId); navigate("processes"); } : undefined} />}

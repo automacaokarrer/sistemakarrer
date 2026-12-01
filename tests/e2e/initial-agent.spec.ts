@@ -135,3 +135,66 @@ test("agente de inicial: vários contratos do mesmo banco, autor masculino e ger
   }
   expect((await (await doc.getPage(doc.numPages)).getTextContent()).items.map((item) => ("str" in item ? item.str : "")).join("").replace(/\s+/g, "")).toContain("OAB/AM6.310");
 });
+
+const PNG_1X1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+
+test("agente de inicial: abas por agente, novo caso com nome do cliente e envio de documentos (arrastar ou clicar)", async ({ page }, testInfo) => {
+  const calls: string[] = [];
+  let created: { title: string } | null = null;
+  await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const caseDetail = () => ({ id: "c2", title: created?.title ?? "", status: "draft", createdBy: "admin-1", createdByName: "Ana Karrer", createdAt: now, updatedAt: now, readAt: null, files: calls.some((call) => call.startsWith("POST /files")) ? [{ id: "f9", fileName: "rg.png", mime: "image/png", size: 70, pages: 1, readPages: 1, pageList: [] }] : [], petitions: [] });
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    let body: unknown = { ok: true };
+    if (url.pathname === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (url.pathname === "/api/initial-cases" && method === "POST") { created = route.request().postDataJSON() as { title: string }; calls.push("POST /cases"); body = caseDetail(); }
+    else if (url.pathname === "/api/initial-cases") body = { cases: created ? [{ id: "c2", title: created.title, status: "draft", createdByName: "Ana Karrer", updatedAt: now, files: 1, petitions: 0 }] : [] };
+    else if (url.pathname === "/api/initial-cases/c2/files" && method === "POST") { calls.push("POST /files"); body = { id: "f9", fileName: "rg.png", mime: "image/png", size: 70, pages: 1 }; }
+    else if (/\/api\/initial-cases\/c2\/files\/f9\/pages\/1$/.test(url.pathname)) { calls.push("POST /page"); body = { ok: true, page: 1 }; }
+    else if (url.pathname === "/api/initial-cases/c2") body = caseDetail();
+    else if (url.pathname === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (url.pathname === "/api/contacts") body = { contacts: [] };
+    else if (url.pathname === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
+    else if (url.pathname === "/api/processes/alerts") body = { alerts: [] };
+    else if (url.pathname === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Agentes", exact: true }).click();
+
+  // Abas por agente.
+  const tabs = page.getByRole("tab");
+  await expect(tabs).toHaveCount(2);
+  await expect(page.getByRole("tab", { name: /Inicial de venda casada/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: /Prazos/ })).toContainText("Em breve");
+
+  // Novo caso: nome do cliente + área de documentos já visíveis, com mãozinha no hover.
+  const drop = page.locator(".ia-drop");
+  await expect(page.getByLabel("Nome do cliente")).toBeVisible();
+  await expect(drop).toBeVisible();
+  await expect(drop).toHaveCSS("cursor", "pointer");
+  await expect(page.locator(".ia-guide li")).toHaveCount(4);
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${testInfo.project.name}-ia-new-${process.env.UI_THEME ?? "dark"}.png`, fullPage: true });
+
+  // Sem nome, não envia e avisa.
+  await page.getByLabel("Escolher documentos").setInputFiles({ name: "rg.png", mimeType: "image/png", buffer: PNG_1X1 });
+  await expect(page.locator(".ia-name small")).toContainText("Informe o nome do cliente");
+  expect(calls).toEqual([]);
+
+  // Com nome: cria o caso e envia o arquivo.
+  await page.getByLabel("Nome do cliente").fill("Izaura Gonçalves dos Santos");
+  await page.getByLabel("Escolher documentos").setInputFiles({ name: "rg.png", mimeType: "image/png", buffer: PNG_1X1 });
+  await expect.poll(() => calls).toEqual(["POST /cases", "POST /files", "POST /page"]);
+  expect(created).toMatchObject({ title: "Izaura Gonçalves dos Santos" });
+  await expect(page.locator(".ia-case-title h2")).toContainText("Izaura Gonçalves dos Santos"); // o cliente aparece no caso
+  await expect(page.locator(".ia-cases li button").first()).toContainText("Izaura Gonçalves dos Santos"); // e na lista
+  await expect(page.locator(".ia-files li")).toHaveCount(1);
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${testInfo.project.name}-ia-case-${process.env.UI_THEME ?? "dark"}.png`, fullPage: true });
+
+  // Outra aba.
+  await page.getByRole("tab", { name: /Prazos/ }).click();
+  await expect(page.getByRole("heading", { name: "Agente de prazos" })).toBeVisible();
+});

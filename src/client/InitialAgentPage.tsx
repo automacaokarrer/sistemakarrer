@@ -1,4 +1,4 @@
-import { Bot, CheckCircle2, ClipboardCopy, Download, Eye, FilePlus2, FileText, LoaderCircle, Plus, RefreshCw, Scissors, Trash2, UploadCloud, X } from "lucide-react";
+import { CheckCircle2, ClipboardCopy, Download, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Scissors, Trash2, UploadCloud, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
@@ -38,20 +38,59 @@ function fileSize(bytes: number): string {
 
 interface UploadItem { id: string; name: string; stage: string; done: number; total: number; error?: string }
 
+const DOCUMENT_GUIDE: Array<{ title: string; hint: string }> = [
+  { title: "RG ou CNH", hint: "frente e verso" },
+  { title: "Comprovante de residência", hint: "recente, no nome do cliente" },
+  { title: "Contrato do banco (CCB)", hint: "todas as páginas, de todos os contratos" },
+  { title: "Extrato / histórico de descontos", hint: "se houver" },
+];
+
+function shortDate(value: string): string {
+  const date = new Date(value.includes("T") ? value : `${value.replace(" ", "T")}Z`);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+/** Área de documentos: arrastar e soltar OU clicar para abrir o explorador de arquivos. */
+function DropZone({ onFiles, disabled, compact }: { onFiles: (files: File[]) => void; disabled?: boolean; compact?: boolean }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const open = () => { if (!disabled) inputRef.current?.click(); };
+  return <div className={`ia-drop${over ? " over" : ""}${disabled ? " disabled" : ""}${compact ? " compact" : ""}`} role="button" tabIndex={0} aria-label="Adicionar documentos do cliente"
+    onClick={open} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } }}
+    onDragOver={(event) => { event.preventDefault(); if (!disabled) setOver(true); }} onDragLeave={() => setOver(false)}
+    onDrop={(event) => { event.preventDefault(); setOver(false); if (!disabled) onFiles(Array.from(event.dataTransfer.files)); }}>
+    <span className="ia-drop-icon"><UploadCloud size={compact ? 24 : 34} /></span>
+    <strong>{over ? "Solte os arquivos aqui" : "Arraste os documentos do cliente para cá"}</strong>
+    <span className="ia-drop-or">ou <u>clique aqui para escolher no seu computador</u></span>
+    <small>PDF, JPG, PNG ou WEBP · até 20 MB cada · pode enviar vários de uma vez</small>
+    <span className="ia-drop-btn">Escolher arquivos</span>
+    <input ref={inputRef} type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" hidden aria-label="Escolher documentos"
+      onClick={(event) => event.stopPropagation()} onChange={(event) => { onFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+  </div>;
+}
+
+function DocumentGuide() {
+  return <ul className="ia-guide" aria-label="Documentos que você deve enviar">
+    {DOCUMENT_GUIDE.map((item) => <li key={item.title}><FileText size={15} /><span><b>{item.title}</b><small>{item.hint}</small></span></li>)}
+  </ul>;
+}
+
 export function InitialAgentPage() {
   const [cases, setCases] = useState<CaseSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | "new" | null>("new");
   const [detail, setDetail] = useState<CaseDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [newTitle, setNewTitle] = useState("");
+  const [nameError, setNameError] = useState("");
   const [uploads, setUploads] = useState<UploadItem[]>([]);
-  const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copied, setCopied] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const uploadingRef = useRef(false);
+  const caseId = selectedId && selectedId !== "new" ? selectedId : null;
 
   const loadCases = useCallback(async () => {
     try {
@@ -71,34 +110,35 @@ export function InitialAgentPage() {
   }, []);
 
   useEffect(() => { void loadCases(); }, [loadCases]);
-  useEffect(() => { setConfirmDelete(false); if (selectedId) void loadDetail(selectedId); else setDetail(null); }, [selectedId, loadDetail]);
+  useEffect(() => { setConfirmDelete(false); setRenaming(null); if (caseId) void loadDetail(caseId); else setDetail(null); }, [caseId, loadDetail]);
   // Atualiza sozinho (o Claude devolve os dados por fora da tela): a cada 6 s com a aba visível.
   useEffect(() => {
     const tick = () => {
       if (document.visibilityState !== "visible" || uploadingRef.current) return;
       void loadCases();
-      if (selectedId) void loadDetail(selectedId);
+      if (caseId) void loadDetail(caseId);
     };
     const timer = window.setInterval(tick, POLL_MS);
     document.addEventListener("visibilitychange", tick);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
-  }, [loadCases, loadDetail, selectedId]);
+  }, [loadCases, loadDetail, caseId]);
 
-  async function createCase() {
+  async function createCase(files: File[] = []) {
     const title = newTitle.trim();
-    if (!title || busy) return;
-    setBusy(true);
+    if (!title) { setNameError("Informe o nome do cliente para identificar esta inicial."); nameRef.current?.focus(); return; }
+    if (busy) return;
+    setBusy(true); setNameError("");
     try {
       const created = await api<unknown>("/api/initial-cases", { method: "POST", body: JSON.stringify({ title }) });
       if (!isCaseDetail(created)) throw new Error("Resposta inesperada ao criar o caso.");
-      setNewTitle(""); setError(""); await loadCases(); setSelectedId(created.id);
+      setNewTitle(""); setError(""); setDetail(created); setSelectedId(created.id); void loadCases();
+      if (files.length) void uploadFiles(created.id, files);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível criar o caso."); }
     finally { setBusy(false); }
   }
 
-  async function uploadFiles(files: File[]) {
-    if (!detail || !files.length) return;
-    const caseId = detail.id;
+  async function uploadFiles(targetId: string, files: File[]) {
+    if (!files.length) return;
     uploadingRef.current = true;
     for (const file of files) {
       const id = crypto.randomUUID();
@@ -110,7 +150,7 @@ export function InitialAgentPage() {
         const opened = await openDocument(file);
         try {
           patch({ stage: "Enviando o original…", total: opened.pages });
-          const response = await fetch(`/api/initial-cases/${encodeURIComponent(caseId)}/files?filename=${encodeURIComponent(file.name)}&pages=${opened.pages}`, { method: "POST", headers: { "Content-Type": mime }, body: file, credentials: "same-origin" });
+          const response = await fetch(`/api/initial-cases/${encodeURIComponent(targetId)}/files?filename=${encodeURIComponent(file.name)}&pages=${opened.pages}`, { method: "POST", headers: { "Content-Type": mime }, body: file, credentials: "same-origin" });
           const created = await response.json().catch(() => null) as { id?: string; error?: string } | null;
           if (!response.ok || !created?.id) throw new Error(created?.error ?? "Não foi possível enviar o arquivo.");
           for (let page = 1; page <= opened.pages; page += 1) {
@@ -119,7 +159,7 @@ export function InitialAgentPage() {
             const form = new FormData();
             form.set("text", prepared.text);
             if (prepared.image) form.set("image", prepared.image, `p${page}.jpg`);
-            const sent = await fetch(`/api/initial-cases/${encodeURIComponent(caseId)}/files/${encodeURIComponent(created.id)}/pages/${page}`, { method: "POST", body: form, credentials: "same-origin" });
+            const sent = await fetch(`/api/initial-cases/${encodeURIComponent(targetId)}/files/${encodeURIComponent(created.id)}/pages/${page}`, { method: "POST", body: form, credentials: "same-origin" });
             if (!sent.ok) throw new Error((await sent.json().catch(() => null) as { error?: string } | null)?.error ?? `Falha ao enviar a página ${page}.`);
           }
         } finally { opened.close(); }
@@ -127,18 +167,18 @@ export function InitialAgentPage() {
       } catch (reason) { patch({ stage: "Falhou", error: reason instanceof Error ? reason.message : "Falha ao processar o arquivo." }); }
     }
     uploadingRef.current = false;
-    await loadDetail(caseId); await loadCases();
+    await loadDetail(targetId); await loadCases();
     window.setTimeout(() => setUploads((current) => current.filter((item) => item.error)), 2500);
   }
 
-  async function setStatus(status: CaseStatus) {
-    if (!detail || busy) return;
+  async function patchCase(body: Record<string, unknown>) {
+    if (!detail || busy) return false;
     setBusy(true);
     try {
-      const data = await api<unknown>(`/api/initial-cases/${encodeURIComponent(detail.id)}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      const data = await api<unknown>(`/api/initial-cases/${encodeURIComponent(detail.id)}`, { method: "PATCH", body: JSON.stringify(body) });
       if (!isCaseDetail(data)) throw new Error("Resposta inesperada.");
-      setDetail(data); setError(""); void loadCases();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível atualizar o caso."); }
+      setDetail(data); setError(""); void loadCases(); return true;
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível atualizar o caso."); return false; }
     finally { setBusy(false); }
   }
 
@@ -150,50 +190,72 @@ export function InitialAgentPage() {
 
   async function deleteCase() {
     if (!detail) return;
-    try { await api(`/api/initial-cases/${encodeURIComponent(detail.id)}`, { method: "DELETE" }); setSelectedId(null); await loadCases(); }
+    try { await api(`/api/initial-cases/${encodeURIComponent(detail.id)}`, { method: "DELETE" }); setSelectedId("new"); await loadCases(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível apagar o caso."); }
   }
 
-  const request = detail ? `Gere a petição inicial de venda casada do caso "${detail.title}" (caso_id ${detail.id}) no sistema Karrer: use inicial_casos, leia todos os documentos com inicial_ler_arquivo e devolva os dados com inicial_salvar_dados.` : "";
+  const request = detail ? `Gere a petição inicial de venda casada do cliente "${detail.title}" (caso_id ${detail.id}) no sistema Karrer: use inicial_casos, leia todos os documentos com inicial_ler_arquivo e devolva os dados com inicial_salvar_dados.` : "";
   async function copyRequest() {
     try { await navigator.clipboard.writeText(request); setCopied(true); window.setTimeout(() => setCopied(false), 2000); } catch { setError("Não consegui copiar. Selecione o texto e copie manualmente."); }
   }
 
   const pendingUpload = uploads.some((item) => !item.error && item.stage !== "Pronto");
 
-  return <section className="page ia-page">
-    <header className="ia-hero">
-      <div className="ia-hero-icon"><Bot size={30} /></div>
-      <div><span className="eyebrow">Agentes</span><h1>Inicial de venda casada</h1><p>Arraste os documentos do cliente, peça ao Claude para ler e revise a petição pronta no papel timbrado. <b>Uma petição por banco</b>, com quantos contratos houver.</p></div>
-    </header>
+  const uploadList = uploads.length > 0 && <ul className="ia-uploads">{uploads.map((item) => <li key={item.id} className={item.error ? "bad" : item.stage === "Pronto" ? "ok" : ""}>
+    <FileText size={15} /><span>{item.name}</span><em>{item.error ?? item.stage}</em>
+    {!item.error && item.stage !== "Pronto" && <progress value={item.done} max={Math.max(item.total, 1)} />}
+  </li>)}</ul>;
+
+  return <div className="ia-agent">
+    <div className="ia-agent-intro"><span className="ia-eyebrow">Ferramenta de petição</span><h2>Inicial de <em>venda casada</em></h2><p>Suba os documentos do cliente, peça ao Claude para ler e revise a petição pronta no papel timbrado. <b>Uma petição por banco</b>, com quantos contratos houver.</p></div>
+    <ol className="ia-steps" aria-label="Como funciona">
+      <li><span>1</span><strong>Suba os documentos</strong><small>RG/CNH, comprovante de residência e o contrato do banco, em PDF ou foto. Pode ser vários de uma vez.</small></li>
+      <li><span>2</span><strong>Peça ao Claude</strong><small>Cole o pedido no Claude. Ele lê os documentos e devolve os dados; a petição aparece aqui sozinha.</small></li>
+      <li><span>3</span><strong>Revise e baixe o PDF</strong><small>Confira os dados, ajuste o print do seguro, digite o valor da causa e gere o PDF no timbrado.</small></li>
+    </ol>
     {error && <p className="ia-error" role="alert">{error}</p>}
     <div className="ia-layout">
       <aside className="ia-cases" aria-label="Casos">
-        <form className="ia-new" onSubmit={(event) => { event.preventDefault(); void createCase(); }}>
-          <input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} placeholder="Nome do cliente" maxLength={120} aria-label="Nome do novo caso" />
-          <button type="submit" disabled={!newTitle.trim() || busy} aria-label="Criar caso"><Plus size={16} /></button>
-        </form>
-        {loading ? <p className="ia-muted"><LoaderCircle className="spin" size={14} /> Carregando…</p> : !cases.length ? <p className="ia-muted">Nenhum caso ainda. Digite o nome do cliente e crie o primeiro.</p> : <ul>
+        <button type="button" className={`ia-new-btn${selectedId === "new" ? " active" : ""}`} onClick={() => setSelectedId("new")}><Plus size={16} /> Novo caso</button>
+        <h3>Casos</h3>
+        {loading ? <p className="ia-muted"><LoaderCircle className="spin" size={14} /> Carregando…</p> : !cases.length ? <p className="ia-muted">Nenhum caso ainda. Os clientes que você cadastrar aparecem aqui.</p> : <ul>
           {cases.map((item) => <li key={item.id}><button type="button" className={item.id === selectedId ? "active" : ""} onClick={() => setSelectedId(item.id)}>
-            <strong>{item.title}</strong><span className={`ia-chip ${item.status}`}>{STATUS_LABEL[item.status]}</span><small>{item.files} arquivo(s) · {item.petitions} petição(ões)</small>
+            <span className="ia-case-name"><UserRound size={14} /><strong>{item.title}</strong></span>
+            <span className={`ia-chip ${item.status}`}>{STATUS_LABEL[item.status]}</span>
+            <small>{item.files} arquivo(s) · {item.petitions} petição(ões){shortDate(item.updatedAt) ? ` · ${shortDate(item.updatedAt)}` : ""}</small>
           </button></li>)}
         </ul>}
       </aside>
       <div className="ia-main">
-        {!detail ? <div className="ia-empty"><FilePlus2 size={30} /><p>Escolha um caso ao lado ou crie um novo para começar.</p></div> : <>
+        {selectedId === "new" ? <section className="ia-panel ia-new-card">
+          <header><div><span className="ia-step">Passo 1</span><h2>Novo caso</h2></div></header>
+          <label className={`ia-name${nameError ? " invalid" : ""}`}>
+            <span>Nome do cliente</span>
+            <input ref={nameRef} value={newTitle} onChange={(event) => { setNewTitle(event.target.value); setNameError(""); }} placeholder="Ex.: Izaura Gonçalves dos Santos" maxLength={120} aria-label="Nome do cliente" />
+            <small>{nameError || "É por ele que você reconhece de quem é cada inicial na lista."}</small>
+          </label>
+          <div className="ia-step-title"><span className="ia-step">Passo 2</span><strong>Documentos do cliente</strong></div>
+          <DocumentGuide />
+          <DropZone onFiles={(files) => void createCase(files)} disabled={busy} />
+          {uploadList}
+          <div className="ia-new-actions"><small>Você também pode criar o caso agora e anexar os documentos depois.</small><button type="button" className="outline" disabled={busy} onClick={() => void createCase()}><Plus size={15} /> Criar caso sem documentos</button></div>
+        </section> : !detail ? <div className="ia-empty"><LoaderCircle className="spin" size={26} /><p>Abrindo o caso…</p></div> : <>
           <section className="ia-panel">
-            <header><div><h2>{detail.title}</h2><span className={`ia-chip ${detail.status}`}>{STATUS_LABEL[detail.status]}</span></div>
-              <button type="button" className={`ia-danger${confirmDelete ? " armed" : ""}`} onClick={() => confirmDelete ? void deleteCase() : setConfirmDelete(true)} onBlur={() => setConfirmDelete(false)}><Trash2 size={14} /> {confirmDelete ? "Confirmar: apagar o caso" : "Apagar caso"}</button></header>
-            <div className={`ia-drop${dragging ? " over" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
-              onDrop={(event) => { event.preventDefault(); setDragging(false); void uploadFiles(Array.from(event.dataTransfer.files)); }} onClick={() => inputRef.current?.click()} role="button" tabIndex={0}
-              onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") inputRef.current?.click(); }}>
-              <UploadCloud size={28} /><strong>Arraste aqui os documentos do cliente</strong><span>RG/CNH, comprovante de residência, contrato do banco, extrato… (PDF ou imagem, até 20 MB cada)</span>
-              <input ref={inputRef} type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" hidden onChange={(event) => { void uploadFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-            </div>
-            {uploads.length > 0 && <ul className="ia-uploads">{uploads.map((item) => <li key={item.id} className={item.error ? "bad" : item.stage === "Pronto" ? "ok" : ""}>
-              <FileText size={15} /><span>{item.name}</span><em>{item.error ?? item.stage}</em>
-              {!item.error && item.stage !== "Pronto" && <progress value={item.done} max={Math.max(item.total, 1)} />}
-            </li>)}</ul>}
+            <header>
+              <div className="ia-case-title">
+                <span className="ia-step">Cliente</span>
+                {renaming === null ? <h2>{detail.title}<button type="button" className="ia-icon-btn" onClick={() => setRenaming(detail.title)} aria-label="Corrigir o nome do cliente"><Pencil size={14} /></button></h2>
+                  : <form onSubmit={(event) => { event.preventDefault(); void patchCase({ title: renaming }).then((ok) => { if (ok) setRenaming(null); }); }}>
+                    <input value={renaming} onChange={(event) => setRenaming(event.target.value)} aria-label="Nome do cliente" maxLength={120} autoFocus />
+                    <button type="submit" className="primary" disabled={!renaming.trim() || busy}>Salvar</button><button type="button" className="outline" onClick={() => setRenaming(null)}>Cancelar</button></form>}
+                <span className={`ia-chip ${detail.status}`}>{STATUS_LABEL[detail.status]}</span>
+              </div>
+              <button type="button" className={`ia-danger${confirmDelete ? " armed" : ""}`} onClick={() => confirmDelete ? void deleteCase() : setConfirmDelete(true)} onBlur={() => setConfirmDelete(false)}><Trash2 size={14} /> {confirmDelete ? "Confirmar: apagar o caso" : "Apagar caso"}</button>
+            </header>
+            <div className="ia-step-title"><span className="ia-step">Documentos</span><strong>Adicione quantos precisar</strong></div>
+            <DocumentGuide />
+            <DropZone onFiles={(files) => void uploadFiles(detail.id, files)} compact />
+            {uploadList}
             {detail.files.length > 0 && <ul className="ia-files">{detail.files.map((file) => <li key={file.id}>
               <FileText size={16} /><div><strong>{file.fileName}</strong><small>{file.pages} página(s) · {fileSize(file.size)}{file.readPages < file.pages ? ` · ${file.readPages}/${file.pages} lidas` : ""}</small></div>
               <button type="button" onClick={() => void removeFile(file.id)} aria-label={`Remover ${file.fileName}`}><X size={14} /></button>
@@ -202,9 +264,9 @@ export function InitialAgentPage() {
               <div><strong>Peça ao Claude</strong><p>No Claude (com o conector Karrer ligado e <b>Permitir ações</b> ativo), cole o pedido abaixo. Ele lê os documentos e devolve os dados; a petição aparece aqui sozinha.</p>
                 <code>{request}</code></div>
               <div className="ia-claude-actions">
-                <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || detail.status === "awaiting_read"} onClick={() => void setStatus("awaiting_read")}><CheckCircle2 size={15} /> {detail.status === "awaiting_read" ? "Aguardando o Claude…" : "Marcar como pronto para o Claude"}</button>
+                <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || detail.status === "awaiting_read"} onClick={() => void patchCase({ status: "awaiting_read" })}><CheckCircle2 size={15} /> {detail.status === "awaiting_read" ? "Aguardando o Claude…" : "Marcar como pronto para o Claude"}</button>
                 <button type="button" className="outline" onClick={() => void copyRequest()}><ClipboardCopy size={15} /> {copied ? "Copiado!" : "Copiar pedido"}</button>
-                {detail.status === "awaiting_read" && <button type="button" className="outline" onClick={() => void setStatus("draft")}>Cancelar espera</button>}
+                {detail.status === "awaiting_read" && <button type="button" className="outline" onClick={() => void patchCase({ status: "draft" })}>Cancelar espera</button>}
               </div>
             </div>
           </section>
@@ -212,7 +274,7 @@ export function InitialAgentPage() {
         </>}
       </div>
     </div>
-  </section>;
+  </div>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
