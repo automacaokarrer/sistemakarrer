@@ -953,7 +953,7 @@ export default {
         if (pathname.startsWith("/api/accessory/intake")) return accessoryPublicError(request, env, reason);
         return error(reason.message, reason.status);
       }
-      console.error(JSON.stringify({ event: "request.failed", path: new URL(request.url).pathname, reason }));
+      console.error(JSON.stringify({ event: "request.failed", path: new URL(request.url).pathname, name: reason instanceof Error ? reason.name : typeof reason, message: reason instanceof Error ? reason.message : String(reason), stack: reason instanceof Error ? reason.stack?.split("\n").slice(0, 6).join(" | ") : undefined }));
       return error("Erro interno do servidor.", 500);
     }
   },

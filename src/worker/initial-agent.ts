@@ -25,6 +25,21 @@ function normalizePetitionData(input: unknown): PetitionData {
   }
 }
 
+/** Erros inesperados (D1/R2) viram uma mensagem com o motivo (e vão para o log com a pilha): antes eram só "Erro interno do servidor". */
+async function guarded<T>(label: string, run: () => Promise<T>): Promise<T> {
+  try { return await run(); } catch (reason) {
+    if (reason instanceof HttpError) throw reason;
+    const message = reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+    console.error(JSON.stringify({ event: "initial_agent.failed", label, message, stack: reason instanceof Error ? reason.stack?.split("\n").slice(0, 6).join(" | ") : undefined }));
+    throw new HttpError(`${label} (${message.slice(0, 160)})`, 500);
+  }
+}
+
+/** Remove caracteres de controle e substitutos soltos que quebram a gravação do texto da página. */
+export function cleanPageText(value: string): string {
+  return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, " ").replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "").slice(0, MAX_PAGE_TEXT);
+}
+
 function cleanTitle(value: unknown): string {
   const title = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
   if (!title) throw new HttpError("Dê um nome ao caso (por exemplo, o nome do cliente).", 422);
@@ -108,34 +123,47 @@ export async function deleteInitialCase(env: AppEnv, user: SessionUser, caseId: 
   return json({ ok: true });
 }
 
-export async function uploadInitialFile(request: Request, env: AppEnv, user: SessionUser, caseId: string, url: URL): Promise<Response> {
+export function uploadInitialFile(request: Request, env: AppEnv, user: SessionUser, caseId: string, url: URL): Promise<Response> {
+  return guarded("Não foi possível gravar o arquivo", () => storeInitialFile(request, env, user, caseId, url));
+}
+
+async function storeInitialFile(request: Request, env: AppEnv, user: SessionUser, caseId: string, url: URL): Promise<Response> {
   await loadCase(env, caseId);
   const length = Number(request.headers.get("content-length") ?? "0");
   if (!request.body || length <= 0) throw new HttpError("Arquivo não enviado.", 422);
   if (length > MAX_FILE_BYTES) throw new HttpError("Cada arquivo deve ter no máximo 20 MB.", 413);
+  // O navegador manda o id (UUID) para poder repetir o envio sem duplicar o arquivo.
+  const wanted = url.searchParams.get("id") ?? "";
+  const id = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wanted) ? wanted.toLowerCase() : crypto.randomUUID();
+  const existing = await env.DB.prepare("SELECT case_id AS caseId FROM initial_case_files WHERE id = ?1").bind(id).first<{ caseId: string }>();
+  if (existing && existing.caseId !== caseId) throw new HttpError("Identificador de arquivo já usado em outro caso.", 409);
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM initial_case_files WHERE case_id = ?1").bind(caseId).first<{ n: number }>();
-  if ((count?.n ?? 0) >= MAX_FILES_PER_CASE) throw new HttpError(`Cada caso aceita no máximo ${MAX_FILES_PER_CASE} arquivos.`, 422);
+  if (!existing && (count?.n ?? 0) >= MAX_FILES_PER_CASE) throw new HttpError(`Cada caso aceita no máximo ${MAX_FILES_PER_CASE} arquivos.`, 422);
   const fileName = (url.searchParams.get("filename") ?? "").replace(/[\u0000-\u001f\u007f"\\/]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
   if (!fileName) throw new HttpError("Informe o nome do arquivo.", 422);
   const mime = (request.headers.get("content-type") ?? "application/octet-stream").split(";")[0].trim().toLowerCase();
   if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(mime)) throw new HttpError("Envie PDF ou imagem (JPG, PNG ou WEBP).", 415);
   const pages = Math.min(Math.max(Math.trunc(Number(url.searchParams.get("pages") ?? "1")) || 1, 1), MAX_PAGES_PER_FILE);
-  const id = crypto.randomUUID();
   const key = `initial/${caseId}/${id}/original`;
   await env.MEDIA.put(key, request.body, { httpMetadata: { contentType: mime }, customMetadata: { uploadedBy: user.id, fileName: encodeURIComponent(fileName) } });
-  await env.DB.prepare("INSERT INTO initial_case_files (id, case_id, file_name, mime, size, r2_key, pages) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)").bind(id, caseId, fileName, mime, length, key, pages).run();
+  await env.DB.prepare("INSERT INTO initial_case_files (id, case_id, file_name, mime, size, r2_key, pages) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET file_name = excluded.file_name, mime = excluded.mime, size = excluded.size, r2_key = excluded.r2_key, pages = excluded.pages")
+    .bind(id, caseId, fileName, mime, length, key, pages).run();
   await env.DB.prepare("UPDATE initial_cases SET status = 'draft', updated_at = datetime('now') WHERE id = ?1 AND status = 'awaiting_read'").bind(caseId).run();
   await audit(env, user, "initial_case.file_upload", "initial_case", caseId, { fileId: id, mime, size: length, pages });
   return json({ id, fileName, mime, size: length, pages }, { status: 201 });
 }
 
 /** Uma página lida no navegador: imagem JPEG (opcional) + texto extraído do PDF. Multipart: campos "image" e "text". */
-export async function uploadInitialPage(request: Request, env: AppEnv, caseId: string, fileId: string, pageNumber: number): Promise<Response> {
+export function uploadInitialPage(request: Request, env: AppEnv, caseId: string, fileId: string, pageNumber: number): Promise<Response> {
+  return guarded(`Não foi possível gravar a página ${pageNumber}`, () => storeInitialPage(request, env, caseId, fileId, pageNumber));
+}
+
+async function storeInitialPage(request: Request, env: AppEnv, caseId: string, fileId: string, pageNumber: number): Promise<Response> {
   const file = await env.DB.prepare("SELECT id, pages FROM initial_case_files WHERE id = ?1 AND case_id = ?2").bind(fileId, caseId).first<{ id: string; pages: number }>();
   if (!file) throw new HttpError("Arquivo não encontrado neste caso.", 404);
   if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > file.pages) throw new HttpError("Página fora do intervalo do arquivo.", 422);
   const form = await request.formData();
-  const text = typeof form.get("text") === "string" ? String(form.get("text")).slice(0, MAX_PAGE_TEXT) : "";
+  const text = typeof form.get("text") === "string" ? cleanPageText(String(form.get("text"))) : "";
   const image = form.get("image");
   let imageKey: string | null = null;
   if (image && typeof image !== "string") {

@@ -36,7 +36,34 @@ function fileSize(bytes: number): string {
   return bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`;
 }
 
-interface UploadItem { id: string; name: string; stage: string; done: number; total: number; error?: string }
+interface UploadItem { id: string; name: string; stage: string; done: number; total: number; error?: string; file?: File; caseId?: string }
+
+/** Arquivos de sistema que vêm junto ao arrastar uma pasta (desktop.ini, Thumbs.db, .DS_Store…) não são documentos. */
+function isSystemJunk(file: File): boolean {
+  return /^(desktop\.ini|thumbs\.db|\.ds_store)$/i.test(file.name) || file.name.startsWith(".") || file.name.startsWith("~$");
+}
+
+const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+/** Falha de rede ou do servidor (5xx/429) tenta de novo até 4 vezes, com espera crescente; erro de validação (4xx) não repete. */
+async function sendWithRetry(make: () => Promise<Response>): Promise<Response> {
+  let last: Response | null = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (attempt) await wait(700 * attempt);
+    try {
+      const response = await make();
+      if (response.status < 500 && response.status !== 429) return response;
+      last = response;
+    } catch { last = null; }
+  }
+  if (last) return last;
+  throw new Error("Sem conexão com o servidor. Confira a internet e tente de novo.");
+}
+
+async function responseError(response: Response, fallback: string): Promise<string> {
+  const payload = await response.json().catch(() => null) as { error?: string } | null;
+  return payload?.error ?? fallback;
+}
 
 const DOCUMENT_GUIDE: Array<{ title: string; hint: string }> = [
   { title: "RG ou CNH", hint: "frente e verso" },
@@ -90,6 +117,8 @@ export function InitialAgentPage() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const uploadingRef = useRef(false);
+  const serverIds = useRef(new Map<string, string>());
+  const [notice, setNotice] = useState("");
   const caseId = selectedId && selectedId !== "new" ? selectedId : null;
 
   const loadCases = useCallback(async () => {
@@ -137,38 +166,57 @@ export function InitialAgentPage() {
     finally { setBusy(false); }
   }
 
-  async function uploadFiles(targetId: string, files: File[]) {
+  async function uploadFiles(targetId: string, picked: File[], retry?: { itemId: string; serverId: string }) {
+    const files = picked.filter((file) => !isSystemJunk(file));
+    const ignored = picked.length - files.length;
+    setNotice(ignored ? `${ignored} arquivo(s) de sistema ignorado(s) (como desktop.ini): só PDF e imagens são enviados.` : "");
     if (!files.length) return;
     uploadingRef.current = true;
     for (const file of files) {
-      const id = crypto.randomUUID();
+      const id = retry?.itemId ?? crypto.randomUUID();
+      const serverId = retry?.serverId ?? crypto.randomUUID(); // o mesmo id no servidor permite repetir o envio sem duplicar
       const patch = (change: Partial<UploadItem>) => setUploads((current) => current.map((item) => item.id === id ? { ...item, ...change } : item));
-      setUploads((current) => [...current, { id, name: file.name, stage: "Abrindo o arquivo…", done: 0, total: 1 }]);
+      if (retry) patch({ stage: "Tentando de novo…", error: undefined, done: 0 });
+      else setUploads((current) => [...current, { id, name: file.name, stage: "Abrindo o arquivo…", done: 0, total: 1, file, caseId: targetId }]);
       try {
         const mime = guessMime(file);
         if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(mime)) throw new Error("Use PDF ou imagem (JPG, PNG, WEBP).");
         const opened = await openDocument(file);
         try {
           patch({ stage: "Enviando o original…", total: opened.pages });
-          const response = await fetch(`/api/initial-cases/${encodeURIComponent(targetId)}/files?filename=${encodeURIComponent(file.name)}&pages=${opened.pages}`, { method: "POST", headers: { "Content-Type": mime }, body: file, credentials: "same-origin" });
-          const created = await response.json().catch(() => null) as { id?: string; error?: string } | null;
-          if (!response.ok || !created?.id) throw new Error(created?.error ?? "Não foi possível enviar o arquivo.");
+          const response = await sendWithRetry(() => fetch(`/api/initial-cases/${encodeURIComponent(targetId)}/files?filename=${encodeURIComponent(file.name)}&pages=${opened.pages}&id=${serverId}`, { method: "POST", headers: { "Content-Type": mime }, body: file, credentials: "same-origin" }));
+          if (!response.ok) throw new Error(await responseError(response, "Não foi possível enviar o arquivo."));
+          const failed: Array<{ page: number; reason: string }> = [];
           for (let page = 1; page <= opened.pages; page += 1) {
             patch({ stage: `Lendo a página ${page} de ${opened.pages}…`, done: page - 1 });
-            const prepared = await opened.page(page);
-            const form = new FormData();
-            form.set("text", prepared.text);
-            if (prepared.image) form.set("image", prepared.image, `p${page}.jpg`);
-            const sent = await fetch(`/api/initial-cases/${encodeURIComponent(targetId)}/files/${encodeURIComponent(created.id)}/pages/${page}`, { method: "POST", body: form, credentials: "same-origin" });
-            if (!sent.ok) throw new Error((await sent.json().catch(() => null) as { error?: string } | null)?.error ?? `Falha ao enviar a página ${page}.`);
+            try {
+              const prepared = await opened.page(page);
+              const sent = await sendWithRetry(() => {
+                const form = new FormData();
+                form.set("text", prepared.text);
+                if (prepared.image) form.set("image", prepared.image, `p${page}.jpg`);
+                return fetch(`/api/initial-cases/${encodeURIComponent(targetId)}/files/${serverId}/pages/${page}`, { method: "POST", body: form, credentials: "same-origin" });
+              });
+              if (!sent.ok) throw new Error(await responseError(sent, "falha ao gravar"));
+            } catch (reason) { failed.push({ page, reason: reason instanceof Error ? reason.message : "falha" }); }
           }
+          if (failed.length) throw new Error(`${failed.length} de ${opened.pages} página(s) não foram enviadas (${failed.slice(0, 3).map((item) => item.page).join(", ")}${failed.length > 3 ? "…" : ""}): ${failed[0].reason}`);
         } finally { opened.close(); }
-        patch({ stage: "Pronto", done: opened.pages });
-      } catch (reason) { patch({ stage: "Falhou", error: reason instanceof Error ? reason.message : "Falha ao processar o arquivo." }); }
+        patch({ stage: "Pronto", done: 1, total: 1 });
+      } catch (reason) {
+        patch({ stage: "Falhou", error: reason instanceof Error ? reason.message : "Falha ao processar o arquivo.", file, caseId: targetId });
+        // guarda o id do servidor para o "Tentar de novo" reaproveitar o mesmo arquivo
+        serverIds.current.set(id, serverId);
+      }
     }
     uploadingRef.current = false;
     await loadDetail(targetId); await loadCases();
-    window.setTimeout(() => setUploads((current) => current.filter((item) => item.error)), 2500);
+    window.setTimeout(() => setUploads((current) => current.filter((item) => item.error || item.stage !== "Pronto")), 2500);
+  }
+
+  function retryUpload(item: UploadItem) {
+    if (!item.file || !item.caseId) return;
+    void uploadFiles(item.caseId, [item.file], { itemId: item.id, serverId: serverIds.current.get(item.id) ?? crypto.randomUUID() });
   }
 
   async function patchCase(body: Record<string, unknown>) {
@@ -204,6 +252,7 @@ export function InitialAgentPage() {
   const uploadList = uploads.length > 0 && <ul className="ia-uploads">{uploads.map((item) => <li key={item.id} className={item.error ? "bad" : item.stage === "Pronto" ? "ok" : ""}>
     <FileText size={15} /><span>{item.name}</span><em>{item.error ?? item.stage}</em>
     {!item.error && item.stage !== "Pronto" && <progress value={item.done} max={Math.max(item.total, 1)} />}
+    {item.error && item.file && <button type="button" className="ia-retry" onClick={() => retryUpload(item)}><RefreshCw size={13} /> Tentar de novo</button>}
   </li>)}</ul>;
 
   return <div className="ia-agent">
@@ -214,6 +263,7 @@ export function InitialAgentPage() {
       <li><span>3</span><strong>Revise e baixe o PDF</strong><small>Confira os dados, ajuste o print do seguro, digite o valor da causa e gere o PDF no timbrado.</small></li>
     </ol>
     {error && <p className="ia-error" role="alert">{error}</p>}
+    {notice && <p className="ia-notice" role="status">{notice}</p>}
     <div className="ia-layout">
       <aside className="ia-cases" aria-label="Casos">
         <button type="button" className={`ia-new-btn${selectedId === "new" ? " active" : ""}`} onClick={() => setSelectedId("new")}><Plus size={16} /> Novo caso</button>

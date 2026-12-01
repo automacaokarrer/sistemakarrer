@@ -153,7 +153,7 @@ test("agente de inicial: abas por agente, novo caso com nome do cliente e envio 
     else if (url.pathname === "/api/initial-cases" && method === "POST") { created = route.request().postDataJSON() as { title: string }; calls.push("POST /cases"); body = caseDetail(); }
     else if (url.pathname === "/api/initial-cases") body = { cases: created ? [{ id: "c2", title: created.title, status: "draft", createdByName: "Ana Karrer", updatedAt: now, files: 1, petitions: 0 }] : [] };
     else if (url.pathname === "/api/initial-cases/c2/files" && method === "POST") { calls.push("POST /files"); body = { id: "f9", fileName: "rg.png", mime: "image/png", size: 70, pages: 1 }; }
-    else if (/\/api\/initial-cases\/c2\/files\/f9\/pages\/1$/.test(url.pathname)) { calls.push("POST /page"); body = { ok: true, page: 1 }; }
+    else if (/\/api\/initial-cases\/c2\/files\/[^/]+\/pages\/1$/.test(url.pathname)) { calls.push("POST /page"); body = { ok: true, page: 1 }; }
     else if (url.pathname === "/api/initial-cases/c2") body = caseDetail();
     else if (url.pathname === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
     else if (url.pathname === "/api/contacts") body = { contacts: [] };
@@ -197,4 +197,66 @@ test("agente de inicial: abas por agente, novo caso com nome do cliente e envio 
   // Outra aba.
   await page.getByRole("tab", { name: /Prazos/ }).click();
   await expect(page.getByRole("heading", { name: "Agente de prazos" })).toBeVisible();
+});
+
+test("agente de inicial: envio robusto (repete sozinho, ignora desktop.ini e oferece 'Tentar de novo' sem duplicar)", async ({ page }) => {
+  test.setTimeout(60_000);
+  const fileCalls: Array<{ id: string | null; status: number }> = [];
+  let fileFailuresLeft = 2;
+  let pagesAlwaysFail = false;
+  const pageCalls: number[] = [];
+  await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const detail = () => ({ id: "c3", title: "Cliente Teste", status: "draft", createdBy: "admin-1", createdByName: "Ana Karrer", createdAt: now, updatedAt: now, readAt: null, files: [], petitions: [] });
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    let status = 200;
+    let body: unknown = { ok: true };
+    if (url.pathname === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (url.pathname === "/api/initial-cases" && method === "POST") { status = 201; body = detail(); }
+    else if (url.pathname === "/api/initial-cases") body = { cases: [] };
+    else if (url.pathname === "/api/initial-cases/c3/files" && method === "POST") {
+      const failing = fileFailuresLeft > 0; if (failing) fileFailuresLeft -= 1;
+      status = failing ? 500 : 201;
+      fileCalls.push({ id: url.searchParams.get("id"), status });
+      body = failing ? { error: "Não foi possível gravar o arquivo (D1_ERROR: teste)" } : { id: url.searchParams.get("id"), fileName: "rg.png", mime: "image/png", size: 70, pages: 1 };
+    } else if (/\/api\/initial-cases\/c3\/files\/[^/]+\/pages\/1$/.test(url.pathname)) {
+      pageCalls.push(1);
+      if (pagesAlwaysFail) { status = 500; body = { error: "Não foi possível gravar a página 1 (D1_ERROR: teste)" }; } else body = { ok: true, page: 1 };
+    } else if (url.pathname === "/api/initial-cases/c3") body = detail();
+    else if (url.pathname === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (url.pathname === "/api/contacts") body = { contacts: [] };
+    else if (url.pathname === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
+    else if (url.pathname === "/api/processes/alerts") body = { alerts: [] };
+    else if (url.pathname === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Agentes", exact: true }).click();
+  await page.getByLabel("Nome do cliente").fill("Cliente Teste");
+
+  // 1) desktop.ini é ignorado com aviso; o envio do arquivo falha 2x no servidor e a 3ª tentativa passa, sozinho.
+  await page.getByLabel("Escolher documentos").setInputFiles([
+    { name: "desktop.ini", mimeType: "application/octet-stream", buffer: Buffer.from("[.ShellClassInfo]") },
+    { name: "rg.png", mimeType: "image/png", buffer: PNG_1X1 },
+  ]);
+  await expect(page.locator(".ia-notice")).toContainText("1 arquivo(s) de sistema ignorado(s)");
+  await expect.poll(() => fileCalls.length, { timeout: 15_000 }).toBe(3);
+  expect(fileCalls.map((call) => call.status)).toEqual([500, 500, 201]);
+  expect(new Set(fileCalls.map((call) => call.id)).size).toBe(1); // mesmo id nas 3 tentativas (sem duplicar)
+  await expect.poll(() => pageCalls.length).toBe(1);
+
+  // 2) página que continua falhando: mostra o motivo e o botão; ao consertar, "Tentar de novo" reaproveita o mesmo id.
+  pagesAlwaysFail = true;
+  await page.getByLabel("Escolher documentos").setInputFiles({ name: "contrato.png", mimeType: "image/png", buffer: PNG_1X1 });
+  const failedRow = page.locator(".ia-uploads li.bad");
+  await expect(failedRow).toContainText("1 de 1 página(s) não foram enviadas", { timeout: 20_000 });
+  await expect(failedRow).toContainText("D1_ERROR: teste"); // o motivo aparece
+  const idsBefore = fileCalls.map((call) => call.id);
+  pagesAlwaysFail = false;
+  await failedRow.getByRole("button", { name: "Tentar de novo" }).click();
+  await expect(page.locator(".ia-uploads li.bad")).toHaveCount(0, { timeout: 10_000 });
+  expect(fileCalls.at(-1)?.id).toBe(idsBefore.at(-1)); // reaproveitou o mesmo arquivo no servidor
 });
