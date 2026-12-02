@@ -77,3 +77,26 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
     </button>
   );
 }
+
+/**
+ * Imprime SEMPRE no tema claro. No tema escuro o PDF saía com a página preta e o texto escuro sobre fundo escuro (parecia vazio).
+ * Troca o tema só durante a impressão e restaura quando ela termina (afterprint) ou, no máximo, 30 s depois.
+ */
+export function printLight(): void {
+  const root = document.documentElement;
+  const previousTheme = root.dataset.theme;
+  const previousScheme = root.style.colorScheme;
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    window.removeEventListener("afterprint", restore);
+    if (previousTheme === undefined) delete root.dataset.theme; else root.dataset.theme = previousTheme;
+    root.style.colorScheme = previousScheme;
+  };
+  root.dataset.theme = "light";
+  root.style.colorScheme = "light";
+  window.addEventListener("afterprint", restore);
+  window.setTimeout(restore, 30_000);
+  window.print();
+}

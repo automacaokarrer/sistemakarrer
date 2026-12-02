@@ -83,7 +83,7 @@ import { TeamChat } from "./TeamChat";
 import { WelcomePage } from "./WelcomePage";
 import { playNotificationSound, primeNotificationSound } from "./notification-sound";
 import { ModalShell } from "./ui";
-import { ThemeToggle } from "./theme";
+import { printLight, ThemeToggle } from "./theme";
 import { maskBrazilianPhone, maskCpf } from "./masks";
 import "./accessory-processes.css";
 
@@ -3177,7 +3177,7 @@ function CalendarReportModal({ attendants, onClose }: { attendants: Array<{ id: 
     document.title = `Relatorio de agenda ${from} a ${to}`;
     const finish = () => { setPrinting(false); document.title = previousTitle; };
     window.addEventListener("afterprint", finish);
-    const frame = requestAnimationFrame(() => window.print());
+    const frame = requestAnimationFrame(() => printLight());
     return () => { cancelAnimationFrame(frame); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
   }, [printing, from, to]);
 

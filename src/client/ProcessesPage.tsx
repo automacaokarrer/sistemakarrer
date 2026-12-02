@@ -1,4 +1,5 @@
 import { AlertTriangle, BriefcaseBusiness, CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, FileText, Gavel, History, LoaderCircle, Pencil, Plus, Printer, Search, Trash2, Upload, Users, X } from "lucide-react";
+import { printLight } from "./theme";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
@@ -488,7 +489,7 @@ function ProcessReportModal({ users, lawyers, onClose }: { users: UserOption[]; 
     let cancelled = false;
     const images = Array.from(document.querySelectorAll<HTMLImageElement>(".process-report-print img"));
     const ready = Promise.race([Promise.all(images.map((image) => image.complete ? Promise.resolve() : new Promise<void>((resolve) => { image.onload = () => resolve(); image.onerror = () => resolve(); }))), new Promise<void>((resolve) => window.setTimeout(resolve, 2500))]);
-    const frame = requestAnimationFrame(() => { void ready.then(() => { if (!cancelled) window.print(); }); });
+    const frame = requestAnimationFrame(() => { void ready.then(() => { if (!cancelled) printLight(); }); });
     return () => { cancelled = true; cancelAnimationFrame(frame); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
   }, [printing]);
 

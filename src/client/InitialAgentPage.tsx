@@ -1,4 +1,5 @@
 import { CheckCircle2, ClipboardCopy, Download, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Scissors, Trash2, UploadCloud, UserRound, X } from "lucide-react";
+import { printLight } from "./theme";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
@@ -483,7 +484,7 @@ function PrintRoot({ data, onDone, children }: { data: PetitionData; onDone: () 
     let cancelled = false;
     const image = new Image();
     image.src = LETTERHEAD_URL;
-    const start = () => { if (!cancelled) timer = window.setTimeout(() => window.print(), 250); };
+    const start = () => { if (!cancelled) timer = window.setTimeout(() => printLight(), 250); };
     image.decode().then(start, start);
     return () => { cancelled = true; window.clearTimeout(timer); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
   }, [title]);

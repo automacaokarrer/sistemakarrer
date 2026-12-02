@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { printLight } from "./theme";
 import { ApiError, api } from "./api";
 import { matchesSearch } from "./search";
 import { repairMojibake } from "../worker/text-normalization";
@@ -854,7 +855,7 @@ function PublicationReportModal({ lawyers, teamUsers, canSeeLawyerFilter, onClos
     let cancelled = false;
     const images = Array.from(document.querySelectorAll<HTMLImageElement>(".publication-report-print img"));
     const ready = Promise.race([Promise.all(images.map((image) => image.complete ? Promise.resolve() : new Promise<void>((resolve) => { image.onload = () => resolve(); image.onerror = () => resolve(); }))), new Promise<void>((resolve) => window.setTimeout(resolve, 2500))]);
-    const frame = requestAnimationFrame(() => { void ready.then(() => { if (!cancelled) window.print(); }); });
+    const frame = requestAnimationFrame(() => { void ready.then(() => { if (!cancelled) printLight(); }); });
     return () => { cancelled = true; cancelAnimationFrame(frame); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
   }, [printing, from, to]);
 

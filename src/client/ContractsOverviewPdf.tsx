@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { printLight } from "./theme";
 import { createPortal } from "react-dom";
 
 export interface OverviewReport {
@@ -68,7 +69,7 @@ export function ContractsOverviewPdf({ report, preset, onDone }: { report: Overv
     document.title = `Relatorio geral de contratos - ${brFull(report.range.today)}`;
     const finish = () => onDone();
     window.addEventListener("afterprint", finish);
-    const frame = requestAnimationFrame(() => window.print());
+    const frame = requestAnimationFrame(() => printLight());
     return () => { cancelAnimationFrame(frame); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
   }, [report, onDone]);
 

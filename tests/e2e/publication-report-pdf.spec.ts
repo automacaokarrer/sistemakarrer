@@ -54,6 +54,7 @@ for (const theme of ["dark", "light"] as const) {
     await modal.getByRole("button", { name: "Gerar PDF" }).click();
     await expect.poll(() => itemsQuery).toContain("from=");
     await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light"); // imprime sempre no tema claro, mesmo com o sistema no escuro
     const printView = page.locator(".publication-report-print");
     await expect(printView.locator(".prt-item")).toHaveCount(3);
     await expect(printView).toContainText("Texto da intimação");
@@ -62,11 +63,11 @@ for (const theme of ["dark", "light"] as const) {
     await expect(printView).toContainText("BANCO EXEMPLO S.A.");
     await expect(printView).toContainText("Ata de sessão de julgamento: o texto é muito extenso");
     await expect(printView).toContainText("3 primeiras intimações do período (de 336)");
-    if (theme === "light") {
+    {
       await page.emulateMedia({ media: "print" });
       await page.setViewportSize({ width: 794, height: 1123 });
-      await page.screenshot({ path: "tmp/report-print-light.png", fullPage: true });
-      await page.pdf({ path: "tmp/relatorio-intimacoes.pdf", format: "A4", printBackground: true, preferCSSPageSize: true });
+      await page.screenshot({ path: `tmp/report-print-${theme}.png`, fullPage: true });
+      await page.pdf({ path: `tmp/relatorio-intimacoes-${theme}.pdf`, format: "A4", printBackground: true, preferCSSPageSize: true });
     }
   });
 }

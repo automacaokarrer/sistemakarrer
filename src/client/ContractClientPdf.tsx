@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { printLight } from "./theme";
 import { createPortal } from "react-dom";
 
 export interface ClientContractReport {
@@ -36,7 +37,7 @@ export function ContractClientPdf({ report, onDone }: { report: ClientContractRe
     document.title = `Relatorio - ${report.contact.name}`;
     const finish = () => onDone();
     window.addEventListener("afterprint", finish);
-    const frame = requestAnimationFrame(() => window.print());
+    const frame = requestAnimationFrame(() => printLight());
     return () => { cancelAnimationFrame(frame); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
   }, [report, onDone]);
   const status = contractStatus(report);
