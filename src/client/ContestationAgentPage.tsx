@@ -1,6 +1,7 @@
 import { CheckCircle2, ClipboardCopy, FileSearch, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { ContestationCalcPanel } from "./ContestationCalcPanel";
 import { DropZone, fileSize, guessMime, isSystemJunk, responseError, sendWithRetry, shortDate, valid, type UploadItem } from "./InitialAgentPage";
 import { centsToInput, openDocument, parseMoneyToCents } from "./initialPdf";
 import { ModalShell } from "./ui";
@@ -300,6 +301,7 @@ export function ContestationAgentPage() {
               {dirty && <small className="ia-muted">Salve as correções antes de marcar como conferido.</small>}
             </div>
           </section>}
+          {hasData && <ContestationCalcPanel data={draft} onChange={(calc) => change({ ...draft, calc })} />}
         </>}
       </div>
     </div>

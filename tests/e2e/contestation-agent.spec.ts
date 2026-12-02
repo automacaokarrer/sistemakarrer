@@ -69,10 +69,10 @@ test("contestação: dados extraídos com origem, pendências, correção e conf
   // Dados com origem, pendências do Claude e campos vazios marcados.
   await expect(page.locator(".ct-pend")).toContainText("Relatório financeiro não enviado");
   await expect(page.getByLabel("Número do processo (CNJ)")).toHaveValue("0000000-00.0000.0.00.0000");
-  await expect(page.getByLabel("Rito")).toHaveValue("juizado");
+  await expect(page.getByLabel("Rito", { exact: true })).toHaveValue("juizado");
   await expect(page.locator(".ct-field.ct-blank").first()).toContainText("Pendente");
   await page.locator(".ct-section").nth(4).locator("summary").click(); // contrato
-  await expect(page.getByLabel("Valor total")).toHaveValue("75.063,50");
+  await expect(page.getByLabel("Valor total", { exact: true })).toHaveValue("75.063,50");
   await expect(page.locator(".ct-data header small")).toContainText("4 de ");
 
   // A origem abre a página do documento.
@@ -116,4 +116,71 @@ test("contestação: criar caso e enviar documento usa as rotas do próprio agen
   await expect.poll(() => calls).toEqual(["POST /cases", "POST /files", "POST /page"]);
   await expect(page.locator(".ia-case-title h2")).toContainText("Novo Caso");
   expect(calls).not.toContain("INICIAL!"); // agente individual: não chama as rotas da inicial
+});
+
+test("contestação: cálculo de prazo, valor da causa, teto do Juizado e restituição", async ({ page }, testInfo) => {
+  const patches: Array<Record<string, any>> = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  let data: Record<string, any> = { // eslint-disable-line @typescript-eslint/no-explicit-any
+    fields: {
+      "processo.rito": { value: "juizado", source: null },
+      "citacao.data_ciencia": { value: "2026-09-02", source: null },
+      "contrato.valor_total": { value: 6840300, source: null },
+      "contrato.qtd_parcelas": { value: 169, source: null },
+      "financeiro.total_pago": { value: 4108525, source: null },
+      "financeiro.parcelas_pagas": { value: 74, source: null },
+      "financeiro.parcelas_abertas": { value: 80, source: null },
+      "financeiro.primeiro_atraso": { value: "2024-12-30", source: null },
+      "processo.data_distribuicao": { value: "2026-10-01", source: null },
+    },
+    requests: [{ text: "Danos morais", valueCents: 1000000, source: null }],
+    pendencies: [],
+  };
+  const detail = () => ({ id: "c9", title: "Caso de cálculo", status: "read", createdBy: "admin-1", createdByName: "Ana Karrer", createdAt: now, updatedAt: now, readAt: now, reviewedAt: null, reviewedByName: null, files: [], data, missingFields: [], missingDocuments: [] });
+  await prepare(page, (url, method, body) => {
+    if (url.pathname === "/api/contestation-cases" && method === "GET") return { body: { cases: [{ id: "c9", title: "Caso de cálculo", status: "read", createdByName: "Ana Karrer", updatedAt: now, files: 0, reviewedAt: null }] } };
+    if (url.pathname === "/api/contestation-cases/c9/data" && method === "PATCH") { const parsed = JSON.parse(body ?? "{}"); patches.push(parsed); if (parsed.data) data = parsed.data; return { body: detail() }; }
+    if (url.pathname === "/api/contestation-cases/c9" && method === "GET") return { body: detail() };
+    return null;
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Agentes", exact: true }).click();
+  await page.locator(".ia-cases li button").first().click();
+  const calc = page.locator(".ct-calc");
+
+  // Prazo: 15 dias úteis a partir do dia útil seguinte a 02/09/2026, pulando o feriado de 07/09.
+  await expect(calc).toContainText("Último dia para contestar");
+  await expect(calc.locator(".ct-calc-row.strong").first()).toContainText("24/09/2026 (quinta-feira)");
+  await expect(calc.locator(".ct-chips")).toContainText("07/09/2026");
+  await calc.getByRole("button", { name: "Adicionar período" }).click();
+  await calc.getByLabel("Início do período 1").fill("2026-09-10");
+  await calc.getByLabel("Fim do período 1").fill("2026-09-10");
+  await calc.getByLabel("Motivo do período 1").fill("Feriado local do juízo");
+  await expect(calc.locator(".ct-calc-row.strong").first()).toContainText("25/09/2026");
+  await calc.getByLabel("Remover período 1").click();
+  await expect(calc.locator(".ct-calc-row.strong").first()).toContainText("24/09/2026");
+
+  // Valor da causa corrigido e teto do Juizado (40 x R$ 1.621,00 = R$ 64.840,00).
+  await expect(calc).toContainText("R$ 78.403,00");
+  await expect(calc).toContainText("R$ 64.840,00");
+  await expect(calc.locator(".ct-warning", { hasText: "ultrapassa o teto" })).toBeVisible();
+
+  // Quadro financeiro: 30/12/2024 até 01/10/2026 passa de 60 dias.
+  await calc.locator("summary", { hasText: "Quadro financeiro" }).click();
+  await expect(calc).toContainText("passou de 60");
+
+  // Restituição: 10% de R$ 41.085,25 = R$ 4.108,53 (arredondado para cima) => R$ 36.976,72.
+  await calc.locator("summary", { hasText: "Restituição" }).click();
+  await expect(calc).toContainText("Informe o percentual de retenção que está na cláusula");
+  await calc.getByLabel("Retenção da cláusula contratual (%)").fill("10");
+  await expect(calc.locator(".ct-scenario").first()).toContainText("R$ 36.976,72");
+  await calc.getByLabel("Parcelas do acordo (opcional)").fill("12");
+  await expect(calc.locator(".ct-scenario").first()).toContainText("12x de R$ 3.081,39");
+  await expect(calc.locator(".ct-scenario").nth(1)).toContainText("Fruição");
+  if (process.env.CAPTURE_UI) await calc.screenshot({ path: `tmp/${testInfo.project.name}-ct-calc-${process.env.UI_THEME ?? "dark"}.png` });
+
+  // Os parâmetros digitados são salvos junto com os dados do caso.
+  await page.getByRole("button", { name: "Salvar correções" }).click();
+  await expect.poll(() => patches.length).toBe(1);
+  expect(patches[0].data.calc.restitution.contractualBp).toBe(1000);
+  expect(patches[0].data.calc.installments).toBe(12);
 });

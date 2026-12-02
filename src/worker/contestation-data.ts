@@ -1,6 +1,8 @@
 // Dados extraídos para a contestação (puro e seguro para o navegador: não importa http.ts).
 // Cada campo guarda o valor e a ORIGEM (arquivo e página). Campo sem valor é pendência: nunca é preenchido por suposição.
 
+import { isIsoDate as isIsoDateGuard, type BrokerageMode, type ExtraDay, type StartMode } from "./contestation-calc";
+
 export type FieldType = "text" | "longtext" | "date" | "money" | "int" | "enum";
 
 export interface FieldDef { key: string; label: string; type: FieldType; options?: Array<[string, string]>; hint?: string }
@@ -93,13 +95,65 @@ export const docTypeLabel = (type: string | null): string => DOC_TYPES.find(([ke
 export interface FieldSource { fileId: string | null; fileName: string | null; page: number | null }
 export interface FieldValue { value: string | number | null; source: FieldSource | null; /** Editado por uma pessoa: o Claude não sobrescreve. */ manual?: boolean }
 export interface PlaintiffRequest { text: string; valueCents: number | null; source: FieldSource | null }
-export interface ContestationData { fields: Record<string, FieldValue>; requests: PlaintiffRequest[]; pendencies: string[] }
+/** Parâmetros do cálculo, preenchidos pelo advogado na tela. Percentuais em pontos-base (1500 = 15%), valores em centavos. */
+export interface CalcInputs {
+  deadline: { mode: StartMode; days: number; recess: boolean | null; extraDays: ExtraDay[] };
+  minimumWageCents: number | null;
+  referenceOn: string | null;
+  restitution: { contractualBp: number | null; arbitratedBp: number | null; brokerageMode: BrokerageMode; brokerageCents: number | null; fruitionMonths: number | null; updatedContractValueCents: number | null; lateChargesCents: number | null; taxesCents: number | null };
+  installments: number | null;
+}
+export interface ContestationData { fields: Record<string, FieldValue>; requests: PlaintiffRequest[]; pendencies: string[]; calc: CalcInputs }
 
 export class ContestationDataError extends Error {
   constructor(message: string, readonly status = 422) { super(message); this.name = "ContestationDataError"; }
 }
 
-export const emptyContestationData = (): ContestationData => ({ fields: {}, requests: [], pendencies: [] });
+export const defaultCalcInputs = (): CalcInputs => ({
+  deadline: { mode: "next_business_day", days: 15, recess: null, extraDays: [] },
+  minimumWageCents: null, referenceOn: null,
+  restitution: { contractualBp: null, arbitratedBp: null, brokerageMode: "none", brokerageCents: null, fruitionMonths: null, updatedContractValueCents: null, lateChargesCents: null, taxesCents: null },
+  installments: null,
+});
+export const emptyContestationData = (): ContestationData => ({ fields: {}, requests: [], pendencies: [], calc: defaultCalcInputs() });
+
+function optInt(value: unknown, label: string, min: number, max: number, strict: boolean): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) return value;
+  if (strict) throw new ContestationDataError(`${label}: valor inválido.`);
+  return null;
+}
+
+export function normalizeCalc(input: unknown, strict: boolean): CalcInputs {
+  const calc = defaultCalcInputs();
+  if (!input || typeof input !== "object") return calc;
+  const raw = input as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const deadline = raw.deadline && typeof raw.deadline === "object" ? raw.deadline : {};
+  if (deadline.mode === "inclusive" || deadline.mode === "next_business_day") calc.deadline.mode = deadline.mode;
+  calc.deadline.days = optInt(deadline.days, "Dias do prazo", 1, 365, strict) ?? 15;
+  calc.deadline.recess = typeof deadline.recess === "boolean" ? deadline.recess : null;
+  const extra = Array.isArray(deadline.extraDays) ? deadline.extraDays : [];
+  if (extra.length > 30) throw new ContestationDataError("No máximo 30 períodos sem expediente.");
+  for (const item of extra) {
+    const entry = item && typeof item === "object" ? item as Record<string, unknown> : {};
+    const from = entry.from, to = entry.to;
+    if (!isIsoDateGuard(from) || !isIsoDateGuard(to) || to < from) { if (strict) throw new ContestationDataError("Período sem expediente com datas inválidas."); continue; }
+    calc.deadline.extraDays.push({ from, to, reason: clean(entry.reason, 120), kind: entry.kind === "feriado" ? "feriado" : "suspensao" });
+  }
+  calc.minimumWageCents = optInt(raw.minimumWageCents, "Salário mínimo", 1, 10_000_000, strict);
+  calc.referenceOn = isIsoDateGuard(raw.referenceOn) ? raw.referenceOn : null;
+  const restitution = raw.restitution && typeof raw.restitution === "object" ? raw.restitution : {};
+  calc.restitution.contractualBp = optInt(restitution.contractualBp, "Retenção contratual", 0, 10_000, strict);
+  calc.restitution.arbitratedBp = optInt(restitution.arbitratedBp, "Percentual arbitrado", 0, 10_000, strict);
+  calc.restitution.brokerageMode = ["none", "integrada_ao_preco", "paga_a_terceiro", "paga_a_requerida"].includes(restitution.brokerageMode) ? restitution.brokerageMode : "none";
+  calc.restitution.brokerageCents = optInt(restitution.brokerageCents, "Corretagem", 0, 100_000_000_00, strict);
+  calc.restitution.fruitionMonths = optInt(restitution.fruitionMonths, "Meses de posse", 0, 600, strict);
+  calc.restitution.updatedContractValueCents = optInt(restitution.updatedContractValueCents, "Valor atualizado do contrato", 0, 100_000_000_00, strict);
+  calc.restitution.lateChargesCents = optInt(restitution.lateChargesCents, "Encargos moratórios", 0, 100_000_000_00, strict);
+  calc.restitution.taxesCents = optInt(restitution.taxesCents, "Tributos", 0, 100_000_000_00, strict);
+  calc.installments = optInt(raw.installments, "Parcelas do acordo", 1, 240, strict);
+  return calc;
+}
 
 function clean(value: unknown, max: number): string {
   return typeof value === "string" ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ").replace(/[ \t]+/g, " ").trim().slice(0, max) : "";
@@ -158,6 +212,7 @@ export function normalizeContestationData(input: unknown, options: { strict?: bo
   const raw = input as Record<string, unknown>;
   const strict = options.strict !== false;
   const data = emptyContestationData();
+  data.calc = normalizeCalc(raw.calc, strict);
   const rawFields = raw.fields && typeof raw.fields === "object" ? raw.fields as Record<string, unknown> : {};
   for (const [key, entry] of Object.entries(rawFields)) {
     const def = fieldDef(key);
@@ -201,7 +256,7 @@ export function missingDocuments(docTypes: Array<string | null>): string[] {
 
 /** Junta o que o Claude enviou aos dados atuais: campos editados por uma pessoa (manual) nunca são sobrescritos. */
 export function mergeFromClaude(current: ContestationData, incoming: ContestationData, replaceRequests: boolean): ContestationData {
-  const merged: ContestationData = { fields: { ...current.fields }, requests: replaceRequests ? incoming.requests : current.requests, pendencies: [] };
+  const merged: ContestationData = { fields: { ...current.fields }, requests: replaceRequests ? incoming.requests : current.requests, pendencies: [], calc: current.calc };
   for (const [key, entry] of Object.entries(incoming.fields)) {
     if (current.fields[key]?.manual) continue;
     if (entry.value === null && current.fields[key]?.value != null) continue; // vazio do Claude não apaga um valor que já existia

@@ -141,6 +141,22 @@ describe("agente de contestação (servidor)", () => {
     expect(reopened.reviewedAt).toBeNull();
   });
 
+  it("parâmetros do cálculo: padrão, validação e o Claude não apaga o que o advogado preencheu", async () => {
+    const ctx = setup();
+    const { caseId } = await caseWithFile(ctx);
+    const first = await getContestationCaseData(ctx.env, caseId);
+    expect(first.data.calc.deadline).toMatchObject({ mode: "next_business_day", days: 15, recess: null, extraDays: [] });
+    const calc = { ...first.data.calc, minimumWageCents: 162_100, restitution: { ...first.data.calc.restitution, contractualBp: 1500, brokerageMode: "paga_a_terceiro", brokerageCents: 400_000 }, deadline: { ...first.data.calc.deadline, extraDays: [{ from: "2026-11-03", to: "2026-11-06", reason: "Semana da conciliação", kind: "suspensao" }] } };
+    await updateContestationData(jsonRequest("PATCH", { data: { ...first.data, calc } }), ctx.env, ctx.user, caseId);
+    await mcpSaveContestData(ctx.env, ctx.user, { caso_id: caseId, campos: { "processo.cnj": { valor: "1" } } });
+    const after = await getContestationCaseData(ctx.env, caseId);
+    expect(after.data.calc.minimumWageCents).toBe(162_100);
+    expect(after.data.calc.restitution).toMatchObject({ contractualBp: 1500, brokerageMode: "paga_a_terceiro", brokerageCents: 400_000 });
+    expect(after.data.calc.deadline.extraDays).toHaveLength(1);
+    await expect(updateContestationData(jsonRequest("PATCH", { data: { ...first.data, calc: { ...calc, deadline: { ...calc.deadline, days: 0 } } } }), ctx.env, ctx.user, caseId)).rejects.toThrow(/Dias do prazo/);
+    await expect(updateContestationData(jsonRequest("PATCH", { data: { ...first.data, calc: { ...calc, restitution: { ...calc.restitution, contractualBp: 20_000 } } } }), ctx.env, ctx.user, caseId)).rejects.toThrow(/Retenção contratual/);
+  });
+
   it("a tela recusa valor inválido com o nome do campo", async () => {
     const ctx = setup();
     const { caseId } = await caseWithFile(ctx);
