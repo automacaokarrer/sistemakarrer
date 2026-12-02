@@ -77,6 +77,20 @@ describe("encaminhamentos para o jurídico (/api/legal-referrals)", () => {
     } finally { sqlite.close(); }
   });
 
+  it("os que aguardam protocolo vêm PRIMEIRO (o mais novo no topo); os protocolados depois", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadSchema(sqlite);
+      for (const [index, name] of ["Antigo Protocolado", "Novo Protocolado", "Antigo Pendente", "Novo Pendente"].entries()) {
+        insertContactAndConversation(sqlite, "contact-" + index, "conv-" + index, "55929999000" + index, name);
+        insertReferral(sqlite, "ref-" + index, "conv-" + index, "contact-" + index, "attendant-1", null);
+        sqlite.prepare("UPDATE legal_referrals SET status = ?1, created_at = ?2 WHERE id = ?3").run(index < 2 ? "filed" : "pending", `2026-11-0${index + 1}T10:00:00.000Z`, "ref-" + index);
+      }
+      const result = await (await listLegalReferrals(buildEnv(sqlite))).json() as { referrals: Array<{ contactName: string }> };
+      expect(result.referrals.map((item) => item.contactName)).toEqual(["Novo Pendente", "Antigo Pendente", "Novo Protocolado", "Antigo Protocolado"]);
+    } finally { sqlite.close(); }
+  });
+
   it("traz dados do contato, responsável, tarefa e processo (e-mail/cpf sempre lidos ao vivo da tabela contacts)", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {

@@ -105,3 +105,49 @@ test("protocolado → cadastrar processo: abre o formulário com o cliente e man
   expect(created[0]).toMatchObject({ legalReferralId: "a", clientContactId: "k-a", clientParty: "Marcelle Salviano", filingDate: "2026-11-20", responsibleUserId: "u2" });
   await expect(page.getByRole("status")).toContainText("A equipe foi avisada no chat");
 });
+
+test("jurídico: tempo entre a assinatura do contrato e o protocolo (cartões, detalhe e média)", async ({ page }, info) => {
+  const day = (offset: number) => { const date = new Date(); date.setUTCDate(date.getUTCDate() + offset); return date.toISOString(); };
+  const iso = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Manaus", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(day(offset)));
+  const base = (id: string, name: string, status: "pending" | "filed", signedOffset: number, filedOffset: number | null) => ({
+    ...referral(id, name, "5592991110000", status), createdAt: day(signedOffset), filedOn: filedOffset === null ? null : iso(filedOffset), filedAt: filedOffset === null ? null : day(filedOffset), filedByName: filedOffset === null ? null : "Rodrigo",
+  });
+  const referrals = [
+    base("b", "Cliente Rápido", "filed", -10, -10),
+    base("c", "Cliente Três Dias", "filed", -9, -6),
+    base("d", "Cliente Cinco Dias", "filed", -12, -7),
+    base("a", "Cliente Aguardando", "pending", -6, null),
+  ];
+  await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    let body: unknown = { ok: true };
+    if (path === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (path === "/api/legal-referrals") body = { referrals };
+    else if (path === "/api/legal-referrals/team") body = { team: [] };
+    else if (path === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (path === "/api/contacts") body = { contacts: [] };
+    else if (path === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
+    else if (path === "/api/processes/alerts") body = { alerts: [] };
+    else if (path === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=legal");
+  const card = (name: string) => page.locator(".lgl-card", { hasText: name });
+  // Mesmo que o servidor devolva os protocolados primeiro, quem aguarda protocolo aparece no topo.
+  await expect(page.locator(".lgl-card").first()).toContainText("Cliente Aguardando");
+  await expect(card("Cliente Rápido")).toContainText("Assinatura → protocolo: no mesmo dia");
+  await expect(card("Cliente Três Dias")).toContainText("Assinatura → protocolo: 3 dias");
+  await expect(card("Cliente Cinco Dias")).toContainText("Assinatura → protocolo: 5 dias");
+  await expect(card("Cliente Aguardando")).toContainText("Aguardando protocolo há 6 dias");
+  await expect(card("Cliente Aguardando").locator(".lgl-tag.timing.waiting.late")).toHaveCount(1);
+  // média = (0 + 3 + 5) / 3 = 2,7 dias; o indicador não é filtro
+  await expect(page.locator(".lgl-kpi-stat")).toContainText("2,7 dias");
+  await expect(page.locator(".lgl-kpi-stat")).toContainText("em 3 protocolados");
+  await expect(page.getByRole("tab")).toHaveCount(3);
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${info.project.name}-legal-timing-${process.env.UI_THEME ?? "dark"}.png` });
+  await card("Cliente Três Dias").click();
+  await expect(page.locator(".legal-referral-filed-note")).toContainText("3 dias após a assinatura");
+});

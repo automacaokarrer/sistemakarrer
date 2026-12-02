@@ -1,3 +1,4 @@
+import { averageDaysToFile, averageLabel, dayLabel, daysToFile, waitingDays } from "./legal-timing";
 import { AlertTriangle, Archive, ChevronDown, Search, ArchiveRestore, ArrowRightLeft, Bot, BriefcaseBusiness, Building2, Calendar, CheckCircle2, Clock3, FileText, Gavel, History, ListTodo, LoaderCircle, Mail, MapPin, MessageCircle, MessageSquare, Paperclip, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, initials } from "./api";
@@ -211,13 +212,22 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
     if (!silent) setLoading(true);
     try {
       const result = await api<{ referrals: LegalReferral[] }>("/api/legal-referrals");
-      setReferrals(Array.isArray(result.referrals) ? result.referrals : []);
+      // Pendentes primeiro (o mais novo no topo), depois os protocolados: quem acabou de assinar nunca fica escondido atrás de dezenas de protocolados.
+      const list = Array.isArray(result.referrals) ? result.referrals : [];
+      setReferrals([...list].sort((a, b) => (a.status === b.status ? 0 : a.status === "pending" ? -1 : 1) || (b.createdAt < a.createdAt ? -1 : b.createdAt > a.createdAt ? 1 : 0)));
     } catch (reason) {
       setNotice({ tone: "error", message: reason instanceof Error ? reason.message : "Não foi possível carregar os encaminhamentos." });
     } finally { if (!silent) setLoading(false); }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  // Atualiza sozinho (a cada minuto, com a aba aberta): contrato assinado agora aparece sem apertar "Atualizar".
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState === "visible") void load(true); };
+    const timer = window.setInterval(tick, 60_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, [load]);
   useEffect(() => () => { if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current); }, []);
 
   function showNotice(tone: "success" | "error", message: string) {
@@ -289,6 +299,7 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
     { key: "pending", label: "Aguardando protocolo", value: pendingCount },
     { key: "filed", label: "Protocolados", value: filedCount },
   ];
+  const timing = averageDaysToFile(referrals);
 
   return <section className="page legal-page lgl-page">
     <header className="lgl-hero">
@@ -302,6 +313,7 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
     {notice && <div className={`lgl-notice ${notice.tone}`} role="status">{notice.tone === "success" ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}<span>{notice.message}</span><button type="button" onClick={() => setNotice(null)} aria-label="Fechar aviso"><X size={14} /></button></div>}
     <div className="lgl-kpis" role="tablist" aria-label="Filtrar por status">
       {kpis.map((item) => <button type="button" role="tab" aria-selected={filter === item.key} className={`lgl-kpi${filter === item.key ? " active" : ""}`} key={item.key} onClick={() => setFilter(item.key)}><span>{item.label}</span><strong>{item.value}</strong></button>)}
+      <div className="lgl-kpi lgl-kpi-stat" aria-label="Tempo médio entre a assinatura do contrato e o protocolo"><span>Assinatura → protocolo (média)</span><strong>{timing ? averageLabel(timing.average) : "—"}</strong><small>{timing ? `em ${timing.count} protocolado${timing.count === 1 ? "" : "s"}` : "ainda sem protocolados"}</small></div>
     </div>
     <div className="lgl-toolbar">
       <label className="lgl-search"><Search size={15} /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por nome, telefone ou processo" aria-label="Buscar encaminhamento" /></label>
@@ -325,6 +337,8 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
               {referral.publicationCount > 0 && <span className={`lgl-tag publications${referral.criminalPublicationCount > 0 ? " criminal" : ""}`}>{referral.criminalPublicationCount > 0 ? <AlertTriangle size={12} /> : <Gavel size={12} />} {referral.publicationCount} {referral.publicationCount === 1 ? "intimação" : "intimações"}{referral.criminalPublicationCount > 0 ? " · Criminal" : ""}</span>}
               {referral.taskTitle && <span className="lgl-tag task">Tarefa: {referral.taskAssigneeName ?? "sem responsável"} · {taskStatusLabel[referral.taskStatus ?? ""] ?? referral.taskStatus ?? "—"}</span>}
               {referral.status === "filed" && (referral.filedOn || referral.filedAt) && <span className="lgl-tag filed">Protocolado em {referral.filedOn ? isoToBr(referral.filedOn) : formatDateTime(referral.filedAt)}{referral.filedByName ? ` por ${referral.filedByName}` : ""}</span>}
+              {(() => { const days = daysToFile(referral); return days === null ? null : <span className="lgl-tag timing" title="Da assinatura do contrato até o protocolo do processo"><Clock3 size={12} /> Assinatura → protocolo: {dayLabel(days)}</span>; })()}
+              {(() => { const days = waitingDays(referral, todayIso()); return days === null ? null : <span className={`lgl-tag timing waiting${days >= 5 ? " late" : ""}`} title="Dias desde a assinatura do contrato, sem protocolo"><Clock3 size={12} /> Aguardando protocolo há {days === 0 ? "menos de 1 dia" : dayLabel(days)}</span>; })()}
             </div>
             {editingId === referral.id ? <div className="lgl-message-edit" onClick={(event) => event.stopPropagation()}>
               <textarea value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} rows={3} placeholder="Observação para a equipe jurídica" disabled={busy} />
@@ -393,7 +407,7 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
               <div className="legal-referral-actions-row">
                 {detail.status === "pending"
                   ? <button type="button" className="primary" onClick={() => openStatusModal(detail)}>Marcar como protocolado</button>
-                  : <><span className="legal-referral-filed-note"><CheckCircle2 size={13} /> Protocolado em {detail.filedOn ? isoToBr(detail.filedOn) : formatDateTime(detail.filedAt)}{detail.filedByName ? ` por ${detail.filedByName}` : ""}</span>
+                  : <><span className="legal-referral-filed-note"><CheckCircle2 size={13} /> Protocolado em {detail.filedOn ? isoToBr(detail.filedOn) : formatDateTime(detail.filedAt)}{detail.filedByName ? ` por ${detail.filedByName}` : ""}{(() => { const days = daysToFile(detail); return days === null ? "" : ` · ${dayLabel(days)} após a assinatura`; })()}</span>
                     {detail.process && <button type="button" className="outline" onClick={() => onOpenProcess(detail.process!.id)}><BriefcaseBusiness size={13} /> Ver processo</button>}
                     <button type="button" className="outline" onClick={() => openStatusModal(detail)}>Alterar status</button></>}
                 <button type="button" className="outline" onClick={() => onOpenLead(detail.conversationId)}><Send size={13} /> Abrir lead</button>

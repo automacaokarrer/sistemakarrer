@@ -63,7 +63,7 @@ export async function listLegalReferrals(env: AppEnv): Promise<Response> {
     LEFT JOIN users tu ON tu.id = t.assignee_id
     LEFT JOIN users cu ON cu.id = lr.created_by
     LEFT JOIN users fu ON fu.id = lr.filed_by_user_id
-    ORDER BY lr.status ASC, lr.created_at DESC LIMIT 300`).all<LegalReferralRow>();
+    ORDER BY CASE lr.status WHEN 'pending' THEN 0 ELSE 1 END, lr.created_at DESC LIMIT 300`).all<LegalReferralRow>();
 
   const processIds = [...new Set(rows.results.map((row) => row.processId).filter((id): id is string => Boolean(id)))];
   const processMap = new Map<string, { internalCode: string; title: string; status: string; court: string | null; comarca: string | null }>();
