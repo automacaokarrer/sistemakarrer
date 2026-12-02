@@ -16,14 +16,14 @@ interface CaseDetail extends Omit<CaseSummary, "files" | "petitions"> { files: C
 const STATUS_LABEL: Record<CaseStatus, string> = { draft: "Reunindo documentos", awaiting_read: "Aguardando o Claude", read: "Lido pelo Claude" };
 const POLL_MS = 6000;
 
-function valid<T>(value: unknown, check: (item: Record<string, unknown>) => boolean): value is T {
+export function valid<T>(value: unknown, check: (item: Record<string, unknown>) => boolean): value is T {
   return Boolean(value) && typeof value === "object" && check(value as Record<string, unknown>);
 }
 
 const isCaseList = (value: unknown): value is { cases: CaseSummary[] } => valid(value, (item) => Array.isArray(item.cases));
 const isCaseDetail = (value: unknown): value is CaseDetail => valid(value, (item) => typeof item.id === "string" && Array.isArray(item.files) && Array.isArray(item.petitions));
 
-function guessMime(file: File): string {
+export function guessMime(file: File): string {
   if (file.type) return file.type;
   const name = file.name.toLowerCase();
   if (name.endsWith(".pdf")) return "application/pdf";
@@ -32,21 +32,21 @@ function guessMime(file: File): string {
   return "image/jpeg";
 }
 
-function fileSize(bytes: number): string {
+export function fileSize(bytes: number): string {
   return bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`;
 }
 
-interface UploadItem { id: string; name: string; stage: string; done: number; total: number; error?: string; file?: File; caseId?: string }
+export interface UploadItem { id: string; name: string; stage: string; done: number; total: number; error?: string; file?: File; caseId?: string }
 
 /** Arquivos de sistema que vêm junto ao arrastar uma pasta (desktop.ini, Thumbs.db, .DS_Store…) não são documentos. */
-function isSystemJunk(file: File): boolean {
+export function isSystemJunk(file: File): boolean {
   return /^(desktop\.ini|thumbs\.db|\.ds_store)$/i.test(file.name) || file.name.startsWith(".") || file.name.startsWith("~$");
 }
 
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 /** Falha de rede ou do servidor (5xx/429) tenta de novo até 4 vezes, com espera crescente; erro de validação (4xx) não repete. */
-async function sendWithRetry(make: () => Promise<Response>): Promise<Response> {
+export async function sendWithRetry(make: () => Promise<Response>): Promise<Response> {
   let last: Response | null = null;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     if (attempt) await wait(700 * attempt);
@@ -60,7 +60,7 @@ async function sendWithRetry(make: () => Promise<Response>): Promise<Response> {
   throw new Error("Sem conexão com o servidor. Confira a internet e tente de novo.");
 }
 
-async function responseError(response: Response, fallback: string): Promise<string> {
+export async function responseError(response: Response, fallback: string): Promise<string> {
   const payload = await response.json().catch(() => null) as { error?: string } | null;
   return payload?.error ?? fallback;
 }
@@ -72,22 +72,22 @@ const DOCUMENT_GUIDE: Array<{ title: string; hint: string }> = [
   { title: "Extrato / histórico de descontos", hint: "se houver" },
 ];
 
-function shortDate(value: string): string {
+export function shortDate(value: string): string {
   const date = new Date(value.includes("T") ? value : `${value.replace(" ", "T")}Z`);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
 /** Área de documentos: arrastar e soltar OU clicar para abrir o explorador de arquivos. */
-function DropZone({ onFiles, disabled, compact }: { onFiles: (files: File[]) => void; disabled?: boolean; compact?: boolean }) {
+export function DropZone({ onFiles, disabled, compact, label = "Adicionar documentos do cliente", title = "Arraste os documentos do cliente para cá" }: { onFiles: (files: File[]) => void; disabled?: boolean; compact?: boolean; label?: string; title?: string }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const open = () => { if (!disabled) inputRef.current?.click(); };
-  return <div className={`ia-drop${over ? " over" : ""}${disabled ? " disabled" : ""}${compact ? " compact" : ""}`} role="button" tabIndex={0} aria-label="Adicionar documentos do cliente"
+  return <div className={`ia-drop${over ? " over" : ""}${disabled ? " disabled" : ""}${compact ? " compact" : ""}`} role="button" tabIndex={0} aria-label={label}
     onClick={open} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } }}
     onDragOver={(event) => { event.preventDefault(); if (!disabled) setOver(true); }} onDragLeave={() => setOver(false)}
     onDrop={(event) => { event.preventDefault(); setOver(false); if (!disabled) onFiles(Array.from(event.dataTransfer.files)); }}>
     <span className="ia-drop-icon"><UploadCloud size={compact ? 24 : 34} /></span>
-    <strong>{over ? "Solte os arquivos aqui" : "Arraste os documentos do cliente para cá"}</strong>
+    <strong>{over ? "Solte os arquivos aqui" : title}</strong>
     <span className="ia-drop-or">ou <u>clique aqui para escolher no seu computador</u></span>
     <small>PDF, JPG, PNG ou WEBP · até 20 MB cada · pode enviar vários de uma vez</small>
     <span className="ia-drop-btn">Escolher arquivos</span>

@@ -1,0 +1,212 @@
+// Dados extraídos para a contestação (puro e seguro para o navegador: não importa http.ts).
+// Cada campo guarda o valor e a ORIGEM (arquivo e página). Campo sem valor é pendência: nunca é preenchido por suposição.
+
+export type FieldType = "text" | "longtext" | "date" | "money" | "int" | "enum";
+
+export interface FieldDef { key: string; label: string; type: FieldType; options?: Array<[string, string]>; hint?: string }
+export interface SectionDef { id: string; title: string; fields: FieldDef[] }
+
+const YES_NO: Array<[string, string]> = [["sim", "Sim"], ["nao", "Não"]];
+
+/** A chave completa de um campo é "secao.campo" (ex.: "processo.cnj"). */
+export const SECTIONS: SectionDef[] = [
+  { id: "processo", title: "Processo", fields: [
+    { key: "cnj", label: "Número do processo (CNJ)", type: "text" },
+    { key: "juizo", label: "Juízo", type: "text", hint: "Ex.: 12ª Vara Cível e de Acidentes de Trabalho" },
+    { key: "comarca", label: "Comarca", type: "text" },
+    { key: "rito", label: "Rito", type: "enum", options: [["juizado", "Juizado Especial"], ["comum", "Procedimento comum (Vara Cível)"]] },
+    { key: "valor_causa", label: "Valor atribuído à causa pelo autor", type: "money" },
+    { key: "gratuidade", label: "Gratuidade da justiça", type: "enum", options: [["nao_pedida", "Não pedida"], ["pedida", "Pedida (ainda sem decisão)"], ["deferida", "Deferida"], ["indeferida", "Indeferida"]] },
+    { key: "data_distribuicao", label: "Data da distribuição", type: "date" },
+  ] },
+  { id: "partes", title: "Partes", fields: [
+    { key: "autor_nome", label: "Autor(es)", type: "text" },
+    { key: "autor_domicilio", label: "Domicílio do autor (cidade/UF)", type: "text" },
+    { key: "autor_profissao", label: "Profissão do autor", type: "text" },
+    { key: "reus", label: "Réus no polo passivo", type: "longtext" },
+    { key: "cliente", label: "Cliente que o escritório representa", type: "text" },
+    { key: "advogado_contrario", label: "Advogado da parte contrária", type: "text" },
+    { key: "empreendimento", label: "Empreendimento", type: "text" },
+  ] },
+  { id: "citacao", title: "Citação", fields: [
+    { key: "meio", label: "Meio da citação", type: "text", hint: "Ex.: carta com AR, mandado, domicílio eletrônico, comparecimento espontâneo" },
+    { key: "data_ciencia", label: "Data do recebimento / juntada", type: "date", hint: "É a data que o prazo usa; confira no processo." },
+    { key: "evento", label: "Evento / movimento", type: "text" },
+    { key: "prazo_indicado", label: "Prazo indicado no ato", type: "text" },
+    { key: "observacao", label: "Observações sobre a citação", type: "longtext", hint: "Ex.: citação eletrônica sem confirmação, erro no mandado, réu não citado" },
+  ] },
+  { id: "decisoes", title: "Decisões já proferidas", fields: [
+    { key: "tutela", label: "Tutela de urgência", type: "enum", options: [["nao_ha", "Não houve pedido/decisão"], ["deferida", "Deferida"], ["parcial", "Deferida em parte"], ["indeferida", "Indeferida"]] },
+    { key: "tutela_resumo", label: "O que foi decidido", type: "longtext" },
+    { key: "multa", label: "Multa fixada", type: "text" },
+    { key: "inversao_onus", label: "Inversão do ônus da prova", type: "enum", options: YES_NO },
+    { key: "audiencia_dispensada", label: "Audiência de conciliação dispensada", type: "enum", options: YES_NO },
+    { key: "data_decisao", label: "Data da decisão", type: "date" },
+  ] },
+  { id: "contrato", title: "Contrato", fields: [
+    { key: "numero", label: "Número do contrato", type: "text" },
+    { key: "data", label: "Data do contrato", type: "date" },
+    { key: "quadra_lote", label: "Quadra e lote", type: "text" },
+    { key: "area", label: "Área", type: "text" },
+    { key: "valor_total", label: "Valor total", type: "money" },
+    { key: "entrada", label: "Entrada / sinal", type: "money" },
+    { key: "qtd_parcelas", label: "Número de parcelas", type: "int" },
+    { key: "valor_parcela", label: "Valor da parcela", type: "money" },
+    { key: "indice", label: "Índice de reajuste", type: "text" },
+    { key: "juros", label: "Juros remuneratórios", type: "text" },
+    { key: "clausula_retencao", label: "Cláusula de retenção / multa na rescisão", type: "longtext" },
+    { key: "clausula_rescisao", label: "Cláusula de rescisão por inadimplemento", type: "longtext" },
+    { key: "corretagem", label: "Corretagem (quem recebeu, termo assinado)", type: "longtext" },
+    { key: "foro", label: "Foro de eleição", type: "text" },
+  ] },
+  { id: "financeiro", title: "Situação financeira (relatório do escritório/empresa)", fields: [
+    { key: "parcelas_pagas", label: "Parcelas pagas", type: "int" },
+    { key: "total_pago", label: "Total pago (entrada + parcelas)", type: "money" },
+    { key: "ultimo_pagamento", label: "Data do último pagamento", type: "date" },
+    { key: "primeiro_atraso", label: "Vencimento da primeira parcela em atraso", type: "date" },
+    { key: "parcelas_abertas", label: "Parcelas em aberto", type: "int" },
+    { key: "saldo_devedor", label: "Saldo devedor", type: "money" },
+    { key: "encargos", label: "Encargos de mora", type: "money" },
+  ] },
+  { id: "mora", title: "Mora e rescisão", fields: [
+    { key: "notificacoes", label: "Notificações enviadas (datas e meios)", type: "longtext" },
+    { key: "comunicado_rescisao", label: "Comunicado de rescisão", type: "longtext" },
+    { key: "data_rescisao", label: "Data do comunicado de rescisão", type: "date" },
+  ] },
+  { id: "fatos", title: "Fatos alegados pelo autor", fields: [
+    { key: "fatos_alegados", label: "Resumo fiel do que o autor alega", type: "longtext", hint: "Sem juízo de valor." },
+  ] },
+];
+
+export const FIELD_DEFS: FieldDef[] = SECTIONS.flatMap((section) => section.fields.map((field) => ({ ...field, key: `${section.id}.${field.key}` })));
+const FIELD_BY_KEY = new Map(FIELD_DEFS.map((field) => [field.key, field]));
+export const fieldDef = (key: string): FieldDef | undefined => FIELD_BY_KEY.get(key);
+
+export const DOC_TYPES: Array<[string, string]> = [
+  ["peticao_inicial", "Petição inicial"], ["decisao", "Decisão"], ["citacao", "Citação"], ["contrato", "Contrato"],
+  ["relatorio_financeiro", "Relatório financeiro"], ["notificacao", "Notificação / comunicado"], ["outro", "Outro documento"],
+];
+/** Documentos sem os quais a contestação não pode ser montada. */
+export const REQUIRED_DOCS = ["peticao_inicial", "citacao", "contrato", "relatorio_financeiro"];
+export const docTypeLabel = (type: string | null): string => DOC_TYPES.find(([key]) => key === type)?.[1] ?? "Ainda não identificado";
+
+export interface FieldSource { fileId: string | null; fileName: string | null; page: number | null }
+export interface FieldValue { value: string | number | null; source: FieldSource | null; /** Editado por uma pessoa: o Claude não sobrescreve. */ manual?: boolean }
+export interface PlaintiffRequest { text: string; valueCents: number | null; source: FieldSource | null }
+export interface ContestationData { fields: Record<string, FieldValue>; requests: PlaintiffRequest[]; pendencies: string[] }
+
+export class ContestationDataError extends Error {
+  constructor(message: string, readonly status = 422) { super(message); this.name = "ContestationDataError"; }
+}
+
+export const emptyContestationData = (): ContestationData => ({ fields: {}, requests: [], pendencies: [] });
+
+function clean(value: unknown, max: number): string {
+  return typeof value === "string" ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ").replace(/[ \t]+/g, " ").trim().slice(0, max) : "";
+}
+
+function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** Valida o valor de um campo conforme o tipo. Devolve null para vazio; lança com o nome do campo para valor inválido. */
+export function parseFieldValue(def: FieldDef, raw: unknown): string | number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  switch (def.type) {
+    case "text": { const value = clean(raw, 300); return value || null; }
+    case "longtext": { const value = clean(raw, 8_000); return value || null; }
+    case "date": {
+      const value = clean(raw, 10);
+      if (!value) return null;
+      if (!isIsoDate(value)) throw new ContestationDataError(`${def.label}: use a data no formato AAAA-MM-DD.`);
+      return value;
+    }
+    case "money": {
+      if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw > 100_000_000_00) throw new ContestationDataError(`${def.label}: valor em reais inválido.`);
+      return raw;
+    }
+    case "int": {
+      if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw > 100_000) throw new ContestationDataError(`${def.label}: informe um número inteiro.`);
+      return raw;
+    }
+    case "enum": {
+      const value = clean(raw, 40);
+      if (!value) return null;
+      if (!def.options?.some(([key]) => key === value)) throw new ContestationDataError(`${def.label}: opção inválida (${value}).`);
+      return value;
+    }
+  }
+}
+
+export function normalizeSource(raw: unknown, fileName?: (id: string) => string | null): FieldSource | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Record<string, unknown>;
+  const fileId = typeof item.fileId === "string" && item.fileId ? item.fileId.slice(0, 80) : null;
+  const page = typeof item.page === "number" && Number.isInteger(item.page) && item.page >= 1 && item.page <= 10_000 ? item.page : null;
+  if (!fileId && !page) return null;
+  return { fileId, fileName: fileId ? (fileName?.(fileId) ?? (typeof item.fileName === "string" ? clean(item.fileName, 200) || null : null)) : null, page };
+}
+
+/**
+ * Valida e normaliza os dados. strict=true (tela): valor inválido lança erro com o nome do campo.
+ * strict=false (Claude): valor inválido vira pendência, para um campo ruim não derrubar o resto.
+ */
+export function normalizeContestationData(input: unknown, options: { strict?: boolean; fileName?: (id: string) => string | null } = {}): ContestationData {
+  if (!input || typeof input !== "object") throw new ContestationDataError("Dados da contestação ausentes.");
+  const raw = input as Record<string, unknown>;
+  const strict = options.strict !== false;
+  const data = emptyContestationData();
+  const rawFields = raw.fields && typeof raw.fields === "object" ? raw.fields as Record<string, unknown> : {};
+  for (const [key, entry] of Object.entries(rawFields)) {
+    const def = fieldDef(key);
+    if (!def) { if (strict) throw new ContestationDataError(`Campo desconhecido: ${key}.`); continue; }
+    const item = entry && typeof entry === "object" ? entry as Record<string, unknown> : { value: entry };
+    try {
+      const value = parseFieldValue(def, item.value);
+      data.fields[key] = { value, source: value === null ? null : normalizeSource(item.source, options.fileName), ...(item.manual === true ? { manual: true } : {}) };
+    } catch (reason) {
+      if (strict || !(reason instanceof ContestationDataError)) throw reason;
+      data.pendencies.push(`${reason.message} Confira no documento.`);
+    }
+  }
+  const rawRequests = Array.isArray(raw.requests) ? raw.requests : [];
+  if (rawRequests.length > 60) throw new ContestationDataError("No máximo 60 pedidos do autor.");
+  for (const entry of rawRequests) {
+    const item = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
+    const text = clean(item.text, 600);
+    if (!text) continue;
+    let valueCents: number | null = null;
+    if (item.valueCents !== null && item.valueCents !== undefined && item.valueCents !== "") {
+      if (typeof item.valueCents === "number" && Number.isInteger(item.valueCents) && item.valueCents >= 0) valueCents = item.valueCents;
+      else if (strict) throw new ContestationDataError(`Pedido "${text.slice(0, 40)}": valor inválido.`);
+    }
+    data.requests.push({ text, valueCents, source: normalizeSource(item.source, options.fileName) });
+  }
+  const pendencies = Array.isArray(raw.pendencies) ? raw.pendencies : [];
+  for (const entry of pendencies.slice(0, 80)) { const text = clean(entry, 400); if (text) data.pendencies.push(text); }
+  data.pendencies = [...new Set(data.pendencies)].slice(0, 80);
+  return data;
+}
+
+/** Campos sem valor, na ordem da tela. */
+export function missingFields(data: ContestationData): string[] {
+  return FIELD_DEFS.filter((field) => data.fields[field.key]?.value == null).map((field) => field.key);
+}
+
+export function missingDocuments(docTypes: Array<string | null>): string[] {
+  return REQUIRED_DOCS.filter((type) => !docTypes.includes(type));
+}
+
+/** Junta o que o Claude enviou aos dados atuais: campos editados por uma pessoa (manual) nunca são sobrescritos. */
+export function mergeFromClaude(current: ContestationData, incoming: ContestationData, replaceRequests: boolean): ContestationData {
+  const merged: ContestationData = { fields: { ...current.fields }, requests: replaceRequests ? incoming.requests : current.requests, pendencies: [] };
+  for (const [key, entry] of Object.entries(incoming.fields)) {
+    if (current.fields[key]?.manual) continue;
+    if (entry.value === null && current.fields[key]?.value != null) continue; // vazio do Claude não apaga um valor que já existia
+    merged.fields[key] = entry;
+  }
+  merged.pendencies = [...new Set([...incoming.pendencies])].slice(0, 80);
+  return merged;
+}

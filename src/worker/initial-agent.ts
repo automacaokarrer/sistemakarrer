@@ -239,7 +239,7 @@ export async function mcpInitialCases(env: AppEnv, args: Record<string, unknown>
 
 export interface McpContentBlock { type: "text" | "image"; text?: string; data?: string; mimeType?: string }
 
-function base64(buffer: ArrayBuffer): string {
+export function base64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let binary = "";
   for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));

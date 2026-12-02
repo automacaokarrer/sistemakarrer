@@ -102,7 +102,7 @@ describe("MCP do CRM: OAuth por usuário", () => {
     expect(init.result).toMatchObject({ protocolVersion: "2025-06-18", serverInfo: { name: "karrer-atendimento" } });
     expect((await rpc(env, tokens.access_token, "notifications/initialized", {}, undefined))!.status).toBe(202);
     const listed = await json(await rpc(env, tokens.access_token, "tools/list"));
-    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["intimacoes_do_dia", "buscar_intimacoes", "ler_intimacao", "ler_intimacoes", "consultar_processo", "calcular_prazo", "consultar_djen_processo", "listar_equipe", "sugerir_prazo", "propor_distribuicao_de_tarefas", "executar_distribuicao_de_tarefas", "enviar_relatorio_whatsapp", "inicial_casos", "inicial_ler_arquivo", "inicial_salvar_dados"]);
+    expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["intimacoes_do_dia", "buscar_intimacoes", "ler_intimacao", "ler_intimacoes", "consultar_processo", "calcular_prazo", "consultar_djen_processo", "listar_equipe", "sugerir_prazo", "propor_distribuicao_de_tarefas", "executar_distribuicao_de_tarefas", "enviar_relatorio_whatsapp", "inicial_casos", "inicial_ler_arquivo", "inicial_salvar_dados", "contestacao_casos", "contestacao_ler_arquivo", "contestacao_salvar_dados"]);
 
     // renovação rotativa: o refresh antigo, se reaproveitado, derruba a conexão inteira
     const refreshed = await json(await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: registered.client_id }));

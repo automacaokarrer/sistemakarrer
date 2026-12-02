@@ -3,6 +3,8 @@
 
 import { getApiHubSecret } from "./api-hub-secrets";
 import { mcpInitialCases, mcpReadInitialFile, mcpSaveInitialPetitions } from "./initial-agent";
+import { mcpContestCases, mcpReadContestFile, mcpSaveContestData } from "./contestation-agent";
+import { DOC_TYPES, FIELD_DEFS } from "./contestation-data";
 import { HttpError } from "./http";
 import {
   computeDeadlineDates, createPublicationTask, criminalConditionSql, djenQueryByCnj, extractDeadline, findDeadlineRule, heuristicAnalysis, manausDate, processSuggestionsFor, publicationUrgencyLevel, suggestDeadlineFromAnalysis, mapPublication, normalizeCnj, publicationColumns, scopeWhere, type PublicationRow,
@@ -273,6 +275,49 @@ export const mcpTools: McpToolDefinition[] = [
         },
       },
       required: ["caso_id", "peticoes"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "contestacao_casos",
+    title: "Casos de contestação",
+    description: "Lista os casos da página Agentes → Contestação e cálculo com os documentos do processo já enviados (por padrão só os que aguardam leitura). Cada caso traz caso_id, nome, situação e os arquivos (arquivo_id, nome, páginas, tipo). Use quando o usuário pedir 'ler os documentos da contestação de <caso>'. Depois leia cada arquivo com contestacao_ler_arquivo e devolva os dados com contestacao_salvar_dados.",
+    inputSchema: { type: "object", properties: { apenas_pendentes: { type: "boolean", description: "true (padrão) = só os que aguardam leitura; false = todos os recentes." } }, additionalProperties: false },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "contestacao_ler_arquivo",
+    title: "Ler documento de um caso de contestação",
+    description: "Lê as páginas de um documento do processo (petição inicial, decisões, citação, contrato, relatório financeiro, notificações). Cada página vem com o TEXTO extraído e a IMAGEM da página. Leia até 6 páginas por chamada e siga 'proxima_pagina' até acabar. Anote o arquivo_id e a página de onde sai cada dado: ele é a origem que o advogado confere na tela.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        caso_id: { type: "string" },
+        arquivo_id: { type: "string" },
+        pagina_inicial: { type: "integer", minimum: 1, description: "Primeira página a ler (padrão 1)." },
+        quantidade: { type: "integer", minimum: 1, maximum: 6, description: "Quantas páginas (padrão 3, máximo 6)." },
+        incluir_imagem: { type: "boolean", description: "false = só texto (mais leve), quando o texto já basta." },
+      },
+      required: ["caso_id", "arquivo_id"],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "contestacao_salvar_dados",
+    title: "Salvar dados extraídos da contestação",
+    description: `Grava os dados extraídos dos documentos do processo para a contestação. Você NÃO redige a contestação nem faz conta: só devolve dados com a ORIGEM de cada um (arquivo_id e página). Regras: (1) dado que você não encontrou fica de fora (nunca invente; liste em 'pendencias'); (2) valores em reais como número (ex.: 3000.5), datas AAAA-MM-DD, enums exatamente como abaixo; (3) 'campos' é um objeto cuja chave é o nome do campo e o valor é {valor, arquivo_id, pagina}; (4) em 'documentos' classifique cada arquivo lido ('tipo': ${DOC_TYPES.map(([key]) => key).join(", ")}); (5) 'pedidos_do_autor' lista cada pedido da inicial com o valor, se houver; (6) 'fatos_alegados' é um resumo fiel, sem juízo de valor; (7) campos já corrigidos por uma pessoa não são sobrescritos e, depois que o advogado conferir, nada mais é gravado. Campos: ${FIELD_DEFS.map((field) => `${field.key} (${field.type}${field.options ? ": " + field.options.map(([key]) => key).join("|") : ""})`).join("; ")}.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        caso_id: { type: "string" },
+        campos: { type: "object", description: "Chave = nome do campo (ex.: processo.cnj). Valor = {valor, arquivo_id, pagina}.", additionalProperties: { type: "object", properties: { valor: {}, arquivo_id: { type: "string" }, pagina: { type: "integer", minimum: 1 } }, required: ["valor"] } },
+        pedidos_do_autor: { type: "array", maxItems: 60, items: { type: "object", properties: { texto: { type: "string" }, valor: { type: "number", description: "Em reais, se o pedido tiver valor." }, arquivo_id: { type: "string" }, pagina: { type: "integer", minimum: 1 } }, required: ["texto"] } },
+        documentos: { type: "array", items: { type: "object", properties: { arquivo_id: { type: "string" }, tipo: { type: "string", enum: DOC_TYPES.map(([key]) => key) } }, required: ["arquivo_id", "tipo"] } },
+        pendencias: { type: "array", maxItems: 80, items: { type: "string" }, description: "O que não foi possível extrair e por quê (ex.: 'relatório financeiro não enviado')." },
+      },
+      required: ["caso_id", "campos"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -835,6 +880,14 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "inicial_salvar_dados":
       if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
       return mcpSaveInitialPetitions(env, user, args);
+    case "contestacao_casos": return mcpContestCases(env, args);
+    case "contestacao_ler_arquivo": {
+      const { summary, blocks } = await mcpReadContestFile(env, args);
+      return { ...summary, __content: blocks };
+    }
+    case "contestacao_salvar_dados":
+      if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
+      return mcpSaveContestData(env, user, args);
     default: throw new HttpError(`Ferramenta desconhecida: ${name}`, 404);
   }
 }

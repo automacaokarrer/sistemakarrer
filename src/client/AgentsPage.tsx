@@ -1,12 +1,13 @@
 import { Bot, CalendarClock, FileText, Scale } from "lucide-react";
 import { useState } from "react";
+import { ContestationAgentPage } from "./ContestationAgentPage";
 import { InitialAgentPage } from "./InitialAgentPage";
 
 type AgentId = "initial" | "contestation" | "deadlines";
 
 const AGENTS: Array<{ id: AgentId; label: string; description: string; icon: typeof FileText; soon?: boolean }> = [
   { id: "initial", label: "Inicial de venda casada", description: "Lê os documentos do cliente e monta a petição inicial", icon: FileText },
-  { id: "contestation", label: "Contestação e cálculo", description: "Minuta de contestação no padrão do escritório e memória de cálculo", icon: Scale, soon: true },
+  { id: "contestation", label: "Contestação e cálculo", description: "Lê os documentos do processo e organiza os dados da contestação", icon: Scale },
   { id: "deadlines", label: "Prazos", description: "Calcula e sugere os prazos das intimações", icon: CalendarClock, soon: true },
 ];
 
@@ -14,23 +15,6 @@ const IDS = AGENTS.map((agent) => agent.id);
 
 function storedAgent(): AgentId {
   try { const value = localStorage.getItem("karrer.agents-tab"); return IDS.includes(value as AgentId) ? value as AgentId : "initial"; } catch { return "initial"; }
-}
-
-const CONTESTATION_STEPS = [
-  ["Documentos", "Petição inicial, decisões, citação, contrato e relatório financeiro."],
-  ["Dados extraídos", "O Claude lê tudo e você confere cada dado, com a página de origem."],
-  ["Estratégia", "O sistema sugere as preliminares e teses e mostra o motivo de cada uma."],
-  ["Cálculo", "Prazo, valor da causa, saldo devedor e cenários de restituição."],
-  ["Minuta", "Contestação no timbrado, para você revisar e baixar."],
-];
-
-function ContestationPlaceholder() {
-  return <div className="ia-empty">
-    <Scale size={30} />
-    <h2>Agente de contestação e cálculo</h2>
-    <p>Em construção. Ele vai ler os documentos do caso e entregar a minuta da contestação no modelo do escritório, junto com a memória de cálculo.</p>
-    <ol className="ia-empty-steps">{CONTESTATION_STEPS.map(([title, text]) => <li key={title}><strong>{title}</strong><span>{text}</span></li>)}</ol>
-  </div>;
 }
 
 /** Página Agentes: cada agente é uma aba. O Claude faz o trabalho pelo conector; o sistema guarda os documentos e mostra o resultado. */
@@ -53,7 +37,7 @@ export function AgentsPage() {
       </button>)}
     </div>
     <div role="tabpanel" id={`agent-panel-${active}`} aria-labelledby={`agent-tab-${active}`} className="ag-panel">
-      {active === "initial" ? <InitialAgentPage /> : active === "contestation" ? <ContestationPlaceholder /> : <div className="ia-empty"><CalendarClock size={30} /><h2>Agente de prazos</h2><p>Em breve: ele lê a intimação, identifica a decisão e propõe os prazos para o advogado validar.</p></div>}
+      {active === "initial" ? <InitialAgentPage /> : active === "contestation" ? <ContestationAgentPage /> : <div className="ia-empty"><CalendarClock size={30} /><h2>Agente de prazos</h2><p>Em breve: ele lê a intimação, identifica a decisão e propõe os prazos para o advogado validar.</p></div>}
     </div>
   </section>;
 }

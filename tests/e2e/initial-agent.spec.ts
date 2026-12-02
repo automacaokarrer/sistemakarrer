@@ -168,7 +168,7 @@ test("agente de inicial: abas por agente, novo caso com nome do cliente e envio 
 
   // Abas por agente.
   const tabs = page.getByRole("tab");
-  await expect(tabs).toHaveCount(2);
+  await expect(tabs).toHaveCount(3);
   await expect(page.getByRole("tab", { name: /Inicial de venda casada/ })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tab", { name: /Prazos/ })).toContainText("Em breve");
 
