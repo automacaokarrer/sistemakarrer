@@ -22,16 +22,17 @@ function Sub({ children }: { children: ReactNode }) { return <h3 className="ip-h
 function P({ children }: { children: ReactNode }) { return <p>{children}</p>; }
 function Quote({ children }: { children: ReactNode }) { return <p className="ip-quote">{children}</p>; }
 
-/** Papel timbrado Karrer & Silva (cabeçalho e rodapé). Na impressão repete em todas as páginas. */
+/** Papel timbrado REAL do escritório (extraído do PDF modelo: faixa, logo, marca d'água e rodapé). Na impressão é a página inteira, repetida em todas as folhas. */
+export const LETTERHEAD_URL = "/timbrado-karrer-silva.jpg";
+
 export function Letterhead({ variant }: { variant: "screen" | "print" }) {
-  return <div className={`ip-letterhead ip-letterhead-${variant}`} aria-hidden="true">
-    <div className="ip-band" />
-    <div className="ip-brand"><span className="ip-mark">⚖</span><span className="ip-name">KARRER <i>&amp;</i> SILVA</span><span className="ip-tag">ADVOCACIA E CONSULTORIA JURÍDICA</span></div>
-  </div>;
+  if (variant === "print") return null;
+  return <div className="ip-lh-top" aria-hidden="true" />;
 }
 
+/** Rodapé do timbrado, só na prévia em tela (na impressão ele já faz parte da página inteira). */
 export function LetterFooter() {
-  return <div className="ip-footer" aria-hidden="true">BUSINESS TOWER, SALA 404, 4º ANDAR<br />AV. DJALMA BATISTA, 1661 - CHAPADA,<br />MANAUS-AM 69050-010<br />(92) 99223-4973 · KARRER6310@GMAIL.COM</div>;
+  return <div className="ip-lh-bottom" aria-hidden="true" />;
 }
 
 export interface PetitionDocumentProps {

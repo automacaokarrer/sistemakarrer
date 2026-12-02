@@ -2,7 +2,7 @@ import { CheckCircle2, ClipboardCopy, Download, Eye, FileText, LoaderCircle, Pen
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
-import { InitialPetitionBody, Letterhead, LetterFooter, MORAL_DAMAGES_CENTS } from "./InitialPetitionDocument";
+import { InitialPetitionBody, LETTERHEAD_URL, Letterhead, LetterFooter, MORAL_DAMAGES_CENTS } from "./InitialPetitionDocument";
 import { centsToInput, cropPageImage, openDocument, parseMoneyToCents } from "./initialPdf";
 import { ModalShell } from "./ui";
 import { formatBRL, normalizePetitionData, sumInsuranceCents, type PetitionContract, type PetitionCrop, type PetitionData } from "../worker/initial-petition-data";
@@ -478,11 +478,17 @@ function PrintRoot({ data, onDone, children }: { data: PetitionData; onDone: () 
     document.title = title;
     const finish = () => done.current();
     window.addEventListener("afterprint", finish);
-    const timer = window.setTimeout(() => window.print(), 250);
-    return () => { window.clearTimeout(timer); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
+    // Só imprime depois que a imagem do timbrado estiver decodificada, senão a 1ª folha sai sem ele.
+    let timer = 0;
+    let cancelled = false;
+    const image = new Image();
+    image.src = LETTERHEAD_URL;
+    const start = () => { if (!cancelled) timer = window.setTimeout(() => window.print(), 250); };
+    image.decode().then(start, start);
+    return () => { cancelled = true; window.clearTimeout(timer); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
   }, [title]);
   return createPortal(<div className="ip-print-root" aria-hidden="true">
-    <div className="ip-print-bg"><Letterhead variant="print" /><LetterFooter /></div>
+    <div className="ip-print-bg"><Letterhead variant="print" /></div>
     <table className="ip-print-flow"><thead><tr><td><div className="ip-head-space" /></td></tr></thead><tbody><tr><td>{children}</td></tr></tbody><tfoot><tr><td><div className="ip-foot-space" /></td></tr></tfoot></table>
   </div>, document.body);
 }

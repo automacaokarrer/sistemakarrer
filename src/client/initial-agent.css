@@ -101,15 +101,11 @@
 
 /* Documento no papel timbrado: sempre branco, independente do tema. */
 .ia-sheet { max-height: 72vh; overflow: auto; padding: 0; background: #fff; color: #111; }
-.ip-letterhead-print, .ip-print-root { display: none; }
-.ia-sheet .ip-letterhead-screen { padding-bottom: 6px; }
-.ip-band { height: 9px; background: #bf9a6e; }
-.ip-brand { display: grid; justify-items: center; gap: 2px; padding: 22px 0 8px; }
-.ip-name { color: #2a2a2a; font: 600 30px/1 "Cormorant Garamond", Georgia, serif; letter-spacing: .12em; }
-.ip-name i { color: #b08d4f; font-style: normal; }
-.ip-mark { color: #c9a85d; font-size: 26px; line-height: 1; }
-.ip-tag { color: #6a6a6a; font: 600 8px/1 Montserrat, sans-serif; letter-spacing: .28em; }
-.ip-footer { margin: 18px 0 14px; color: #cdb37a; font: 600 8px/1.45 Montserrat, sans-serif; letter-spacing: .04em; text-align: center; }
+.ip-print-root { display: none; }
+.ip-lh-top, .ip-lh-bottom { background: #fff url("/timbrado-karrer-silva.jpg") no-repeat; background-size: 100% auto; width: 100%; }
+.ip-lh-top { aspect-ratio: 1488 / 358; background-position: top center; }
+.ip-lh-bottom { aspect-ratio: 1488 / 215; background-position: bottom center; margin-top: 14px; }
+.ip-page-img { display: block; width: 210mm; height: 297mm; }
 .ip-body { padding: 10px 56px; color: #111; font: 12pt/1.55 "Cambria", "Georgia", "Times New Roman", serif; text-align: justify; }
 .ip-body p { margin: 0 0 12px; }
 .ip-body .ip-court { font-weight: 700; }
@@ -148,11 +144,9 @@
   body > *:not(.ip-print-root) { display: none !important; }
   html body > .ip-print-root { display: block !important; page: ip; color: #111; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   /* Sem z-index negativo: o fundo branco do body cobriria o timbrado. O texto fica numa camada acima do timbrado fixo. */
-  .ip-print-bg { position: fixed; inset: 0; z-index: 0; }
+  .ip-print-bg { position: fixed; inset: 0; z-index: 0; background: url("/timbrado-karrer-silva.jpg") no-repeat top left / 100% 100%; }
   .ip-print-flow { position: relative; z-index: 1; }
-  .ip-print-bg .ip-letterhead-print { display: block; }
-  .ip-print-bg .ip-footer { position: absolute; right: 0; bottom: 0; left: 0; margin: 0 0 10mm; }
-  .ip-print-flow { width: 100%; border-collapse: collapse; }
+    .ip-print-flow { width: 100%; border-collapse: collapse; }
   .ip-print-flow td { padding: 0; }
   .ip-head-space { height: 44mm; }
   .ip-foot-space { height: 30mm; }

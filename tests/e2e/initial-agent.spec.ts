@@ -128,10 +128,11 @@ test("agente de inicial: vários contratos do mesmo banco, autor masculino e ger
   const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf), useSystemFonts: true }).promise;
   expect(doc.numPages).toBeGreaterThan(8);
   for (let number = 1; number <= doc.numPages; number += 1) {
-    // O timbrado usa espaçamento entre letras: compara sem espaços.
-    const text = (await (await doc.getPage(number)).getTextContent()).items.map((item) => ("str" in item ? item.str : "")).join("").replace(/\s+/g, "");
-    expect(text, `página ${number}`).toContain("ADVOCACIAECONSULTORIAJURÍDICA");
-    expect(text, `página ${number}`).toContain("BUSINESSTOWER");
+    // O timbrado REAL (imagem da página inteira do PDF modelo) tem que aparecer em todas as páginas.
+    const page = await doc.getPage(number);
+    const ops = await page.getOperatorList();
+    const images = ops.fnArray.filter((fn) => fn === pdfjs.OPS.paintImageXObject || fn === pdfjs.OPS.paintInlineImageXObject).length;
+    expect(images, `página ${number}: timbrado`).toBeGreaterThan(0);
   }
   expect((await (await doc.getPage(doc.numPages)).getTextContent()).items.map((item) => ("str" in item ? item.str : "")).join("").replace(/\s+/g, "")).toContain("OAB/AM6.310");
 });
