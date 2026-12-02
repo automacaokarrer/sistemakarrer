@@ -53,7 +53,7 @@ import { handleCalendarWebhook } from "./calendar";
 import { backfillCriminalAlerts, backfillPublicationDeadlines, backfillPublicationParties, scheduledPublicationMaintenance, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationsReportItems, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
 import { backfillImportedProcesses, createProcess, deleteProcess, getProcess, importProcesses, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, processesReportDetails, updateProcess } from "./processes";
 import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process-drafts";
-import { legalReferralHistory, listLegalReferrals, listLegalTeam, updateLegalReferral } from "./legal-referrals";
+import { legalReferralHistory, listLegalReferrals, listLegalTeam, resendProtocolNotice, updateLegalReferral } from "./legal-referrals";
 import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
 import { isContractsReportHour, sendContractsReports } from "./contracts-report";
 import { isMorningReportHour, resendMorningReport, sendMorningReports } from "./morning-report";
@@ -895,6 +895,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (legalReferral && method === "PATCH") {
     requireAnyPermission(user, ["legal", "publications", "settings"]);
     return updateLegalReferral(request, env, user, decodeURIComponent(legalReferral[1]));
+  }
+  const legalNoticeRoute = routeMatch(pathname, /^\/api\/legal-referrals\/([^/]+)\/client-notice$/);
+  if (legalNoticeRoute && method === "POST") {
+    requireAnyPermission(user, ["legal", "publications", "settings"]);
+    return resendProtocolNotice(env, user, decodeURIComponent(legalNoticeRoute[1]));
   }
   const legalReferralHistoryRoute = routeMatch(pathname, /^\/api\/legal-referrals\/([^/]+)\/history$/);
   if (legalReferralHistoryRoute && method === "GET") {

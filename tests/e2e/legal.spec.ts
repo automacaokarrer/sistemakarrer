@@ -53,9 +53,16 @@ test("encaminhamentos jurídicos: modal de status persiste via PATCH e atualiza 
   if (test.info().project.name === "desktop") await page.screenshot({ path: "tmp/legal-protocol-modal.png" });
   await protocolDialog.getByLabel("Quem protocolou").selectOption("u2");
   await protocolDialog.getByLabel("Data do protocolo").fill("2026-11-20");
+  await expect(protocolDialog.getByRole("button", { name: "Salvar protocolo" })).toBeDisabled();
+  await protocolDialog.getByLabel("Número do processo").fill("00000010020268040001");
+  await expect(protocolDialog.getByRole("alert")).toContainText("Número inválido");
+  await protocolDialog.getByLabel("Número do processo").fill("00000018620268040001");
+  await expect(protocolDialog.getByLabel("Número do processo")).toHaveValue("0000001-86.2026.8.04.0001");
+  await expect(protocolDialog).toContainText("o cliente recebe na hora");
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${test.info().project.name}-legal-protocol-number-${process.env.UI_THEME ?? "light"}.png` });
   await protocolDialog.getByRole("button", { name: "Salvar protocolo" }).click();
   await expect(protocolDialog).toBeHidden();
-  expect(patches).toEqual([{ status: "filed", filedOn: "2026-11-20", filedByUserId: "u2" }]);
+  expect(patches).toEqual([{ status: "filed", filedOn: "2026-11-20", filedByUserId: "u2", processNumber: "0000001-86.2026.8.04.0001" }]);
   await expect(page.getByRole("status")).toContainText("Protocolado");
   await expect(page.getByRole("tab", { name: /Protocolados/ })).toContainText("2");
   await expect(page.getByRole("tab", { name: /Aguardando protocolo/ })).toContainText("0");
@@ -94,11 +101,12 @@ test("protocolado → cadastrar processo: abre o formulário com o cliente e man
   const protocol = page.getByRole("dialog", { name: "Dados do protocolo" });
   await protocol.getByLabel("Quem protocolou").selectOption("u2");
   await protocol.getByLabel("Data do protocolo").fill("2026-11-20");
+  await protocol.getByLabel("Número do processo").fill("0000001-86.2026.8.04.0001");
   await protocol.getByRole("button", { name: "Salvar e cadastrar processo" }).click();
   await expect(page.getByRole("heading", { name: "Novo processo" })).toBeVisible();
   await expect(page.locator(".process-form-modal").getByLabel("Protocolo", { exact: true })).toHaveValue("2026-11-20");
   await expect(page.locator(".process-form-modal").getByLabel("Cliente", { exact: true })).toHaveValue("Marcelle Salviano");
-  await page.locator(".process-form-modal").getByLabel("Número CNJ").fill("0001234-56.2026.8.04.0001");
+  await expect(page.locator(".process-form-modal").getByLabel("Número CNJ")).toHaveValue("0000001-86.2026.8.04.0001");
   await page.locator(".process-form-modal").getByLabel("Título ou identificação interna").fill("Salviano x Banco");
   await page.locator(".process-form-modal").getByRole("button", { name: "Cadastrar processo" }).click();
   await expect.poll(() => created.length).toBe(1);
@@ -150,4 +158,35 @@ test("jurídico: tempo entre a assinatura do contrato e o protocolo (cartões, d
   if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${info.project.name}-legal-timing-${process.env.UI_THEME ?? "dark"}.png` });
   await card("Cliente Três Dias").click();
   await expect(page.locator(".legal-referral-filed-note")).toContainText("3 dias após a assinatura");
+});
+
+test("jurídico: mensagem ao cliente que falhou aparece no cartão e pode ser reenviada", async ({ page }, info) => {
+  const referrals = [{ ...referral("a", "Cliente Fictício", "5592991110000", "filed"), processNumber: "0000001-86.2026.8.04.0001", filedOn: "2026-11-20", clientNoticeStatus: "failed", clientNoticeError: "Z-API fora do ar" }];
+  let resent = 0;
+  await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    let body: unknown = { ok: true };
+    if (path === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (path === "/api/legal-referrals") body = { referrals };
+    else if (path === "/api/legal-referrals/a/client-notice") { resent += 1; referrals[0].clientNoticeStatus = "sent"; body = { ok: true, clientNotice: { status: "sent", error: null } }; }
+    else if (path === "/api/legal-referrals/team") body = { team: [] };
+    else if (path === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (path === "/api/contacts") body = { contacts: [] };
+    else if (path === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
+    else if (path === "/api/processes/alerts") body = { alerts: [] };
+    else if (path === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=legal");
+  const card = page.locator(".lgl-card").first();
+  await expect(card).toContainText("Mensagem ao cliente não enviada");
+  await expect(card).toContainText("0000001-86.2026.8.04.0001");
+  if (process.env.CAPTURE_UI) await card.screenshot({ path: `tmp/${info.project.name}-legal-notice-${process.env.UI_THEME ?? "dark"}.png` });
+  await card.getByRole("button", { name: "Reenviar mensagem" }).click();
+  await expect(card).toContainText("Cliente avisado");
+  await expect(page.getByRole("status")).toContainText("Mensagem enviada ao cliente");
+  expect(resent).toBe(1);
 });

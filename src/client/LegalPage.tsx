@@ -1,3 +1,4 @@
+import { isValidCnj, maskCnj } from "../shared/cnj";
 import { averageDaysToFile, averageLabel, dayLabel, daysToFile, waitingDays } from "./legal-timing";
 import { AlertTriangle, Archive, ChevronDown, Search, ArchiveRestore, ArrowRightLeft, Bot, BriefcaseBusiness, Building2, Calendar, CheckCircle2, Clock3, FileText, Gavel, History, ListTodo, LoaderCircle, Mail, MapPin, MessageCircle, MessageSquare, Paperclip, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -18,6 +19,7 @@ const conversationTimelineLabel: Record<string, string> = {
   "legal.contract.forward.message": "Encaminhado para o jurídico",
   "task.create": "Tarefa criada",
   "legal.referral.status.update": "Status do encaminhamento atualizado",
+  "legal.referral.client_notice": "Aviso de protocolo ao cliente",
   "conversation.archive": "Conversa arquivada",
   "conversation.unarchive": "Conversa reaberta",
   "conversation.luna.enable": "Atendimento automático (Luna) ativado",
@@ -125,23 +127,32 @@ function isoToBr(value: string | null | undefined): string {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : "—";
 }
 
+type ClientNotice = { status: "sent" | "failed" | "skipped"; error: string | null };
+
 /** Depois de escolher "Protocolado": quem protocolou e em que dia. Em seguida leva ao cadastro do processo (cliente e dados já preenchidos). */
-function ProtocolModal({ referral, team, defaultUserId, saving, error, canRegister, onClose, onSave }: { referral: LegalReferral; team: Array<{ id: string; name: string }>; defaultUserId: string; saving: boolean; error: string; canRegister: boolean; onClose: () => void; onSave: (data: { filedOn: string; filedByUserId: string }, register: boolean) => void }) {
+function ProtocolModal({ referral, team, defaultUserId, saving, error, canRegister, onClose, onSave }: { referral: LegalReferral; team: Array<{ id: string; name: string }>; defaultUserId: string; saving: boolean; error: string; canRegister: boolean; onClose: () => void; onSave: (data: { filedOn: string; filedByUserId: string; processNumber: string }, register: boolean) => void }) {
   const name = referral.contactName ?? referral.contactPhone;
   const [filedOn, setFiledOn] = useState(todayIso());
   const [filedBy, setFiledBy] = useState(defaultUserId);
+  const [processNumber, setProcessNumber] = useState(referral.processNumber ?? "");
+  const numberOk = isValidCnj(processNumber);
+  const numberDigits = processNumber.replace(/\D/g, "").length;
   useEffect(() => { if (!filedBy && team.length) setFiledBy(team.find((person) => person.id === defaultUserId)?.id ?? team[0].id); }, [team, defaultUserId, filedBy]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !saving) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, saving]);
-  const valid = Boolean(filedOn) && filedOn <= todayIso() && Boolean(filedBy);
+  const valid = Boolean(filedOn) && filedOn <= todayIso() && Boolean(filedBy) && numberOk;
   return <div className="lgl-backdrop" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}>
     <section className="lgl-modal lgl-protocol-modal" role="dialog" aria-modal="true" aria-labelledby="lgl-protocol-title">
       <header><h2 id="lgl-protocol-title">Dados do protocolo</h2><button type="button" className="lgl-icon-button" onClick={onClose} disabled={saving} aria-label="Fechar"><X size={18} /></button></header>
       <div className="lgl-modal-client"><span className="lgl-avatar">{initials(name)}</span><div><strong>{name}</strong><small>{referral.contactPhone}</small></div></div>
       <div className="lgl-protocol-fields">
+        <label className="lgl-protocol-number"><span>Número do processo</span>
+          <input type="text" inputMode="numeric" autoFocus value={processNumber} placeholder="0000000-00.0000.0.00.0000" maxLength={30} onChange={(event) => setProcessNumber(maskCnj(event.target.value))} disabled={saving} aria-label="Número do processo" aria-invalid={numberDigits >= 20 && !numberOk} />
+          {numberDigits >= 20 && !numberOk && <small role="alert">Número inválido. Confira os dígitos.</small>}
+        </label>
         <label><span>Quem protocolou</span>
           <select value={filedBy} onChange={(event) => setFiledBy(event.target.value)} disabled={saving} aria-label="Quem protocolou">
             {!team.length && <option value="">Carregando...</option>}
@@ -152,12 +163,13 @@ function ProtocolModal({ referral, team, defaultUserId, saving, error, canRegist
           <input type="date" value={filedOn} max={todayIso()} onChange={(event) => setFiledOn(event.target.value)} disabled={saving} aria-label="Data do protocolo" />
         </label>
       </div>
+      <p className="lgl-protocol-warning"><Send size={13} /> Ao salvar, o cliente recebe na hora, pelo WhatsApp, o número do processo e o link da consulta pública. Confira antes.</p>
       <p className="lgl-register-text">{canRegister ? "Ao continuar, abrimos o cadastro do processo já com o cliente, a data do protocolo e o responsável preenchidos. Você só confere e completa o restante; a equipe é avisada no chat quando o processo for salvo." : "Esses dados ficam registrados no encaminhamento."}</p>
       {error && <p className="lgl-modal-error" role="alert">{error}</p>}
       <footer>
         <button type="button" className="lgl-btn ghost" onClick={onClose} disabled={saving}>Cancelar</button>
-        <button type="button" className={canRegister ? "lgl-btn ghost" : "lgl-btn primary"} onClick={() => onSave({ filedOn, filedByUserId: filedBy }, false)} disabled={saving || !valid}>{saving ? "Salvando…" : "Salvar protocolo"}</button>
-        {canRegister && <button type="button" className="lgl-btn primary" onClick={() => onSave({ filedOn, filedByUserId: filedBy }, true)} disabled={saving || !valid}><BriefcaseBusiness size={14} /> Salvar e cadastrar processo</button>}
+        <button type="button" className={canRegister ? "lgl-btn ghost" : "lgl-btn primary"} onClick={() => onSave({ filedOn, filedByUserId: filedBy, processNumber }, false)} disabled={saving || !valid}>{saving ? "Salvando…" : "Salvar protocolo"}</button>
+        {canRegister && <button type="button" className="lgl-btn primary" onClick={() => onSave({ filedOn, filedByUserId: filedBy, processNumber }, true)} disabled={saving || !valid}><BriefcaseBusiness size={14} /> Salvar e cadastrar processo</button>}
       </footer>
     </section>
   </div>;
@@ -185,23 +197,23 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
   const [protocolError, setProtocolError] = useState("");
   const [team, setTeam] = useState<Array<{ id: string; name: string }>>([]);
   useEffect(() => { void api<{ team: Array<{ id: string; name: string }> }>("/api/legal-referrals/team").then((result) => setTeam(Array.isArray(result.team) ? result.team : [])).catch(() => undefined); }, []);
-  function startRegister(referral: LegalReferral, protocol?: { filedOn?: string | null; filedByUserId?: string | null }) {
-    onRegisterProcess?.({ contactId: referral.contactId, contactName: referral.contactName ?? referral.contactPhone, contactCpf: referral.contactCpf ?? null, referralId: referral.id, filingDate: protocol?.filedOn ?? referral.filedOn ?? null, responsibleUserId: protocol?.filedByUserId ?? referral.filedByUserId ?? null });
+  function startRegister(referral: LegalReferral, protocol?: { filedOn?: string | null; filedByUserId?: string | null; processNumber?: string | null }) {
+    onRegisterProcess?.({ contactId: referral.contactId, contactName: referral.contactName ?? referral.contactPhone, contactCpf: referral.contactCpf ?? null, referralId: referral.id, cnjNumber: protocol?.processNumber ?? referral.processNumber ?? null, filingDate: protocol?.filedOn ?? referral.filedOn ?? null, responsibleUserId: protocol?.filedByUserId ?? referral.filedByUserId ?? null });
   }
   /** Grava quem protocolou e o dia; se pedido, segue para o cadastro do processo com tudo preenchido. */
-  async function saveProtocol(data: { filedOn: string; filedByUserId: string }, register: boolean) {
+  async function saveProtocol(data: { filedOn: string; filedByUserId: string; processNumber: string }, register: boolean) {
     const target = referrals.find((item) => item.id === protocolTargetId);
     if (!target || protocolSaving) return;
     setProtocolSaving(true); setProtocolError("");
     try {
-      await api(`/api/legal-referrals/${target.id}`, { method: "PATCH", body: JSON.stringify({ status: "filed", ...data }) });
+      const result = await api<{ clientNotice?: ClientNotice | null }>(`/api/legal-referrals/${target.id}`, { method: "PATCH", body: JSON.stringify({ status: "filed", ...data }) });
       const now = new Date().toISOString();
       const personName = team.find((person) => person.id === data.filedByUserId)?.name ?? null;
-      setReferrals((current) => current.map((item) => item.id === target.id ? { ...item, status: "filed", filedAt: now, filedOn: data.filedOn, filedByUserId: data.filedByUserId, filedByName: personName, updatedAt: now } : item));
+      setReferrals((current) => current.map((item) => item.id === target.id ? { ...item, status: "filed", filedAt: now, filedOn: data.filedOn, filedByUserId: data.filedByUserId, filedByName: personName, processNumber: data.processNumber, updatedAt: now } : item));
       setProtocolTargetId(null);
-      showNotice("success", "Status atualizado: Protocolado.");
+      showClientNotice(result?.clientNotice);
       void load(true);
-      if (register && canRegisterProcess && !target.process) startRegister({ ...target, filedOn: data.filedOn, filedByUserId: data.filedByUserId }, data);
+      if (register && canRegisterProcess && !target.process) startRegister({ ...target, filedOn: data.filedOn, filedByUserId: data.filedByUserId, processNumber: data.processNumber }, data);
     } catch (reason) {
       setProtocolError(reason instanceof Error ? reason.message : "Não foi possível salvar o protocolo. Tente novamente.");
     } finally { setProtocolSaving(false); }
@@ -234,6 +246,22 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
     setNotice({ tone, message });
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
     if (tone === "success") noticeTimer.current = window.setTimeout(() => setNotice(null), 4000);
+  }
+
+  function showClientNotice(clientNotice: ClientNotice | null | undefined) {
+    if (clientNotice?.status === "failed") showNotice("error", `Protocolo salvo, mas a mensagem ao cliente NÃO foi enviada: ${clientNotice.error ?? "falha no envio"}`);
+    else showNotice("success", clientNotice?.status === "sent" ? "Protocolado. Mensagem enviada ao cliente." : "Status atualizado: Protocolado.");
+  }
+
+  async function resendNotice(referral: LegalReferral) {
+    setBusyId(referral.id);
+    try {
+      const result = await api<{ clientNotice?: ClientNotice | null }>(`/api/legal-referrals/${referral.id}/client-notice`, { method: "POST" });
+      showClientNotice(result?.clientNotice);
+      await load(true);
+    } catch (reason) {
+      showNotice("error", reason instanceof Error ? reason.message : "Não foi possível reenviar a mensagem.");
+    } finally { setBusyId(null); }
   }
 
   function openStatusModal(referral: LegalReferral) { setStatusError(""); setStatusTargetId(referral.id); }
@@ -293,7 +321,7 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
   const statusTarget = statusTargetId ? referrals.find((item) => item.id === statusTargetId) ?? null : null;
   const term = search.trim().toLowerCase();
   const visible = referrals.filter((item) => (filter === "all" || item.status === filter)
-    && (!term || `${item.contactName ?? ""} ${item.contactPhone} ${item.process?.internalCode ?? ""}`.toLowerCase().includes(term)));
+    && (!term || `${item.contactName ?? ""} ${item.contactPhone} ${item.process?.internalCode ?? ""} ${item.processNumber ?? ""}`.toLowerCase().includes(term)));
   const kpis: Array<{ key: StatusFilter; label: string; value: number }> = [
     { key: "all", label: "Encaminhamentos", value: referrals.length },
     { key: "pending", label: "Aguardando protocolo", value: pendingCount },
@@ -337,6 +365,9 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
               {referral.publicationCount > 0 && <span className={`lgl-tag publications${referral.criminalPublicationCount > 0 ? " criminal" : ""}`}>{referral.criminalPublicationCount > 0 ? <AlertTriangle size={12} /> : <Gavel size={12} />} {referral.publicationCount} {referral.publicationCount === 1 ? "intimação" : "intimações"}{referral.criminalPublicationCount > 0 ? " · Criminal" : ""}</span>}
               {referral.taskTitle && <span className="lgl-tag task">Tarefa: {referral.taskAssigneeName ?? "sem responsável"} · {taskStatusLabel[referral.taskStatus ?? ""] ?? referral.taskStatus ?? "—"}</span>}
               {referral.status === "filed" && (referral.filedOn || referral.filedAt) && <span className="lgl-tag filed">Protocolado em {referral.filedOn ? isoToBr(referral.filedOn) : formatDateTime(referral.filedAt)}{referral.filedByName ? ` por ${referral.filedByName}` : ""}</span>}
+              {referral.status === "filed" && referral.processNumber && <span className="lgl-tag process-number">Nº {referral.processNumber}</span>}
+              {referral.status === "filed" && referral.clientNoticeStatus === "sent" && <span className="lgl-tag notice-sent"><CheckCircle2 size={12} /> Cliente avisado</span>}
+              {referral.status === "filed" && referral.clientNoticeStatus === "failed" && <span className="lgl-tag notice-failed" title={referral.clientNoticeError ?? undefined}><AlertTriangle size={12} /> Mensagem ao cliente não enviada</span>}
               {(() => { const days = daysToFile(referral); return days === null ? null : <span className="lgl-tag timing" title="Da assinatura do contrato até o protocolo do processo"><Clock3 size={12} /> Assinatura → protocolo: {dayLabel(days)}</span>; })()}
               {(() => { const days = waitingDays(referral, todayIso()); return days === null ? null : <span className={`lgl-tag timing waiting${days >= 5 ? " late" : ""}`} title="Dias desde a assinatura do contrato, sem protocolo"><Clock3 size={12} /> Aguardando protocolo há {days === 0 ? "menos de 1 dia" : dayLabel(days)}</span>; })()}
             </div>
@@ -350,6 +381,7 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
               <div>
                 {referral.status === "pending" && <button type="button" className="lgl-btn primary" onClick={(event) => { event.stopPropagation(); openStatusModal(referral); }}>Marcar como protocolado</button>}
                 {referral.status === "filed" && <button type="button" className="lgl-btn ghost" onClick={(event) => { event.stopPropagation(); openStatusModal(referral); }}><Clock3 size={14} /> Alterar status</button>}
+                {referral.status === "filed" && referral.clientNoticeStatus === "failed" && <button type="button" className="lgl-btn primary" disabled={busy} onClick={(event) => { event.stopPropagation(); void resendNotice(referral); }}><Send size={14} /> Reenviar mensagem</button>}
                 {referral.status === "filed" && !referral.process && canRegisterProcess && <button type="button" className="lgl-btn primary" onClick={(event) => { event.stopPropagation(); startRegister(referral); }}><BriefcaseBusiness size={14} /> Cadastrar processo</button>}
                 {referral.process && <button type="button" className="lgl-btn ghost" onClick={(event) => { event.stopPropagation(); onOpenProcess(referral.process!.id); }}><BriefcaseBusiness size={14} /> Ver processo</button>}
                 <button type="button" className="lgl-btn ghost" onClick={(event) => { event.stopPropagation(); onOpenLead(referral.conversationId); }}><Send size={14} /> Abrir lead</button>

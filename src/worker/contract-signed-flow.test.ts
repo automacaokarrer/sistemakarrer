@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createProcess } from "./processes";
 import { updateConversationStatus } from "./repository";
 import { updateConversationTag } from "./tags";
-import { listLegalReferrals, updateLegalReferral } from "./legal-referrals";
+import { listLegalReferrals, resendProtocolNotice, updateLegalReferral } from "./legal-referrals";
 import { manausDate } from "./publications";
 import { handleZApiWebhook } from "./webhook";
 import type { AppEnv, SessionUser } from "./types";
@@ -160,7 +160,9 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
     const client = await customer("5592984078295", "Marcelle Salviano");
     await updateConversationStatus(json({ status: "in_progress", stage: "contract_signed" }), env, ana, client.channelId);
     const referral = sqlite.prepare("SELECT id FROM legal_referrals").get() as { id: string };
-    const patch = (body: unknown) => updateLegalReferral(json(body), env, kariny, referral.id);
+    const patch = (body: Record<string, unknown>) => updateLegalReferral(json(body), env, kariny, referral.id);
+    await expect(patch({ status: "filed" })).rejects.toThrow(/Informe o número do processo/);
+    await expect(patch({ status: "filed", processNumber: "0000001-00.2026.8.04.0001" })).rejects.toThrow(/inválido/);
     const list = async () => ((await (await listLegalReferrals(env)).json()) as { referrals: Array<Record<string, unknown>> }).referrals[0];
 
     await expect(patch({ status: "filed", filedOn: "2999-01-01" })).rejects.toThrow(/futuro/);
@@ -169,7 +171,7 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
     await expect(patch({ status: "filed", filedByUserId: "off" })).rejects.toThrow(/inativa/);
     expect((await list()).status).toBe("pending");
 
-    await patch({ status: "filed", filedOn: "2026-11-20", filedByUserId: "ana" });
+    await patch({ status: "filed", filedOn: "2026-11-20", filedByUserId: "ana", processNumber: "0000001-86.2026.8.04.0001" });
     expect(await list()).toMatchObject({ status: "filed", filedOn: "2026-11-20", filedByUserId: "ana", filedByName: "Ana Atendente" });
 
     await patch({ filedOn: "2026-11-21" });
@@ -180,6 +182,39 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
 
     await patch({ status: "filed" });
     expect(await list()).toMatchObject({ status: "filed", filedOn: manausDate(), filedByUserId: "kariny" });
+  });
+
+  it("protocolo: avisa o cliente com número e consulta pública uma única vez; falha pode ser reenviada", async () => {
+    const { sqlite, env, ana, kariny, customer, json } = setup();
+    let failing = false;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => failing ? new Response("erro", { status: 500 }) : new Response(JSON.stringify({ messageId: `z-${Math.random()}` }), { status: 200 }));
+    const toClient = () => fetchMock.mock.calls.filter((call) => String(call[0]).includes("send-text")).map((call) => JSON.parse(String(call[1]?.body)) as { phone: string; message: string }).filter((item) => item.phone === "5592984078295" && item.message.includes("protocolado"));
+    const client = await customer("5592984078295", "MARCELLE SALVIANO");
+    await updateConversationStatus(json({ status: "in_progress", stage: "contract_signed" }), env, ana, client.channelId);
+    const { id } = sqlite.prepare("SELECT id FROM legal_referrals").get() as { id: string };
+    const patch = async (body: unknown) => (await (await updateLegalReferral(json(body), env, kariny, id)).json()) as { clientNotice: { status: string } | null };
+
+    failing = true;
+    expect((await patch({ status: "filed", filedOn: "2026-11-20", processNumber: "00000018620268040001" })).clientNotice?.status).toBe("failed");
+    expect(sqlite.prepare("SELECT status, client_notice_status AS notice FROM legal_referrals").get()).toEqual({ status: "filed", notice: "failed" });
+
+    failing = false;
+    const before = toClient().length;
+    const resent = await (await resendProtocolNotice(env, kariny, id)).json() as { clientNotice: { status: string } };
+    expect(resent.clientNotice.status).toBe("sent");
+    expect(toClient()).toHaveLength(before + 1);
+    const text = toClient()[before].message;
+    expect(text).toContain("Olá, Marcelle!");
+    expect(text).toContain("protocolado em 20/11/2026");
+    expect(text).toContain("0000001-86.2026.8.04.0001");
+    expect(text).toContain("https://projudi-consulta.tjam.jus.br/publica");
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM messages WHERE body LIKE '%protocolado%' AND status = 'sent'").get()).toEqual({ n: 1 });
+
+    // reabrir e protocolar de novo com o mesmo número não manda outra mensagem
+    await patch({ status: "pending" });
+    expect((await patch({ status: "filed" })).clientNotice?.status).toBe("skipped");
+    expect(toClient()).toHaveLength(before + 1);
+    await expect(resendProtocolNotice(env, kariny, id)).rejects.toThrow(/reenvio/);
   });
 
   it("cadastrar o processo a partir do encaminhamento marca protocolado, liga a tarefa e avisa a equipe no chat", async () => {
