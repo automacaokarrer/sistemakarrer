@@ -4,6 +4,8 @@
 import { getApiHubSecret } from "./api-hub-secrets";
 import { mcpInitialCases, mcpReadInitialFile, mcpSaveInitialPetitions } from "./initial-agent";
 import { mcpContestCases, mcpReadContestFile, mcpSaveContestData } from "./contestation-agent";
+import { mcpListTheses, mcpSaveThesis } from "./contestation-theses";
+import { THESIS_CATALOG } from "./contestation-strategy";
 import { DOC_TYPES, FIELD_DEFS } from "./contestation-data";
 import { HttpError } from "./http";
 import {
@@ -318,6 +320,31 @@ export const mcpTools: McpToolDefinition[] = [
         pendencias: { type: "array", maxItems: 80, items: { type: "string" }, description: "O que não foi possível extrair e por quê (ex.: 'relatório financeiro não enviado')." },
       },
       required: ["caso_id", "campos"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "contestacao_teses",
+    title: "Biblioteca de teses da contestação",
+    description: "Lista a biblioteca de teses da contestação (texto fixo aprovado pelo escritório) e o catálogo de blocos. Cada tese traz o status: 'revisada' (aprovada por advogado) ou 'rascunho'. Use com_texto=true para ler o texto. Só use e cite o que está na biblioteca: nunca cite lei, súmula, tema ou julgado de memória.",
+    inputSchema: { type: "object", properties: { com_texto: { type: "boolean", description: "true = inclui o texto de cada tese (padrão: só o tamanho)." } }, additionalProperties: false },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "contestacao_salvar_tese",
+    title: "Salvar rascunho de tese da contestação",
+    description: "Grava um bloco da biblioteca de teses como RASCUNHO (nunca como revisado): quem aprova é o advogado, na página Agentes. Use para organizar em blocos o texto que o usuário forneceu (modelos do escritório). Não invente argumentos nem cite jurisprudência que não esteja no texto fornecido. Não copie dados de partes, valores ou números de processo: troque por variáveis {{campo}} (ex.: {{partes.cliente}}, {{contrato.numero}}). Se já existir tese para o mesmo bloco/rito/empreendimento, ela vira nova versão e perde a revisão.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        chave: { type: "string", enum: THESIS_CATALOG.map((entry) => entry.key), description: "Bloco do catálogo." },
+        rito: { type: "string", enum: ["any", "juizado", "comum"], description: "Rito em que o texto vale (padrão: any = todos)." },
+        empreendimento: { type: "string", description: "Se o texto vale só para um empreendimento, o nome dele (opcional)." },
+        titulo: { type: "string" },
+        texto: { type: "string", description: "Texto do bloco, com variáveis {{campo}} no lugar de dados do caso." },
+      },
+      required: ["chave", "texto"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -888,6 +915,10 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "contestacao_salvar_dados":
       if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
       return mcpSaveContestData(env, user, args);
+    case "contestacao_teses": return mcpListTheses(env, args);
+    case "contestacao_salvar_tese":
+      if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
+      return mcpSaveThesis(env, user, args);
     default: throw new HttpError(`Ferramenta desconhecida: ${name}`, 404);
   }
 }

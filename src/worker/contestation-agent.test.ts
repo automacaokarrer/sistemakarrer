@@ -41,7 +41,7 @@ async function caseWithFile(ctx: ReturnType<typeof setup>) {
 
 describe("dados da contestação", () => {
   it("tem os campos das 8 seções e chaves únicas", () => {
-    expect(SECTIONS).toHaveLength(8);
+    expect(SECTIONS).toHaveLength(9);
     expect(new Set(FIELD_DEFS.map((field) => field.key)).size).toBe(FIELD_DEFS.length);
     expect(fieldDef("processo.cnj")?.type).toBe("text");
   });
@@ -136,8 +136,12 @@ describe("agente de contestação (servidor)", () => {
     const reviewed = await (await updateContestationData(jsonRequest("PATCH", { reviewed: true }), ctx.env, ctx.user, caseId)).json() as { reviewedAt: string | null };
     expect(reviewed.reviewedAt).toBeTruthy();
     await expect(mcpSaveContestData(ctx.env, ctx.user, { caso_id: caseId, campos: {} })).rejects.toThrow(/já foram conferidos/);
-    // Mexer nos dados reabre a conferência.
-    const reopened = await (await updateContestationData(jsonRequest("PATCH", { data: after.data }), ctx.env, ctx.user, caseId)).json() as { reviewedAt: string | null };
+    // Só a estratégia (ou o cálculo) mudou: a conferência dos dados continua valendo.
+    const strategyOnly = await (await updateContestationData(jsonRequest("PATCH", { data: { ...after.data, strategy: { overrides: { corretagem: "on" }, settlement: "Proposta do advogado" } } }), ctx.env, ctx.user, caseId)).json() as Awaited<ReturnType<typeof getContestationCaseData>>;
+    expect(strategyOnly.reviewedAt).toBeTruthy();
+    expect(strategyOnly.data.strategy).toEqual({ overrides: { corretagem: "on" }, settlement: "Proposta do advogado" });
+    // Mexer em campo ou pedido reabre a conferência.
+    const reopened = await (await updateContestationData(jsonRequest("PATCH", { data: { ...strategyOnly.data, fields: { ...strategyOnly.data.fields, "processo.cnj": { value: "OUTRO NUMERO", source: null } } } }), ctx.env, ctx.user, caseId)).json() as { reviewedAt: string | null };
     expect(reopened.reviewedAt).toBeNull();
   });
 

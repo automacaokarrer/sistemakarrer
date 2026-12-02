@@ -8,7 +8,7 @@ import { defaultCalcInputs, type CalcInputs, type ContestationData } from "../wo
 import { centsToInput, parseMoneyToCents } from "./initialPdf";
 import { formatBRL } from "../worker/initial-petition-data";
 
-const DEFAULT_MINIMUM_WAGE_CENTS = 162_100; // valor usado nos modelos do escritório; confirme o vigente
+export const DEFAULT_MINIMUM_WAGE_CENTS = 162_100; // valor usado nos modelos do escritório; confirme o vigente
 const WEEKDAYS = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 const weekday = (iso: string) => WEEKDAYS[new Date(`${iso}T00:00:00Z`).getUTCDay()];
 

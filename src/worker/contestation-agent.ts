@@ -217,8 +217,10 @@ export async function updateContestationData(request: Request, env: AppEnv, user
       if (entry.value !== before) next.fields[key] = { ...entry, manual: true };
       else if (current.fields[key]?.manual) next.fields[key] = { ...entry, manual: true };
     }
-    // Quem mexe na conferência reabre a revisão: o advogado confirma de novo.
-    await env.DB.prepare("UPDATE contest_cases SET data_json = ?1, reviewed_at = NULL, reviewed_by = NULL, updated_at = datetime('now') WHERE id = ?2").bind(JSON.stringify(next), caseId).run();
+    // Mudou campo ou pedido: a conferência reabre e o advogado confirma de novo. Só cálculo/estratégia não reabre.
+    const factual = (value: ContestationData) => JSON.stringify([value.fields, value.requests]);
+    const reopen = factual(next) !== factual(current);
+    await env.DB.prepare(`UPDATE contest_cases SET data_json = ?1${reopen ? ", reviewed_at = NULL, reviewed_by = NULL" : ""}, updated_at = datetime('now') WHERE id = ?2`).bind(JSON.stringify(next), caseId).run();
   }
   if (input.reviewed !== undefined) {
     if (input.reviewed) await env.DB.prepare("UPDATE contest_cases SET reviewed_at = datetime('now'), reviewed_by = ?1, updated_at = datetime('now') WHERE id = ?2").bind(user.id, caseId).run();

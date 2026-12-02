@@ -62,6 +62,7 @@ import { sendStalledReports } from "./stalled-report";
 import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
 import { listZApiChannels } from "./zapi-channels";
 import { handleMcpRoute } from "./mcp";
+import { contestationThesisVersions, deleteContestationThesis, listContestationTheses, patchContestationThesis, saveContestationThesis } from "./contestation-theses";
 import { createContestationCase, deleteContestationCase, deleteContestationFile, downloadContestationFile, getContestationCase, listContestationCases, requireContestationAccess, setContestationCaseStatus, updateContestationData, uploadContestationFile, uploadContestationPage } from "./contestation-agent";
 import { createInitialCase, deleteInitialCase, deleteInitialFile, downloadInitialFile, getInitialCase, listInitialCases, requireInitialAccess, setInitialCaseStatus, updateInitialPetition, uploadInitialFile, uploadInitialPage } from "./initial-agent";
 import { clientIp, consumeHit } from "./rate-limit";
@@ -202,6 +203,19 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     }
     const contestData = routeMatch(pathname, /^\/api\/contestation-cases\/([^/]+)\/data$/);
     if (method === "PATCH" && contestData) return updateContestationData(request, env, user, decodeURIComponent(contestData[1]));
+  }
+  if (pathname.startsWith("/api/contestation-theses")) {
+    requireContestationAccess(user);
+    if (method === "GET" && pathname === "/api/contestation-theses") return listContestationTheses(env);
+    if (method === "POST" && pathname === "/api/contestation-theses") return saveContestationThesis(request, env, user);
+    const thesis = routeMatch(pathname, /^\/api\/contestation-theses\/([^/]+)$/);
+    if (thesis) {
+      const thesisId = decodeURIComponent(thesis[1]);
+      if (method === "PATCH") return patchContestationThesis(request, env, user, thesisId);
+      if (method === "DELETE") return deleteContestationThesis(env, user, thesisId);
+    }
+    const thesisVersions = routeMatch(pathname, /^\/api\/contestation-theses\/([^/]+)\/versions$/);
+    if (method === "GET" && thesisVersions) return contestationThesisVersions(env, decodeURIComponent(thesisVersions[1]));
   }
   if (pathname.startsWith("/api/api-hub/")) requireAdmin(user);
   if (method === "GET" && pathname === "/api/api-hub/summary") return getApiHubSummary(env);

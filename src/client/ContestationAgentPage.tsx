@@ -1,7 +1,9 @@
-import { CheckCircle2, ClipboardCopy, FileSearch, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
+import { BookOpenCheck, CheckCircle2, ClipboardCopy, FileSearch, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { ContestationCalcPanel } from "./ContestationCalcPanel";
+import { ContestationStrategyPanel } from "./ContestationStrategyPanel";
+import { ContestationThesesPanel } from "./ContestationThesesPanel";
 import { DropZone, fileSize, guessMime, isSystemJunk, responseError, sendWithRetry, shortDate, valid, type UploadItem } from "./InitialAgentPage";
 import { centsToInput, openDocument, parseMoneyToCents } from "./initialPdf";
 import { ModalShell } from "./ui";
@@ -52,6 +54,7 @@ export function ContestationAgentPage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copied, setCopied] = useState(false);
   const [viewing, setViewing] = useState<FieldSource | null>(null);
+  const [view, setView] = useState<"cases" | "library">("cases");
   const nameRef = useRef<HTMLInputElement>(null);
   const uploadingRef = useRef(false);
   const dirtyRef = useRef(false);
@@ -210,6 +213,11 @@ export function ContestationAgentPage() {
       <li><span>2</span><strong>Peça ao Claude</strong><small>Cole o pedido no Claude. Ele lê os documentos e devolve os dados; eles aparecem aqui sozinhos.</small></li>
       <li><span>3</span><strong>Confira os dados</strong><small>Cada dado mostra de onde veio. Corrija o que estiver errado e marque como conferido.</small></li>
     </ol>
+    <div className="ct-views" role="tablist" aria-label="Área do agente">
+      <button type="button" role="tab" aria-selected={view === "cases"} className={view === "cases" ? "active" : ""} onClick={() => setView("cases")}><FileText size={14} /> Casos</button>
+      <button type="button" role="tab" aria-selected={view === "library"} className={view === "library" ? "active" : ""} onClick={() => setView("library")}><BookOpenCheck size={14} /> Biblioteca de teses</button>
+    </div>
+    {view === "library" ? <ContestationThesesPanel /> : <>
     {error && <p className="ia-error" role="alert">{error}</p>}
     {notice && <p className="ia-notice" role="status">{notice}</p>}
     <div className="ia-layout">
@@ -302,9 +310,11 @@ export function ContestationAgentPage() {
             </div>
           </section>}
           {hasData && <ContestationCalcPanel data={draft} onChange={(calc) => change({ ...draft, calc })} />}
+          {hasData && <ContestationStrategyPanel data={draft} onChange={(strategy) => change({ ...draft, strategy })} onOpenSource={setViewing} onOpenLibrary={() => setView("library")} dirty={dirty} busy={busy} onSave={() => void send("/data", "PATCH", { data: draft }, "Estratégia salva.")} />}
         </>}
       </div>
     </div>
+    </>}
     {viewing && detail && <ModalShell title="Origem do dado" subtitle={`${viewing.fileName ?? "Documento"}${viewing.page ? ` · página ${viewing.page}` : ""}`} onClose={() => setViewing(null)}>
       {viewing.fileId && viewing.page ? <img className="ct-page-image" src={`${BASE}/${encodeURIComponent(detail.id)}/files/${encodeURIComponent(viewing.fileId)}/content?page=${viewing.page}`} alt={`Página ${viewing.page} de ${viewing.fileName ?? "documento"}`} /> : <p className="ia-muted">Este dado não tem página de origem registrada.</p>}
     </ModalShell>}

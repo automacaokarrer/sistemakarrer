@@ -75,6 +75,16 @@ export const SECTIONS: SectionDef[] = [
     { key: "comunicado_rescisao", label: "Comunicado de rescisão", type: "longtext" },
     { key: "data_rescisao", label: "Data do comunicado de rescisão", type: "date" },
   ] },
+  { id: "sinais", title: "Pontos que dependem da leitura dos documentos", fields: [
+    { key: "pericia", label: "A matéria exige perícia (complexidade)?", type: "enum", options: YES_NO, hint: "Só marque \"Sim\" se um documento mostrar a necessidade (ex.: cálculo técnico, vistoria)." },
+    { key: "socio_polo_passivo", label: "Sócio pessoa física incluído no polo passivo?", type: "enum", options: YES_NO },
+    { key: "polo_passivo_incompleto", label: "Empresa errada ou incompleta no polo passivo?", type: "enum", options: YES_NO },
+    { key: "pedidos_inepcia", label: "Pedidos genéricos, ilíquidos, condicionais ou incompatíveis?", type: "enum", options: YES_NO },
+    { key: "erro_dolo", label: "Autor alega erro ou dolo na contratação?", type: "enum", options: YES_NO },
+    { key: "pedido_apensamento", label: "Há pedido de apensamento ou conexão com outra ação?", type: "enum", options: YES_NO },
+    { key: "citacao_eletronica_nao_confirmada", label: "Citação eletrônica sem confirmação, seguida de citação por outro meio?", type: "enum", options: YES_NO },
+    { key: "pedido_corretagem", label: "Autor pede a devolução da corretagem?", type: "enum", options: YES_NO },
+  ] },
   { id: "fatos", title: "Fatos alegados pelo autor", fields: [
     { key: "fatos_alegados", label: "Resumo fiel do que o autor alega", type: "longtext", hint: "Sem juízo de valor." },
   ] },
@@ -103,7 +113,9 @@ export interface CalcInputs {
   restitution: { contractualBp: number | null; arbitratedBp: number | null; brokerageMode: BrokerageMode; brokerageCents: number | null; fruitionMonths: number | null; updatedContractValueCents: number | null; lateChargesCents: number | null; taxesCents: number | null };
   installments: number | null;
 }
-export interface ContestationData { fields: Record<string, FieldValue>; requests: PlaintiffRequest[]; pendencies: string[]; calc: CalcInputs }
+/** Escolhas do advogado na estratégia: ligar/desligar blocos sugeridos e a proposta de acordo (texto que ele mesmo escreve). */
+export interface StrategyChoices { overrides: Record<string, "on" | "off">; settlement: string | null }
+export interface ContestationData { fields: Record<string, FieldValue>; requests: PlaintiffRequest[]; pendencies: string[]; calc: CalcInputs; strategy: StrategyChoices }
 
 export class ContestationDataError extends Error {
   constructor(message: string, readonly status = 422) { super(message); this.name = "ContestationDataError"; }
@@ -115,7 +127,25 @@ export const defaultCalcInputs = (): CalcInputs => ({
   restitution: { contractualBp: null, arbitratedBp: null, brokerageMode: "none", brokerageCents: null, fruitionMonths: null, updatedContractValueCents: null, lateChargesCents: null, taxesCents: null },
   installments: null,
 });
-export const emptyContestationData = (): ContestationData => ({ fields: {}, requests: [], pendencies: [], calc: defaultCalcInputs() });
+export const defaultStrategy = (): StrategyChoices => ({ overrides: {}, settlement: null });
+export const emptyContestationData = (): ContestationData => ({ fields: {}, requests: [], pendencies: [], calc: defaultCalcInputs(), strategy: defaultStrategy() });
+
+/** Chaves de bloco aceitas (as mesmas do catálogo de teses): letras minúsculas, números e "_". */
+export function normalizeStrategy(input: unknown, strict: boolean): StrategyChoices {
+  const strategy = defaultStrategy();
+  if (!input || typeof input !== "object") return strategy;
+  const raw = input as Record<string, unknown>;
+  const overrides = raw.overrides && typeof raw.overrides === "object" ? raw.overrides as Record<string, unknown> : {};
+  const entries = Object.entries(overrides);
+  if (entries.length > 60) throw new ContestationDataError("Blocos demais na estratégia.");
+  for (const [key, value] of entries) {
+    if (!/^[a-z][a-z0-9_]{1,59}$/.test(key) || (value !== "on" && value !== "off")) { if (strict) throw new ContestationDataError(`Bloco inválido na estratégia: ${key.slice(0, 40)}.`); continue; }
+    strategy.overrides[key] = value;
+  }
+  const settlement = clean(raw.settlement, 2_000);
+  strategy.settlement = settlement || null;
+  return strategy;
+}
 
 function optInt(value: unknown, label: string, min: number, max: number, strict: boolean): number | null {
   if (value === null || value === undefined || value === "") return null;
@@ -213,6 +243,7 @@ export function normalizeContestationData(input: unknown, options: { strict?: bo
   const strict = options.strict !== false;
   const data = emptyContestationData();
   data.calc = normalizeCalc(raw.calc, strict);
+  data.strategy = normalizeStrategy(raw.strategy, strict);
   const rawFields = raw.fields && typeof raw.fields === "object" ? raw.fields as Record<string, unknown> : {};
   for (const [key, entry] of Object.entries(rawFields)) {
     const def = fieldDef(key);
@@ -256,7 +287,7 @@ export function missingDocuments(docTypes: Array<string | null>): string[] {
 
 /** Junta o que o Claude enviou aos dados atuais: campos editados por uma pessoa (manual) nunca são sobrescritos. */
 export function mergeFromClaude(current: ContestationData, incoming: ContestationData, replaceRequests: boolean): ContestationData {
-  const merged: ContestationData = { fields: { ...current.fields }, requests: replaceRequests ? incoming.requests : current.requests, pendencies: [], calc: current.calc };
+  const merged: ContestationData = { fields: { ...current.fields }, requests: replaceRequests ? incoming.requests : current.requests, pendencies: [], calc: current.calc, strategy: current.strategy };
   for (const [key, entry] of Object.entries(incoming.fields)) {
     if (current.fields[key]?.manual) continue;
     if (entry.value === null && current.fields[key]?.value != null) continue; // vazio do Claude não apaga um valor que já existia
