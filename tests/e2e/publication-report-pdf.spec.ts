@@ -1,4 +1,16 @@
+import fs from "node:fs";
 import { expect, test } from "@playwright/test";
+
+async function readPdfText(bytes: Buffer): Promise<{ pages: number; text: string }> {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: true }).promise;
+  let text = "";
+  for (let n = 1; n <= doc.numPages; n += 1) {
+    const content = await (await doc.getPage(n)).getTextContent();
+    text += content.items.map((i) => ("str" in i ? i.str : "")).join(" ") + " ";
+  }
+  return { pages: doc.numPages, text: text.replace(/\s+/g, " ") };
+}
 
 const item = (id: string, n: number, over: Record<string, unknown> = {}) => ({
   id, source: "djen", sourcePublicationId: id, certificateUrl: null, officialUrl: null, processingStatus: "needs_review", operationalStatus: "new", classification: "Sentença / decisão",
@@ -51,24 +63,19 @@ for (const theme of ["dark", "light"] as const) {
       return (Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05);
     });
     expect(ratio).toBeGreaterThan(4.5);
-    await modal.getByRole("button", { name: "Gerar PDF" }).click();
-    await expect.poll(() => itemsQuery).toContain("from=");
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "light"); // imprime sempre no tema claro, mesmo com o sistema no escuro
-    const printView = page.locator(".publication-report-print");
-    await expect(printView.locator(".prt-item")).toHaveCount(3);
-    await expect(printView).toContainText("Texto da intimação");
-    await expect(printView).toContainText("JULGO PARCIALMENTE PROCEDENTES");
-    await expect(printView).toContainText("Do que se trata");
-    await expect(printView).toContainText("BANCO EXEMPLO S.A.");
-    await expect(printView).toContainText("Ata de sessão de julgamento: o texto é muito extenso");
-    await expect(printView).toContainText("3 primeiras intimações do período (de 336)");
-    {
-      await page.emulateMedia({ media: "print" });
-      await page.setViewportSize({ width: 794, height: 1123 });
-      await page.screenshot({ path: `tmp/report-print-${theme}.png`, fullPage: true });
-      await page.pdf({ path: `tmp/relatorio-intimacoes-${theme}.pdf`, format: "A4", printBackground: true, preferCSSPageSize: true });
+    const [download] = await Promise.all([page.waitForEvent("download"), modal.getByRole("button", { name: "Gerar PDF" }).click()]);
+    expect(itemsQuery).toContain("from=");
+    expect(download.suggestedFilename()).toBe("relatorio-intimacoes-" + (await modal.locator('input[type="date"]').first().inputValue()) + "-a-" + (await modal.locator('input[type="date"]').nth(1).inputValue()) + ".pdf");
+    const file = `tmp/relatorio-intimacoes-${theme}.pdf`;
+    await download.saveAs(file);
+    const bytes = fs.readFileSync(file);
+    expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    const pdf = await readPdfText(bytes);
+    expect(pdf.pages).toBeGreaterThanOrEqual(2);
+    for (const expected of ["Relatório de intimações", "Intimações no período", "Prazos cumpridos", "Por status", "Por tribunal", "Texto da intimação", "JULGO PARCIALMENTE PROCEDENTES", "Do que se trata", "BANCO EXEMPLO S.A.", "Ata de sessão de julgamento: o texto é muito extenso", "3 primeiras intimações do período (de 336)", "CRIMINAL", "Página 1 de " + pdf.pages]) {
+      expect(pdf.text, "faltou no PDF: " + expected).toContain(expected);
     }
+    await expect(modal.locator(".report-done")).toContainText("PDF gerado e baixado");
   });
 }
 
@@ -97,8 +104,48 @@ test("PDF sem a opção: continua só com o resumo (sem lista de intimações)",
   });
   await page.goto("/?view=publications");
   await page.getByRole("button", { name: /Gerar relatório/ }).click();
-  await page.locator(".report-modal").getByRole("button", { name: "Gerar PDF" }).click();
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __printed?: number }).__printed ?? 0)).toBe(1);
-  await expect(page.locator(".publication-report-print .prt-item")).toHaveCount(0);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".report-modal").getByRole("button", { name: "Gerar PDF" }).click()]);
+  await download.saveAs("tmp/relatorio-sem-texto.pdf");
+  const pdf = await readPdfText(fs.readFileSync("tmp/relatorio-sem-texto.pdf"));
+  expect(pdf.text).toContain("Relatório de intimações");
+  expect(pdf.text).not.toContain("Intimações do período");
   expect(itemsCalled).toBe(false);
+});
+
+test("PDF com 300 intimações de texto longo e caracteres especiais gera o arquivo inteiro", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "PDF só no desktop");
+  test.setTimeout(120000);
+  const long = "PODER JUDICIÁRIO. “Trata-se” de ação – julgo procedentes os pedidos (condenação) ✓ 😀 ń. Ante o exposto, condeno a parte ré ao pagamento de indenização, com correção monetária e juros de mora. ".repeat(9);
+  const many = Array.from({ length: 300 }, (_, i) => item("s" + i, i + 1, { text: long, isCriminal: i % 7 === 0 }));
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+  await page.route("**/api/**", async (route) => {
+    const p = new URL(route.request().url()).pathname; let body: unknown = { ok: true };
+    if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (p === "/api/publications/summary") body = { stats: { receivedToday: 0, pendingReading: 0, awaitingReading: 0, read: 0, pendingAction: 0, upcomingDeadlines: 0, critical: 0, completed: 0, unlinked: 0 }, source: { name: "DJEN / CNJ", active: true, intervalMinutes: 60, lookbackDays: 7, lastSync: null } };
+    else if (p === "/api/publications") body = { publications: [], pagination: { page: 1, limit: 20, total: 0, pages: 1 } };
+    else if (p === "/api/publications/report") body = { from: "2026-10-31", to: "2026-11-29", total: 393, byStatus: [{ status: "new", total: 300 }], byLawyer: [], byAssignee: [], byTribunal: [{ tribunal: "TJAM", total: 300 }], deadlines: { onTime: 3, missed: 0, pending: 0, noDeadline: 0 } };
+    else if (p === "/api/publications/report/items") body = { from: "2026-10-31", to: "2026-11-29", total: 393, shown: 300, truncated: true, items: many };
+    else if (p === "/api/publications/lawyers") body = { lawyers: [] };
+    else if (p === "/api/settings/users") body = { users: [] };
+    else if (p === "/api/processes") body = { processes: [] };
+    else if (p === "/api/conversations") body = { conversations: [] };
+    else if (p === "/api/contacts") body = { contacts: [] };
+    else if (p === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=publications");
+  await page.getByRole("button", { name: /Gerar relatório/ }).click();
+  const modal = page.locator(".report-modal");
+  await modal.getByLabel(/Incluir o texto e todos os dados/).check();
+  const started = Date.now();
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 90000 }), modal.getByRole("button", { name: "Gerar PDF" }).click()]);
+  await download.saveAs("tmp/relatorio-300.pdf");
+  const elapsed = Date.now() - started;
+  const pdf = await readPdfText(fs.readFileSync("tmp/relatorio-300.pdf"));
+  expect(pdf.pages).toBeGreaterThan(100);
+  expect(pdf.text).toContain("Intimações do período - 300 de 393");
+  expect(pdf.text).toContain('"Trata-se" de ação - julgo procedentes os pedidos (condenação)');
+  expect(pdf.text).toContain("Página " + pdf.pages + " de " + pdf.pages);
+  expect(elapsed).toBeLessThan(60000);
 });

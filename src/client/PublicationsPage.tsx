@@ -14,6 +14,7 @@ import {
   Link2,
   ListTodo,
   Plus,
+  Download,
   Printer,
   MessageSquare,
   RefreshCw,
@@ -26,8 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { printLight } from "./theme";
+import type { ReportPdfItem } from "./publication-report-pdf";
 import { ApiError, api } from "./api";
 import { matchesSearch } from "./search";
 import { repairMojibake } from "../worker/text-normalization";
@@ -795,10 +795,9 @@ function PublicationReportModal({ lawyers, teamUsers, canSeeLawyerFilter, onClos
   const [report, setReport] = useState<PublicationReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [printing, setPrinting] = useState(false);
   const [includeText, setIncludeText] = useState(false);
   const [building, setBuilding] = useState(false);
-  const [itemsData, setItemsData] = useState<ReportItemsResponse | null>(null);
+  const [done, setDone] = useState("");
   const { status, lawyerId, assignedUserId, tribunal, communicationType } = filters;
   function setFilter<K extends keyof typeof emptyPublicationFilters>(key: K, value: string) { setFilters((current) => ({ ...current, [key]: value })); }
 
@@ -824,40 +823,63 @@ function PublicationReportModal({ lawyers, teamUsers, canSeeLawyerFilter, onClos
   useEffect(() => { void load(); }, [load]);
 
   async function generate() {
+    if (!report) return;
     setError("");
-    if (!includeText) { setItemsData(null); setPrinting(true); return; }
+    setDone("");
     setBuilding(true);
     try {
-      const params = new URLSearchParams({ from, to });
-      if (status) params.set("status", status);
-      if (lawyerId) params.set("lawyerId", lawyerId);
-      if (assignedUserId) params.set("assignedUserId", assignedUserId);
-      if (tribunal) params.set("tribunal", tribunal);
-      if (communicationType) params.set("communicationType", communicationType);
-      const data = await api<ReportItemsResponse>("/api/publications/report/items?" + params.toString());
-      if (!data || !Array.isArray(data.items)) throw new Error("Resposta inesperada ao montar o PDF.");
-      setItemsData(data);
-      setPrinting(true);
+      let items: ReportItemsResponse | null = null;
+      if (includeText) {
+        const params = new URLSearchParams({ from, to });
+        if (status) params.set("status", status);
+        if (lawyerId) params.set("lawyerId", lawyerId);
+        if (assignedUserId) params.set("assignedUserId", assignedUserId);
+        if (tribunal) params.set("tribunal", tribunal);
+        if (communicationType) params.set("communicationType", communicationType);
+        const data = await api<ReportItemsResponse>("/api/publications/report/items?" + params.toString());
+        if (!data || !Array.isArray(data.items)) throw new Error("Resposta inesperada ao montar o PDF.");
+        items = data;
+      }
+      const [{ buildPublicationReportPdf }, logo] = await Promise.all([import("./publication-report-pdf"), loadReportLogo()]);
+      const statusLabel = status ? operationalLabels[status] ?? status : "Todos";
+      const doc = buildPublicationReportPdf({
+        title: "Relatório de intimações",
+        period: `Período: ${dateLabel(from)} a ${dateLabel(to)}`,
+        filters: `Filtros — Status: ${statusLabel} · Advogado: ${lawyerName ?? "Todos"} · Responsável: ${assigneeName ?? "Todos"} · Tribunal: ${tribunal || "Todos"} · Comunicação: ${communicationType || "Todos"} · Gerado em ${new Date().toLocaleString("pt-BR")}`,
+        kpis: [
+          ["Intimações no período", String(report.total)],
+          ["Prazos cumpridos", String(report.deadlines.onTime)],
+          ["Prazos perdidos", String(report.deadlines.missed)],
+          ["Prazos em aberto", String(report.deadlines.pending)],
+        ],
+        tables: [
+          { title: "Por status", rows: report.byStatus.map((item): [string, number] => [operationalLabels[item.status] ?? item.status, item.total]) },
+          { title: "Por advogado responsável", rows: report.byLawyer.map((item): [string, number] => [item.lawyerName, item.total]) },
+          { title: "Por responsável interno", rows: report.byAssignee.map((item): [string, number] => [item.assignedUserName, item.total]) },
+          { title: "Por tribunal", rows: report.byTribunal.map((item): [string, number] => [item.tribunal, item.total]) },
+        ],
+        items: items ? items.items.map((item, position) => reportPdfItem(item, position + 1)) : null,
+        itemsTitle: items ? `Intimações do período — ${items.shown}${items.truncated ? ` de ${items.total}` : ""}` : undefined,
+        note: items?.truncated ? `Este PDF traz as ${items.shown} primeiras intimações do período (de ${items.total}). Reduza o período ou use filtros para incluir as demais.` : null,
+        footer: "Karrer & Advogados — Central de Intimações · ferramenta auxiliar: confira sempre as informações no DJEN e no sistema do tribunal.",
+        logo,
+      });
+      const blob = doc.output("blob");
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(blob);
+      link.href = url;
+      link.download = `relatorio-intimacoes-${from}-a-${to}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setDone(`PDF gerado e baixado (${Math.max(1, Math.round(blob.size / 1024))} KB, ${doc.getNumberOfPages()} páginas). Procure na pasta de downloads do navegador.`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Não foi possível montar o PDF com o texto das intimações.");
+      setError(reason instanceof Error ? `Não foi possível gerar o PDF: ${reason.message}` : "Não foi possível gerar o PDF.");
     } finally {
       setBuilding(false);
     }
   }
-
-  useEffect(() => {
-    if (!printing) return;
-    const previousTitle = document.title;
-    document.title = `Relatorio de intimacoes ${from} a ${to}`;
-    const finish = () => { setPrinting(false); document.title = previousTitle; };
-    window.addEventListener("afterprint", finish);
-    // Espera o logo carregar (e uma folga curta) antes de abrir a impressão, senão o PDF sai sem imagem.
-    let cancelled = false;
-    const images = Array.from(document.querySelectorAll<HTMLImageElement>(".publication-report-print img"));
-    const ready = Promise.race([Promise.all(images.map((image) => image.complete ? Promise.resolve() : new Promise<void>((resolve) => { image.onload = () => resolve(); image.onerror = () => resolve(); }))), new Promise<void>((resolve) => window.setTimeout(resolve, 2500))]);
-    const frame = requestAnimationFrame(() => { void ready.then(() => { if (!cancelled) printLight(); }); });
-    return () => { cancelled = true; cancelAnimationFrame(frame); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
-  }, [printing, from, to]);
 
   const tribunalOptions = report?.byTribunal.map((item) => item.tribunal) ?? [];
   const lawyerName = lawyerId ? lawyers.find((lawyer) => lawyer.id === lawyerId)?.fullName ?? null : null;
@@ -865,7 +887,7 @@ function PublicationReportModal({ lawyers, teamUsers, canSeeLawyerFilter, onClos
   const hasFilters = Boolean(status || lawyerId || assignedUserId || tribunal || communicationType);
 
   return <>
-    <ActionModal className="report-modal" title="Gerar relatório em PDF" subtitle="Escolha o período e refine os filtros. O relatório abre a tela de impressão do navegador para você salvar como PDF." onClose={onClose}>
+    <ActionModal className="report-modal" title="Gerar relatório em PDF" subtitle="Escolha o período e refine os filtros. O sistema monta o PDF e o baixa direto no seu computador." onClose={onClose}>
       <div className="modal-form publication-report-modal-form">
         <section className="modal-form-section modal-form-section-primary">
           <header><div><span>Período</span><small>Define a janela de disponibilização/publicação considerada no relatório.</small></div><CalendarDays size={18} /></header>
@@ -890,6 +912,7 @@ function PublicationReportModal({ lawyers, teamUsers, canSeeLawyerFilter, onClos
           <label className="report-include-text"><input type="checkbox" checked={includeText} onChange={(event) => setIncludeText(event.target.checked)} /><span><strong>Incluir o texto e todos os dados de cada intimação</strong><small>Título, processo, tribunal, partes, advogados, prazos, “do que se trata”, providência sugerida e o texto da intimação. Até 300 intimações por PDF; atas de sessão muito extensas levam só o resumo.</small></span></label>
         </section>
         {error && <p className="message-action-error" role="alert">{error}</p>}
+        {done && <p className="report-done" role="status">{done}</p>}
         {!loading && report && <div className="publication-report-preview-box">
           <p className="publication-report-preview"><FileText size={14} /> {report.total} {report.total === 1 ? "intimação encontrada" : "intimações encontradas"} no período selecionado.</p>
           <div className="publication-report-preview-kpis">
@@ -898,79 +921,51 @@ function PublicationReportModal({ lawyers, teamUsers, canSeeLawyerFilter, onClos
             <span className="pending"><Clock3 size={13} /> {report.deadlines.pending} em aberto</span>
           </div>
         </div>}
-        <div className="modal-actions"><button type="button" className="outline" onClick={onClose}>Cancelar</button><button type="button" className="primary" disabled={loading || !report || building} onClick={() => void generate()}><Printer size={15} /> {building ? "Montando o PDF..." : "Gerar PDF"}</button></div>
+        <div className="modal-actions"><button type="button" className="outline" onClick={onClose}>Cancelar</button><button type="button" className="primary" disabled={loading || !report || building} onClick={() => void generate()}><Download size={15} /> {building ? "Montando o PDF..." : "Gerar PDF"}</button></div>
       </div>
     </ActionModal>
-    {printing && report && createPortal(
-      <PublicationReportPrintView report={report} from={from} to={to} statusLabel={status ? operationalLabels[status] ?? status : "Todos"} lawyerName={lawyerName} assigneeName={assigneeName} tribunal={tribunal || "Todos"} communicationType={communicationType || "Todos"} items={itemsData} />,
-      document.body,
-    )}
   </>;
 }
 
 interface ReportItem extends JudicialPublication { text: string | null; textNote: string | null }
 interface ReportItemsResponse { total: number; shown: number; truncated: boolean; items: ReportItem[] }
 
-function PublicationReportPrintView({ report, from, to, statusLabel, lawyerName, assigneeName, tribunal, communicationType, items }: { report: PublicationReport; from: string; to: string; statusLabel: string; lawyerName: string | null; assigneeName: string | null; tribunal: string; communicationType: string; items?: ReportItemsResponse | null }) {
-  return <div className="publication-report-print">
-    <header className="prt-band">
-      <img src="/karrer-logo.png" alt="Karrer & Advogados" />
-      <div><span>Central de Intimações</span><h1>Relatório de intimações</h1><p>Período: {dateLabel(from)} a {dateLabel(to)}</p></div>
-    </header>
-    <p className="prt-filters">Filtros — Status: {statusLabel} · Advogado: {lawyerName ?? "Todos"} · Responsável: {assigneeName ?? "Todos"} · Tribunal: {tribunal} · Comunicação: {communicationType} · Gerado em {new Date().toLocaleString("pt-BR")}</p>
-    <section className="publication-report-print-kpis">
-      <div><strong>{report.total}</strong><span>Intimações no período</span></div>
-      <div><strong>{report.deadlines.onTime}</strong><span>Prazos cumpridos</span></div>
-      <div><strong>{report.deadlines.missed}</strong><span>Prazos perdidos</span></div>
-      <div><strong>{report.deadlines.pending}</strong><span>Prazos em aberto</span></div>
-    </section>
-    <PublicationReportPrintTable title="Por status" rows={report.byStatus.map((item) => [operationalLabels[item.status] ?? item.status, item.total])} />
-    <PublicationReportPrintTable title="Por advogado responsável" rows={report.byLawyer.map((item) => [item.lawyerName, item.total])} />
-    <PublicationReportPrintTable title="Por responsável interno" rows={report.byAssignee.map((item) => [item.assignedUserName, item.total])} />
-    <PublicationReportPrintTable title="Por tribunal" rows={report.byTribunal.map((item) => [item.tribunal, item.total])} />
-    {items && <section className="prt-items">
-      <h2 className="prt-items-title">Intimações do período <span>{items.shown}{items.truncated ? ` de ${items.total}` : ""}</span></h2>
-      {items.truncated && <p className="prt-note">Este PDF traz as {items.shown} primeiras intimações do período (de {items.total}). Reduza o período ou use filtros para incluir as demais.</p>}
-      {items.items.map((item, index) => <PublicationReportPrintItem key={item.id} item={item} index={index + 1} />)}
-      {items.items.length === 0 && <p className="prt-note">Nenhuma intimação encontrada com estes filtros.</p>}
-    </section>}
-    <footer className="prt-footer">Karrer &amp; Advogados — Central de Intimações · ferramenta auxiliar: confira sempre as informações no DJEN e no sistema do tribunal.</footer>
-  </div>;
+/** Carrega o logo como imagem embutida; se falhar, o PDF sai sem logo (nunca trava). */
+async function loadReportLogo(): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  try {
+    const response = await fetch("/karrer-logo.png");
+    if (!response.ok || !(response.headers.get("content-type") ?? "").startsWith("image/")) return null;
+    const blob = await response.blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); });
+    const size = await new Promise<{ width: number; height: number }>((resolve, reject) => { const image = new Image(); image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight }); image.onerror = () => reject(new Error("logo")); image.src = dataUrl; });
+    return { dataUrl, ...size };
+  } catch { return null; }
 }
 
-function PublicationReportPrintItem({ item, index }: { item: ReportItem; index: number }) {
+function reportPdfItem(item: ReportItem, index: number): ReportPdfItem {
   const insights = item.insights ?? null;
   const parties = insights?.parties ?? null;
   const deadlines = item.deadlines;
   const deadlineParts = [deadlines?.ideal ? `ideal ${dateLabel(deadlines.ideal)}` : null, deadlines?.critical ? `crítico ${dateLabel(deadlines.critical)}` : null, deadlines?.legal ? `legal ${dateLabel(deadlines.legal)}${deadlines.legalStatus && deadlines.legalStatus !== "confirmed" ? " (sugerido)" : ""}` : null].filter(Boolean);
-  const fields: Array<[string, string]> = [
-    ["Processo", item.cnjNumber ?? "Não identificado"],
-    ["Tribunal / órgão", [item.tribunal, item.courtBody].filter(Boolean).join(" · ") || "Não informado"],
-    ["Classe", item.proceduralClass ?? "Não informada"],
-    ["Comunicação", [item.communicationType, item.documentType].filter(Boolean).join(" · ") || "Não informada"],
-    ["Disponibilizada / publicada", `${dateLabel(item.availableOn)} / ${dateLabel(item.publishedOn)}`],
-    ["Situação", operationalLabels[item.operationalStatus] ?? item.operationalStatus],
-    ["Partes", parties && (parties.cliente || parties.contraparte) ? `${parties.cliente ?? "—"}${parties.contraparte ? ` × ${parties.contraparte}` : ""}` : "Não informadas"],
-    ["Advogado(s)", item.lawyers.length ? item.lawyers.join(", ") : "Não identificado"],
-    ["Responsável interno", item.assignedUserName ?? "Sem responsável"],
-    ["Prazos", deadlineParts.length ? deadlineParts.join(" · ") : "Sem prazo identificado"],
-  ];
-  return <article className="prt-item">
-    <header><span className="prt-index">{index}</span><h3>{publicationSubject(item)}</h3>{item.isCriminal && <em>Criminal</em>}</header>
-    <dl>{fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-    {insights?.determination && <div className="prt-about"><b>Do que se trata</b><p>{insights.determination}</p></div>}
-    {insights?.suggestedAction && <div className="prt-about"><b>Providência sugerida</b><p>{insights.suggestedAction}</p></div>}
-    <div className="prt-text"><b>Texto da intimação</b>
-      {item.text ? legalTextParagraphs(item.text).map((paragraph, position) => <p key={position}>{paragraph}</p>) : <p className="prt-muted">{item.textNote ?? "Esta intimação não trouxe texto."}</p>}
-      {item.text && item.textNote && <p className="prt-muted">{item.textNote}</p>}
-    </div>
-  </article>;
+  return {
+    index,
+    title: publicationSubject(item),
+    criminal: Boolean(item.isCriminal),
+    fields: [
+      ["Processo", item.cnjNumber ?? "Não identificado"],
+      ["Tribunal / órgão", [item.tribunal, item.courtBody].filter(Boolean).join(" · ") || "Não informado"],
+      ["Classe", item.proceduralClass ?? "Não informada"],
+      ["Comunicação", [item.communicationType, item.documentType].filter(Boolean).join(" · ") || "Não informada"],
+      ["Disponibilizada / publicada", `${dateLabel(item.availableOn)} / ${dateLabel(item.publishedOn)}`],
+      ["Situação", operationalLabels[item.operationalStatus] ?? item.operationalStatus],
+      ["Partes", parties && (parties.cliente || parties.contraparte) ? `${parties.cliente ?? "—"}${parties.contraparte ? ` × ${parties.contraparte}` : ""}` : "Não informadas"],
+      ["Advogado(s)", item.lawyers.length ? item.lawyers.join(", ") : "Não identificado"],
+      ["Responsável interno", item.assignedUserName ?? "Sem responsável"],
+      ["Prazos", deadlineParts.length ? deadlineParts.join(" · ") : "Sem prazo identificado"],
+    ],
+    determination: insights?.determination ?? null,
+    suggestedAction: insights?.suggestedAction ?? null,
+    paragraphs: item.text ? legalTextParagraphs(item.text) : [],
+    textNote: item.textNote ?? null,
+  };
 }
-
-function PublicationReportPrintTable({ title, rows }: { title: string; rows: Array<[string, number]> }) {
-  return <section className="publication-report-print-table">
-    <h2>{title}</h2>
-    {rows.length === 0 ? <p>Sem dados no período.</p> : <table><tbody>{rows.map(([label, total]) => <tr key={label}><td>{label}</td><td>{total}</td></tr>)}</tbody></table>}
-  </section>;
-}
-

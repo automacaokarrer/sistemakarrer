@@ -467,3 +467,6 @@
 .report-modal .report-include-text input[type="checkbox"] { flex: 0 0 18px; width: 18px !important; min-width: 18px; height: 18px !important; min-height: 0 !important; margin: 3px 0 0; padding: 0 !important; border-radius: 4px; }
 .report-modal .report-include-text > span { display: grid; flex: 1; min-width: 0; gap: 3px; }
 .report-modal .report-include-text strong, .report-modal .report-include-text small { display: block; width: auto; }
+
+.report-modal .report-done { margin: 0; padding: 10px 12px; border: 1px solid rgba(47, 133, 90, .35); border-radius: 8px; background: rgba(47, 133, 90, .1); color: #1f6b46; font-size: 13px; font-weight: 600; }
+:root[data-theme="dark"] .report-modal .report-done { color: #7ad0a2; background: rgba(47, 133, 90, .18); }
