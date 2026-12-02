@@ -4,9 +4,13 @@
 import { HttpError, json, readJson } from "./http";
 import { base64, cleanPageText, type McpContentBlock } from "./initial-agent";
 import {
-  ContestationDataError, DOC_TYPES, FIELD_DEFS, emptyContestationData, fieldDef, mergeFromClaude, missingDocuments, missingFields, normalizeContestationData,
+  ContestationDataError, DOC_TYPES, FIELD_DEFS, MAX_DRAFT_TEXT, normalizeSource, emptyContestationData, fieldDef, mergeFromClaude, missingDocuments, missingFields, normalizeContestationData,
   type ContestationData,
 } from "./contestation-data";
+import { CLAUDE_SECTIONS, CLAUDE_SECTION_IDS, calcVariables, computeCalcSnapshot, formatFieldValue, isCalcVariable, pickStyle, CALC_VARIABLES } from "./contestation-draft";
+import { STYLE_EXAMPLES } from "./contestation-style-examples";
+import { evaluateStrategy } from "./contestation-strategy";
+import { thesisVariables } from "./contestation-theses-core";
 import { audit } from "./repository";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -205,13 +209,18 @@ export async function downloadContestationFile(env: AppEnv, caseId: string, file
 /** Correção feita pela pessoa na tela: valores inválidos são recusados com o nome do campo. Marca os campos mudados como "manual". */
 export async function updateContestationData(request: Request, env: AppEnv, user: SessionUser, caseId: string): Promise<Response> {
   await loadCase(env, caseId);
-  const input = await readJson<{ data?: unknown; reviewed?: unknown }>(request);
+  const input = await readJson<{ data?: unknown; reviewed?: unknown; draftReviewed?: unknown }>(request);
   if (input.data !== undefined) {
     const fileNames = new Map<string, string>();
     const rows = await env.DB.prepare("SELECT id, file_name AS name FROM contest_case_files WHERE case_id = ?1").bind(caseId).all<{ id: string; name: string }>();
     for (const row of rows.results ?? []) fileNames.set(row.id, row.name);
     const next = asHttp(() => normalizeContestationData(input.data, { strict: true, fileName: (id) => fileNames.get(id) ?? null }));
     const current = await loadData(env, caseId);
+    // As partes escritas pelo Claude só mudam pelo conector; a tela edita (edits) e revisa. Mudou o texto: a revisão da minuta cai.
+    next.draft.claude = current.draft.claude;
+    const editsChanged = JSON.stringify(next.draft.edits) !== JSON.stringify(current.draft.edits);
+    next.draft.reviewedBy = editsChanged ? null : current.draft.reviewedBy;
+    next.draft.reviewedAt = editsChanged ? null : current.draft.reviewedAt;
     for (const [key, entry] of Object.entries(next.fields)) {
       const before = current.fields[key]?.value ?? null;
       if (entry.value !== before) next.fields[key] = { ...entry, manual: true };
@@ -225,6 +234,13 @@ export async function updateContestationData(request: Request, env: AppEnv, user
   if (input.reviewed !== undefined) {
     if (input.reviewed) await env.DB.prepare("UPDATE contest_cases SET reviewed_at = datetime('now'), reviewed_by = ?1, updated_at = datetime('now') WHERE id = ?2").bind(user.id, caseId).run();
     else await env.DB.prepare("UPDATE contest_cases SET reviewed_at = NULL, reviewed_by = NULL, updated_at = datetime('now') WHERE id = ?1").bind(caseId).run();
+  }
+  if (input.draftReviewed !== undefined) {
+    const current = await loadData(env, caseId);
+    current.draft.reviewedBy = input.draftReviewed ? user.name : null;
+    current.draft.reviewedAt = input.draftReviewed ? new Date().toISOString() : null;
+    await env.DB.prepare("UPDATE contest_cases SET data_json = ?1, updated_at = datetime('now') WHERE id = ?2").bind(JSON.stringify(current), caseId).run();
+    await audit(env, user, input.draftReviewed ? "contest_case.draft_review" : "contest_case.draft_unreview", "contest_case", caseId, {});
   }
   await audit(env, user, "contest_case.data_update", "contest_case", caseId, { reviewed: input.reviewed ?? null });
   return json(await getContestationCaseData(env, caseId));
@@ -322,6 +338,84 @@ export async function mcpSaveContestData(env: AppEnv, user: SessionUser, args: R
     ok: true, caso: base.title, campos_gravados: Object.keys(incoming.fields).length, pedidos_gravados: merged.requests.length, documentos_classificados: classified,
     campos_ainda_vazios: missing.length, exemplos_de_campos_vazios: missing.slice(0, 12),
     proximo_passo: "Os dados aparecem na página Agentes → Contestação e cálculo para conferência do advogado. Campo que você não encontrou fica vazio (não invente) e vira pendência na tela.",
+  };
+}
+
+/** Dados para o Claude escrever as partes próprias do caso: só leitura. Valores em reais vêm do sistema (use {{variáveis}}). */
+export async function mcpMinutaData(env: AppEnv, args: Record<string, unknown>): Promise<unknown> {
+  const caseId = typeof args.caso_id === "string" ? args.caso_id : "";
+  const base = await loadCase(env, caseId);
+  const data = await loadData(env, caseId);
+  const snapshot = computeCalcSnapshot(data);
+  const calc = calcVariables(snapshot);
+  const rite = typeof data.fields["processo.rito"]?.value === "string" ? data.fields["processo.rito"].value as string : null;
+  const empreendimento = typeof data.fields["partes.empreendimento"]?.value === "string" ? data.fields["partes.empreendimento"].value as string : null;
+  const style = pickStyle(STYLE_EXAMPLES, rite, empreendimento);
+  const strategy = evaluateStrategy(data, { minimumWageCents: snapshot.minimumWageCents });
+  const campos: Record<string, unknown> = {};
+  for (const def of FIELD_DEFS) {
+    const entry = data.fields[def.key];
+    const shown = formatFieldValue(def.key, data);
+    if (shown !== null) campos[def.key] = { rotulo: def.label, valor: shown, origem: entry?.source ? { arquivo_id: entry.source.fileId, pagina: entry.source.page } : null };
+  }
+  return {
+    caso: base.title, caso_id: base.id,
+    dados_conferidos_por_advogado: Boolean(base.reviewedAt),
+    aviso: base.reviewedAt ? null : "Os dados ainda não foram conferidos por um advogado: você pode ler, mas só poderá gravar a minuta depois da conferência.",
+    campos,
+    pedidos_do_autor: data.requests.map((item) => ({ texto: item.text, valor_em_centavos: item.valueCents })),
+    pendencias_da_leitura: data.pendencies,
+    valores_calculados_pelo_sistema: Object.fromEntries(CALC_VARIABLES.map(([key, label]) => [key, calc[key] ? { rotulo: label, valor: calc[key] } : { rotulo: label, valor: null, motivo: "sem dados suficientes: use a variável mesmo assim (vira [PREENCHER])" }])),
+    blocos_da_peca: strategy.filter((item) => item.included).map((item) => ({ chave: item.key, titulo: item.title, grupo: item.group, motivo: item.reason })),
+    proposta_de_acordo_do_advogado: data.strategy.settlement,
+    partes_para_escrever: CLAUDE_SECTIONS.map((section) => ({ id: section.id, titulo: section.title, orientacao: section.hint, ja_escrita: Boolean(data.draft.claude[section.id]), edicao_do_advogado: data.draft.edits[section.id] !== undefined })),
+    exemplo_de_tom_do_escritorio: style ? { rito: style.rito, empreendimento: style.empreendimento, secoes: style.sections } : null,
+    regras: [
+      "Escreva só as partes listadas em partes_para_escrever. Os blocos de teses (preliminares e mérito) vêm da biblioteca do escritório: NÃO os reescreva nem invente argumento, lei, súmula ou julgado.",
+      "TODO valor em reais, data de prazo e número de contrato/processo deve entrar como {{variável}} (campo do caso ou valor calculado). O sistema troca pelo valor. Texto com 'R$ <número>' direto é recusado.",
+      "Afirme só o que os documentos mostram; cite a origem (arquivo_id e pagina) em 'fontes'. Dado que falta: use a variável (vira [PREENCHER]) e deixe o advogado completar.",
+      "Não afirme que a contestação é tempestiva sem usar {{calc.prazo_inicio}} e {{calc.prazo_final}}; o prazo é sugestão até o advogado validar.",
+      "Não decida proposta de acordo nem percentual de retenção: são do advogado.",
+      "Na conclusão (conclusao_pedidos) faça um pedido para cada bloco de blocos_da_peca, na ordem da peça.",
+    ],
+  };
+}
+
+/** Grava as partes escritas pelo Claude (só com os dados conferidos). Valida variáveis e recusa valores em reais escritos à mão. */
+export async function mcpSaveMinuta(env: AppEnv, user: SessionUser, args: Record<string, unknown>): Promise<unknown> {
+  const caseId = typeof args.caso_id === "string" ? args.caso_id : "";
+  const base = await loadCase(env, caseId);
+  if (!base.reviewedAt) throw new HttpError("Os dados deste caso ainda não foram conferidos por um advogado. Peça a conferência na página Agentes antes de gravar a minuta.", 409);
+  const sections = args.secoes && typeof args.secoes === "object" ? args.secoes as Record<string, unknown> : {};
+  const entries = Object.entries(sections);
+  if (!entries.length) throw new HttpError("Envie pelo menos uma parte em 'secoes'.", 422);
+  const fileRows = await env.DB.prepare("SELECT id, file_name AS name FROM contest_case_files WHERE case_id = ?1").bind(caseId).all<{ id: string; name: string }>();
+  const names = new Map((fileRows.results ?? []).map((row) => [row.id, row.name] as const));
+  const data = await loadData(env, caseId);
+  const saved: string[] = [], kept: string[] = [];
+  for (const [id, value] of entries) {
+    if (!CLAUDE_SECTION_IDS.includes(id)) throw new HttpError(`Parte desconhecida: ${id.slice(0, 40)}. Use: ${CLAUDE_SECTION_IDS.join(", ")}.`, 422);
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const text = typeof item.texto === "string" ? item.texto.replace(/\r\n/g, "\n").trim() : "";
+    if (!text) throw new HttpError(`A parte ${id} está sem texto.`, 422);
+    if (text.length > MAX_DRAFT_TEXT) throw new HttpError(`A parte ${id} passa de ${MAX_DRAFT_TEXT} caracteres.`, 422);
+    const unknown = thesisVariables(text).filter((name) => !fieldDef(name) && !isCalcVariable(name));
+    if (unknown.length) throw new HttpError(`Variável desconhecida em ${id}: ${unknown.slice(0, 5).map((name) => `{{${name}}}`).join(", ")}. Use um campo do caso ou um valor calculado.`, 422);
+    if (/R\$\s?\d/.test(text)) throw new HttpError(`A parte ${id} traz um valor em reais escrito à mão. Todo valor deve entrar como {{variável}} (campo do caso ou calc.*) para vir do sistema.`, 422);
+    const fontes = Array.isArray(item.fontes) ? item.fontes as Array<Record<string, unknown>> : [];
+    const sources = fontes.slice(0, 30).map((entry) => normalizeSource({ fileId: entry?.arquivo_id, page: entry?.pagina }, (fileId) => names.get(fileId) ?? null)).filter((entry): entry is NonNullable<typeof entry> => entry !== null && (entry.fileId === null || names.has(entry.fileId)));
+    data.draft.claude[id] = { text, sources, savedAt: new Date().toISOString() };
+    saved.push(id);
+    if (data.draft.edits[id] !== undefined) kept.push(id);
+  }
+  data.draft.reviewedBy = null; data.draft.reviewedAt = null;
+  await env.DB.prepare("UPDATE contest_cases SET data_json = ?1, updated_at = datetime('now') WHERE id = ?2").bind(JSON.stringify(data), caseId).run();
+  await audit(env, user, "contest_case.mcp_save_draft", "contest_case", caseId, { sections: saved });
+  const missing = CLAUDE_SECTION_IDS.filter((id) => !data.draft.claude[id]);
+  return {
+    ok: true, caso: base.title, partes_gravadas: saved, partes_ainda_sem_texto: missing,
+    partes_com_edicao_do_advogado_mantida: kept,
+    proximo_passo: "A minuta aparece na página Agentes → Contestação e cálculo → Minuta, com a biblioteca de teses, o cálculo e as pendências. O advogado revisa, edita e baixa em Word ou PDF.",
   };
 }
 

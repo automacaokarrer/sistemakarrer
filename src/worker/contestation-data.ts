@@ -1,6 +1,7 @@
 // Dados extraídos para a contestação (puro e seguro para o navegador: não importa http.ts).
 // Cada campo guarda o valor e a ORIGEM (arquivo e página). Campo sem valor é pendência: nunca é preenchido por suposição.
 
+import type { DraftState } from "./contestation-draft";
 import { isIsoDate as isIsoDateGuard, type BrokerageMode, type ExtraDay, type StartMode } from "./contestation-calc";
 
 export type FieldType = "text" | "longtext" | "date" | "money" | "int" | "enum";
@@ -115,7 +116,7 @@ export interface CalcInputs {
 }
 /** Escolhas do advogado na estratégia: ligar/desligar blocos sugeridos e a proposta de acordo (texto que ele mesmo escreve). */
 export interface StrategyChoices { overrides: Record<string, "on" | "off">; settlement: string | null }
-export interface ContestationData { fields: Record<string, FieldValue>; requests: PlaintiffRequest[]; pendencies: string[]; calc: CalcInputs; strategy: StrategyChoices }
+export interface ContestationData { fields: Record<string, FieldValue>; requests: PlaintiffRequest[]; pendencies: string[]; calc: CalcInputs; strategy: StrategyChoices; draft: DraftState }
 
 export class ContestationDataError extends Error {
   constructor(message: string, readonly status = 422) { super(message); this.name = "ContestationDataError"; }
@@ -128,7 +129,37 @@ export const defaultCalcInputs = (): CalcInputs => ({
   installments: null,
 });
 export const defaultStrategy = (): StrategyChoices => ({ overrides: {}, settlement: null });
-export const emptyContestationData = (): ContestationData => ({ fields: {}, requests: [], pendencies: [], calc: defaultCalcInputs(), strategy: defaultStrategy() });
+export const emptyContestationData = (): ContestationData => ({ fields: {}, requests: [], pendencies: [], calc: defaultCalcInputs(), strategy: defaultStrategy(), draft: { claude: {}, edits: {}, reviewedBy: null, reviewedAt: null } });
+
+/** Ids das partes que o Claude escreve (iguais a CLAUDE_SECTIONS em contestation-draft). */
+const CLAUDE_IDS = ["enderecamento", "qualificacao_requerida", "tempestividade", "sintese_fatos", "realidade_dos_fatos", "conclusao_pedidos", "fecho_assinaturas"];
+export const MAX_DRAFT_TEXT = 40_000;
+
+export function normalizeDraft(input: unknown, strict: boolean): DraftState {
+  const draft: DraftState = { claude: {}, edits: {}, reviewedBy: null, reviewedAt: null };
+  if (!input || typeof input !== "object") return draft;
+  const raw = input as Record<string, unknown>;
+  const text = (value: unknown): string => typeof value === "string" ? value.replace(/\r\n/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ").trim().slice(0, MAX_DRAFT_TEXT) : "";
+  const claude = raw.claude && typeof raw.claude === "object" ? raw.claude as Record<string, unknown> : {};
+  for (const [id, value] of Object.entries(claude)) {
+    if (!CLAUDE_IDS.includes(id)) { if (strict) throw new ContestationDataError(`Parte da minuta desconhecida: ${id.slice(0, 40)}.`); continue; }
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const body = text(item.text);
+    if (!body) continue;
+    const sources = (Array.isArray(item.sources) ? item.sources : []).slice(0, 30).map((entry) => normalizeSource(entry)).filter((entry): entry is FieldSource => entry !== null);
+    draft.claude[id] = { text: body, sources, savedAt: typeof item.savedAt === "string" ? item.savedAt.slice(0, 40) : "" };
+  }
+  const edits = raw.edits && typeof raw.edits === "object" ? raw.edits as Record<string, unknown> : {};
+  const editEntries = Object.entries(edits);
+  if (editEntries.length > 80) throw new ContestationDataError("Edições demais na minuta.");
+  for (const [id, value] of editEntries) {
+    if (!/^(lib:[a-z][a-z0-9_]{1,59}|[a-z][a-z0-9_]{1,59})$/.test(id)) { if (strict) throw new ContestationDataError(`Seção da minuta inválida: ${id.slice(0, 40)}.`); continue; }
+    if (typeof value === "string") draft.edits[id] = text(value);
+  }
+  draft.reviewedBy = typeof raw.reviewedBy === "string" && raw.reviewedBy ? raw.reviewedBy.slice(0, 120) : null;
+  draft.reviewedAt = typeof raw.reviewedAt === "string" && raw.reviewedAt ? raw.reviewedAt.slice(0, 40) : null;
+  return draft;
+}
 
 /** Chaves de bloco aceitas (as mesmas do catálogo de teses): letras minúsculas, números e "_". */
 export function normalizeStrategy(input: unknown, strict: boolean): StrategyChoices {
@@ -244,6 +275,7 @@ export function normalizeContestationData(input: unknown, options: { strict?: bo
   const data = emptyContestationData();
   data.calc = normalizeCalc(raw.calc, strict);
   data.strategy = normalizeStrategy(raw.strategy, strict);
+  data.draft = normalizeDraft(raw.draft, strict);
   const rawFields = raw.fields && typeof raw.fields === "object" ? raw.fields as Record<string, unknown> : {};
   for (const [key, entry] of Object.entries(rawFields)) {
     const def = fieldDef(key);
@@ -287,7 +319,7 @@ export function missingDocuments(docTypes: Array<string | null>): string[] {
 
 /** Junta o que o Claude enviou aos dados atuais: campos editados por uma pessoa (manual) nunca são sobrescritos. */
 export function mergeFromClaude(current: ContestationData, incoming: ContestationData, replaceRequests: boolean): ContestationData {
-  const merged: ContestationData = { fields: { ...current.fields }, requests: replaceRequests ? incoming.requests : current.requests, pendencies: [], calc: current.calc, strategy: current.strategy };
+  const merged: ContestationData = { fields: { ...current.fields }, requests: replaceRequests ? incoming.requests : current.requests, pendencies: [], calc: current.calc, strategy: current.strategy, draft: current.draft };
   for (const [key, entry] of Object.entries(incoming.fields)) {
     if (current.fields[key]?.manual) continue;
     if (entry.value === null && current.fields[key]?.value != null) continue; // vazio do Claude não apaga um valor que já existia

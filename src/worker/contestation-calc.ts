@@ -110,6 +110,8 @@ export function correctedCauseValue(input: CauseValueInput): CauseValueResult {
 }
 
 export const JUIZADO_MINIMUM_WAGES = 40;
+/** Salário mínimo usado nos modelos do escritório; o advogado confirma o vigente no passo Cálculo. */
+export const DEFAULT_MINIMUM_WAGE_CENTS = 162_100;
 export function juizadoCeilingCents(minimumWageCents: number): number { return JUIZADO_MINIMUM_WAGES * minimumWageCents; }
 export function exceedsJuizado(valueCents: number, minimumWageCents: number): boolean { return valueCents > juizadoCeilingCents(minimumWageCents); }
 

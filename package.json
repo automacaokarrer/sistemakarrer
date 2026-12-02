@@ -23,6 +23,7 @@
   "dependencies": {
     "@vitejs/plugin-react": "latest",
     "cf-fetch-socks": "^0.1.2",
+    "docx": "^9.5.0",
     "jspdf": "^2.5.2",
     "lucide-react": "latest",
     "openai": "^7.15.0",

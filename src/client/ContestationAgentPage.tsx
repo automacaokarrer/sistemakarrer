@@ -2,6 +2,7 @@ import { BookOpenCheck, CheckCircle2, ClipboardCopy, FileSearch, FileText, Loade
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { ContestationCalcPanel } from "./ContestationCalcPanel";
+import { ContestationDraftPanel } from "./ContestationDraftPanel";
 import { ContestationStrategyPanel } from "./ContestationStrategyPanel";
 import { ContestationThesesPanel } from "./ContestationThesesPanel";
 import { DropZone, fileSize, guessMime, isSystemJunk, responseError, sendWithRetry, shortDate, valid, type UploadItem } from "./InitialAgentPage";
@@ -311,6 +312,8 @@ export function ContestationAgentPage() {
           </section>}
           {hasData && <ContestationCalcPanel data={draft} onChange={(calc) => change({ ...draft, calc })} />}
           {hasData && <ContestationStrategyPanel data={draft} onChange={(strategy) => change({ ...draft, strategy })} onOpenSource={setViewing} onOpenLibrary={() => setView("library")} dirty={dirty} busy={busy} onSave={() => void send("/data", "PATCH", { data: draft }, "Estratégia salva.")} />}
+          {hasData && <ContestationDraftPanel caseTitle={detail.title} dataReviewed={Boolean(detail.reviewedAt)} data={draft} onChange={(next) => change({ ...draft, draft: next })} onOpenSource={setViewing} dirty={dirty} busy={busy}
+            onSave={() => void send("/data", "PATCH", { data: draft }, "Edições da minuta salvas.")} onReview={(reviewed) => void send("/data", "PATCH", { draftReviewed: reviewed }, reviewed ? "Minuta marcada como revisada." : "Revisão da minuta reaberta.")} />}
         </>}
       </div>
     </div>

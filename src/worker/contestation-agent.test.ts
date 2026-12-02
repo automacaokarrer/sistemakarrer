@@ -178,3 +178,66 @@ describe("agente de contestação (servidor)", () => {
     expect(ctx.sqlite.prepare("SELECT COUNT(*) AS n FROM initial_cases").get()).toEqual({ n: 1 });
   });
 });
+
+describe("minuta: partes escritas pelo Claude", () => {
+  async function conferido(ctx: ReturnType<typeof setup>) {
+    const { caseId, fileId } = await caseWithFile(ctx);
+    await mcpSaveContestData(ctx.env, ctx.user, { caso_id: caseId, campos: { "processo.rito": { valor: "comum" }, "partes.autor_nome": { valor: "Fulano de Tal", arquivo_id: fileId, pagina: 1 }, "citacao.data_ciencia": { valor: "2026-09-02" }, "financeiro.saldo_devedor": { valor: 40000 } } });
+    return { caseId, fileId };
+  }
+  const secoes = (fileId: string) => ({ tempestividade: { texto: "O prazo vai de {{calc.prazo_inicio}} a {{calc.prazo_final}}.", fontes: [{ arquivo_id: fileId, pagina: 2 }, { arquivo_id: "arquivo-de-outro-caso", pagina: 1 }] }, sintese_fatos: { texto: "O autor {{partes.autor_nome}} alega X." } });
+
+  it("só grava com os dados conferidos; valida variáveis, recusa R$ escrito à mão e guarda a origem", async () => {
+    const { mcpMinutaData, mcpSaveMinuta } = await import("./contestation-agent");
+    const ctx = setup();
+    const { caseId, fileId } = await conferido(ctx);
+    await expect(mcpSaveMinuta(ctx.env, ctx.user, { caso_id: caseId, secoes: secoes(fileId) })).rejects.toThrow(/ainda não foram conferidos/);
+    await updateContestationData(jsonRequest("PATCH", { reviewed: true }), ctx.env, ctx.user, caseId);
+
+    await expect(mcpSaveMinuta(ctx.env, ctx.user, { caso_id: caseId, secoes: { tempestividade: { texto: "Valor de R$ 50.000,00" } } })).rejects.toThrow(/valor em reais escrito à mão/);
+    await expect(mcpSaveMinuta(ctx.env, ctx.user, { caso_id: caseId, secoes: { tempestividade: { texto: "Veja {{inventada.x}}" } } })).rejects.toThrow(/Variável desconhecida/);
+    await expect(mcpSaveMinuta(ctx.env, ctx.user, { caso_id: caseId, secoes: { introducao: { texto: "x" } } })).rejects.toThrow(/Parte desconhecida/);
+    await expect(mcpSaveMinuta(ctx.env, ctx.user, { caso_id: caseId, secoes: {} })).rejects.toThrow(/pelo menos uma parte/);
+
+    const saved = await mcpSaveMinuta(ctx.env, ctx.user, { caso_id: caseId, secoes: secoes(fileId) }) as { partes_gravadas: string[]; partes_ainda_sem_texto: string[] };
+    expect(saved.partes_gravadas).toEqual(["tempestividade", "sintese_fatos"]);
+    expect(saved.partes_ainda_sem_texto).toContain("conclusao_pedidos");
+    const after = await getContestationCaseData(ctx.env, caseId);
+    expect(after.data.draft.claude.tempestividade.sources).toEqual([{ fileId, fileName: "inicial.pdf", page: 2 }]); // origem de arquivo de outro caso é descartada
+    expect(after.data.draft.claude.sintese_fatos.text).toContain("{{partes.autor_nome}}");
+
+    // O Claude lê os dados: valores formatados, cálculo do sistema e regras; nada de R$ escrito por ele.
+    const read = await mcpMinutaData(ctx.env, { caso_id: caseId }) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(read.dados_conferidos_por_advogado).toBe(true);
+    expect(read.campos["partes.autor_nome"].valor).toBe("Fulano de Tal");
+    expect(read.campos["financeiro.saldo_devedor"].valor).toBe("R$ 40.000,00");
+    expect(read.valores_calculados_pelo_sistema["calc.prazo_final"].valor).toBe("24/09/2026");
+    expect(read.partes_para_escrever.find((item: { id: string }) => item.id === "tempestividade").ja_escrita).toBe(true);
+    expect(read.regras.join(" ")).toMatch(/\{\{variável\}\}/);
+  });
+
+  it("a tela edita e revisa a minuta, mas não consegue apagar nem trocar o que o Claude escreveu", async () => {
+    const { mcpSaveMinuta } = await import("./contestation-agent");
+    const ctx = setup();
+    const { caseId, fileId } = await conferido(ctx);
+    await updateContestationData(jsonRequest("PATCH", { reviewed: true }), ctx.env, ctx.user, caseId);
+    await mcpSaveMinuta(ctx.env, ctx.user, { caso_id: caseId, secoes: secoes(fileId) });
+    const base = await getContestationCaseData(ctx.env, caseId);
+    // A tela manda um estado antigo/adulterado das partes do Claude: o servidor mantém o que o Claude gravou.
+    const sent = { ...base.data, draft: { ...base.data.draft, claude: {}, edits: { sintese_fatos: "Versão editada pelo advogado." } } };
+    const after = await (await updateContestationData(jsonRequest("PATCH", { data: sent }), ctx.env, ctx.user, caseId)).json() as Awaited<ReturnType<typeof getContestationCaseData>>;
+    expect(Object.keys(after.data.draft.claude)).toEqual(["tempestividade", "sintese_fatos"]);
+    expect(after.data.draft.edits).toEqual({ sintese_fatos: "Versão editada pelo advogado." });
+    expect(after.reviewedAt).toBeTruthy(); // mexer só na minuta não reabre a conferência dos dados
+
+    const reviewed = await (await updateContestationData(jsonRequest("PATCH", { draftReviewed: true }), ctx.env, ctx.user, caseId)).json() as Awaited<ReturnType<typeof getContestationCaseData>>;
+    expect(reviewed.data.draft.reviewedBy).toBe("Ana");
+    expect(reviewed.data.draft.reviewedAt).toBeTruthy();
+    // Editou de novo: a revisão da minuta cai.
+    const edited = await (await updateContestationData(jsonRequest("PATCH", { data: { ...reviewed.data, draft: { ...reviewed.data.draft, edits: { sintese_fatos: "Outra edição." } } } }), ctx.env, ctx.user, caseId)).json() as Awaited<ReturnType<typeof getContestationCaseData>>;
+    expect(edited.data.draft.reviewedAt).toBeNull();
+    // O Claude regrava uma parte editada pelo advogado: a edição fica e é avisada.
+    const again = await mcpSaveMinuta(ctx.env, ctx.user, { caso_id: caseId, secoes: { sintese_fatos: { texto: "Novo texto do Claude." } } }) as { partes_com_edicao_do_advogado_mantida: string[] };
+    expect(again.partes_com_edicao_do_advogado_mantida).toEqual(["sintese_fatos"]);
+  });
+});

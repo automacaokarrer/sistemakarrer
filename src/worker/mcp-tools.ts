@@ -3,7 +3,8 @@
 
 import { getApiHubSecret } from "./api-hub-secrets";
 import { mcpInitialCases, mcpReadInitialFile, mcpSaveInitialPetitions } from "./initial-agent";
-import { mcpContestCases, mcpReadContestFile, mcpSaveContestData } from "./contestation-agent";
+import { mcpContestCases, mcpMinutaData, mcpReadContestFile, mcpSaveContestData, mcpSaveMinuta } from "./contestation-agent";
+import { CLAUDE_SECTION_IDS } from "./contestation-draft";
 import { mcpListTheses, mcpSaveThesis } from "./contestation-theses";
 import { THESIS_CATALOG } from "./contestation-strategy";
 import { DOC_TYPES, FIELD_DEFS } from "./contestation-data";
@@ -345,6 +346,32 @@ export const mcpTools: McpToolDefinition[] = [
         texto: { type: "string", description: "Texto do bloco, com variáveis {{campo}} no lugar de dados do caso." },
       },
       required: ["chave", "texto"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "contestacao_dados_minuta",
+    title: "Dados para escrever a minuta de contestação",
+    description: "Devolve, para um caso de contestação, tudo que você precisa para escrever as PARTES PRÓPRIAS DO CASO da minuta (tempestividade, síntese dos fatos, realidade dos fatos, conclusão/pedidos, endereçamento, qualificação e fecho): campos conferidos com a origem de cada um, pedidos do autor, valores calculados pelo sistema, blocos que a estratégia incluiu, exemplo de tom do escritório e as regras. Os blocos de teses (preliminares e mérito) vêm da biblioteca do escritório; você NÃO os escreve. Use quando o usuário pedir 'montar/escrever a contestação do caso <nome>'.",
+    inputSchema: { type: "object", properties: { caso_id: { type: "string" } }, required: ["caso_id"], additionalProperties: false },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "contestacao_salvar_minuta",
+    title: "Salvar partes da minuta de contestação",
+    description: "Grava as partes da minuta que você escreveu, no estilo do escritório, SEM valores em reais nem datas de prazo escritos à mão: use {{variáveis}} (campos do caso, ex.: {{partes.autor_nome}}, ou calculados, ex.: {{calc.prazo_final}}, {{calc.valor_causa_principal}}). Cite a origem dos fatos em 'fontes' (arquivo_id e pagina). Só funciona com os dados do caso já conferidos por um advogado. A minuta fica como RASCUNHO para o advogado revisar, editar e baixar; nada é protocolado nem enviado.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        caso_id: { type: "string" },
+        secoes: {
+          type: "object",
+          description: "Chave = id da parte (" + CLAUDE_SECTION_IDS.join(", ") + "). Valor = { texto, fontes }.",
+          additionalProperties: { type: "object", properties: { texto: { type: "string" }, fontes: { type: "array", maxItems: 30, items: { type: "object", properties: { arquivo_id: { type: "string" }, pagina: { type: "integer", minimum: 1 } }, required: ["arquivo_id", "pagina"] } } }, required: ["texto"] },
+        },
+      },
+      required: ["caso_id", "secoes"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -915,6 +942,10 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "contestacao_salvar_dados":
       if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
       return mcpSaveContestData(env, user, args);
+    case "contestacao_dados_minuta": return mcpMinutaData(env, args);
+    case "contestacao_salvar_minuta":
+      if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
+      return mcpSaveMinuta(env, user, args);
     case "contestacao_teses": return mcpListTheses(env, args);
     case "contestacao_salvar_tese":
       if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
