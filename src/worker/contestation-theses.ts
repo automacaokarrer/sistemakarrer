@@ -3,6 +3,7 @@
 import { HttpError, json, readJson } from "./http";
 import { ThesisError, normalizeThesisInput, type ThesisRow } from "./contestation-theses-core";
 import { THESIS_CATALOG } from "./contestation-strategy";
+import { SEED_REVIEW_NOTES, SEED_THESES } from "./contestation-theses-seed";
 import { audit } from "./repository";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -95,6 +96,26 @@ export async function contestationThesisVersions(env: AppEnv, id: string): Promi
   const current = await loadThesis(env, id);
   const rows = await env.DB.prepare("SELECT v.version, v.title, v.body, v.status, v.saved_at AS savedAt, u.name AS savedByName FROM contest_thesis_versions v LEFT JOIN users u ON u.id = v.saved_by WHERE v.thesis_id = ?1 ORDER BY v.version DESC LIMIT 30").bind(id).all();
   return json({ current, versions: rows.results ?? [] });
+}
+
+/** Carrega os rascunhos extraídos dos modelos do escritório. Nunca sobrescreve texto que já existe e nunca marca como revisado. */
+export async function importModelTheses(env: AppEnv, user: SessionUser): Promise<Response> {
+  let created = 0, skipped = 0;
+  for (const seed of SEED_THESES) {
+    const clean = asHttp(() => normalizeThesisInput({ key: seed.key, scopeRito: seed.scopeRito, scopeEmpreendimento: seed.scopeEmpreendimento, title: seed.title, body: seed.body }));
+    const existing = await env.DB.prepare("SELECT id FROM contest_theses WHERE thesis_key = ?1 AND scope_rito = ?2 AND COALESCE(scope_empreendimento, '') = ?3").bind(clean.key, clean.scopeRito, clean.scopeEmpreendimento ?? "").first();
+    if (existing) { skipped += 1; continue; }
+    await env.DB.prepare("INSERT INTO contest_theses (id, thesis_key, scope_rito, scope_empreendimento, title, body, status, version, created_by, updated_by, source) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'draft', 1, ?7, ?7, 'claude')")
+      .bind(crypto.randomUUID(), clean.key, clean.scopeRito, clean.scopeEmpreendimento, clean.title, clean.body, user.id).run();
+    created += 1;
+  }
+  await audit(env, user, "contest_thesis.import_models", "contest_thesis", "models", { created, skipped });
+  return json({ created, skipped, available: SEED_THESES.length });
+}
+
+/** Citações de cada bloco do seed, para o advogado conferir (lei, súmula, tema, julgado) e os pontos de conferência dos modelos. */
+export function modelReviewInfo(): Response {
+  return json({ citations: SEED_THESES.map((seed) => ({ key: seed.key, scopeRito: seed.scopeRito, scopeEmpreendimento: seed.scopeEmpreendimento, citations: seed.citations, note: seed.note })).filter((item) => item.citations.length || item.note), notes: SEED_REVIEW_NOTES, available: SEED_THESES.length });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

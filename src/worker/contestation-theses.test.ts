@@ -107,3 +107,31 @@ describe("biblioteca de teses: salvar, versionar e revisar", () => {
     await expect(mcpSaveThesis(ctx.env, ctx.user, { chave: "selic", texto: "{{inventada}}" })).rejects.toThrow(/Variável desconhecida/);
   });
 });
+
+describe("rascunhos extraídos dos modelos do escritório", () => {
+  it("todos passam na validação (só variáveis reais), entram como rascunho e a importação é idempotente", async () => {
+    const { SEED_THESES, SEED_REVIEW_NOTES } = await import("./contestation-theses-seed");
+    const { importModelTheses } = await import("./contestation-theses");
+    expect(SEED_THESES.length).toBeGreaterThan(20);
+    expect(SEED_REVIEW_NOTES.length).toBeGreaterThan(10);
+    for (const seed of SEED_THESES) expect(() => normalizeThesisInput({ key: seed.key, scopeRito: seed.scopeRito, scopeEmpreendimento: seed.scopeEmpreendimento, title: seed.title, body: seed.body }), `${seed.key}/${seed.scopeRito}`).not.toThrow();
+    const ids = SEED_THESES.map((seed) => [seed.key, seed.scopeRito, seed.scopeEmpreendimento ?? ""].join("|"));
+    expect(new Set(ids).size).toBe(ids.length);
+
+    const ctx = setup();
+    const first = await (await importModelTheses(ctx.env, ctx.user)).json() as { created: number; skipped: number };
+    expect(first).toMatchObject({ created: SEED_THESES.length, skipped: 0 });
+    expect(ctx.sqlite.prepare("SELECT COUNT(*) AS n FROM contest_theses WHERE status = 'draft' AND reviewed_at IS NULL").get()).toEqual({ n: SEED_THESES.length });
+    const again = await (await importModelTheses(ctx.env, ctx.user)).json() as { created: number; skipped: number };
+    expect(again).toMatchObject({ created: 0, skipped: SEED_THESES.length });
+  });
+
+  it("não sobra dado de pessoa física nos textos carregados (CPF, e-mail pessoal, processo do caso)", async () => {
+    const { SEED_THESES } = await import("./contestation-theses-seed");
+    const { STYLE_EXAMPLES } = await import("./contestation-style-examples");
+    const text = JSON.stringify([SEED_THESES, STYLE_EXAMPLES]);
+    expect(text).not.toMatch(/\d{3}\.\d{3}\.\d{3}-\d{2}/);
+    expect(text).not.toMatch(/\b\d{3}\.\d{3}\.\d{3}\b/);
+    for (const email of text.match(/[\w.+-]+@[\w-]+\.[\w.]+/g) ?? []) expect(email, "e-mail inesperado").toMatch(/^(karinyb\.adv|karrer6310)@gmail\.com$/);
+  });
+});

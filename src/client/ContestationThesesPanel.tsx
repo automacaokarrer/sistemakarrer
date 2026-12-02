@@ -9,6 +9,7 @@ import { shortDate } from "./InitialAgentPage";
 const BASE = "/api/contestation-theses";
 const GROUPS: Array<[ThesisCatalogEntry["group"], string]> = [["preliminar", "Preliminares"], ["merito", "Mérito"], ["pedido", "Pedidos"]];
 const RITO_LABEL: Record<ThesisRito, string> = { any: "Todos os ritos", juizado: "Juizado", comum: "Rito comum" };
+interface ModelReview { available: number; notes: string[]; citations: Array<{ key: string; scopeRito: ThesisRito; scopeEmpreendimento: string | null; citations: string[]; note: string | null }> }
 interface VersionRow { version: number; title: string; body: string; status: string; savedAt: string; savedByName: string | null }
 
 const isList = (value: unknown): value is { theses: ThesisRow[] } => typeof value === "object" && value !== null && Array.isArray((value as { theses?: unknown }).theses);
@@ -28,6 +29,7 @@ export function ContestationThesesPanel() {
   const [busy, setBusy] = useState(false);
   const [versions, setVersions] = useState<VersionRow[] | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [review, setReview] = useState<ModelReview | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
 
   const load = useCallback(async () => {
@@ -38,6 +40,7 @@ export function ContestationThesesPanel() {
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível carregar a biblioteca."); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { api<ModelReview>(`${BASE}/model-review`).then((data) => { if (data && typeof data.available === "number") setReview(data); }).catch(() => undefined); }, []);
 
   const entry = THESIS_CATALOG.find((item) => item.key === selectedKey) ?? THESIS_CATALOG[0];
   const variants = (rows ?? []).filter((row) => row.key === entry.key);
@@ -80,6 +83,15 @@ export function ContestationThesesPanel() {
     await request(`/${encodeURIComponent(current.id)}`, "DELETE", null, "Tese excluída.");
     setEditingId(null); setConfirmDelete(false);
   }
+  async function importModels() {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api<{ created: number; skipped: number }>(`${BASE}/import-models`, { method: "POST", body: JSON.stringify({}) });
+      setNotice(`${result.created} rascunho(s) carregado(s) dos modelos do escritório${result.skipped ? ` (${result.skipped} já existiam e foram mantidos)` : ""}. Nenhum está revisado.`);
+      await load();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível carregar os modelos."); }
+    finally { setBusy(false); }
+  }
   async function showVersions() {
     if (!current) return;
     try { const data = await api<{ versions?: VersionRow[] }>(`${BASE}/${encodeURIComponent(current.id)}/versions`); setVersions(data.versions ?? []); }
@@ -98,6 +110,11 @@ export function ContestationThesesPanel() {
   return <section className="ia-panel ct-library">
     <header><div><span className="ia-step">Biblioteca</span><h2><BookOpenCheck size={18} /> Biblioteca de teses</h2><small>Texto fixo do escritório, com versão e revisão. Começa vazia: só entra o que você escrever ou colar.</small></div></header>
     <p className="ct-note">Use <b>{"{{campo}}"}</b> no lugar de nomes, valores e números do caso (ex.: {"{{partes.cliente}}"}). A peça troca pelos dados conferidos. <b>Não cole jurisprudência sem conferir:</b> a minuta só trata como aprovado o texto marcado como revisado.</p>
+    {review && review.available > 0 && <div className="ct-import" role="status">
+      <div><strong>Modelos do escritório</strong><p>{review.available} bloco(s) extraídos das contestações-modelo, com o texto do escritório preservado e os dados das partes trocados por campos. Entram como <b>rascunho</b>; nada é revisado e nada existente é sobrescrito.</p></div>
+      <button type="button" className="primary" disabled={busy} onClick={() => void importModels()}>Carregar rascunhos dos modelos</button>
+    </div>}
+    {review && review.notes.length > 0 && <details className="ct-section"><summary><strong>Pontos a conferir nos modelos</strong><small>{review.notes.length}</small></summary><ul className="ct-review-notes">{review.notes.map((note, index) => <li key={index}>{note}</li>)}</ul></details>}
     {error && <p className="ia-error" role="alert">{error}</p>}
     {notice && <p className="ia-notice" role="status">{notice}</p>}
     {!rows ? <p className="ia-muted"><LoaderCircle className="spin" size={14} /> Carregando…</p> : <div className="ct-lib-layout">
@@ -127,6 +144,7 @@ export function ContestationThesesPanel() {
             {thesisVariables(body).length > 0 && <div className="ct-chips" aria-label="Campos usados">{thesisVariables(body).map((name) => <span key={name} className={FIELD_DEFS.some((field) => field.key === name) ? "" : "bad"}>{`{{${name}}}`}</span>)}</div>}
           </div>
           {unknown.length > 0 && <p className="ct-warning" role="alert">Campo desconhecido: {unknown.map((name) => `{{${name}}}`).join(", ")}. Use “Inserir campo do caso”.</p>}
+          {current && (() => { const info = review?.citations.find((item) => item.key === current.key && item.scopeRito === current.scopeRito && item.scopeEmpreendimento === current.scopeEmpreendimento); return info ? <div className="ct-cite">{info.citations.length > 0 && <><strong>Citações deste bloco para conferir</strong><ul>{info.citations.map((cite, index) => <li key={index}>{cite}</li>)}</ul></>}{info.note && <small>{info.note}</small>}</div> : null; })()}
           {current && <p className="ct-note">Versão {current.version} · {current.status === "reviewed" ? `revisada${current.reviewedByName ? ` por ${current.reviewedByName}` : ""}${current.reviewedAt ? ` em ${shortDate(current.reviewedAt)}` : ""}` : "rascunho"}{current.source === "claude" ? " · rascunho vindo do Claude" : ""}</p>}
           <div className="ia-editor-actions ct-actions">
             <button type="button" className="outline" disabled={busy || !dirty || unknown.length > 0 || !body.trim()} onClick={() => void save()}><Save size={14} /> Salvar como rascunho</button>

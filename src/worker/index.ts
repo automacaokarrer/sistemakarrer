@@ -62,7 +62,7 @@ import { sendStalledReports } from "./stalled-report";
 import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
 import { listZApiChannels } from "./zapi-channels";
 import { handleMcpRoute } from "./mcp";
-import { contestationThesisVersions, deleteContestationThesis, listContestationTheses, patchContestationThesis, saveContestationThesis } from "./contestation-theses";
+import { contestationThesisVersions, importModelTheses, modelReviewInfo, deleteContestationThesis, listContestationTheses, patchContestationThesis, saveContestationThesis } from "./contestation-theses";
 import { createContestationCase, deleteContestationCase, deleteContestationFile, downloadContestationFile, getContestationCase, listContestationCases, requireContestationAccess, setContestationCaseStatus, updateContestationData, uploadContestationFile, uploadContestationPage } from "./contestation-agent";
 import { createInitialCase, deleteInitialCase, deleteInitialFile, downloadInitialFile, getInitialCase, listInitialCases, requireInitialAccess, setInitialCaseStatus, updateInitialPetition, uploadInitialFile, uploadInitialPage } from "./initial-agent";
 import { clientIp, consumeHit } from "./rate-limit";
@@ -208,6 +208,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireContestationAccess(user);
     if (method === "GET" && pathname === "/api/contestation-theses") return listContestationTheses(env);
     if (method === "POST" && pathname === "/api/contestation-theses") return saveContestationThesis(request, env, user);
+    if (method === "POST" && pathname === "/api/contestation-theses/import-models") return importModelTheses(env, user);
+    if (method === "GET" && pathname === "/api/contestation-theses/model-review") return modelReviewInfo();
     const thesis = routeMatch(pathname, /^\/api\/contestation-theses\/([^/]+)$/);
     if (thesis) {
       const thesisId = decodeURIComponent(thesis[1]);
