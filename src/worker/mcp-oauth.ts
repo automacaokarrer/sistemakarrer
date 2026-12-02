@@ -286,7 +286,9 @@ export async function tokenEndpoint(request: Request, env: AppEnv): Promise<Resp
     const client = await loadClient(env, row.clientId);
     if (!client) return oauthError("invalid_client", "Aplicativo removido.", 401);
     const grantId = crypto.randomUUID();
-    await env.DB.prepare("INSERT INTO mcp_grants (id, user_id, client_id, client_name, scope) VALUES (?1, ?2, ?3, ?4, ?5)").bind(grantId, row.userId, row.clientId, client.name, MCP_SCOPE).run();
+    // Reconectar o mesmo aplicativo não pode zerar a permissão que o usuário já deu: herda "Permitir ações" de outra conexão ATIVA do mesmo usuário e aplicativo.
+    const inherited = await env.DB.prepare("SELECT 1 AS ok FROM mcp_grants WHERE user_id = ?1 AND client_name = ?2 AND allow_actions = 1 AND revoked_at IS NULL LIMIT 1").bind(row.userId, client.name).first<{ ok: number }>();
+    await env.DB.prepare("INSERT INTO mcp_grants (id, user_id, client_id, client_name, scope, allow_actions) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(grantId, row.userId, row.clientId, client.name, MCP_SCOPE, inherited ? 1 : 0).run();
     return tokenResponse(await issueTokens(env, grantId));
   }
   if (grantType === "refresh_token") {

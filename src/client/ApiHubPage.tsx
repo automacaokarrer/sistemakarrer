@@ -10,9 +10,17 @@ import {
   Download,
   Eye,
   EyeOff,
+  Globe,
   KeyRound,
+  Layers,
   LoaderCircle,
+  Mail,
+  MessageCircle,
   MonitorCog,
+  Network,
+  Search,
+  Settings,
+  Sparkles,
   Pencil,
   Plus,
   QrCode,
@@ -637,31 +645,73 @@ function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, bu
   });
   const legacyInstance = summary.instances.find((instance) => !instance.managed) ?? null;
   const managedInstances = summary.instances.filter((instance) => instance.managed);
-  return <div className="api-hub-content"><section className="api-hub-panel"><header><div><span className="eyebrow">Proteção</span><h2>Secrets por integração</h2><p>Cada integração tem seus próprios tokens. Os valores são cifrados no banco e aplicados em tempo real. Os cartões abaixo são agrupados por serviço para facilitar a identificação.</p></div><div style={{ display: "flex", gap: 8 }}><button className="outline" type="button" onClick={onImport} disabled={importBusy}>{importBusy ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />} Importar do Worker</button><button className="primary" type="button" onClick={onNew}><Plus size={15} /> Novo secret</button></div></header><p className="api-hub-security-note"><AlertTriangle size={17} /> Os cartões <strong>Z-API · Instância Tráfego</strong> são da <strong>instância principal legada</strong>. Para corrigir ID/token de outras instâncias (ex.: Karrer), vá em <strong>Diagnóstico</strong> → cartão da instância → botão <strong>Editar</strong>. <strong>Não cadastre instâncias adicionais aqui como secrets.</strong></p>
-    {orderedKeys.map((integration) => {
-      const bucket = groups.get(integration) ?? [];
-      const configured = bucket.filter((item) => item.configured).length;
+  const managedKey = "Z-API · Outras instâncias";
+  const firstPending = orderedKeys.find((key) => (groups.get(key) ?? []).some((item) => !item.configured));
+  const [selected, setSelected] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [onlyPending, setOnlyPending] = useState(false);
+  const active = selected ?? firstPending ?? "all";
+  const needle = query.trim().toLowerCase();
+  const searching = needle.length > 0;
+  const matches = (secret: ApiHubSecretStatus) => (!onlyPending || !secret.configured) && (!searching || [secret.label, secret.name, secret.integration, secret.usedFor].some((text) => String(text ?? "").toLowerCase().includes(needle)));
+  const visibleKeys = orderedKeys.filter((key) => (searching || onlyPending || active === "all" || active === key) && (groups.get(key) ?? []).some(matches));
+  const visibleManaged = managedInstances.filter((instance) => !onlyPending && (searching ? `${instance.name} ${instance.instanceId} z-api instância`.toLowerCase().includes(needle) : active === "all" || active === managedKey));
+  const pendingTotal = summary.secrets.filter((secret) => !secret.configured).length;
+  const nothingFound = !visibleKeys.length && !visibleManaged.length;
+  return <div className="api-hub-content"><section className="api-hub-panel"><header><div><span className="eyebrow">Proteção</span><h2>Secrets por integração</h2><p>Escolha uma categoria abaixo ou busque pelo nome. Os valores são cifrados no banco e aplicados em tempo real.</p></div><div style={{ display: "flex", gap: 8 }}><button className="outline" type="button" onClick={onImport} disabled={importBusy}>{importBusy ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />} Importar do Worker</button><button className="primary" type="button" onClick={onNew}><Plus size={15} /> Novo secret</button></div></header>
+    <div className="api-hub-cats" role="tablist" aria-label="Categorias de secrets">
+      <button type="button" role="tab" aria-selected={!searching && !onlyPending && active === "all"} className={`api-hub-cat${!searching && !onlyPending && active === "all" ? " active" : ""}`} onClick={() => { setSelected("all"); setQuery(""); setOnlyPending(false); }}>
+        <span className="api-hub-cat-icon"><Layers size={18} /></span>
+        <span className="api-hub-cat-text"><strong>Todas</strong><small>{summary.secrets.length - pendingTotal} de {summary.secrets.length} prontos</small></span>
+        {pendingTotal > 0 && <em className="api-hub-cat-count warn" title="Pendentes">{pendingTotal}</em>}
+      </button>
+      {orderedKeys.map((key) => {
+        const bucket = groups.get(key) ?? [];
+        const pending = bucket.filter((item) => !item.configured).length;
+        const Icon = integrationIcon(key);
+        const on = !searching && !onlyPending && active === key;
+        return <button key={key} type="button" role="tab" aria-selected={on} className={`api-hub-cat${on ? " active" : ""}`} onClick={() => { setSelected(key); setQuery(""); setOnlyPending(false); }}>
+          <span className="api-hub-cat-icon"><Icon size={18} /></span>
+          <span className="api-hub-cat-text"><strong>{key}</strong><small>{bucket.length - pending} de {bucket.length} configurado(s)</small></span>
+          {pending > 0 ? <em className="api-hub-cat-count warn" title="Pendentes">{pending}</em> : <CheckCircle2 className="api-hub-cat-ok" size={16} />}
+        </button>;
+      })}
+      {managedInstances.length > 0 && <button type="button" role="tab" aria-selected={!searching && !onlyPending && active === managedKey} className={`api-hub-cat${!searching && !onlyPending && active === managedKey ? " active" : ""}`} onClick={() => { setSelected(managedKey); setQuery(""); setOnlyPending(false); }}>
+        <span className="api-hub-cat-icon"><Wifi size={18} /></span>
+        <span className="api-hub-cat-text"><strong>{managedKey}</strong><small>{managedInstances.length} cadastrada(s)</small></span>
+      </button>}
+    </div>
+    <div className="api-hub-secret-toolbar">
+      <label className="api-hub-search"><Search size={15} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar secret, integração ou nome técnico…" aria-label="Buscar secret" /></label>
+      <button type="button" className={`api-hub-chip${onlyPending ? " active" : ""}`} aria-pressed={onlyPending} onClick={() => setOnlyPending((current) => !current)}><AlertTriangle size={14} /> Só pendentes{pendingTotal > 0 && <b>{pendingTotal}</b>}</button>
+    </div>
+    <p className="api-hub-security-note"><AlertTriangle size={17} /><span> Os cartões <strong>Z-API · Instância Tráfego</strong> são da <strong>instância principal legada</strong>. Para corrigir ID/token de outras instâncias (ex.: Karrer), vá em <strong>Diagnóstico</strong> → cartão da instância → botão <strong>Editar</strong>. <strong>Não cadastre instâncias adicionais aqui como secrets.</strong></span></p>
+    {nothingFound && <div className="api-hub-empty"><Search size={28} /><span>{onlyPending && !searching ? "Nenhum secret pendente. Tudo configurado." : "Nada encontrado para essa busca."}</span></div>}
+    {visibleKeys.map((integration) => {
+      const bucket = (groups.get(integration) ?? []).filter(matches);
+      const allBucket = groups.get(integration) ?? [];
+      const configured = allBucket.filter((item) => item.configured).length;
       const linkedInstance = integration.startsWith("Z-API · Instância Tráfego") ? legacyInstance : null;
       return <div key={integration} className="api-hub-secret-section">
         <div className="api-hub-secret-section-heading">
           <div>
             <h3>{integration}</h3>
-            <small>{configured} de {bucket.length} configurado(s){linkedInstance && <> · Aparelho: <strong>{linkedInstance.name}</strong>{linkedInstance.phone && <> · {linkedInstance.phone}</>}{linkedInstance.instanceId && <> · ID <code>{linkedInstance.instanceId.slice(0, 10)}…</code></>}</>}</small>
+            <small>{configured} de {allBucket.length} configurado(s){linkedInstance && <> · Aparelho: <strong>{linkedInstance.name}</strong>{linkedInstance.phone && <> · {linkedInstance.phone}</>}{linkedInstance.instanceId && <> · ID <code>{linkedInstance.instanceId.slice(0, 10)}…</code></>}</>}</small>
           </div>
-          <span className={`api-hub-badge ${configured === bucket.length ? "success" : "warning"}`}>{configured === bucket.length ? "Completo" : "Pendente"}</span>
+          <span className={`api-hub-badge ${configured === allBucket.length ? "success" : "warning"}`}>{configured === allBucket.length ? "Completo" : "Pendente"}</span>
         </div>
         <div className="api-hub-secret-grid">{bucket.map((secret) => <SecretCard key={secret.name} secret={secret} onSave={onSave} onDelete={onDelete} busy={busyName === secret.name} />)}</div>
       </div>;
     })}
     {!summary.secrets.length && <div className="api-hub-empty"><KeyRound size={28} /><span>Nenhum secret foi reportado pelo backend.</span></div>}
 
-    {managedInstances.length > 0 && <div className="api-hub-secret-section">
+    {visibleManaged.length > 0 && <div className="api-hub-secret-section">
       <div className="api-hub-secret-section-heading">
         <div><h3>Z-API · Outras instâncias gerenciadas</h3><small>{managedInstances.length} instância(s) cadastrada(s) · credenciais individuais por instância</small></div>
         <span className="api-hub-badge success">{managedInstances.length} vinculada(s)</span>
       </div>
       <p className="api-hub-secret-what" style={{ marginBottom: 2 }}>Cada instância abaixo tem o próprio Instance ID e Token armazenados cifrados (não aparecem como secrets globais). Para corrigir, use os botões "Editar" ou abra o Diagnóstico.</p>
-      <div className="api-hub-secret-grid">{managedInstances.map((instance) => {
+      <div className="api-hub-secret-grid">{visibleManaged.map((instance) => {
         const status = instance.connected && instance.smartphoneConnected ? "ok" : instance.lastError ? "missing" : "fallback";
         const statusLabel = instance.connected && instance.smartphoneConnected ? "Conectado" : instance.lastError ? "Com erro" : "Desconectado";
         return <div key={instance.id} className={`api-hub-secret-card tone-${status}`}>
@@ -683,7 +733,19 @@ function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, bu
         </div>;
       })}</div>
     </div>}
-  </section><p className="api-hub-security-note"><ShieldCheck size={17} /> Valores nunca aparecem em texto aberto. A chave <code>API_HUB_ENCRYPTION_KEY</code> continua sendo provisionada somente no ambiente do Worker, pois protege a cifra dos demais secrets.</p></div>;
+  </section><p className="api-hub-security-note"><ShieldCheck size={17} /><span> Valores nunca aparecem em texto aberto. A chave <code>API_HUB_ENCRYPTION_KEY</code> continua sendo provisionada somente no ambiente do Worker, pois protege a cifra dos demais secrets.</span></p></div>;
+}
+
+function integrationIcon(name: string) {
+  const key = name.toLowerCase();
+  if (key.startsWith("z-api")) return Wifi;
+  if (key.startsWith("google")) return Globe;
+  if (key.startsWith("openai")) return Sparkles;
+  if (key.startsWith("resend")) return Mail;
+  if (key.startsWith("whatsapp")) return MessageCircle;
+  if (key.startsWith("webshare")) return Network;
+  if (key.startsWith("sistema")) return Settings;
+  return KeyRound;
 }
 
 function SecretCard({ secret, onSave, onDelete, busy }: {
