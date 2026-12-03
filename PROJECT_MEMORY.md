@@ -1,3 +1,13 @@
+## 3/12/2026 (2) — Fase do cliente no histórico, contratos pela quantidade, completar cadastro
+
+Publicado: versão 766104ca, sem migration. Conferido no site real. 578 testes de unidade e 14 e2e do Jurídico.
+- Histórico do encaminhamento: linha de 8 fases com setas (src/worker/client-journey.ts, clientJourney/arrangeJourney; tela ClientJourney.tsx). PEDIDO FUTURO do usuário: a Controladoria vai usar essa fase (reaproveitar clientJourney).
+- Nomes dos eventos em português: src/client/timeline-labels.ts. Evento novo de audit_logs precisa de nome ali (senão aparece "Atualização no atendimento").
+- Relatório de contratos das 16h soma a quantidade (contract_events), não clientes. O funil do mesmo relatório segue contando clientes.
+- Ficha do cliente mostra "N contratos assinados" (signedContracts em listContacts/getContact).
+- Modal: "Falta no cadastro: ..." e botão "Completar cadastro". Clientes como os do print têm o cadastro vazio no banco (não há de onde puxar; a equipe precisa preencher).
+- Fases sem registro aparecem como concluídas "sem registro da data".
+
 ## 3/12/2026 — Jurídico: responsável e contratos no modal; conexão do Claude permanente
 
 Publicado: versão 687e3a57, sem migration.

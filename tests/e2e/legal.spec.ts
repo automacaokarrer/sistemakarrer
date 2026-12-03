@@ -219,10 +219,78 @@ test("jurídico: detalhe mostra o responsável pelo ajuizamento e permite inform
   const filing = page.locator(".lgl-filing");
   await expect(filing).toContainText("Responsável pelo ajuizamento");
   await expect(filing).toContainText("Advogado Fictício");
+  await expect(page.locator(".lgl-missing")).toContainText("Falta no cadastro: CPF, e-mail, cidade/UF, banco");
+  await expect(page.getByRole("button", { name: "Completar cadastro" })).toBeVisible();
   await filing.getByLabel("Quantidade de contratos").fill("3");
   await filing.getByRole("button", { name: "Salvar" }).click();
   await expect.poll(() => patches).toEqual([{ contractCount: 3 }]);
   await expect(card).toContainText("3 contratos");
   await expect(filing.getByLabel("Quantidade de contratos")).toHaveValue("3");
   if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${info.project.name}-legal-filing-${process.env.UI_THEME ?? "dark"}.png` });
+});
+
+test("jurídico: completar cadastro abre a ficha do cliente com a quantidade de contratos", async ({ page }, info) => {
+  const referrals = [{ ...referral("a", "Cliente Fictício", "5592991110000", "pending"), contractCount: 3 }];
+  const contact = { id: "k-a", phone: "5592991110000", phone2: null, name: "Cliente Fictício", origin: null, referrerName: null, cpf: null, rg: null, rgIssuer: null, birthDate: null, email: null, email2: null, addressLine: null, city: null, state: null, postalCode: null, bank: null, ccb: null, serviceArea: null, serviceAreaDetails: {}, processType: null, processTypeDetails: {}, profileComplete: false, classification: "warm", leadStage: "contract_signed", signedContracts: 3, createdAt: now };
+  await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    let body: unknown = { ok: true };
+    if (path === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (path === "/api/legal-referrals") body = { referrals };
+    else if (path === "/api/legal-referrals/team") body = { team: [] };
+    else if (path === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (path === "/api/contacts") body = { contacts: [contact] };
+    else if (path === "/api/contacts/k-a") body = { contact };
+    else if (path === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
+    else if (path === "/api/processes/alerts") body = { alerts: [] };
+    else if (path === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=legal");
+  await page.locator(".lgl-card").first().getByRole("button", { name: "Ver detalhes", exact: true }).click();
+  await page.getByRole("button", { name: "Completar cadastro" }).click();
+  await expect(page.getByRole("heading", { name: "Editar cliente" })).toBeVisible();
+  await expect(page.locator(".client-contracts-badge")).toHaveText("3 contratos assinados");
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${info.project.name}-client-contracts-${process.env.UI_THEME ?? "dark"}.png` });
+});
+
+test("jurídico: histórico mostra a fase do cliente e as movimentações em português", async ({ page }, info) => {
+  const referrals = [referral("a", "Cliente Fictício", "5592991110000", "pending")];
+  const phase = (key: string, label: string, state: string, at: string | null) => ({ key, label, state, at });
+  const journey = [phase("entry", "Cliente entrou em contato", "done", "2026-11-28T14:00:00Z"), phase("service", "Em atendimento", "done", "2026-11-30T19:24:00Z"), phase("documents", "Documentação", "done", null), phase("contract_sent", "Contrato enviado", "done", null), phase("contract_signed", "Contrato assinado", "done", "2026-11-30T20:35:00Z"), phase("legal", "No Jurídico", "current", "2026-11-30T20:35:00Z"), phase("filed", "Processo protocolado", "next", null), phase("process", "Processo em acompanhamento", "pending", null)];
+  const event = (id: string, action: string, metadata: unknown = null) => ({ kind: "conversation", id, action, entityType: "conversation", entityId: "c-a", metadataJson: metadata ? JSON.stringify(metadata) : null, actorName: "Atendente", createdAt: "2026-11-30T20:35:00Z", stage: null, stageLabel: null });
+  const timeline = [event("1", "legal.contract.alysson.message"), event("2", "legal.contract.team_notice"), event("3", "contract.recorded", { kind: "signed", quantity: 2 }), event("4", "algo.novo.desconhecido")];
+  await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    let body: unknown = { ok: true };
+    if (path === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (path === "/api/legal-referrals") body = { referrals };
+    else if (path === "/api/legal-referrals/a/history") body = { timeline, journey, processId: null };
+    else if (path === "/api/legal-referrals/team") body = { team: [] };
+    else if (path === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (path === "/api/contacts") body = { contacts: [] };
+    else if (path === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
+    else if (path === "/api/processes/alerts") body = { alerts: [] };
+    else if (path === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=legal");
+  await page.locator(".lgl-card").first().getByRole("button", { name: "Ver detalhes", exact: true }).click();
+  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  const journeyBox = page.locator(".lgl-journey");
+  await expect(journeyBox.locator("header")).toContainText("No Jurídico");
+  await expect(journeyBox.locator("header")).toContainText("Protocolar o processo");
+  await expect(journeyBox.locator("li")).toHaveCount(8);
+  await expect(journeyBox.locator("li.next")).toContainText("Pendente · próximo passo");
+  const history = page.locator(".lgl-history");
+  for (const title of ["Dr. Alysson avisado do contrato assinado", "Equipe avisada no chat interno", "2 contratos assinados", "Atualização no atendimento"]) await expect(history).toContainText(title);
+  await expect(history).not.toContainText("legal.");
+  await expect(history).not.toContainText("contract.");
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${info.project.name}-legal-journey-${process.env.UI_THEME ?? "dark"}.png` });
 });

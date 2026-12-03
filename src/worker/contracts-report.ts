@@ -14,7 +14,9 @@ const MAX_NAMES = 10;
 const RULE = "━━━━━━━━━━━━━━━━━━━━";
 
 export type ContractStage = "contract_sent" | "contract_received" | "contract_signed";
-export interface StageEvent { stage: ContractStage; day: string; client: string; at: string; conversationId: string }
+export interface StageEvent { stage: ContractStage; day: string; client: string; at: string; conversationId: string; quantity: number }
+/** Um cliente pode ter mais de um contrato: os totais somam a quantidade informada, não a quantidade de clientes. */
+const contractsOf = (events: StageEvent[]) => events.reduce((sum, event) => sum + event.quantity, 0);
 export interface ContractsFunnel { awaitingContract: number; awaitingDeclaration: number; contractSent: number; contractReceived: number }
 
 export interface ContractsDailySnapshot {
@@ -67,7 +69,9 @@ export function isFridayInManaus(day: string): boolean { return noon(day).getUTC
 
 async function stageEvents(env: AppEnv, from: string, to: string): Promise<StageEvent[]> {
   const rows = await env.DB.prepare(`SELECT json_extract(a.metadata_json, '$.stage') AS stage, date(a.created_at, '-4 hours') AS day, a.created_at AS at,
-      COALESCE(NULLIF(ct.name, ''), ct.phone, 'Cliente') AS client, COALESCE(c.id, a.entity_id) AS conversationId
+      COALESCE(NULLIF(ct.name, ''), ct.phone, 'Cliente') AS client, COALESCE(c.id, a.entity_id) AS conversationId,
+      COALESCE((SELECT SUM(e.quantity) FROM contract_events e WHERE e.conversation_id = COALESCE(c.id, a.entity_id)
+        AND e.kind = CASE json_extract(a.metadata_json, '$.stage') WHEN 'contract_signed' THEN 'signed' ELSE 'sent' END), 1) AS quantity
     FROM audit_logs a
     LEFT JOIN conversation_channels cc ON cc.id = a.entity_id
     LEFT JOIN conversations c ON c.id = COALESCE(cc.conversation_id, a.entity_id)
@@ -107,7 +111,8 @@ export async function loadContractsWeekSnapshot(env: AppEnv, reportDate: string)
   const events = await stageEvents(env, from, reportDate);
   const days: ContractsWeekSnapshot["days"] = [];
   for (let cursor = from; cursor <= reportDate; cursor = new Date(noon(cursor).getTime() + 86_400_000).toISOString().slice(0, 10)) {
-    days.push({ day: cursor, generated: events.filter((e) => e.day === cursor && e.stage === "contract_sent").length, received: events.filter((e) => e.day === cursor && e.stage === "contract_received").length, signed: events.filter((e) => e.day === cursor && e.stage === "contract_signed").length });
+    const of = (stage: ContractStage) => contractsOf(events.filter((e) => e.day === cursor && e.stage === stage));
+    days.push({ day: cursor, generated: of("contract_sent"), received: of("contract_received"), signed: of("contract_signed") });
   }
   const human = `m.direction = 'outbound' AND m.sender_user_id IS NOT NULL AND m.status != 'failed' AND date(m.created_at, '-4 hours') BETWEEN ?1 AND ?2`;
   const totals = await env.DB.prepare(`SELECT COUNT(DISTINCT m.conversation_id) AS leads, COUNT(*) AS messages FROM messages m WHERE ${human}`).bind(from, reportDate).first<{ leads: number; messages: number }>();
@@ -124,7 +129,7 @@ export async function loadContractsWeekSnapshot(env: AppEnv, reportDate: string)
 
 function nameList(events: StageEvent[]): string[] {
   if (!events.length) return ["   —"];
-  const lines = events.slice(0, MAX_NAMES).map((event) => `   • ${clean(event.client, "Cliente")} · ${timeOf(event.at)}`);
+  const lines = events.slice(0, MAX_NAMES).map((event) => `   • ${clean(event.client, "Cliente")} · ${timeOf(event.at)}${event.quantity > 1 ? ` · ${event.quantity} contratos` : ""}`);
   if (events.length > MAX_NAMES) lines.push(`   _… e mais ${events.length - MAX_NAMES}_`);
   return lines;
 }
@@ -137,13 +142,13 @@ export function buildContractsDailyMessage(snapshot: ContractsDailySnapshot): st
     `📅 ${capitalize(weekday(snapshot.reportDate))}, ${br(snapshot.reportDate)} · 16h (Manaus)`,
     RULE,
     "",
-    `📤 *Contratos gerados hoje:* *${snapshot.generated.length}*`,
+    `📤 *Contratos gerados hoje:* *${contractsOf(snapshot.generated)}*`,
     ...nameList(snapshot.generated),
     "",
-    `📥 *Contratos recebidos de volta:* *${snapshot.received.length}*`,
+    `📥 *Contratos recebidos de volta:* *${contractsOf(snapshot.received)}*`,
     ...nameList(snapshot.received),
     "",
-    `✅ *Contratos assinados hoje:* *${snapshot.signed.length}*`,
+    `✅ *Contratos assinados hoje:* *${contractsOf(snapshot.signed)}*`,
     ...nameList(snapshot.signed),
     "",
     RULE,

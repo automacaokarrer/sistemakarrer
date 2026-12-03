@@ -82,6 +82,19 @@ describe("contratos do dia e da semana (dados reais do banco)", () => {
     expect(text).toContain("Aguardando contrato: *1*");
   });
 
+  it("cliente com mais de um contrato conta pela quantidade, no dia e na semana", async () => {
+    const { sqlite, env, lead, stageEvent } = setup();
+    const maria = lead("Maria da Silva");
+    lead("Sem quantidade");
+    stageEvent(maria.channelId, "contract_signed", "2026-11-26T14:00:00Z");
+    stageEvent("ch2", "contract_signed", "2026-11-26T15:00:00Z");
+    sqlite.prepare("INSERT INTO contract_events (id, kind, quantity, channel_id, conversation_id, contact_id, instance_ref, created_at, occurred_on, source) VALUES ('e1', 'signed', 3, ?, ?, 'ct1', 'env-default', '2026-11-26T14:00:00Z', '2026-11-26', 'chat')").run(maria.channelId, maria.conversationId);
+    const text = buildContractsDailyMessage(await loadContractsDailySnapshot(env, "2026-11-26"));
+    expect(text).toContain("Contratos assinados hoje:* *4*");
+    expect(text).toContain("3 contratos");
+    expect((await loadContractsWeekSnapshot(env, "2026-11-27")).signed).toBe(4);
+  });
+
   it("resumo da semana: contratos dia a dia, leads atendidos, mensagens, leads novos e por atendente", async () => {
     const { env, lead, stageEvent, humanMessage } = setup();
     const a = lead("A"); const b = lead("B"); const c = lead("C");

@@ -942,7 +942,8 @@ export async function listContacts(env: AppEnv, includeSensitive = true): Promis
     service_area AS serviceArea, service_area_details_json AS serviceAreaDetailsJson, profile_complete AS profileComplete,
     process_type AS processType, process_type_details_json AS processTypeDetailsJson, is_group AS isGroup, client_type AS clientType,
     created_at AS createdAt, (SELECT classification FROM conversations WHERE contact_id = contacts.id) AS classification,
-    ${CONTACT_LEAD_STAGE_SQL} AS leadStage
+    ${CONTACT_LEAD_STAGE_SQL} AS leadStage,
+    (SELECT SUM(quantity) FROM contract_events WHERE contract_events.contact_id = contacts.id AND contract_events.kind = 'signed') AS signedContracts
     FROM contacts ORDER BY created_at DESC LIMIT 2000`).all<Record<string, unknown>>();
   return json({
     contacts: result.results.map(({ processTypeDetailsJson: detailsJson, serviceAreaDetailsJson: serviceAreaJson, ...rawRow }) => {
@@ -1010,7 +1011,8 @@ export async function getContact(env: AppEnv, contactId: string): Promise<Respon
     service_area AS serviceArea, service_area_details_json AS serviceAreaDetailsJson, profile_complete AS profileComplete,
     process_type AS processType, process_type_details_json AS processTypeDetailsJson, is_group AS isGroup, client_type AS clientType, created_at AS createdAt,
     (SELECT classification FROM conversations WHERE contact_id = contacts.id) AS classification,
-    ${CONTACT_LEAD_STAGE_SQL} AS leadStage
+    ${CONTACT_LEAD_STAGE_SQL} AS leadStage,
+    (SELECT SUM(quantity) FROM contract_events WHERE contract_events.contact_id = contacts.id AND contract_events.kind = 'signed') AS signedContracts
     FROM contacts WHERE id = ?1`).bind(contactId).first<Record<string, unknown>>();
   if (!row) throw new HttpError("Cliente não encontrado.", 404);
   const { processTypeDetailsJson: detailsJson, serviceAreaDetailsJson: serviceAreaJson, ...rest } = row;

@@ -191,3 +191,11 @@ describe("encaminhamentos para o jurídico (/api/legal-referrals)", () => {
     } finally { sqlite.close(); }
   });
 });
+
+describe("fase do cliente", () => {
+  it("marca o que já passou, onde está, o próximo passo e o que falta", async () => {
+    const { arrangeJourney } = await import("./client-journey");
+    const phases = arrangeJourney({ entry: "2026-11-01", contract_signed: "2026-11-05", legal: "2026-11-05" });
+    expect(phases.map((phase) => phase.state)).toEqual(["done", "done", "done", "done", "done", "current", "next", "pending"]);
+  });
+});

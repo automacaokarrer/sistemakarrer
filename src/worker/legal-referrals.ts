@@ -6,6 +6,7 @@ import { postTeamNotice } from "./team-chat";
 import { formatCnj, manausDate } from "./publications";
 import { contractQuantity, recordContractEvent } from "./contracts";
 import { resolveConversationChannel } from "./conversation-channels";
+import { clientJourney } from "./client-journey";
 import { sendProtocolNotice, type ClientNoticeResult } from "./legal-client-notice";
 import { cnjDigits, isValidCnj, maskCnj } from "../shared/cnj";
 import type { AppEnv, SessionUser } from "./types";
@@ -302,5 +303,6 @@ export async function legalReferralHistory(env: AppEnv, id: string): Promise<Res
       description: item.description, source: item.source, actorName: item.actorName, createdAt: item.happenedAt })),
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-  return json({ timeline, processId });
+  const journey = await clientJourney(env, { conversationId: referral.conversationId, contactId: referral.contactId, processId });
+  return json({ timeline, processId, journey });
 }

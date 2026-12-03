@@ -1,32 +1,12 @@
+import { ClientJourney } from "./ClientJourney";
+import { timelineTitle } from "./timeline-labels";
 import { isValidCnj, maskCnj } from "../shared/cnj";
 import { averageDaysToFile, averageLabel, dayLabel, daysToFile, waitingDays } from "./legal-timing";
 import { AlertTriangle, Archive, ChevronDown, Search, ArchiveRestore, ArrowRightLeft, Bot, BriefcaseBusiness, Building2, Calendar, CheckCircle2, Clock3, FileText, Gavel, History, ListTodo, LoaderCircle, Mail, MapPin, MessageCircle, MessageSquare, Paperclip, Pencil, RefreshCw, Scale, Send, Tag, UserCheck, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, initials } from "./api";
 import "./legal-v2.css";
-import type { LegalReferral, LegalReferralTimelineItem, ProcessPrefill } from "./types";
-
-const conversationTimelineLabel: Record<string, string> = {
-  "conversation.assign": "Atendimento atribuído",
-  "conversation.status.update": "Status do atendimento atualizado",
-  "conversation.flow.update": "Status e etapa atualizados",
-  "lead.stage.update": "Etapa do lead atualizada",
-  "lead.classification.update": "Classificação atualizada",
-  "note.create": "Nota interna adicionada",
-  "message.send": "Mensagem enviada",
-  "message.edit": "Mensagem editada",
-  "message.delete_for_everyone": "Mensagem apagada",
-  "legal.contract.forward.message": "Encaminhado para o jurídico",
-  "task.create": "Tarefa criada",
-  "legal.referral.status.update": "Status do encaminhamento atualizado",
-  "legal.referral.client_notice": "Aviso de protocolo ao cliente",
-  "conversation.archive": "Conversa arquivada",
-  "conversation.unarchive": "Conversa reaberta",
-  "conversation.luna.enable": "Atendimento automático (Luna) ativado",
-  "conversation.luna.disable": "Atendimento automático (Luna) desativado",
-  "conversation.tag.add": "Etiqueta adicionada",
-  "conversation.tag.remove": "Etiqueta removida",
-};
+import type { JourneyPhase, LegalReferral, LegalReferralTimelineItem, ProcessPrefill } from "./types";
 
 const conversationTimelineIcon: Record<string, typeof MessageSquare> = {
   "conversation.assign": UserCheck,
@@ -186,7 +166,7 @@ function ProtocolModal({ referral, team, defaultUserId, saving, error, canRegist
   </div>;
 }
 
-export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canRegisterProcess = false, currentUserId = "" }: { currentUserId?: string; onOpenLead: (conversationId: string) => void; onOpenProcess: (processId: string) => void; onRegisterProcess?: (prefill: ProcessPrefill) => void; canRegisterProcess?: boolean }) {
+export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canRegisterProcess = false, currentUserId = "", onEditClient }: { onEditClient?: (contactId: string) => void; currentUserId?: string; onOpenLead: (conversationId: string) => void; onOpenProcess: (processId: string) => void; onRegisterProcess?: (prefill: ProcessPrefill) => void; canRegisterProcess?: boolean }) {
   const [referrals, setReferrals] = useState<LegalReferral[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
@@ -197,6 +177,7 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
   const [detailTab, setDetailTab] = useState<DetailTab>("resumo");
   const [historyItems, setHistoryItems] = useState<LegalReferralTimelineItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [journey, setJourney] = useState<JourneyPhase[]>([]);
   const [historyLoadedFor, setHistoryLoadedFor] = useState<string | null>(null);
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [search, setSearch] = useState("");
@@ -324,9 +305,11 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
   const loadHistory = useCallback(async (referralId: string) => {
     setHistoryLoading(true);
     setHistoryItems([]);
+    setJourney([]);
     try {
-      const result = await api<{ timeline: LegalReferralTimelineItem[] }>(`/api/legal-referrals/${referralId}/history`);
+      const result = await api<{ timeline: LegalReferralTimelineItem[]; journey?: JourneyPhase[] }>(`/api/legal-referrals/${referralId}/history`);
       setHistoryItems(Array.isArray(result.timeline) ? result.timeline : []);
+      setJourney(Array.isArray(result.journey) ? result.journey : []);
       setHistoryLoadedFor(referralId);
     } catch (reason) {
       showNotice("error", reason instanceof Error ? reason.message : "Não foi possível carregar o histórico.");
@@ -443,7 +426,11 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
                 {detail.contactCpf && <small>CPF {detail.contactCpf}</small>}
                 {(detail.contactCity || detail.contactState) && <small><MapPin size={11} /> {[detail.contactCity, detail.contactState].filter(Boolean).join("/")}</small>}
                 {detail.contactBank && <small><Building2 size={11} /> {detail.contactBank}</small>}
-                {!detail.contactEmail && !detail.contactCpf && !detail.contactCity && !detail.contactBank && <small>Sem dados adicionais cadastrados.</small>}
+                {(() => {
+                  const missing = [!detail.contactCpf && "CPF", !detail.contactEmail && "e-mail", !detail.contactCity && "cidade/UF", !detail.contactBank && "banco"].filter(Boolean);
+                  return missing.length ? <small className="lgl-missing">Falta no cadastro: {missing.join(", ")}.</small> : null;
+                })()}
+                {onEditClient && <button type="button" className="lgl-btn ghost lgl-complete" onClick={() => onEditClient(detail.contactId)}><Pencil size={13} /> {detail.contactCpf ? "Editar cadastro" : "Completar cadastro"}</button>}
               </section>
               <section><span><UserCheck size={11} /> Atendente</span>
                 <strong>{detail.assigneeName ?? "Sem atendente"}</strong>
@@ -473,8 +460,11 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
               </div>
             </div>
           </> : historyLoading ? <div className="legal-empty"><LoaderCircle className="spin" size={20} /> Carregando histórico...</div>
-            : historyItems.length === 0 ? <div className="legal-empty"><MessageCircle size={22} /><p>Nenhum evento registrado ainda.</p></div>
-            : <div className="process-timeline-block">{historyItems.map((item) => {
+            : <>
+            {journey.length > 0 && <ClientJourney phases={journey} />}
+            <h3 className="lgl-history-title">Movimentações</h3>
+            {historyItems.length === 0 ? <div className="legal-empty"><MessageCircle size={22} /><p>Nenhum evento registrado ainda.</p></div>
+            : <div className="process-timeline-block lgl-history">{historyItems.map((item) => {
               const referralStatus = item.kind === "conversation" && item.action === "legal.referral.status.update" ? referralStatusFromMetadata(item.metadataJson) : null;
               const isMilestone = (item.kind === "conversation" && item.stage === "contract_signed") || referralStatus === "filed";
               const Icon = isMilestone ? CheckCircle2
@@ -482,10 +472,7 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
                 : item.kind === "process" ? processTimelineIcon[item.eventType] ?? History
                 : item.kind === "assignment" ? ArrowRightLeft
                 : Paperclip;
-              const title = item.kind === "conversation" && item.stage === "contract_signed" ? "Contrato assinado"
-                : referralStatus === "filed" ? "Processo marcado como protocolado"
-                : referralStatus === "pending" ? "Encaminhamento reaberto"
-                : item.kind === "conversation" ? (item.stageLabel ? `Etapa do lead: ${item.stageLabel}` : conversationTimelineLabel[item.action] ?? item.action)
+              const title = item.kind === "conversation" ? timelineTitle(item.action, item.metadataJson, item.stageLabel)
                 : item.kind === "process" ? item.title
                 : item.kind === "assignment" ? (item.fromUserName ? `${item.fromUserName} repassou para ${item.toUserName}` : `Atendimento atribuído a ${item.toUserName}`)
                 : `Documento enviado: ${item.fileName}`;
@@ -494,6 +481,7 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
               const source = item.kind === "conversation" ? "Chat" : item.kind === "assignment" ? "Atendimento" : item.kind === "document" ? "Documentos" : "Processo";
               return <div className={`process-timeline-row${isMilestone ? " is-milestone" : ""}`} key={`${item.kind}-${item.id}`}><span className="process-timeline-icon"><Icon size={14} /></span><div><strong>{title}</strong><time>{actorName} · {formatDateTime(item.createdAt)} · {source}</time>{description && <p>{description}</p>}</div></div>;
             })}</div>}
+            </>}
         </div>
       </section>
     </div>}
