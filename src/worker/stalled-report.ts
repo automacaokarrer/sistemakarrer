@@ -30,7 +30,7 @@ export function isWeekdayInManaus(day: string): boolean { return ![0, 6].include
 
 /** Processos com histórico que cruzaram um marco novo (e ainda não foram avisados nele), do mais parado ao menos. */
 export async function loadPendingStalledAlerts(env: AppEnv, today: string): Promise<StalledAlert[]> {
-  const all = (await loadStalledProcesses(env, today)).filter((item) => !item.neverMoved && item.stalledDays >= 30);
+  const all = (await loadStalledProcesses(env, today)).filter((item) => !item.neverMoved && !item.archived && item.stalledDays >= 30);
   if (!all.length) return [];
   const done = new Set(((await env.DB.prepare("SELECT process_id || ':' || milestone AS key FROM process_stalled_alerts").all<{ key: string }>()).results ?? []).map((row) => row.key));
   return all.flatMap((item): StalledAlert[] => {

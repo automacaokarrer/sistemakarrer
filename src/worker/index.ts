@@ -597,6 +597,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     ctx.waitUntil(work);
     return json({ queued: true }, { status: 202 });
   }
+  if (method === "POST" && pathname === "/api/controladoria/djen-sweep") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    const { sweepDjen } = await import("./process-history");
+    return json(await sweepDjen(env, { limit: 6, budgetMs: 60_000 }));
+  }
   if (method === "GET" && pathname === "/api/controladoria/stalled") {
     requireAnyPermission(user, ["processes", "publications", "settings"]);
     return controladoriaStalled(env, user, url);

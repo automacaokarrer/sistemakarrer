@@ -587,3 +587,10 @@
 .phases-list i { display: flex; gap: 3px; margin-top: 3px; } .phases-list em { flex: 1; height: 5px; border-radius: 3px; background: var(--theme-border); } .phases-list em.done { background: #2f8a55; } .phases-list em.current { background: #c9972f; }
 .phases-empty { text-align: center; color: var(--theme-text-muted); padding: 24px; }
 @media (max-width: 900px) { .phases-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); } .phases-list button { grid-template-columns: 1fr; gap: 8px; } }
+
+.controladoria-djen-check { display: flex; gap: 9px; align-items: flex-start; margin: 0; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--theme-border); font-size: 12.5px; color: var(--theme-text); }
+.controladoria-djen-check.partial { border-color: #c9972f; background: rgba(201, 151, 47, .12); } .controladoria-djen-check svg { flex: none; margin-top: 2px; }
+.controladoria-stalled-meta.sources { flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.controladoria-stalled-meta.sources em { font-style: normal; font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.controladoria-stalled-meta.sources em.ok { background: rgba(60, 145, 90, .18); color: #2f7d4c; } .controladoria-stalled-meta.sources em.pending { background: rgba(214, 140, 45, .18); color: #b8741c; } .controladoria-stalled-meta.sources em.archived { background: var(--theme-control); color: var(--theme-text-muted); }
+:root[data-theme="dark"] .controladoria-stalled-meta.sources em.ok { color: #7fcf9c; } :root[data-theme="dark"] .controladoria-stalled-meta.sources em.pending { color: #e6a85a; }

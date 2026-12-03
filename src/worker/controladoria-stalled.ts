@@ -19,6 +19,11 @@ export interface StalledProcess {
   /** Partes, onde corre e o que já se sabe do andamento (tudo do banco; DataJud só se já consultado). */
   activeParties: string[]; passiveParties: string[]; court: string | null; comarca: string | null; lastTitle: string | null;
   movementCount: number; publicationCount: number; classe: string | null; assunto: string | null; orgaoJulgador: string | null;
+  /** De onde veio o responsável: cadastro do processo, tarefa aberta ou advogado do processo. */
+  responsibleSource: "cadastro" | "tarefa" | "advogado" | null;
+  lastDjenOn: string | null; lastDatajudOn: string | null; djenCheckedOn: string | null;
+  /** O último lançamento do tribunal é o arquivamento/baixa: não é "processo parado". */
+  archived: boolean;
 }
 
 interface Row {
@@ -27,7 +32,11 @@ interface Row {
   timelineOn: string | null; publicationOn: string | null; openTasks: number; nextTaskTitle: string | null; nextTaskDueAt: string | null;
   activeNames: string | null; passiveNames: string | null; court: string | null; comarca: string | null; lastTitle: string | null; movementCount: number; publicationCount: number;
   djClasse: string | null; djAssuntos: string | null; djOrgao: string | null;
+  taskAssigneeId?: string | null; taskAssigneeName?: string | null; djenOn?: string | null; datajudOn?: string | null; djenCheckedAt?: string | null;
 }
+
+const ARCHIVED_TITLE = /^(definitivo|baixa definitiva|arquivado definitivamente|arquivamento definitivo)$/i;
+const latest = (...values: Array<string | null | undefined>): string | null => values.filter((value): value is string => Boolean(value)).map((value) => value.slice(0, 10)).sort().at(-1) ?? null;
 
 /** Dias corridos entre duas datas YYYY-MM-DD. */
 export function daysBetween(from: string, to: string): number {
@@ -64,9 +73,17 @@ export function toStalled(row: Row, today: string): StalledProcess {
   let kind: StalledProcess["lastActivityKind"] = "cadastro";
   if (timeline && (!publication || timeline >= publication)) { lastActivityOn = timeline; kind = "linha do tempo"; }
   else if (publication) { lastActivityOn = publication; kind = "intimação"; }
+  const lawyers = row.lawyerNames ? row.lawyerNames.split("|").filter(Boolean) : [];
+  const owner: { name: string | null; id: string | null; source: StalledProcess["responsibleSource"] } = row.responsible ? { name: row.responsible, id: row.responsibleId, source: "cadastro" }
+    : row.taskAssigneeName ? { name: row.taskAssigneeName, id: row.taskAssigneeId ?? null, source: "tarefa" }
+    : lawyers.length ? { name: lawyers[0], id: `adv:${lawyers[0]}`, source: "advogado" }
+    : { name: null, id: null, source: null };
   return {
-    id: row.id, internalCode: row.internalCode, cnj: row.cnj, title: row.title, clientNames: row.clientNames, responsible: row.responsible, responsibleId: row.responsibleId,
-    phase: row.phase, stage: row.stage, situation: row.situation, lawyers: row.lawyerNames ? row.lawyerNames.split("|").filter(Boolean) : [],
+    id: row.id, internalCode: row.internalCode, cnj: row.cnj, title: row.title, clientNames: row.clientNames, responsible: owner.name, responsibleId: owner.id,
+    responsibleSource: owner.source, lastDjenOn: latest(row.djenOn, publication), lastDatajudOn: latest(row.datajudOn), djenCheckedOn: latest(row.djenCheckedAt),
+    // Intimação posterior ao arquivamento reabre a questão: aí volta a contar como parado.
+    archived: kind === "linha do tempo" && ARCHIVED_TITLE.test((row.lastTitle ?? "").trim()),
+    phase: row.phase, stage: row.stage, situation: row.situation, lawyers,
     lastActivityOn, lastActivityKind: kind, stalledDays: daysBetween(lastActivityOn, today), stalledMonths: monthsAndDays(lastActivityOn, today).months, stalledRestDays: monthsAndDays(lastActivityOn, today).days, neverMoved: kind === "cadastro",
     openTasks: Number(row.openTasks ?? 0), nextTask: row.nextTaskTitle ? { title: row.nextTaskTitle, dueAt: row.nextTaskDueAt } : null,
     activeParties: row.activeNames ? row.activeNames.split(" | ").filter(Boolean) : [], passiveParties: row.passiveNames ? row.passiveNames.split(" | ").filter(Boolean) : [],
@@ -85,12 +102,17 @@ async function loadStalledRows(env: AppEnv): Promise<Row[]> {
       p.responsible_user_id AS responsibleId, u.name AS responsible, substr(p.created_at, 1, 10) AS createdOn,
       (SELECT GROUP_CONCAT(pp.name, ', ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'client') AS clientNames,
       (SELECT GROUP_CONCAT(ml.full_name, '|') FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.process_id = p.id) AS lawyerNames,
-      (SELECT substr(MAX(pt.happened_at), 1, 10) FROM process_timeline pt WHERE pt.process_id = p.id) AS timelineOn,
+      (SELECT substr(MAX(pt.happened_at), 1, 10) FROM process_timeline pt WHERE pt.process_id = p.id AND pt.event_type NOT IN ('publication_linked', 'created', 'updated', 'status_changed')) AS timelineOn,
+      (SELECT MAX(pt.happened_at) FROM process_timeline pt WHERE pt.process_id = p.id AND pt.event_type = 'djen') AS djenOn,
+      (SELECT MAX(pt.happened_at) FROM process_timeline pt WHERE pt.process_id = p.id AND pt.event_type = 'datajud') AS datajudOn,
+      (SELECT c.checked_at FROM process_djen_check c WHERE c.process_id = p.id) AS djenCheckedAt,
+      (SELECT t.assignee_id FROM tasks t JOIN users tu ON tu.id = t.assignee_id WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled') ORDER BY t.due_at IS NULL, t.due_at ASC LIMIT 1) AS taskAssigneeId,
+      (SELECT tu.name FROM tasks t JOIN users tu ON tu.id = t.assignee_id WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled') ORDER BY t.due_at IS NULL, t.due_at ASC LIMIT 1) AS taskAssigneeName,
       (SELECT MAX(COALESCE(jp.published_on, substr(jp.created_at, 1, 10))) FROM judicial_publications jp WHERE jp.process_id = p.id AND jp.cancelled_at IS NULL) AS publicationOn,
       (SELECT GROUP_CONCAT(pp.name, ' | ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'active') AS activeNames,
       (SELECT GROUP_CONCAT(pp.name, ' | ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'passive') AS passiveNames,
       p.court AS court, p.comarca AS comarca,
-      (SELECT pt.title FROM process_timeline pt WHERE pt.process_id = p.id ORDER BY pt.happened_at DESC LIMIT 1) AS lastTitle,
+      (SELECT pt.title FROM process_timeline pt WHERE pt.process_id = p.id AND pt.event_type NOT IN ('publication_linked', 'created', 'updated', 'status_changed') ORDER BY pt.happened_at DESC LIMIT 1) AS lastTitle,
       (SELECT COUNT(*) FROM process_timeline pt WHERE pt.process_id = p.id) AS movementCount,
       (SELECT COUNT(*) FROM judicial_publications jp WHERE jp.process_id = p.id AND jp.cancelled_at IS NULL) AS publicationCount,
       (SELECT d.classe FROM process_datajud d WHERE d.cnj = p.normalized_cnj ORDER BY d.fetched_at DESC LIMIT 1) AS djClasse,
@@ -113,14 +135,15 @@ export async function controladoriaStalled(env: AppEnv, _user: SessionUser, url:
   // Em produção (29/11/2026) 2.307 dos 2.628 processos ativos NÃO têm nenhum registro (importados sem histórico): misturá-los esconderia
   // os que de fato pararam. Por padrão só entram os que TÊM histórico; "sem-registro" e "todos" são escolhas explícitas.
   const rawScope = url.searchParams.get("scope");
-  const scope = rawScope === "sem-registro" || rawScope === "todos" ? rawScope : "historico";
+  const scope = rawScope === "sem-registro" || rawScope === "todos" || rawScope === "arquivados" ? rawScope : "historico";
   const page = Math.max(1, Math.min(Number(url.searchParams.get("page") ?? 1) || 1, 500));
 
   const everyoneRows = await loadStalledRows(env);
 
 
   const everyone = everyoneRows.map((row) => toStalled(row, today)).filter((item) => item.stalledDays >= days);
-  const all = everyone.filter((item) => scope === "todos" || (scope === "sem-registro" ? item.neverMoved : !item.neverMoved));
+  const stalledOnes = everyone.filter((item) => !item.neverMoved && !item.archived);
+  const all = scope === "todos" ? everyone : scope === "sem-registro" ? everyone.filter((item) => item.neverMoved) : scope === "arquivados" ? everyone.filter((item) => item.archived) : stalledOnes;
   const byResponsible = new Map<string, { id: string | null; name: string; total: number }>();
   for (const item of all) {
     const key = item.responsibleId ?? "none";
@@ -138,7 +161,9 @@ export async function controladoriaStalled(env: AppEnv, _user: SessionUser, url:
   return json({
     today, days, scope,
     kpis: {
-      parados: everyone.filter((item) => !item.neverMoved).length,
+      parados: stalledOnes.length,
+      arquivados: everyone.filter((item) => item.archived).length,
+      conferidosDjen: stalledOnes.filter((item) => item.djenCheckedOn).length,
       semTarefaAberta: all.filter((item) => item.openTasks === 0).length,
       maisDe90: all.filter((item) => item.stalledDays >= 90).length,
       nuncaMovimentados: everyone.filter((item) => item.neverMoved).length,
@@ -193,6 +218,7 @@ export async function refreshProcessMovements(request: Request, env: AppEnv, use
   let djenError: string | null = null;
   try { djenInserted = await Promise.race([pullDjenHistory(env, candidate), new Promise<number>((_, reject) => setTimeout(() => reject(new Error("O DJEN demorou demais para responder.")), 28_000))]); }
   catch (reason) { djenError = reason instanceof Error ? reason.message : "Falha ao consultar o DJEN."; }
+  await import("./process-history").then((module) => module.recordDjenCheck(env, processId, djenInserted, djenError)).catch(() => undefined);
   const work = pullDatajudHistory(env, candidate).catch(() => undefined);
   if (ctx) ctx.waitUntil(work); else await work;
   await audit(env, user, "controladoria.process.history_refresh", "legal_process", processId, { djenInserted, djenError });

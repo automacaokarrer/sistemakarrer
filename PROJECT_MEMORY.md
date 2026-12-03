@@ -1,3 +1,14 @@
+## 3/12/2026 (3) — Controladoria: aba Fases, números para o Claude, Drive e auditoria dos Processos parados
+
+Publicado: 8581c50e (fases/ferramenta/Drive) e 1bd9aed6 (parados), migration 0094. 580 testes de unidade.
+- Aba "Fases dos clientes" (src/worker/client-phases.ts, src/shared/journey.ts, ControladoriaPhases.tsx).
+- MCP numeros_comerciais: tráfego = instância env-default; contratos pela quantidade; precisa reconectar/atualizar o conector no Claude para aparecer.
+- Drive: "Failed to fetch" era pedido sem resposta; atualização automática falha em silêncio e erro de rede sai em português.
+- Processos parados: conta só movimento do tribunal (DJEN/intimação/DataJud/protocolo; exclui publication_linked/created/updated/status_changed), data mais recente entre fontes; arquivados ("Definitivo"/"Baixa Definitiva") em lista própria; responsável = cadastro > tarefa aberta > advogado; selo "Conferido no DJEN".
+- Varredura DJEN própria (sweepDjen, tabela process_djen_check): 60 por rodada na manutenção; POST /api/controladoria/djen-sweep faz 6.
+- DataJud responde 429 na maioria das rodadas (880 processos): limitação da fonte. 2.567 de 2.633 processos sem responsável cadastrado; advogados monitorados sem user_id.
+- Pendente: priorizar na varredura os parados há mais tempo; cadastrar responsáveis; conferir amostra no site do tribunal.
+
 ## 3/12/2026 (2) — Fase do cliente no histórico, contratos pela quantidade, completar cadastro
 
 Publicado: versão 766104ca, sem migration. Conferido no site real. 578 testes de unidade e 14 e2e do Jurídico.

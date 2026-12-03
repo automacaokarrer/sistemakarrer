@@ -151,7 +151,54 @@ export async function backfillProcessHistory(env: AppEnv, options: { datajudBatc
   return result;
 }
 
-export interface HistoryProgress { totalWithCnj: number; synced: number; pending: number; failing: number; notFound: number; events: number; lastRunAt: string | null }
+export interface DjenSweepResult { checked: number; inserted: number; failed: number; remaining: number; stopped: string | null }
+
+const DJEN_RECHECK_DAYS = 7;
+const DJEN_RETRY_HOURS = 2;
+
+export async function recordDjenCheck(env: AppEnv, processId: string, found: number, error: string | null): Promise<void> {
+  const now = new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO process_djen_check (process_id, checked_at, last_try_at, found, error_message) VALUES (?1, ?2, ?3, ?4, ?5)
+    ON CONFLICT(process_id) DO UPDATE SET checked_at = COALESCE(excluded.checked_at, process_djen_check.checked_at), last_try_at = excluded.last_try_at, found = process_djen_check.found + excluded.found, error_message = excluded.error_message`)
+    .bind(processId, error ? null : now, now, found, error?.slice(0, 300) ?? null).run();
+}
+
+const DJEN_DUE = `FROM legal_processes p LEFT JOIN process_djen_check c ON c.process_id = p.id
+  WHERE p.status = 'active' AND length(p.normalized_cnj) = 20
+    AND (c.process_id IS NULL OR (c.error_message IS NOT NULL AND c.last_try_at <= ?1) OR (c.error_message IS NULL AND c.checked_at <= ?2))`;
+
+/**
+ * Confere no DJEN, processo por processo: primeiro os que já têm movimentação (são os que aparecem como "parados"), depois os demais.
+ * Para sozinho depois de 3 falhas seguidas (DJEN fora do ar ou limitando) ou quando acaba o tempo da rodada.
+ */
+export async function sweepDjen(env: AppEnv, options: { limit?: number; budgetMs?: number; djen?: typeof djenFetchItemsByCnj } = {}): Promise<DjenSweepResult> {
+  const result: DjenSweepResult = { checked: 0, inserted: 0, failed: 0, remaining: 0, stopped: null };
+  const started = Date.now();
+  const retryBefore = new Date(started - DJEN_RETRY_HOURS * 3_600_000).toISOString();
+  const recheckBefore = new Date(started - DJEN_RECHECK_DAYS * 86_400_000).toISOString();
+  const rows = await env.DB.prepare(`SELECT p.id, p.normalized_cnj AS cnj ${DJEN_DUE}
+    ORDER BY CASE WHEN c.process_id IS NULL THEN 0 ELSE 1 END,
+      CASE WHEN EXISTS (SELECT 1 FROM process_timeline pt WHERE pt.process_id = p.id AND pt.event_type IN ('datajud', 'djen')) OR EXISTS (SELECT 1 FROM judicial_publications jp WHERE jp.process_id = p.id) THEN 0 ELSE 1 END,
+      c.last_try_at, p.updated_at DESC LIMIT ?3`).bind(retryBefore, recheckBefore, options.limit ?? 30).all<{ id: string; cnj: string }>();
+  let streak = 0;
+  for (const candidate of rows.results ?? []) {
+    if (Date.now() - started > (options.budgetMs ?? 180_000)) { result.stopped = "tempo da rodada"; break; }
+    try {
+      const inserted = await pullDjenHistory(env, candidate, options.djen ?? djenFetchItemsByCnj);
+      await recordDjenCheck(env, candidate.id, inserted, null);
+      result.checked += 1; result.inserted += inserted; streak = 0;
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "Falha ao consultar o DJEN.";
+      await recordDjenCheck(env, candidate.id, 0, message);
+      result.failed += 1; streak += 1;
+      if (streak >= 3) { result.stopped = message; break; }
+    }
+  }
+  result.remaining = Number((await env.DB.prepare(`SELECT COUNT(*) AS n ${DJEN_DUE}`).bind(retryBefore, recheckBefore).first<{ n: number }>())?.n ?? 0);
+  return result;
+}
+
+export interface HistoryProgress { djenChecked: number; totalWithCnj: number; synced: number; pending: number; failing: number; notFound: number; events: number; lastRunAt: string | null }
 
 /** Andamento do preenchimento, para a tela. */
 export async function loadHistoryProgress(env: AppEnv): Promise<HistoryProgress> {
@@ -159,9 +206,11 @@ export async function loadHistoryProgress(env: AppEnv): Promise<HistoryProgress>
   const by = await env.DB.prepare(`SELECT s.status, COUNT(*) AS n, COALESCE(SUM(s.datajud_events + s.djen_events), 0) AS events, MAX(s.last_try_at) AS lastRunAt
     FROM process_history_sync s JOIN legal_processes p ON p.id = s.process_id WHERE p.status = 'active' GROUP BY s.status`).all<{ status: string; n: number; events: number; lastRunAt: string | null }>().catch(() => ({ results: [] as Array<{ status: string; n: number; events: number; lastRunAt: string | null }> }));
   const rows = by.results ?? [];
+  const djen = await env.DB.prepare("SELECT COUNT(*) AS n FROM process_djen_check c JOIN legal_processes p ON p.id = c.process_id WHERE p.status = 'active' AND c.checked_at IS NOT NULL").first<{ n: number }>().catch(() => null);
   const count = (status: string) => Number(rows.find((row) => row.status === status)?.n ?? 0);
   const attempted = rows.reduce((sum, row) => sum + Number(row.n), 0);
   return {
+    djenChecked: Number(djen?.n ?? 0),
     totalWithCnj: Number(total?.n ?? 0), synced: count("ok"), failing: count("error"), notFound: count("not_found") + count("unsupported"),
     pending: Math.max(0, Number(total?.n ?? 0) - attempted) + count("error"), events: rows.reduce((sum, row) => sum + Number(row.events), 0),
     lastRunAt: rows.map((row) => row.lastRunAt).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null,

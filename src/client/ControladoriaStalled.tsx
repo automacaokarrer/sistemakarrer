@@ -10,11 +10,12 @@ interface StalledProcess {
   openTasks: number; nextTask: { title: string; dueAt: string | null } | null;
   activeParties: string[]; passiveParties: string[]; court: string | null; comarca: string | null; lastTitle: string | null;
   movementCount: number; publicationCount: number; classe: string | null; assunto: string | null; orgaoJulgador: string | null;
+  responsibleSource?: "cadastro" | "tarefa" | "advogado" | null; lastDjenOn?: string | null; lastDatajudOn?: string | null; djenCheckedOn?: string | null; archived?: boolean;
 }
-interface HistoryProgress { totalWithCnj: number; synced: number; pending: number; failing: number; notFound: number; events: number; lastRunAt: string | null }
+interface HistoryProgress { djenChecked?: number; totalWithCnj: number; synced: number; pending: number; failing: number; notFound: number; events: number; lastRunAt: string | null }
 interface StalledData {
   today: string; days: number;
-  kpis: { parados: number; semTarefaAberta: number; maisDe90: number; nuncaMovimentados: number };
+  kpis: { parados: number; semTarefaAberta: number; maisDe90: number; nuncaMovimentados: number; arquivados?: number; conferidosDjen?: number };
   byResponsible: Array<{ id: string | null; name: string; total: number }>;
   pagination: { page: number; limit: number; total: number; pages: number };
   items: StalledProcess[];
@@ -32,7 +33,7 @@ export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { on
   const [applied, setApplied] = useState("");
   const [responsibleId, setResponsibleId] = useState("");
   const [withoutTask, setWithoutTask] = useState(false);
-  const [scope, setScope] = useState<"historico" | "sem-registro" | "todos">("historico");
+  const [scope, setScope] = useState<"historico" | "sem-registro" | "arquivados" | "todos">("historico");
   const [page, setPage] = useState(0);
   const [data, setData] = useState<StalledData | null>(null);
   const [error, setError] = useState("");
@@ -84,7 +85,7 @@ export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { on
   const kpis = data?.kpis;
   const filtersActive = Boolean(applied || responsibleId || withoutTask);
   return <div id="controladoria-panel" role="tabpanel" className="controladoria-tab-body" aria-label="Processos parados">
-    <div className="controladoria-intro"><Hourglass size={18} /><p><strong>Processos parados:</strong> processos <b>ativos</b> sem movimentação há {days} dias ou mais. Conta como movimentação o que foi lançado na linha do tempo do processo e as intimações recebidas; se nada disso existe, conta desde o cadastro. Por padrão a lista traz só os processos que <b>têm histórico</b> (linha do tempo ou intimação); os que nunca tiveram nenhum registro — muitos foram cadastrados sem histórico — ficam separados em "Sem nenhum registro". Tarefa aberta não conta como movimentação — ela aparece ao lado, para separar "parado e sem ninguém cuidando" de "parado, mas com tarefa".</p></div>
+    <div className="controladoria-intro"><Hourglass size={18} /><p><strong>Processos parados:</strong> processos <b>ativos</b> sem movimentação há {days} dias ou mais. Conta como movimentação o que veio do tribunal (DJEN, intimações e DataJud) e o protocolo, sempre pela data mais recente entre as fontes; lançamentos internos do sistema não contam, e os arquivados no tribunal ficam em lista separada; se nada disso existe, conta desde o cadastro. Por padrão a lista traz só os processos que <b>têm histórico</b> (linha do tempo ou intimação); os que nunca tiveram nenhum registro — muitos foram cadastrados sem histórico — ficam separados em "Sem nenhum registro". Tarefa aberta não conta como movimentação — ela aparece ao lado, para separar "parado e sem ninguém cuidando" de "parado, mas com tarefa".</p></div>
 
     {progress && progress.totalWithCnj > 0 && (() => {
       const done = progress.synced + progress.notFound;
@@ -96,6 +97,8 @@ export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { on
         {canRunHistory && <div className="controladoria-history-actions"><button type="button" className="outline" disabled={running} onClick={() => void runNow()}>{running ? "Iniciando..." : "Buscar agora"}</button>{runInfo && <span role="status">{runInfo}</span>}</div>}
       </div>;
     })()}
+
+    {kpis && typeof kpis.conferidosDjen === "number" && <p className={`controladoria-djen-check${kpis.conferidosDjen < kpis.parados ? " partial" : ""}`} role="status"><CircleAlert size={14} /> <span><b>{kpis.conferidosDjen} de {kpis.parados}</b> processos parados já conferidos no DJEN.{kpis.conferidosDjen < kpis.parados ? " Os demais ainda podem ter movimentação mais nova: confira o selo de cada um antes de afirmar que está parado." : ""}{progress && typeof progress.djenChecked === "number" ? ` Na base toda: ${progress.djenChecked.toLocaleString("pt-BR")} de ${progress.totalWithCnj.toLocaleString("pt-BR")}.` : ""}</span></p>}
 
     {error && <div className="client-notice error" role="alert">{error}</div>}
 
@@ -113,6 +116,7 @@ export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { on
       <Dropdown className="wide" label="Mostrar" value={scope} onChange={(value) => setScope(value as typeof scope)} options={[
         { value: "historico", label: "Com histórico de movimentação", hint: "Já têm linha do tempo ou intimação", count: kpis?.parados },
         { value: "sem-registro", label: "Sem nenhum registro", hint: "Só o cadastro — o sistema está buscando o histórico no DataJud e no DJEN", count: kpis?.nuncaMovimentados },
+        { value: "arquivados", label: "Arquivados no tribunal", hint: "Último lançamento é o arquivamento: conferir e encerrar no sistema", count: kpis?.arquivados },
         { value: "todos", label: "Todos", hint: "Com e sem histórico", count: kpis ? kpis.parados + kpis.nuncaMovimentados : undefined },
       ]} />
       <label className="controladoria-check"><input type="checkbox" checked={withoutTask} onChange={(event) => setWithoutTask(event.target.checked)} /><span>Só os sem tarefa aberta</span></label>
@@ -202,9 +206,11 @@ function StalledCard({ item, onOpen, onRefreshed }: { item: StalledProcess; onOp
       <p className="controladoria-stalled-meta"><BriefcaseBusiness size={13} /> {formatCnj(item.cnj) === "Processo sem número" ? "Sem número CNJ" : formatCnj(item.cnj)}{parties ? ` · ${parties}` : item.clientNames ? ` · ${item.clientNames}` : ""}</p>
       {(about || where || progress) && <p className="controladoria-stalled-meta"><Landmark size={13} /> {[about, where, progress].filter(Boolean).join(" · ")}</p>}
       <p className="controladoria-stalled-meta"><CalendarClock size={13} /> {item.neverMoved ? <>Nenhuma movimentação desde o cadastro ({isoLabel(item.lastActivityOn)})</> : <>{KIND_LABEL[item.lastActivityKind]}: <b>{isoLabel(item.lastActivityOn)}</b>{item.lastTitle && item.lastActivityKind === "linha do tempo" ? <> — {item.lastTitle}</> : null}</>}</p>
+      {item.djenCheckedOn !== undefined && <p className="controladoria-stalled-meta sources"><Landmark size={13} /> <span>DJEN: <b>{item.lastDjenOn ? isoLabel(item.lastDjenOn) : "nada encontrado"}</b> · DataJud: <b>{item.lastDatajudOn ? isoLabel(item.lastDatajudOn) : "sem dados"}</b></span>
+        <em className={item.djenCheckedOn ? "ok" : "pending"}>{item.djenCheckedOn ? `Conferido no DJEN em ${isoLabel(item.djenCheckedOn)}` : "DJEN ainda não conferido"}</em>{item.archived && <em className="archived">Arquivado no tribunal</em>}</p>}
       <div className="controladoria-stalled-tags">
-        <span className="who"><User size={12} /> {item.responsible ?? "Sem responsável"}</span>
-        {item.lawyers.length > 0 && <span>{item.lawyers.slice(0, 2).join(", ")}{item.lawyers.length > 2 ? ` +${item.lawyers.length - 2}` : ""}</span>}
+        <span className="who"><User size={12} /> {item.responsible ? `${item.responsible}${item.responsibleSource === "tarefa" ? " (pela tarefa)" : item.responsibleSource === "advogado" ? " (advogado do processo)" : ""}` : "Sem responsável"}</span>
+        {item.lawyers.length > 0 && item.responsibleSource !== "advogado" && <span>{item.lawyers.slice(0, 2).join(", ")}{item.lawyers.length > 2 ? ` +${item.lawyers.length - 2}` : ""}</span>}
         <span title="Movimentos lançados na linha do tempo">{item.movementCount} {item.movementCount === 1 ? "movimento" : "movimentos"}</span>
         <span title="Intimações recebidas">{item.publicationCount} {item.publicationCount === 1 ? "intimação" : "intimações"}</span>
         {item.openTasks > 0

@@ -97,7 +97,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.getByRole("button", { name: /Mostrar/ }).click();
     const menu = page.getByRole("listbox", { name: "Mostrar" });
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("option")).toHaveCount(3);
+    await expect(menu.getByRole("option")).toHaveCount(4);
     await expect(menu.getByRole("option", { name: /Sem nenhum registro/ })).toContainText("1");
     if (info.project.name === "desktop") await page.screenshot({ path: `tmp/controladoria-dropdown-${theme}.png` });
     const top = await menu.evaluate((node) => { const box = node.getBoundingClientRect(); const hit = document.elementFromPoint(box.left + 20, box.top + 20); return node.contains(hit); });

@@ -119,3 +119,22 @@ describe("histórico dos processos (DataJud + DJEN)", () => {
     djenMock.items = [];
   });
 });
+
+describe("varredura do DJEN", () => {
+  it("registra quando cada processo foi conferido e para depois de 3 falhas seguidas", async () => {
+    const { sweepDjen } = await import("./process-history");
+    const { DatabaseSync } = await import("node:sqlite");
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const sqlite = new DatabaseSync(":memory:");
+    for (const file of readdirSync("migrations").filter((name) => name.endsWith(".sql")).sort()) sqlite.exec(readFileSync("migrations/" + file, "utf8"));
+    sqlite.exec("PRAGMA foreign_keys = OFF");
+    const wrap = (sql: string, values: unknown[]) => ({ first: async () => sqlite.prepare(sql).get(...values as []) ?? null, all: async () => ({ results: sqlite.prepare(sql).all(...values as []) }), run: async () => ({ meta: { changes: Number(sqlite.prepare(sql).run(...values as []).changes) } }) });
+    const env = { DB: { prepare: (sql: string) => ({ ...wrap(sql, []), bind: (...values: unknown[]) => wrap(sql, values) }) } } as never;
+    for (let n = 1; n <= 5; n += 1) sqlite.prepare("INSERT INTO legal_processes (id, internal_code, title, normalized_cnj, status) VALUES (?, ?, 'P', ?, 'active')").run("p" + n, "K" + n, String(n).padStart(20, "0"));
+    const ok = await sweepDjen(env, { limit: 2, djen: (async () => [{ id: "c1", dataDisponibilizacao: "2026-11-20", tipoDocumento: "Despacho", texto: "x" }]) as never });
+    expect(ok).toMatchObject({ checked: 2, failed: 0, remaining: 3 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM process_djen_check WHERE checked_at IS NOT NULL").get()).toEqual({ n: 2 });
+    const down = await sweepDjen(env, { limit: 5, djen: (async () => { throw new Error("DJEN fora"); }) as never });
+    expect(down).toMatchObject({ checked: 0, failed: 3, stopped: "DJEN fora" });
+  });
+});

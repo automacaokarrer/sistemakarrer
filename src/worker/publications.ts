@@ -1481,7 +1481,9 @@ export async function scheduledPublicationMaintenance(env: AppEnv): Promise<void
   const datajud = await refreshDatajudBatch(env, { batchSize: 10 }).catch((reason) => ({ error: reason instanceof Error ? reason.message : "erro" }));
   // Controladoria: preenche aos poucos o histórico dos processos sem nenhum registro (DataJud + DJEN), em lote pequeno e devagar.
   const history = await import("./process-history").then((module) => module.backfillProcessHistory(env)).catch((reason) => ({ error: reason instanceof Error ? reason.message : "erro" }));
-  console.log(JSON.stringify({ event: "publications.maintenance", parties, analysis, hearings, datajud, history }));
+  // DJEN é a fonte mais atual: varredura própria, mesmo quando o DataJud está sobrecarregado.
+  const djenSweep = await import("./process-history").then((module) => module.sweepDjen(env, { limit: 60, budgetMs: 240_000 })).catch((reason) => ({ error: reason instanceof Error ? reason.message : "erro" }));
+  console.log(JSON.stringify({ event: "publications.maintenance", parties, analysis, hearings, datajud, history, djenSweep }));
 }
 
 export async function scheduledPublicationSync(env: AppEnv): Promise<void> {

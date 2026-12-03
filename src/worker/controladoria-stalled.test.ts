@@ -43,7 +43,7 @@ describe("Processos parados", () => {
     expect(result.items[0]).toMatchObject({ stalledDays: 100, lastActivityKind: "intimação", openTasks: 1, nextTask: { title: "Conferir andamento" } });
     expect(result.items[1]).toMatchObject({ stalledDays: 40, lastActivityKind: "linha do tempo", responsible: "Rodrigo" });
     expect(result.scope).toBe("historico");
-    expect(result.kpis).toEqual({ parados: 2, semTarefaAberta: 1, maisDe90: 1, nuncaMovimentados: 1 });
+    expect(result.kpis).toEqual({ parados: 2, semTarefaAberta: 1, maisDe90: 1, nuncaMovimentados: 1, arquivados: 0, conferidosDjen: 0 });
     // Processo sem nenhum registro (só cadastro) fica de fora por padrão e entra só por escolha.
     const never = await call("?scope=sem-registro");
     expect(never.items.map((item: { id: string }) => item.id)).toEqual(["c"]);
