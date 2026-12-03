@@ -20,7 +20,7 @@ function caption(phase: JourneyPhase): string {
   if (phase.state === "next") return "Pendente · próximo passo";
   if (phase.state === "pending") return "Pendente";
   const when = phase.at ? day(phase.at) : "sem registro da data";
-  return phase.state === "current" ? `Está aqui · desde ${when}` : when;
+  return phase.state === "current" ? `Está aqui · desde ${when}` : phase.fromChat ? `${when} · identificado no chat` : when;
 }
 
 /** Linha das fases do cliente, de cima para baixo, com setas. */

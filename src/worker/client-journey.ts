@@ -2,7 +2,7 @@
  * Fase em que o cliente está, do primeiro contato ao acompanhamento do processo, calculada só com registros do banco.
  * Usada no histórico do Jurídico e pensada para ser reaproveitada pela Controladoria.
  */
-import { arrangeJourney, type JourneyPhase } from "../shared/journey";
+import { arrangeJourney, fillFromChat, type JourneyKey, type JourneyPhase } from "../shared/journey";
 import type { AppEnv } from "./types";
 
 export { arrangeJourney };
@@ -28,10 +28,13 @@ export async function clientJourney(env: AppEnv, input: { conversationId: string
     first("SELECT COALESCE(filed_on, filed_at) AS at FROM legal_referrals WHERE contact_id = ?1 AND status = 'filed' ORDER BY created_at DESC LIMIT 1", contactId),
     processId ? first("SELECT created_at AS at FROM legal_processes WHERE id = ?1", processId) : Promise.resolve(null),
   ]);
-  return arrangeJourney({
+  const dates: Partial<Record<JourneyKey, string | null>> = {
     entry, service, documents,
     contract_sent: earliest(sentStage, sentEvent),
     contract_signed: earliest(signedStage, signedEvent),
     legal, filed, process,
-  });
+  };
+  const [chatDocuments, chatSent] = await Promise.all([first("SELECT MIN(created_at) AS at FROM messages WHERE conversation_id = ?1 AND direction = 'inbound' AND type IN ('document', 'image')", conversationId), first("SELECT MIN(created_at) AS at FROM messages WHERE conversation_id = ?1 AND direction = 'outbound' AND status != 'failed' AND body LIKE '%zapsign.com%'", conversationId)]);
+  const used = fillFromChat(dates, { contract_sent: chatSent, documents: chatDocuments });
+  return arrangeJourney(dates).map((phase) => used.includes(phase.key) ? { ...phase, fromChat: true } : phase);
 }

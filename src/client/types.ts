@@ -462,7 +462,7 @@ export interface LegalReferral {
   criminalPublicationCount: number;
 }
 
-export interface JourneyPhase { key: string; label: string; at: string | null; state: "done" | "current" | "next" | "pending" }
+export interface JourneyPhase { key: string; label: string; at: string | null; state: "done" | "current" | "next" | "pending"; fromChat?: boolean }
 
 export type LegalReferralTimelineItem =
   | { kind: "conversation"; id: string; action: string; entityType: string; entityId: string | null; metadataJson: string | null; actorName: string; createdAt: string; stage: string | null; stageLabel: string | null }

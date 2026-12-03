@@ -3,7 +3,7 @@
  * Mesma regra de fases do histórico do Jurídico (client-journey.ts), calculada em uma consulta só.
  * Origem: o número principal (instância "env-default") é o do tráfego; os demais são "Karrer" (mesma regra da página Contratos).
  */
-import { arrangeJourney, type ClientPhaseRow, type JourneyKey, type Origin } from "../shared/journey";
+import { arrangeJourney, fillFromChat, type ClientPhaseRow, type JourneyKey, type Origin } from "../shared/journey";
 import { HttpError, json } from "./http";
 import { manausDate } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
@@ -24,6 +24,10 @@ export async function loadClientPhases(env: AppEnv): Promise<ClientPhaseRow[]> {
         MIN(CASE WHEN json_extract(metadata_json, '$.stage') = 'contract_signed' THEN created_at END) AS signed
       FROM audit_logs WHERE entity_type = 'conversation' AND action IN (${STAGES}) GROUP BY entity_id),
     asg AS (SELECT conversation_id AS cid, MIN(created_at) AS at FROM conversation_assignment_events GROUP BY conversation_id),
+    msg AS (SELECT conversation_id AS cid,
+        MIN(CASE WHEN direction = 'inbound' AND type IN ('document', 'image') THEN created_at END) AS documents,
+        MIN(CASE WHEN direction = 'outbound' AND status != 'failed' AND body LIKE '%zapsign.com%' THEN created_at END) AS sent
+      FROM messages WHERE (direction = 'inbound' AND type IN ('document', 'image')) OR (direction = 'outbound' AND body LIKE '%zapsign.com%') GROUP BY conversation_id),
     ce AS (SELECT conversation_id AS cid, MIN(CASE WHEN kind = 'sent' THEN created_at END) AS sent, MIN(CASE WHEN kind = 'signed' THEN created_at END) AS signed,
         SUM(CASE WHEN kind = 'signed' THEN quantity ELSE 0 END) AS quantity FROM contract_events GROUP BY conversation_id),
     lr AS (SELECT contact_id AS pid, MIN(created_at) AS legal, MAX(CASE WHEN status = 'filed' THEN COALESCE(filed_on, filed_at) END) AS filed,
@@ -34,12 +38,16 @@ export async function loadClientPhases(env: AppEnv): Promise<ClientPhaseRow[]> {
       COALESCE(ch.traffic, 0) AS traffic, COALESCE(ch.lost, 0) AS lost, c.created_at AS entry, asg.at AS service,
       COALESCE(st.documents, ch.stageDocuments) AS documents, st.sent AS sentStage, ce.sent AS sentEvent, ch.stageSent AS sentChannel,
       st.signed AS signedStage, ce.signed AS signedEvent, lr.legal AS legal, lr.filed AS filed, pr.at AS process,
-      COALESCE(ce.quantity, 0) AS contracts, COALESCE(pr.total, 0) AS processes, au.name AS attendant, tu.name AS filingOwner
+      COALESCE(ce.quantity, 0) AS contracts, COALESCE(pr.total, 0) AS processes, msg.documents AS chatDocuments, msg.sent AS chatSent,
+      COALESCE(au.name,
+        (SELECT u2.name FROM conversation_channels c2 JOIN users u2 ON u2.id = c2.assignee_id WHERE c2.conversation_id = c.id ORDER BY c2.updated_at DESC LIMIT 1),
+        (SELECT e.to_user_name FROM conversation_assignment_events e WHERE e.conversation_id = c.id ORDER BY e.created_at DESC LIMIT 1)) AS attendant, tu.name AS filingOwner
     FROM conversations c
     JOIN contacts ct ON ct.id = c.contact_id
     LEFT JOIN ch ON ch.cid = c.id
     LEFT JOIN st ON st.cid = c.id
     LEFT JOIN asg ON asg.cid = c.id
+    LEFT JOIN msg ON msg.cid = c.id
     LEFT JOIN ce ON ce.cid = c.id
     LEFT JOIN lr ON lr.pid = ct.id
     LEFT JOIN pr ON pr.pid = ct.id
@@ -58,12 +66,13 @@ export async function loadClientPhases(env: AppEnv): Promise<ClientPhaseRow[]> {
       contract_signed: earliest(text(row.signedStage), text(row.signedEvent)),
       legal: text(row.legal), filed: text(row.filed), process: text(row.process),
     };
+    const fromChat = fillFromChat(dates, { contract_sent: text(row.chatSent), documents: text(row.chatDocuments) });
     const current = arrangeJourney(dates).find((phase) => phase.state === "current")!;
     return {
       conversationId: String(row.conversationId), contactId: String(row.contactId), name: String(row.name), phone: String(row.phone ?? ""),
       origin: row.traffic ? "traffic" : "karrer", lost: Boolean(row.lost) && !dates.contract_signed,
       phase: current.key, since: current.at, dates, contracts: Number(row.contracts ?? 0), processes: Number(row.processes ?? 0),
-      attendant: text(row.attendant), filingOwner: text(row.filingOwner),
+      attendant: text(row.attendant), filingOwner: text(row.filingOwner), fromChat,
     };
   });
 }
