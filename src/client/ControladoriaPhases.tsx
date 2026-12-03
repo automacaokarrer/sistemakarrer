@@ -120,6 +120,6 @@ export function PhasesTab() {
 
     {clients === null ? <p className="phases-empty">Carregando as fases...</p>
       : <div className="phases-columns">{ORIGINS.map((origin) => <Column key={`${origin.key}-${filter}-${term}-${period.year}${period.month}${period.day}`} origin={origin.key} label={origin.label} clients={visible.filter((client) => client.origin === origin.key)} onOpen={setOpen} />)}</div>}
-    {open && <ModalShell title={open.name} subtitle={open.phone} onClose={() => setOpen(null)}><ClientJourney phases={arrangeJourney(open.dates).map((phase) => open.fromChat?.includes(phase.key) ? { ...phase, fromChat: true } : phase)} /></ModalShell>}
+    {open && <ModalShell title={open.name} subtitle={open.phone} icon={<strong>{initials(open.name)}</strong>} onClose={() => setOpen(null)}><ClientJourney phases={arrangeJourney(open.dates).map((phase) => open.fromChat?.includes(phase.key) ? { ...phase, fromChat: true } : phase)} /></ModalShell>}
   </div>;
 }

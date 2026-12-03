@@ -1,3 +1,11 @@
+## 3/12/2026 (4) — Fases dos clientes refeita e 4 consultas novas para o Claude
+
+Publicado: 2c5d5825 (página) e 04bb9328 (ferramentas), sem migration. 584 testes de unidade.
+- Datas de "Documentação" (1º documento/imagem do cliente) e "Contrato enviado" (1ª mensagem com link zapsign.com) vêm do chat quando não há registro; só preenchem etapa que ficou para trás (fillFromChat em src/shared/journey.ts), com aviso "identificado no chat".
+- Página: colunas Karrer x Tráfego, filtro ano/mês/dia (movimentação no período), 2 gráficos (cores validadas), busca em todos os clientes sem acento/qualquer ordem/telefone (src/client/phases-data.ts). Atendente agora vem do canal/histórico de atribuição.
+- MCP: tarefas_equipe, processos_parados, fases_clientes, juridico_encaminhamentos (src/worker/mcp-office-tools.ts), somente leitura; total 27 ferramentas. Usuário precisa atualizar o conector.
+- Conferência DJEN dos parados concluída: 189 processos, 0 falhas, 893 andamentos novos; 188 de 198 parados conferidos.
+
 ## 3/12/2026 (3) — Controladoria: aba Fases, números para o Claude, Drive e auditoria dos Processos parados
 
 Publicado: 8581c50e (fases/ferramenta/Drive) e 1bd9aed6 (parados), migration 0094. 580 testes de unidade.

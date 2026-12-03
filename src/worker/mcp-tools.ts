@@ -19,6 +19,7 @@ import { sha256Hex, type McpPrincipal } from "./mcp-oauth";
 import type { AppEnv, SessionUser } from "./types";
 import { sendTextDetailed } from "./zapi";
 import { commercialNumbers } from "./client-phases";
+import { callOfficeTool, officeTools } from "./mcp-office-tools";
 
 const MAX_FETCH = 300;
 const MAX_TEXT_IN_LIST = 2_500;
@@ -131,6 +132,7 @@ export const mcpTools: McpToolDefinition[] = [
     inputSchema: { type: "object", properties: { de: { type: "string", description: "AAAA-MM-DD" }, ate: { type: "string", description: "AAAA-MM-DD" }, origem: { type: "string", enum: ["trafego", "karrer", "todas"] } }, additionalProperties: false },
     annotations: READ_ONLY,
   },
+  ...officeTools,
   {
     name: "listar_equipe",
     title: "Listar a equipe",
@@ -930,6 +932,10 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "calcular_prazo": return calculateTool(args);
     case "consultar_djen_processo": return djenTool(env, user, args);
     case "listar_equipe": return teamTool(env);
+    case "tarefas_equipe":
+    case "processos_parados":
+    case "fases_clientes":
+    case "juridico_encaminhamentos": return callOfficeTool(env, user, name, args);
     case "numeros_comerciais": return commercialNumbers(env, user, args);
     case "sugerir_prazo": return suggestDeadlineTool(env, principal, args);
     case "propor_distribuicao_de_tarefas": return proposePlanTool(env, principal, args);
