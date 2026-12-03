@@ -190,3 +190,39 @@ test("jurídico: mensagem ao cliente que falhou aparece no cartão e pode ser re
   await expect(page.getByRole("status")).toContainText("Mensagem enviada ao cliente");
   expect(resent).toBe(1);
 });
+
+test("jurídico: detalhe mostra o responsável pelo ajuizamento e permite informar a quantidade de contratos", async ({ page }, info) => {
+  const referrals = [{ ...referral("a", "Cliente Fictício", "5592991110000", "pending"), taskTitle: "Dar entrada no processo", taskStatus: "todo", taskAssigneeName: "Advogado Fictício", contractCount: 1 }];
+  const patches: unknown[] = [];
+  await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    let body: unknown = { ok: true };
+    if (path === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (path === "/api/legal-referrals") body = { referrals };
+    else if (path === "/api/legal-referrals/a") { patches.push(route.request().postDataJSON()); referrals[0].contractCount = 3; }
+    else if (path === "/api/legal-referrals/team") body = { team: [] };
+    else if (path === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (path === "/api/contacts") body = { contacts: [] };
+    else if (path === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
+    else if (path === "/api/processes/alerts") body = { alerts: [] };
+    else if (path === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=legal");
+  const card = page.locator(".lgl-card").first();
+  await expect(card).toContainText("Ajuizamento: Advogado Fictício");
+  await expect(card).toContainText("1 contrato");
+  await card.getByRole("button", { name: "Ver detalhes", exact: true }).click();
+  const filing = page.locator(".lgl-filing");
+  await expect(filing).toContainText("Responsável pelo ajuizamento");
+  await expect(filing).toContainText("Advogado Fictício");
+  await filing.getByLabel("Quantidade de contratos").fill("3");
+  await filing.getByRole("button", { name: "Salvar" }).click();
+  await expect.poll(() => patches).toEqual([{ contractCount: 3 }]);
+  await expect(card).toContainText("3 contratos");
+  await expect(filing.getByLabel("Quantidade de contratos")).toHaveValue("3");
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${info.project.name}-legal-filing-${process.env.UI_THEME ?? "dark"}.png` });
+});

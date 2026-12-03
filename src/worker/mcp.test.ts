@@ -104,12 +104,19 @@ describe("MCP do CRM: OAuth por usuário", () => {
     const listed = await json(await rpc(env, tokens.access_token, "tools/list"));
     expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["intimacoes_do_dia", "buscar_intimacoes", "ler_intimacao", "ler_intimacoes", "consultar_processo", "calcular_prazo", "consultar_djen_processo", "listar_equipe", "sugerir_prazo", "propor_distribuicao_de_tarefas", "executar_distribuicao_de_tarefas", "enviar_relatorio_whatsapp", "inicial_casos", "inicial_ler_arquivo", "inicial_salvar_dados", "contestacao_casos", "contestacao_ler_arquivo", "contestacao_salvar_dados", "contestacao_teses", "contestacao_salvar_tese", "contestacao_dados_minuta", "contestacao_salvar_minuta"]);
 
-    // renovação rotativa: o refresh antigo, se reaproveitado, derruba a conexão inteira
-    const refreshed = await json(await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: registered.client_id }));
-    expect(refreshed.access_token).toBeTruthy();
+    // a conexão não vence nem é derrubada por renovação repetida
+    expect(tokens.expires_in).toBe(315_360_000);
+    const renew = () => exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: registered.client_id });
+    const refreshed = await json(await renew());
     expect((await rpc(env, refreshed.access_token, "ping"))!.status).toBe(200);
-    expect((await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: registered.client_id }))!.status).toBe(400);
+    sqlite.prepare("UPDATE mcp_tokens SET used_at = ? WHERE used_at IS NOT NULL").run("2026-01-01T00:00:00.000Z");
+    expect((await renew())!.status).toBe(200);
+    expect((await rpc(env, refreshed.access_token, "ping"))!.status).toBe(200);
+    expect(sqlite.prepare("SELECT revoked_at AS revokedAt FROM mcp_grants").get()).toEqual({ revokedAt: null });
+    // revogar continua encerrando de verdade
+    sqlite.prepare("UPDATE mcp_grants SET revoked_at = ?").run(new Date().toISOString());
     expect((await rpc(env, refreshed.access_token, "ping"))!.status).toBe(401);
+    expect((await renew())!.status).toBe(400);
   });
 
   it("lê as intimações do dia ordenadas por urgência, com prazo e texto, e respeita o escopo do usuário", async () => {

@@ -436,6 +436,7 @@ export interface LegalReferral {
   filedByUserId?: string | null;
   filedByName?: string | null;
   processNumber?: string | null;
+  contractCount?: number | null;
   clientNoticeStatus?: "sending" | "sent" | "failed" | null;
   clientNoticeAt?: string | null;
   clientNoticeError?: string | null;

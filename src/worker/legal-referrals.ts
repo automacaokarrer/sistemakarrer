@@ -4,6 +4,8 @@ import { criminalConditionSql } from "./publications";
 import { logProcessTimeline } from "./process-timeline";
 import { postTeamNotice } from "./team-chat";
 import { formatCnj, manausDate } from "./publications";
+import { contractQuantity, recordContractEvent } from "./contracts";
+import { resolveConversationChannel } from "./conversation-channels";
 import { sendProtocolNotice, type ClientNoticeResult } from "./legal-client-notice";
 import { cnjDigits, isValidCnj, maskCnj } from "../shared/cnj";
 import type { AppEnv, SessionUser } from "./types";
@@ -22,6 +24,7 @@ interface LegalReferralRow {
   filedByUserId: string | null;
   filedByName: string | null;
   processNumber: string | null;
+  contractCount: number | null;
   clientNoticeStatus: string | null;
   clientNoticeAt: string | null;
   clientNoticeError: string | null;
@@ -58,6 +61,7 @@ export async function listLegalReferrals(env: AppEnv): Promise<Response> {
       COALESCE(cu.name, 'Sistema') AS createdByName, c.name AS contactName, c.phone AS contactPhone,
       c.cpf AS contactCpf, c.email AS contactEmail, c.city AS contactCity, c.state AS contactState, c.bank AS contactBank,
       conv.classification AS conversationClassification, au.name AS assigneeName,
+      (SELECT e.quantity FROM contract_events e WHERE e.conversation_id = lr.conversation_id AND e.kind = 'signed' ORDER BY e.created_at DESC LIMIT 1) AS contractCount,
       t.title AS taskTitle, t.status AS taskStatus, t.due_at AS taskDueAt, tu.name AS taskAssigneeName,
       (SELECT pp.process_id FROM process_parties pp JOIN legal_processes lp ON lp.id = pp.process_id
         WHERE pp.contact_id = lr.contact_id AND pp.role = 'client' ORDER BY lp.updated_at DESC LIMIT 1) AS processId
@@ -134,7 +138,7 @@ export async function listLegalTeam(env: AppEnv): Promise<Response> {
 }
 
 export async function updateLegalReferral(request: Request, env: AppEnv, user: SessionUser, id: string): Promise<Response> {
-  const body = await readJson<{ status?: string; message?: string; filedOn?: unknown; filedByUserId?: unknown; processNumber?: unknown }>(request);
+  const body = await readJson<{ status?: string; message?: string; filedOn?: unknown; filedByUserId?: unknown; processNumber?: unknown; contractCount?: unknown }>(request);
   const referral = await env.DB.prepare("SELECT id, conversation_id AS conversationId, contact_id AS contactId, status, process_number AS processNumber FROM legal_referrals WHERE id = ?1")
     .bind(id).first<{ id: string; conversationId: string; contactId: string; status: ReferralStatus; processNumber: string | null }>();
   if (!referral) throw new HttpError("Encaminhamento não encontrado.", 404);
@@ -188,6 +192,13 @@ export async function updateLegalReferral(request: Request, env: AppEnv, user: S
   const becomingFiledNow = referral.status !== "filed" && nextStatus === "filed";
   if (becomingFiledNow && !providedNumber && !referral.processNumber) throw new HttpError("Informe o número do processo para marcar como protocolado.", 422);
 
+  const quantity = body.contractCount === undefined ? null : contractQuantity(body.contractCount);
+  if (body.contractCount !== undefined) {
+    if (quantity === null) throw new HttpError("Informe uma quantidade de contratos de 1 a 50.", 422);
+    await saveContractCount(env, user, referral.conversationId, quantity);
+    if (fields.length === 0) return json({ ok: true, clientNotice: null });
+  }
+
   if (fields.length === 0) throw new HttpError("Nenhuma alteração informada.", 422);
   fields.push(`updated_at = ?${index++}`);
   values.push(now);
@@ -204,6 +215,19 @@ export async function updateLegalReferral(request: Request, env: AppEnv, user: S
   // Aviso automático ao cliente: só no momento em que passa a "protocolado" (protocolos antigos não recebem nada).
   const clientNotice: ClientNoticeResult | null = becomingFiledNow ? await sendProtocolNotice(env, user, id) : null;
   return json({ ok: true, clientNotice });
+}
+
+/** Corrige a quantidade de contratos assinados (a mesma que aparece na página Contratos). */
+async function saveContractCount(env: AppEnv, user: SessionUser, conversationId: string, quantity: number): Promise<void> {
+  const event = await env.DB.prepare("SELECT id, quantity, channel_id AS channelId FROM contract_events WHERE conversation_id = ?1 AND kind = 'signed' ORDER BY created_at DESC LIMIT 1")
+    .bind(conversationId).first<{ id: string; quantity: number; channelId: string }>();
+  if (!event) {
+    await recordContractEvent(env, user, await resolveConversationChannel(env, conversationId), "signed", quantity);
+    return;
+  }
+  if (event.quantity === quantity) return;
+  await env.DB.prepare("UPDATE contract_events SET quantity = ?1, updated_at = ?2, updated_by = ?3 WHERE id = ?4").bind(quantity, new Date().toISOString(), user.id, event.id).run();
+  await audit(env, user, "contract.quantity.update", "conversation", event.channelId, { kind: "signed", from: event.quantity, to: quantity, via: "legal_page" });
 }
 
 /** Reenvio manual quando o aviso falhou. */

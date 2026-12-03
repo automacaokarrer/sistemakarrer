@@ -1,3 +1,10 @@
+## 3/12/2026 — Jurídico: responsável e contratos no modal; conexão do Claude permanente
+
+Publicado: versão 687e3a57, sem migration.
+- Modal do encaminhamento: "Responsável pelo ajuizamento" (responsável da tarefa) e "Quantidade de contratos" editável (PATCH {contractCount}, grava em contract_events, mesma contagem da página Contratos). Cartão mostra "N contratos" e "Ajuizamento: nome". Cabeçalho do modal não corta o nome no celular.
+- MCP (/mcp): pedido explícito do usuário, com o risco informado e aceito: tokens de acesso e renovação valem 10 anos; renovação repetida NÃO revoga mais a conexão. Só revogação manual (CRM) ou desconectar no Claude encerra. Não reintroduzir expiração curta sem pedir.
+- A causa do "erro de conexão" relatado NÃO foi identificada: a conexão estava ativa desde 23/11, sem revogação, renovações ok. Se repetir, pedir print do erro e olhar logs do Worker no horário.
+
 ## 2/12/2026 (9) — Protocolo envia mensagem automática ao cliente
 
 Publicado: versão 1a091b00, migration 0093 aplicada.

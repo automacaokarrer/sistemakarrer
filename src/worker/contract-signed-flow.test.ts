@@ -211,6 +211,13 @@ describe("contrato assinado → Dra. Kariny → processo cadastrado → aviso no
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM messages WHERE body LIKE '%protocolado%' AND status = 'sent'").get()).toEqual({ n: 1 });
 
     // reabrir e protocolar de novo com o mesmo número não manda outra mensagem
+    // quantidade de contratos: aparece na lista e pode ser corrigida pelo Jurídico
+    const listed = async () => ((await (await listLegalReferrals(env)).json()) as { referrals: Array<{ contractCount: number }> }).referrals[0].contractCount;
+    expect(await listed()).toBe(1);
+    await patch({ contractCount: 3 });
+    expect(await listed()).toBe(3);
+    await expect(patch({ contractCount: 0 })).rejects.toThrow(/1 a 50/);
+
     await patch({ status: "pending" });
     expect((await patch({ status: "filed" })).clientNotice?.status).toBe("skipped");
     expect(toClient()).toHaveLength(before + 1);

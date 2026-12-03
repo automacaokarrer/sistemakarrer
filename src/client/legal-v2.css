@@ -181,3 +181,20 @@
 .lgl-tag.notice-sent, .lgl-tag.notice-failed { display: inline-flex; align-items: center; gap: 5px; }
 .lgl-tag.notice-sent { background: rgba(60, 145, 90, .16); color: #2f7d4c; } .lgl-tag.notice-failed { background: rgba(190, 70, 60, .16); color: #b3463c; }
 :root[data-theme="dark"] .lgl-tag.notice-sent { color: #7fcf9c; } :root[data-theme="dark"] .lgl-tag.notice-failed, :root[data-theme="dark"] .lgl-protocol-number small { color: #ee8a80; }
+
+.lgl-tag.contract-count { background: var(--theme-control); color: var(--theme-text); }
+.lgl-filing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.lgl-filing > * { border: 1px solid var(--theme-border); border-radius: 12px; padding: 12px 14px; margin: 0; min-width: 0; }
+.lgl-filing section { display: grid; gap: 6px; align-content: start; }
+.lgl-filing span { display: flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--theme-text-muted); }
+.lgl-filing strong { font-size: 14px; color: var(--theme-text); overflow-wrap: anywhere; }
+.lgl-filing form { display: flex; gap: 8px; align-items: flex-end; }
+.lgl-filing form label { display: grid; gap: 6px; flex: 1; min-width: 0; }
+.lgl-filing input { width: 100%; max-width: 110px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--theme-border); background: var(--theme-control); color: var(--theme-text); font-size: 15px; font-weight: 700; }
+@media (max-width: 640px) { .lgl-filing { grid-template-columns: 1fr; } }
+@media (max-width: 640px) {
+  .legal-history-modal > header { flex-wrap: wrap; }
+  .legal-history-modal > header > div:first-child { flex: 1 0 100%; order: 3; min-width: 0; }
+  .legal-history-modal > header h2 { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  .legal-history-modal > header > button { margin-left: auto; }
+}

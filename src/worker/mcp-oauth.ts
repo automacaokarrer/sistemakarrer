@@ -9,8 +9,9 @@ import { isMaintenanceActive } from "./maintenance";
 import { clientIp, consumeHit } from "./rate-limit";
 import type { AppEnv, SessionUser } from "./types";
 
-const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
-const REFRESH_TOKEN_TTL_MS = 60 * 24 * 60 * 60 * 1000;
+// Pedido do escritório (3/12/2026): a conexão do Claude fica ativa sempre. Só termina quando alguém a revoga (tela do CRM ou desconectando no Claude).
+const ACCESS_TOKEN_TTL_MS = 10 * 365 * 24 * 60 * 60 * 1000;
+const REFRESH_TOKEN_TTL_MS = ACCESS_TOKEN_TTL_MS;
 const CODE_TTL_MS = 5 * 60 * 1000;
 const MAX_CLIENT_REGISTRATIONS_PER_HOUR = 60;
 export const MCP_SCOPE = "mcp";
@@ -293,21 +294,12 @@ export async function tokenEndpoint(request: Request, env: AppEnv): Promise<Resp
   }
   if (grantType === "refresh_token") {
     const refresh = form.get("refresh_token") ?? "";
-    const row = await env.DB.prepare(`SELECT t.id, t.grant_id AS grantId, t.used_at AS usedAt, g.client_id AS clientId FROM mcp_tokens t JOIN mcp_grants g ON g.id = t.grant_id
-      WHERE t.token_hash = ?1 AND t.kind = 'refresh' AND t.expires_at > ?2 AND g.revoked_at IS NULL`).bind(await sha256Hex(refresh), now).first<{ id: string; grantId: string; usedAt: string | null; clientId: string }>();
+    const row = await env.DB.prepare(`SELECT t.id, t.grant_id AS grantId, g.client_id AS clientId FROM mcp_tokens t JOIN mcp_grants g ON g.id = t.grant_id
+      WHERE t.token_hash = ?1 AND t.kind = 'refresh' AND t.expires_at > ?2 AND g.revoked_at IS NULL`).bind(await sha256Hex(refresh), now).first<{ id: string; grantId: string; clientId: string }>();
     if (!row) return oauthError("invalid_grant", "Token de renovação inválido ou expirado.");
-    if (row.usedAt) {
-      // Refresh já usado sendo apresentado de novo = possível vazamento: derruba a conexão inteira.
-      await env.DB.prepare("UPDATE mcp_grants SET revoked_at = ?1 WHERE id = ?2").bind(now, row.grantId).run();
-      return oauthError("invalid_grant", "Token de renovação reutilizado; a conexão foi revogada por segurança.");
-    }
     if (form.get("client_id") && form.get("client_id") !== row.clientId) return oauthError("invalid_client", "client_id não confere.", 401);
-    // Rotação: cada refresh token vale uma vez. Reuso = suspeita de vazamento, derruba a conexão.
-    const claimed = await env.DB.prepare("UPDATE mcp_tokens SET used_at = ?1 WHERE id = ?2 AND used_at IS NULL").bind(now, row.id).run();
-    if (!Number(claimed.meta?.changes ?? 0)) {
-      await env.DB.prepare("UPDATE mcp_grants SET revoked_at = ?1 WHERE id = ?2").bind(now, row.grantId).run();
-      return oauthError("invalid_grant", "Token de renovação reutilizado; a conexão foi revogada por segurança.");
-    }
+    // Renovação repetida (duas chamadas ao mesmo tempo, resposta perdida) recebe tokens novos e NÃO derruba a conexão.
+    await env.DB.prepare("UPDATE mcp_tokens SET used_at = ?1 WHERE id = ?2 AND used_at IS NULL").bind(now, row.id).run();
     return tokenResponse(await issueTokens(env, row.grantId));
   }
   return oauthError("unsupported_grant_type", "Use authorization_code ou refresh_token.");

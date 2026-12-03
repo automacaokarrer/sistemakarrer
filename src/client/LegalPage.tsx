@@ -129,6 +129,17 @@ function isoToBr(value: string | null | undefined): string {
 
 type ClientNotice = { status: "sent" | "failed" | "skipped"; error: string | null };
 
+/** Quantidade de contratos assinados pelo cliente; o botão só aparece quando o número muda. */
+function ContractCountField({ value, busy, onSave }: { value: number | null; busy: boolean; onSave: (value: number) => void }) {
+  const [draft, setDraft] = useState(value === null ? "" : String(value));
+  const number = Number(draft);
+  const valid = Number.isInteger(number) && number >= 1 && number <= 50;
+  return <form onSubmit={(event) => { event.preventDefault(); if (valid && number !== value) onSave(number); }}>
+    <label><span>Quantidade de contratos</span><input type="number" inputMode="numeric" min={1} max={50} value={draft} onChange={(event) => setDraft(event.target.value)} disabled={busy} /></label>
+    {draft !== (value === null ? "" : String(value)) && <button type="submit" className="lgl-btn primary" disabled={busy || !valid}>{busy ? "Salvando…" : "Salvar"}</button>}
+  </form>;
+}
+
 /** Depois de escolher "Protocolado": quem protocolou e em que dia. Em seguida leva ao cadastro do processo (cliente e dados já preenchidos). */
 function ProtocolModal({ referral, team, defaultUserId, saving, error, canRegister, onClose, onSave }: { referral: LegalReferral; team: Array<{ id: string; name: string }>; defaultUserId: string; saving: boolean; error: string; canRegister: boolean; onClose: () => void; onSave: (data: { filedOn: string; filedByUserId: string; processNumber: string }, register: boolean) => void }) {
   const name = referral.contactName ?? referral.contactPhone;
@@ -294,6 +305,17 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
     } finally { setBusyId(null); }
   }
 
+  async function saveContractCount(referral: LegalReferral, contractCount: number) {
+    setBusyId(referral.id);
+    try {
+      await api(`/api/legal-referrals/${referral.id}`, { method: "PATCH", body: JSON.stringify({ contractCount }) });
+      setReferrals((current) => current.map((item) => item.id === referral.id ? { ...item, contractCount } : item));
+      showNotice("success", "Quantidade de contratos salva.");
+    } catch (reason) {
+      showNotice("error", reason instanceof Error ? reason.message : "Não foi possível salvar a quantidade de contratos.");
+    } finally { setBusyId(null); }
+  }
+
   function openDetail(referral: LegalReferral) {
     setDetailId(referral.id);
     setDetailTab("resumo");
@@ -363,7 +385,8 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
               <span className="lgl-tag contract"><CheckCircle2 size={12} /> Contrato assinado</span>
               {referral.process && <span className="lgl-tag process"><BriefcaseBusiness size={12} /> {referral.process.internalCode}</span>}
               {referral.publicationCount > 0 && <span className={`lgl-tag publications${referral.criminalPublicationCount > 0 ? " criminal" : ""}`}>{referral.criminalPublicationCount > 0 ? <AlertTriangle size={12} /> : <Gavel size={12} />} {referral.publicationCount} {referral.publicationCount === 1 ? "intimação" : "intimações"}{referral.criminalPublicationCount > 0 ? " · Criminal" : ""}</span>}
-              {referral.taskTitle && <span className="lgl-tag task">Tarefa: {referral.taskAssigneeName ?? "sem responsável"} · {taskStatusLabel[referral.taskStatus ?? ""] ?? referral.taskStatus ?? "—"}</span>}
+              {Boolean(referral.contractCount) && <span className="lgl-tag contract-count">{referral.contractCount} {referral.contractCount === 1 ? "contrato" : "contratos"}</span>}
+              {referral.taskTitle && <span className="lgl-tag task">Ajuizamento: {referral.taskAssigneeName ?? "sem responsável"} · {taskStatusLabel[referral.taskStatus ?? ""] ?? referral.taskStatus ?? "—"}</span>}
               {referral.status === "filed" && (referral.filedOn || referral.filedAt) && <span className="lgl-tag filed">Protocolado em {referral.filedOn ? isoToBr(referral.filedOn) : formatDateTime(referral.filedAt)}{referral.filedByName ? ` por ${referral.filedByName}` : ""}</span>}
               {referral.status === "filed" && referral.processNumber && <span className="lgl-tag process-number">Nº {referral.processNumber}</span>}
               {referral.status === "filed" && referral.clientNoticeStatus === "sent" && <span className="lgl-tag notice-sent"><CheckCircle2 size={12} /> Cliente avisado</span>}
@@ -410,6 +433,10 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
             </div>
             {detail.message ? <blockquote className="legal-referral-message"><MessageSquare size={13} /><p>{detail.message}</p><cite>{detail.createdByName} · {formatDateTime(detail.createdAt)}</cite></blockquote>
               : <p className="legal-referral-message-empty">Nenhuma observação enviada pelo atendente.</p>}
+            <div className="lgl-filing">
+              <section><span><Scale size={11} /> Responsável pelo ajuizamento</span><strong>{detail.taskAssigneeName ?? "Sem responsável definido"}</strong></section>
+              <ContractCountField key={`${detail.id}-${detail.contractCount ?? ""}`} value={detail.contractCount ?? null} busy={busyId === detail.id} onSave={(value) => void saveContractCount(detail, value)} />
+            </div>
             <div className="process-detail-grid">
               <section><span><Users size={11} /> Contato</span>
                 {detail.contactEmail && <strong className="legal-detail-line"><Mail size={12} /> {detail.contactEmail}</strong>}
@@ -418,8 +445,8 @@ export function LegalPage({ onOpenLead, onOpenProcess, onRegisterProcess, canReg
                 {detail.contactBank && <small><Building2 size={11} /> {detail.contactBank}</small>}
                 {!detail.contactEmail && !detail.contactCpf && !detail.contactCity && !detail.contactBank && <small>Sem dados adicionais cadastrados.</small>}
               </section>
-              <section><span><UserCheck size={11} /> Atendimento</span>
-                <strong>{detail.assigneeName ?? "Sem responsável"}</strong>
+              <section><span><UserCheck size={11} /> Atendente</span>
+                <strong>{detail.assigneeName ?? "Sem atendente"}</strong>
                 <small>Classificação: {classificationLabel[detail.conversationClassification] ?? detail.conversationClassification}</small>
                 <small>Encaminhado por {detail.createdByName} em {formatDateTime(detail.createdAt)}</small>
               </section>
