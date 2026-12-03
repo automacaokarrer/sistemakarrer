@@ -67,7 +67,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByText("Ferramenta auxiliar:")).toBeVisible();
     // Guias: a primeira é a página construída; as demais mostram "Disponível em breve".
     const tabs = page.getByRole("tablist", { name: "Seções da Controladoria" });
-    await expect(tabs.getByRole("tab")).toHaveText([/Prazos e intimações/, /^Processos parados$/, /Caixas.*em breve/, /Painel.*em breve/, /Meus prazos.*em breve/]);
+    await expect(tabs.getByRole("tab")).toHaveText([/Prazos e intimações/, /^Fases dos clientes$/, /^Processos parados$/, /Caixas.*em breve/, /Painel.*em breve/, /Meus prazos.*em breve/]);
     await expect(tabs.getByRole("tab", { name: /Prazos e intimações/ })).toHaveAttribute("aria-selected", "true");
     await tabs.getByRole("tab", { name: /Caixas/ }).click();
     await expect(page.getByRole("tabpanel")).toContainText("Disponível em breve");

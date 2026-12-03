@@ -18,6 +18,7 @@ import { actTypeLabel, bodyAfterHeader, cutSignature, decodeHtmlEntities, detect
 import { sha256Hex, type McpPrincipal } from "./mcp-oauth";
 import type { AppEnv, SessionUser } from "./types";
 import { sendTextDetailed } from "./zapi";
+import { commercialNumbers } from "./client-phases";
 
 const MAX_FETCH = 300;
 const MAX_TEXT_IN_LIST = 2_500;
@@ -122,6 +123,13 @@ export const mcpTools: McpToolDefinition[] = [
     description: "Consulta direto no DJEN (Diário de Justiça Eletrônico) as comunicações de UM processo pelo CNJ, com o teor. Somente leitura: não grava nada no CRM. Útil para ver o histórico completo e a decisão do juiz quando o CRM ainda não tem tudo.",
     inputSchema: { type: "object", properties: { cnj: { type: "string", description: "Número CNJ (20 dígitos, com ou sem máscara)." }, limite: { type: "integer", minimum: 1, maximum: 30 } }, required: ["cnj"], additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  {
+    name: "numeros_comerciais",
+    title: "Leads, contratos e funil",
+    description: "Números comerciais do escritório num período (padrão: mês atual até hoje, Manaus), separados por TRÁFEGO (número principal de WhatsApp) e KARRER (demais números): leads novos, quantos deles já assinaram, contratos enviados e assinados (contam pela quantidade informada), lista de quem assinou (cliente, data, quantidade) e o funil atual por fase. Use para perguntas como 'quantos leads do tráfego fechamos?'. Somente leitura.",
+    inputSchema: { type: "object", properties: { de: { type: "string", description: "AAAA-MM-DD" }, ate: { type: "string", description: "AAAA-MM-DD" }, origem: { type: "string", enum: ["trafego", "karrer", "todas"] } }, additionalProperties: false },
+    annotations: READ_ONLY,
   },
   {
     name: "listar_equipe",
@@ -922,6 +930,7 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "calcular_prazo": return calculateTool(args);
     case "consultar_djen_processo": return djenTool(env, user, args);
     case "listar_equipe": return teamTool(env);
+    case "numeros_comerciais": return commercialNumbers(env, user, args);
     case "sugerir_prazo": return suggestDeadlineTool(env, principal, args);
     case "propor_distribuicao_de_tarefas": return proposePlanTool(env, principal, args);
     case "executar_distribuicao_de_tarefas": return executePlanTool(env, principal, args);

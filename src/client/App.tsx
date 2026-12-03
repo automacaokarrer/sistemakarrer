@@ -70,7 +70,7 @@ import {
 } from "lucide-react";
 import React, { ClipboardEvent, DragEvent, FocusEvent, FormEvent, forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, initials } from "./api";
+import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, initials, NETWORK_ERROR } from "./api";
 import { matchesSearch } from "./search";
 import { MAX_TOP_LEVEL_FOLDERS, MAX_TOTAL_FILES, uploadFolderEntries, type DroppedEntry } from "./drive-folder-upload";
 import { leadStageColor, leadStageLabel, leadStageOptions, leadStageValue } from "./types";
@@ -3865,6 +3865,8 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
       if (requestId !== loadRequestRef.current) return;
       setFiles(result.files);
       setNextPageToken(result.nextPageToken);
+      // A lista voltou a carregar: o aviso de falha de conexão deixa de valer.
+      setNotice((current) => current?.message === NETWORK_ERROR ? null : current);
     } finally {
       if (requestId === loadRequestRef.current) setLoading(false);
     }
@@ -3891,7 +3893,7 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
   useEffect(() => {
     const onDriveChange = (event: StorageEvent) => {
       if (event.key !== DRIVE_SYNC_STORAGE_KEY || document.visibilityState !== "visible") return;
-      void reloadCurrentPage().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível atualizar o Drive.", tone: "error" }));
+      void reloadCurrentPage().catch(() => undefined); // atualização automática: tenta de novo no próximo ciclo, sem aviso na tela
     };
     window.addEventListener("storage", onDriveChange);
     return () => window.removeEventListener("storage", onDriveChange);
@@ -3910,7 +3912,7 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
     };
     const refreshAfterChange = () => {
       if (document.visibilityState !== "visible") return;
-      void reloadCurrentPage().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível sincronizar o Drive.", tone: "error" }));
+      void reloadCurrentPage().catch(() => undefined); // atualização automática: tenta de novo no próximo ciclo, sem aviso na tela
     };
     const connect = () => {
       if (stopped || socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
@@ -3953,7 +3955,7 @@ function DrivePanel({ contacts, googleDrive, onBack }: { contacts: Contact[]; go
     if (!googleDrive) return;
     const refresh = () => {
       if (document.visibilityState !== "visible" || busy || folderUploadBusy) return;
-      void reloadCurrentPage().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível sincronizar o Drive.", tone: "error" }));
+      void reloadCurrentPage().catch(() => undefined); // atualização automática: tenta de novo no próximo ciclo, sem aviso na tela
     };
     const timer = window.setInterval(refresh, 30_000);
     return () => window.clearInterval(timer);

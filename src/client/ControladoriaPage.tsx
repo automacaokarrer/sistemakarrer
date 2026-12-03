@@ -2,6 +2,7 @@ import { AlertTriangle, CalendarCheck, CalendarDays, CheckCircle2, ChevronLeft, 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { formatCnj, isoLabel, PAGE_SIZE, Pager } from "./controladoria-shared";
+import { PhasesTab } from "./ControladoriaPhases";
 import { StalledTab } from "./ControladoriaStalled";
 import { legalTextParagraphs } from "./legal-text";
 import { ModalActions, ModalShell } from "./ui/ModalShell";
@@ -42,9 +43,10 @@ interface Overview {
 }
 interface Filters { q: string; tribunal: string; tipo: string; desfecho: string }
 
-type TabId = "prazos" | "parados" | "caixas" | "painel" | "meus";
+type TabId = "prazos" | "fases" | "parados" | "caixas" | "painel" | "meus";
 const TABS: Array<{ id: TabId; label: string; ready: boolean; icon: typeof Hourglass; title: string; text: string }> = [
   { id: "prazos", label: "Prazos e intimações", ready: true, icon: CalendarDays, title: "Prazos e intimações", text: "" },
+  { id: "fases", label: "Fases dos clientes", ready: true, icon: LayoutDashboard, title: "Fases dos clientes", text: "" },
   { id: "parados", label: "Processos parados", ready: true, icon: Hourglass, title: "Processos parados", text: "Vai mostrar os processos que estão há muito tempo sem movimentação, para a equipe agir antes que algo se perca." },
   { id: "caixas", label: "Caixas", ready: false, icon: Inbox, title: "Caixas", text: "Vai organizar os processos em caixas por fase de trabalho, para cada setor ver o que está na sua fila." },
   { id: "painel", label: "Painel", ready: false, icon: LayoutDashboard, title: "Painel", text: "Vai reunir os números gerais da operação jurídica em um só lugar, com a visão da equipe inteira." },
@@ -207,8 +209,10 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
     {tab === "parados" && <StalledTab onOpenProcess={renderProcessModal ? setModalProcessId : onOpenProcess} canRunHistory={canRunHistory} reloadKey={processReload} />}
     {modalProcessId && renderProcessModal?.(modalProcessId, () => { setModalProcessId(null); setProcessReload((value) => value + 1); })}
 
-    {tab !== "prazos" && tab !== "parados" && (() => {
-      const current = TABS.find((item) => item.id === tab) ?? TABS[1];
+    {tab === "fases" && <PhasesTab />}
+
+    {tab !== "prazos" && tab !== "parados" && tab !== "fases" && (() => {
+      const current = TABS.find((item) => item.id === tab) ?? TABS[2];
       const Icon = current.icon;
       return <section id="controladoria-panel" role="tabpanel" className="card controladoria-soon" aria-label={current.title}>
         <span className="controladoria-soon-icon"><Icon size={28} /></span>

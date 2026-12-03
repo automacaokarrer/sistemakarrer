@@ -7,8 +7,23 @@ export class ApiError extends Error {
   }
 }
 
+export const NETWORK_ERROR = "Sem resposta do sistema. Verifique a internet e tente de novo.";
+
+/** Pedido sem resposta (rede caiu, sistema sendo atualizado): leitura tenta mais uma vez; o erro nunca aparece em inglês. */
+async function request(path: string, init: RequestInit): Promise<Response> {
+  const read = !init.method || init.method === "GET";
+  try { return await fetch(path, init); } catch (reason) {
+    if (reason instanceof DOMException && reason.name === "AbortError") throw reason;
+    if (read) {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      try { return await fetch(path, init); } catch { /* cai no erro abaixo */ }
+    }
+    throw new ApiError(NETWORK_ERROR, 0);
+  }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
+  const response = await request(path, {
     ...init,
     cache: "no-store",
     credentials: "same-origin",

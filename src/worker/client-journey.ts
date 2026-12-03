@@ -2,32 +2,10 @@
  * Fase em que o cliente está, do primeiro contato ao acompanhamento do processo, calculada só com registros do banco.
  * Usada no histórico do Jurídico e pensada para ser reaproveitada pela Controladoria.
  */
+import { arrangeJourney, type JourneyPhase } from "../shared/journey";
 import type { AppEnv } from "./types";
 
-export type JourneyKey = "entry" | "service" | "documents" | "contract_sent" | "contract_signed" | "legal" | "filed" | "process";
-/** done = já passou; current = onde está; next = próximo passo; pending = ainda falta. */
-export type JourneyState = "done" | "current" | "next" | "pending";
-export interface JourneyPhase { key: JourneyKey; label: string; at: string | null; state: JourneyState }
-
-const PHASES: Array<{ key: JourneyKey; label: string }> = [
-  { key: "entry", label: "Cliente entrou em contato" },
-  { key: "service", label: "Em atendimento" },
-  { key: "documents", label: "Documentação" },
-  { key: "contract_sent", label: "Contrato enviado" },
-  { key: "contract_signed", label: "Contrato assinado" },
-  { key: "legal", label: "No Jurídico" },
-  { key: "filed", label: "Processo protocolado" },
-  { key: "process", label: "Processo em acompanhamento" },
-];
-
-export function arrangeJourney(dates: Partial<Record<JourneyKey, string | null>>): JourneyPhase[] {
-  const reached = PHASES.reduce((last, phase, index) => (dates[phase.key] ? index : last), 0);
-  return PHASES.map((phase, index) => ({
-    ...phase,
-    at: dates[phase.key] ?? null,
-    state: index < reached ? "done" : index === reached ? "current" : index === reached + 1 ? "next" : "pending",
-  }));
-}
+export { arrangeJourney };
 
 export async function clientJourney(env: AppEnv, input: { conversationId: string; contactId: string; processId: string | null }): Promise<JourneyPhase[]> {
   const { conversationId, contactId, processId } = input;

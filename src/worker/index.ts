@@ -62,6 +62,7 @@ import { sendStalledReports } from "./stalled-report";
 import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
 import { listZApiChannels } from "./zapi-channels";
 import { handleMcpRoute } from "./mcp";
+import { controladoriaClientPhases } from "./client-phases";
 import { contestationThesisVersions, importModelTheses, modelReviewInfo, deleteContestationThesis, listContestationTheses, patchContestationThesis, saveContestationThesis } from "./contestation-theses";
 import { createContestationCase, deleteContestationCase, deleteContestationFile, downloadContestationFile, getContestationCase, listContestationCases, requireContestationAccess, setContestationCaseStatus, updateContestationData, uploadContestationFile, uploadContestationPage } from "./contestation-agent";
 import { createInitialCase, deleteInitialCase, deleteInitialFile, downloadInitialFile, getInitialCase, listInitialCases, requireInitialAccess, setInitialCaseStatus, updateInitialPetition, uploadInitialFile, uploadInitialPage } from "./initial-agent";
@@ -542,6 +543,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/controladoria/overview") {
     requireAnyPermission(user, ["publications", "settings"]);
     return controladoriaOverview(env, user, url);
+  }
+  if (method === "GET" && pathname === "/api/controladoria/client-phases") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return controladoriaClientPhases(env);
   }
   if (method === "GET" && pathname === "/api/controladoria/datajud") {
     requireAnyPermission(user, ["publications", "settings"]);
