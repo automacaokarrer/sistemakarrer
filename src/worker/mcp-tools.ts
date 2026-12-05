@@ -1,3 +1,4 @@
+import { mcpPieceInstructions, mcpReadModel, mcpSavePiece } from "./contestation-piece";
 // Ferramentas que o Claude/Codex enxergam pelo MCP. Versão 1: SOMENTE LEITURA + envio do relatório diário para a Dra. Kariny.
 // Nenhuma ferramenta altera intimações, processos, tarefas ou conversas, e nenhuma envia mensagem a clientes.
 
@@ -366,6 +367,36 @@ export const mcpTools: McpToolDefinition[] = [
     description: "Devolve, para um caso de contestação, tudo que você precisa para escrever as PARTES PRÓPRIAS DO CASO da minuta (tempestividade, síntese dos fatos, realidade dos fatos, conclusão/pedidos, endereçamento, qualificação e fecho): campos conferidos com a origem de cada um, pedidos do autor, valores calculados pelo sistema, blocos que a estratégia incluiu, exemplo de tom do escritório e as regras. Os blocos de teses (preliminares e mérito) vêm da biblioteca do escritório; você NÃO os escreve. Use quando o usuário pedir 'montar/escrever a contestação do caso <nome>'.",
     inputSchema: { type: "object", properties: { caso_id: { type: "string" } }, required: ["caso_id"], additionalProperties: false },
     annotations: READ_ONLY,
+  },
+  {
+    name: "contestacao_instrucoes",
+    title: "Instruções para redigir a contestação",
+    description: "COMECE POR AQUI. Regras para redigir a contestação completa e a lista dos modelos do escritório.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "contestacao_ler_modelo",
+    title: "Ler contestação-modelo do escritório",
+    description: "Texto de um modelo do escritório, em partes. Siga proxima_parte até o fim.",
+    inputSchema: { type: "object", properties: { modelo_id: { type: "string" }, parte: { type: "integer", minimum: 1 } }, required: ["modelo_id"] },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "contestacao_salvar_peca",
+    title: "Salvar a contestação completa",
+    description: "Grava a peça INTEIRA, pronta para o advogado revisar, sem lacunas. O que não pôde ser confirmado vai em pontos_a_conferir.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        caso_id: { type: "string" },
+        secoes: { type: "array", description: "Partes da peça na ordem. titulo vazio para endereçamento, qualificação e fecho.", items: { type: "object", properties: { titulo: { type: "string" }, texto: { type: "string", description: "Parágrafos separados por linha em branco." } }, required: ["texto"] } },
+        pontos_a_conferir: { type: "array", items: { type: "string" } },
+        modelo_usado: { type: "string" },
+      },
+      required: ["caso_id", "secoes"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "contestacao_salvar_minuta",
@@ -949,6 +980,11 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "inicial_salvar_dados":
       if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
       return mcpSaveInitialPetitions(env, user, args);
+    case "contestacao_instrucoes": return mcpPieceInstructions(env);
+    case "contestacao_ler_modelo": return mcpReadModel(env, args);
+    case "contestacao_salvar_peca":
+      if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
+      return mcpSavePiece(env, user, args);
     case "contestacao_casos": return mcpContestCases(env, args);
     case "contestacao_ler_arquivo": {
       const { summary, blocks } = await mcpReadContestFile(env, args);

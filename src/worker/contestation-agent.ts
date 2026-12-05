@@ -44,7 +44,7 @@ function cleanTitle(value: unknown): string {
   return title;
 }
 
-interface CaseRow { id: string; title: string; status: string; createdBy: string; createdByName: string | null; createdAt: string; updatedAt: string; readAt: string | null; reviewedAt: string | null; reviewedByName: string | null; generationAt?: string | null; generationUrl?: string | null; files: number }
+interface CaseRow { id: string; title: string; status: string; createdBy: string; createdByName: string | null; createdAt: string; updatedAt: string; readAt: string | null; reviewedAt: string | null; reviewedByName: string | null; generationAt?: string | null; generationUrl?: string | null; pieceJson?: string | null; pieceAt?: string | null; files: number }
 
 const CASE_SELECT = `SELECT c.id, c.title, c.status, c.created_by AS createdBy, u.name AS createdByName, c.created_at AS createdAt, c.updated_at AS updatedAt, c.read_at AS readAt,
   c.reviewed_at AS reviewedAt, r.name AS reviewedByName, c.generation_requested_at AS generationAt, c.generation_url AS generationUrl,
@@ -83,9 +83,14 @@ export async function getContestationCaseData(env: AppEnv, caseId: string) {
   const pageRows = await env.DB.prepare(`SELECT p.file_id AS fileId, p.page_number AS pageNumber, CASE WHEN p.image_key IS NULL THEN 0 ELSE 1 END AS hasImage
     FROM contest_case_pages p JOIN contest_case_files f ON f.id = p.file_id WHERE f.case_id = ?1 ORDER BY p.file_id, p.page_number`).bind(caseId).all<{ fileId: string; pageNumber: number; hasImage: number }>();
   const data = await loadData(env, caseId);
+  const stored = await env.DB.prepare("SELECT piece_json AS pieceJson, piece_at AS pieceAt FROM contest_cases WHERE id = ?1").bind(caseId).first<{ pieceJson: string | null; pieceAt: string | null }>();
+  let piece: import("../shared/piece").Piece | null = null;
+  try { piece = stored?.pieceJson ? JSON.parse(stored.pieceJson) : null; } catch { /* peça corrompida: gera de novo */ }
   const fileList = (files.results ?? []).map((file) => ({ ...file, readPages: (pageRows.results ?? []).filter((page) => page.fileId === file.id).length }));
   return {
     ...base,
+    piece,
+    pieceAt: stored?.pieceAt ?? null,
     files: fileList,
     data,
     missingFields: missingFields(data),

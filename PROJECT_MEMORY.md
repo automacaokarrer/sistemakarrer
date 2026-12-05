@@ -1,4 +1,16 @@
-## 5/12/2026 (14) — Simplificação da contestação implementada; biblioteca carregada; aguardando publicação
+## 5/12/2026 (17) — Peça inteira implementada (local, aguardando publicação)
+
+Aprovado ("sim"). Migration 0099 (contest_models; piece_json/piece_at); contestation-piece.ts (regras, modelos, gravação sem lacunas); conector restrito com contestacao_instrucoes/ler_modelo/salvar_peca; aba "Modelos"; Word direto da peça + "Pontos a conferir"; tipos em src/shared/piece.ts. tsc ok, 614 unitários, 18 e2e. Depois de publicar: carregar os 5 modelos de Downloads (autorizado), usuário troca as instruções da tarefa, testar.
+
+## 5/12/2026 (16) — Novo rumo da contestação: o Claude redige a peça INTEIRA a partir dos modelos (plano, aguardando aprovação)
+
+Responsável: ao gerar, a peça sai pronta, baseada nos 5 modelos enviados e em todos os documentos; sem campos em branco, sem completar biblioteca; o advogado só revisa. Plano: área de "Modelos" (texto das contestações, no banco, não no repositório), ferramenta no conector restrito para ler instruções e o modelo mais parecido, ferramenta para gravar a peça completa, Word direto; dado inexistente não é inventado (redigir sem ele e listar em pontos a conferir); usuário atualiza o texto da tarefa uma vez.
+
+## 5/12/2026 (15) — Por que a contestação acusa falta (diagnóstico, só leitura)
+
+Caso de teste: 61 pendências = 10 "texto em rascunho", 1 "sem texto" (incompetência territorial não tem versão para vara comum; talvez nem caiba), ~50 campos em branco ("Falta: ..."), muitos dentro das teses da biblioteca, criados na extração dos 5 modelos (dados do caso e alguns do empreendimento viraram [PREENCHER]); o Claude não preenche o texto das teses. Proposta aguardando aprovação.
+
+## 5/12/2026 (14) — Simplificação da contestação implementada; biblioteca carregada; PUBLICADA ac1616c6, commit 91a08a1 (conferido: 'Contestação pronta' aparece; caso de teste com 61 pendências, sobretudo das teses em rascunho). Falta gerar de novo e medir o tempo
 
 Aprovado: pontos a conferir em arquivo separado e carregar a biblioteca. 35 blocos de teses carregados como rascunho em produção (autorizado). Local: mcp.ts sem structuredContent nas páginas (texto de Word/txt passa a chegar); leitura até 20 páginas com texto sem imagem; tela com "Contestação pronta" (Baixar Word / Pontos a conferir) e detalhes recolhidos. tsc ok, 612 unitários, 14 e2e. Deploy negado pelo modo automático (não havia pergunta de publicação); sem commit.
 

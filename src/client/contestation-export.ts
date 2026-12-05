@@ -82,6 +82,42 @@ export async function buildContestationDocx(input: ExportInput): Promise<Blob> {
   return Packer.toBlob(document);
 }
 
+/** Word da peça inteira escrita pelo Claude: títulos em negrito, parágrafos justificados, papel timbrado em todas as folhas. */
+export async function buildPieceDocx(title: string, sections: Array<{ titulo: string; texto: string }>, letterhead: Letterhead | null): Promise<Blob> {
+  const { Document, Packer, Paragraph, TextRun, AlignmentType, Header, ImageRun, HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom, Footer, PageNumber } = await import("docx");
+  const FONT = "Times New Roman";
+  const run = (text: string, bold = false) => new TextRun({ text: text.replace(/\*\*/g, ""), bold, font: FONT, size: 24 });
+  const children: InstanceType<typeof Paragraph>[] = [];
+  for (const section of sections) {
+    if (section.titulo) children.push(new Paragraph({ children: [run(section.titulo, true)], spacing: { before: 280, after: 160 }, keepNext: true }));
+    for (const block of section.texto.split(/\n\s*\n/)) {
+      const lines = block.split("\n").map((line) => line.trim()).filter(Boolean);
+      if (!lines.length) continue;
+      // Citação longa começa com ">": recuada, em itálico. Blocos com várias linhas curtas (endereçamento, fecho) mantêm as quebras.
+      if (lines[0].startsWith(">")) { children.push(new Paragraph({ children: [new TextRun({ text: lines.map((line) => line.replace(/^>\s?/, "")).join(" "), italics: true, font: FONT, size: 21 })], alignment: AlignmentType.JUSTIFIED, indent: { left: 2268 }, spacing: { after: 160 } })); continue; }
+      const short = lines.length > 1 && lines.every((line) => line.length < 90);
+      children.push(new Paragraph({
+        children: short ? lines.flatMap((line, index) => [...(index ? [new TextRun({ break: 1 })] : []), run(line)]) : [run(lines.join(" "))],
+        alignment: short ? AlignmentType.LEFT : AlignmentType.JUSTIFIED, spacing: { after: 160, line: 360 }, indent: short || !section.titulo ? undefined : { firstLine: 709 },
+      }));
+    }
+  }
+  const header = letterhead ? [new Paragraph({ children: [new ImageRun({
+    type: "jpg", data: letterhead.bytes, transformation: { width: 794, height: 1123 },
+    floating: { horizontalPosition: { relative: HorizontalPositionRelativeFrom.PAGE, offset: 0 }, verticalPosition: { relative: VerticalPositionRelativeFrom.PAGE, offset: 0 }, behindDocument: true, allowOverlap: true },
+  })] })] : [new Paragraph({ children: [] })];
+  return Packer.toBlob(new Document({
+    creator: "Karrer & Silva Advocacia", title,
+    styles: { default: { document: { run: { font: FONT, size: 24 } } } },
+    sections: [{
+      properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 2495, bottom: 1700, left: 1701, right: 1134, header: 0, footer: 700 } } },
+      headers: { default: new Header({ children: header }) },
+      footers: { default: new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ children: [PageNumber.CURRENT], font: FONT, size: 18 })] })] }) },
+      children,
+    }],
+  }));
+}
+
 // ---------------------------------------------------------------- PDF (timbrado)
 
 const A4_W = 210, A4_H = 297;

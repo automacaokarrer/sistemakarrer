@@ -4,12 +4,13 @@ import { api } from "./api";
 import type { ContestationData } from "../worker/contestation-data";
 import { assembleDraft } from "../worker/contestation-draft";
 import type { ThesisRow } from "../worker/contestation-theses-core";
-import { buildContestationDocx, downloadBlob, loadLetterhead } from "./contestation-export";
+import { buildContestationDocx, buildPieceDocx, downloadBlob, loadLetterhead } from "./contestation-export";
+import type { Piece } from "../shared/piece";
 
 const slug = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "caso";
 
 /** O que o usuário quer: o Word pronto para ler e corrigir. Os pontos a conferir vão num arquivo à parte, para nunca irem para o protocolo. */
-export function ContestationDownloads({ caseTitle, dataReviewed, data }: { caseTitle: string; dataReviewed: boolean; data: ContestationData }) {
+export function ContestationDownloads({ caseTitle, dataReviewed, data, piece }: { caseTitle: string; dataReviewed: boolean; data: ContestationData; piece?: Piece | null }) {
   const [busy, setBusy] = useState<"" | "word" | "points">("");
   const [message, setMessage] = useState("");
 
@@ -24,8 +25,12 @@ export function ContestationDownloads({ caseTitle, dataReviewed, data }: { caseT
   async function download(kind: "word" | "points") {
     setBusy(kind); setMessage("");
     try {
-      const assembled = await assemble();
-      if (kind === "word") {
+      // Peça inteira do Claude: vai direto para o Word. Sem ela, vale a minuta montada em blocos (casos antigos).
+      const assembled = piece ? { sections: [], pending: [] as Array<{ heading: string; what: string }> } : await assemble();
+      const points = piece ? piece.points : data.pendencies;
+      if (kind === "word" && piece) {
+        downloadBlob(await buildPieceDocx(`Contestação — ${caseTitle}`, piece.sections, await loadLetterhead()), `contestacao-${slug(caseTitle)}.docx`);
+      } else if (kind === "word") {
         const letterhead = await loadLetterhead();
         const subtitle = `${dataReviewed ? "" : "MINUTA NÃO CONFERIDA · "}${caseTitle} · gerada em ${new Date().toLocaleString("pt-BR")}`;
         downloadBlob(await buildContestationDocx({ title: `Contestação — ${caseTitle}`, subtitle, unchecked: !dataReviewed, sections: assembled.sections, reviewedBy: data.draft?.reviewedBy ?? null, letterhead }), `contestacao-${slug(caseTitle)}.docx`);
@@ -37,9 +42,8 @@ export function ContestationDownloads({ caseTitle, dataReviewed, data }: { caseT
           new Paragraph({ text: `Pontos a conferir — ${caseTitle}`, heading: HeadingLevel.HEADING_1 }),
           new Paragraph({ text: "Uso interno: não anexar ao processo." }),
           title("O que o Claude não conseguiu confirmar ou achou divergente"),
-          ...(data.pendencies.length ? data.pendencies.map(bullet) : [bullet("Nada apontado na leitura.")]),
-          title("O que falta completar na minuta"),
-          ...(assembled.pending.length ? assembled.pending.map((item) => bullet(`${item.heading}: ${item.what}`)) : [bullet("Nada pendente.")]),
+          ...(points.length ? points.map(bullet) : [bullet("Nada apontado na leitura.")]),
+          ...(piece ? [] : [title("O que falta completar na minuta"), ...(assembled.pending.length ? assembled.pending.map((item) => bullet(`${item.heading}: ${item.what}`)) : [bullet("Nada pendente.")])]),
         ] }] });
         downloadBlob(await Packer.toBlob(doc), `pontos-a-conferir-${slug(caseTitle)}.docx`);
       }

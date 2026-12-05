@@ -1,3 +1,4 @@
+import { ContestationModelsPanel } from "./ContestationModelsPanel";
 import { ContestationDownloads } from "./ContestationDownloads";
 import { BookOpenCheck, CheckCircle2, ClipboardCopy, FileSearch, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,7 +16,7 @@ import { DOC_TYPES, REQUIRED_DOCS, SECTIONS, docTypeLabel, type ContestationData
 type CaseStatus = "draft" | "awaiting_read" | "read";
 interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; updatedAt: string; files: number; reviewedAt: string | null }
 interface CaseFile { id: string; fileName: string; mime: string; size: number; pages: number; readPages: number; docType: string | null }
-interface CaseDetail extends Omit<CaseSummary, "files"> { reviewedByName: string | null; generationAt?: string | null; generationUrl?: string | null; files: CaseFile[]; data: ContestationData; missingFields: string[]; missingDocuments: string[] }
+interface CaseDetail extends Omit<CaseSummary, "files"> { reviewedByName: string | null; generationAt?: string | null; generationUrl?: string | null; piece?: import("../shared/piece").Piece | null; pieceAt?: string | null; files: CaseFile[]; data: ContestationData; missingFields: string[]; missingDocuments: string[] }
 
 const BASE = "/api/contestation-cases";
 const STATUS_LABEL: Record<CaseStatus, string> = { draft: "Reunindo documentos", awaiting_read: "Aguardando o Claude", read: "Dados extraídos" };
@@ -87,7 +88,7 @@ export function ContestationAgentPage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copied, setCopied] = useState(false);
   const [viewing, setViewing] = useState<FieldSource | null>(null);
-  const [view, setView] = useState<"cases" | "library">("cases");
+  const [view, setView] = useState<"cases" | "library" | "models">("cases");
   const nameRef = useRef<HTMLInputElement>(null);
   const uploadingRef = useRef(false);
   const dirtyRef = useRef(false);
@@ -256,8 +257,9 @@ export function ContestationAgentPage() {
     <div className="ct-views" role="tablist" aria-label="Área do agente">
       <button type="button" role="tab" aria-selected={view === "cases"} className={view === "cases" ? "active" : ""} onClick={() => setView("cases")}><FileText size={14} /> Casos</button>
       <button type="button" role="tab" aria-selected={view === "library"} className={view === "library" ? "active" : ""} onClick={() => setView("library")}><BookOpenCheck size={14} /> Biblioteca de teses</button>
+      <button type="button" role="tab" aria-selected={view === "models"} className={view === "models" ? "active" : ""} onClick={() => setView("models")}><FileText size={14} /> Modelos</button>
     </div>
-    {view === "library" ? <ContestationThesesPanel /> : <>
+    {view === "models" ? <ContestationModelsPanel /> : view === "library" ? <ContestationThesesPanel /> : <>
     {error && <p className="ia-error" role="alert">{error}</p>}
     {notice && <p className="ia-notice" role="status">{notice}</p>}
     <div className="ia-layout">
@@ -307,14 +309,14 @@ export function ContestationAgentPage() {
             </li>)}</ul>}
             <div className="ia-claude">
               {(() => {
-                const written = Object.keys(detail.data.draft?.claude ?? {}).length > 0;
+                const written = detail.piece ? !detail.generationAt || (detail.pieceAt ?? "") >= detail.generationAt : !detail.generationAt && Object.keys(detail.data.draft?.claude ?? {}).length > 0;
                 const recent = Boolean(detail.generationAt) && Date.now() - Date.parse(detail.generationAt!) < 30 * 60_000;
                 const running = recent && !written;
                 return <><div><strong>Gerar a contestação</strong>
-                  <p role="status">{running ? "Enviado ao Claude. Ele está lendo os documentos; os dados e a minuta aparecem aqui sozinhos (pode levar alguns minutos)."
-                    : written ? "Minuta recebida. Confira no passo 5 e baixe em Word. Ela sai marcada como não conferida até o advogado revisar."
-                    : detail.generationAt ? "O Claude foi acionado, mas a minuta ainda não chegou. Abra o acompanhamento ou gere de novo."
-                    : "Envie os documentos e clique em Gerar: o Claude lê, preenche os dados e escreve a minuta."}</p>
+                  <p role="status">{running ? "Enviado ao Claude. Ele está lendo os documentos e redigindo a peça; o Word aparece aqui sozinho (pode levar vários minutos)."
+                    : written ? "Contestação pronta. Baixe o Word abaixo para revisar."
+                    : detail.generationAt ? "O Claude foi acionado, mas a peça ainda não chegou. Abra o acompanhamento ou gere de novo."
+                    : "Envie os documentos e clique em Gerar: o Claude lê tudo e redige a contestação a partir dos modelos do escritório."}</p>
                   {detail.generationUrl && <a href={detail.generationUrl} target="_blank" rel="noreferrer">Acompanhar no Claude</a>}</div>
                   <div className="ia-claude-actions">
                     <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written ? "Gerar de novo" : "Gerar"}</button>
@@ -332,10 +334,10 @@ export function ContestationAgentPage() {
             </details>
           </section>
           {(() => {
-            const written = Object.keys(detail.data.draft?.claude ?? {}).length > 0;
+            const written = Boolean(detail.piece) || Object.keys(detail.data.draft?.claude ?? {}).length > 0;
             return <>
-              {written && <ContestationDownloads caseTitle={detail.title} dataReviewed={Boolean(detail.reviewedAt)} data={draft} />}
-              {hasData && <details className="ct-details" key={`${detail.id}-${written}`} open={!written || undefined}>
+              {written && <ContestationDownloads caseTitle={detail.title} dataReviewed={Boolean(detail.reviewedAt)} data={draft} piece={detail.piece} />}
+              {hasData && !detail.piece && <details className="ct-details" key={`${detail.id}-${written}`} open={!written || undefined}>
                 <summary>Ver dados, cálculo e conferência (opcional)</summary>
           {hasData && <section className="ia-panel ct-data">
             <header><div><span className="ia-step">Passo 3</span><h2>Dados extraídos</h2><small>{filled} de {totalFields} campos preenchidos{draft.requests.length ? ` · ${draft.requests.length} pedido(s) do autor` : ""}</small></div>

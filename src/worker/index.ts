@@ -180,6 +180,14 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     const initialPetition = routeMatch(pathname, /^\/api\/initial-cases\/([^/]+)\/petitions\/([^/]+)$/);
     if (method === "PATCH" && initialPetition) return updateInitialPetition(request, env, user, decodeURIComponent(initialPetition[1]), decodeURIComponent(initialPetition[2]));
   }
+  if (pathname.startsWith("/api/contestation-models")) {
+    requireAnyPermission(user, ["legal", "settings"]);
+    const models = await import("./contestation-piece");
+    if (pathname === "/api/contestation-models" && method === "GET") return models.listContestModels(env);
+    if (pathname === "/api/contestation-models" && method === "POST") return models.saveContestModel(request, env, user);
+    const model = routeMatch(pathname, /^\/api\/contestation-models\/([^/]+)$/);
+    if (model && method === "DELETE") return models.deleteContestModel(env, user, decodeURIComponent(model[1]));
+  }
   if (pathname === "/api/contestation-claude") {
     requireAnyPermission(user, ["legal", "settings"]);
     const claude = await import("./contestation-generate");
