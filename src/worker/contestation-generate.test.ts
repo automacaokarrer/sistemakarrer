@@ -20,6 +20,7 @@ async function setup(own: { url: string; token: string } | null) {
   sqlite.prepare("INSERT INTO contest_case_files (id, case_id, file_name, mime, size, r2_key, pages) VALUES ('f1', 'c1', 'a.pdf', 'application/pdf', 1, 'k', 1)").run();
   sqlite.prepare("INSERT INTO contest_case_pages (file_id, page_number, text) VALUES ('f1', 1, 'x')").run();
   if (own) sqlite.prepare("INSERT INTO user_claude_triggers (user_id, url_ciphertext, token_ciphertext, updated_at) VALUES ('u', ?, ?, 'x')").run(await encryptApiHubValue(env, own.url), await encryptApiHubValue(env, own.token));
+  sqlite.prepare("INSERT INTO contest_models (id, name, text) VALUES ('m', 'Modelo', 'texto')").run();
   return { sqlite, env, user: { id: "u", role: "admin", permissions: {} } as unknown as SessionUser };
 }
 
@@ -42,6 +43,13 @@ describe("botão Gerar da contestação", () => {
     const bad = await setup({ url: URL_OK, token: "t" });
     await expect(generateContestation(bad.env, bad.user, "c1", (async () => new Response("", { status: 401 })) as unknown as typeof fetch)).rejects.toThrow(/recusou o token/);
     expect(bad.sqlite.prepare("SELECT generation_requested_at AS at FROM contest_cases").get()).toEqual({ at: null });
+  });
+
+  it("sem modelos não dispara; limite atingido diz quando libera", async () => {
+    const { sqlite, env, user } = await setup({ url: URL_OK, token: "t" });
+    await expect(generateContestation(env, user, "c1", (async () => new Response("", { status: 429, headers: { "retry-after": "3600" } })) as unknown as typeof fetch)).rejects.toThrow(/LIMITE ATINGIDO.*Libera de novo/);
+    sqlite.prepare("DELETE FROM contest_models").run();
+    await expect(generateContestation(env, user, "c1", (async () => new Response()) as unknown as typeof fetch)).rejects.toThrow(/Cadastre os modelos/);
   });
 
   it("cada usuário dispara só a própria tarefa; o cadastro não devolve o token", async () => {

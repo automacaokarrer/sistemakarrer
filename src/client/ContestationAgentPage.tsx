@@ -1,3 +1,4 @@
+import { GenerationTimer } from "./GenerationTimer";
 import { ContestationModelsPanel } from "./ContestationModelsPanel";
 import { ContestationDownloads } from "./ContestationDownloads";
 import { BookOpenCheck, CheckCircle2, ClipboardCopy, FileSearch, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
@@ -248,11 +249,11 @@ export function ContestationAgentPage() {
   const hasData = Boolean(detail && (detail.status === "read" || filled > 0 || (draft?.requests.length ?? 0) > 0));
 
   return <div className="ia-agent ct-agent">
-    <div className="ia-agent-intro"><span className="ia-eyebrow">Ferramenta de defesa</span><h2>Contestação e <em>cálculo</em></h2><p>Suba os documentos do processo, peça ao Claude para ler e <b>confira cada dado com a página de origem</b>. Nesta etapa o sistema só extrai e organiza os dados: a minuta e o cálculo vêm nas próximas.</p></div>
+    <div className="ia-agent-intro"><span className="ia-eyebrow">Ferramenta de defesa</span><h2>Contestação e <em>cálculo</em></h2><p>Suba os documentos do processo e clique em <b>Gerar</b>: o Claude lê tudo e redige a contestação a partir dos modelos do escritório. Você baixa o Word e revisa.</p></div>
     <ol className="ia-steps" aria-label="Como funciona">
-      <li><span>1</span><strong>Suba os documentos</strong><small>Petição inicial, decisões, citação, contrato e relatório financeiro, em PDF ou foto.</small></li>
-      <li><span>2</span><strong>Peça ao Claude</strong><small>Cole o pedido no Claude. Ele lê os documentos e devolve os dados; eles aparecem aqui sozinhos.</small></li>
-      <li><span>3</span><strong>Confira os dados</strong><small>Cada dado mostra de onde veio. Corrija o que estiver errado e marque como conferido.</small></li>
+      <li><span>1</span><strong>Suba os documentos</strong><small>Petição inicial, decisões, citação, contrato, relatório financeiro e conversas, em PDF, Word, texto ou foto.</small></li>
+      <li><span>2</span><strong>Clique em Gerar</strong><small>O Claude lê os documentos e os modelos e escreve a peça inteira. O cronômetro mostra o andamento.</small></li>
+      <li><span>3</span><strong>Baixe e revise</strong><small>Baixe o Word e os pontos a conferir. Revise por inteiro antes de protocolar.</small></li>
     </ol>
     <div className="ct-views" role="tablist" aria-label="Área do agente">
       <button type="button" role="tab" aria-selected={view === "cases"} className={view === "cases" ? "active" : ""} onClick={() => setView("cases")}><FileText size={14} /> Casos</button>
@@ -312,11 +313,14 @@ export function ContestationAgentPage() {
                 const written = detail.piece ? !detail.generationAt || (detail.pieceAt ?? "") >= detail.generationAt : !detail.generationAt && Object.keys(detail.data.draft?.claude ?? {}).length > 0;
                 const recent = Boolean(detail.generationAt) && Date.now() - Date.parse(detail.generationAt!) < 30 * 60_000;
                 const running = recent && !written;
+                const stalled = Boolean(detail.generationAt) && !written && !recent;
                 return <><div><strong>Gerar a contestação</strong>
                   <p role="status">{running ? "Enviado ao Claude. Ele está lendo os documentos e redigindo a peça; o Word aparece aqui sozinho (pode levar vários minutos)."
                     : written ? "Contestação pronta. Baixe o Word abaixo para revisar."
                     : detail.generationAt ? "O Claude foi acionado, mas a peça ainda não chegou. Abra o acompanhamento ou gere de novo."
                     : "Envie os documentos e clique em Gerar: o Claude lê tudo e redige a contestação a partir dos modelos do escritório."}</p>
+                  <GenerationTimer startedAt={detail.generationAt} finishedAt={detail.pieceAt} running={running} />
+                  {stalled && <p role="alert" className="ct-slow">Esta geração expirou sem entregar a peça (mais de 30 minutos). Pode ter faltado cota no plano do Claude: confira no acompanhamento antes de gerar de novo.</p>}
                   {detail.generationUrl && <a href={detail.generationUrl} target="_blank" rel="noreferrer">Acompanhar no Claude</a>}</div>
                   <div className="ia-claude-actions">
                     <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written ? "Gerar de novo" : "Gerar"}</button>
@@ -336,7 +340,7 @@ export function ContestationAgentPage() {
           {(() => {
             const written = Boolean(detail.piece) || Object.keys(detail.data.draft?.claude ?? {}).length > 0;
             return <>
-              {written && <ContestationDownloads caseTitle={detail.title} dataReviewed={Boolean(detail.reviewedAt)} data={draft} piece={detail.piece} />}
+              {written && !(Boolean(detail.generationAt) && (detail.pieceAt ?? "") < detail.generationAt! && Date.now() - Date.parse(detail.generationAt!) < 30 * 60_000) && <ContestationDownloads caseTitle={detail.title} dataReviewed={Boolean(detail.reviewedAt)} data={draft} piece={detail.piece} />}
               {hasData && !detail.piece && <details className="ct-details" key={`${detail.id}-${written}`} open={!written || undefined}>
                 <summary>Ver dados, cálculo e conferência (opcional)</summary>
           {hasData && <section className="ia-panel ct-data">

@@ -24,6 +24,7 @@ test("contestação pronta: baixa o Word da peça inteira e cadastra modelos", a
   await page.locator(".ia-cases li button").first().click();
   const ready = page.locator(".ct-ready");
   await expect(ready).toContainText("Contestação pronta");
+  await expect(page.getByRole("timer")).toContainText("Gerado em 00:01");
   await expect(page.locator(".ct-details")).toHaveCount(0); // sem tela de conferência quando a peça está pronta
   const [word] = await Promise.all([page.waitForEvent("download"), ready.getByRole("button", { name: /Baixar contestação/ }).click()]);
   await word.saveAs(`tmp/peca-${info.project.name}.docx`);
@@ -33,4 +34,11 @@ test("contestação pronta: baixa o Word da peça inteira e cadastra modelos", a
   await expect.poll(() => posts.length).toBe(1);
   expect(posts[0]).toContain("tese tese");
   await expect(page.getByText("5 mil caracteres")).toBeVisible();
+  // Gerando: cronômetro correndo e a peça antiga não aparece como pronta.
+  detail.generationAt = new Date(Date.now() - 65_000).toISOString();
+  detail.pieceAt = new Date(Date.now() - 600_000).toISOString();
+  await page.getByRole("tab", { name: "Casos" }).click();
+  await expect(page.getByRole("timer")).toContainText(/Gerando há 01:/);
+  await expect(page.locator(".ct-ready")).toHaveCount(0);
+  await page.screenshot({ path: `test-results/gerando-${info.project.name}.png` });
 });

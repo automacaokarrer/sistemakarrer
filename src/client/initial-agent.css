@@ -418,3 +418,9 @@
 .ct-details { display: grid; gap: 14px; }
 .ct-details > summary { padding: 10px 2px; color: var(--theme-text-muted); font-size: 13px; font-weight: 700; cursor: pointer; }
 .ct-details > section { margin-top: 12px; }
+.ct-timer { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0; color: var(--theme-text-muted); font-size: 12px; }
+.ct-clock { display: inline-flex; gap: 6px; align-items: center; padding: 4px 12px; border: 1px solid var(--theme-border-strong); border-radius: 999px; font-weight: 700; }
+.ct-clock b { color: var(--theme-text-strong); font-size: 15px; font-variant-numeric: tabular-nums; }
+.ct-clock.running { border-color: var(--theme-accent); }
+.ct-slow { flex-basis: 100%; margin: 4px 0; color: #c0392f !important; font-weight: 700; font-size: 12px; }
+:root[data-theme="dark"] .ct-slow { color: #ff8b7e !important; }

@@ -1,3 +1,11 @@
+## 5/12/2026 (19) — Cronômetro e avisos de limite (local, aguardando publicação)
+
+Execução de 15:53: Claude parou por não haver modelos (comportamento correto; instruções novas já em uso). Feito: Gerar recusa sem modelos; cronômetro; contagem de gerações do dia; "LIMITE ATINGIDO" com horário de liberação quando o disparo devolve 429; aviso de geração expirada (30 min) e de demora (20 min); peça antiga escondida enquanto gera. Não há como ler a cota restante do plano. tsc ok, 615 unitários, 14 e2e.
+
+## 5/12/2026 (18) — Peça inteira PUBLICADA (5589fef8, commit 047d708); modelos ainda não carregados
+
+Migration 0099 aplicada. O envio automático dos 5 PDFs de Downloads foi recusado pela ferramenta do navegador (arquivos não compartilhados com a sessão); o responsável carrega pela aba Agentes → Contestação → Modelos. Falta também trocar as instruções da tarefa no Claude e testar. Rollback ac1616c6.
+
 ## 5/12/2026 (17) — Peça inteira implementada (local, aguardando publicação)
 
 Aprovado ("sim"). Migration 0099 (contest_models; piece_json/piece_at); contestation-piece.ts (regras, modelos, gravação sem lacunas); conector restrito com contestacao_instrucoes/ler_modelo/salvar_peca; aba "Modelos"; Word direto da peça + "Pontos a conferir"; tipos em src/shared/piece.ts. tsc ok, 614 unitários, 18 e2e. Depois de publicar: carregar os 5 modelos de Downloads (autorizado), usuário troca as instruções da tarefa, testar.

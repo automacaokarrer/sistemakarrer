@@ -14,7 +14,8 @@ const WAIT_MINUTES = 5;
 /** O próprio usuário vê se já cadastrou (nunca o endereço nem o token). */
 export async function getMyTrigger(env: AppEnv, user: SessionUser): Promise<Response> {
   const row = await env.DB.prepare("SELECT updated_at AS updatedAt FROM user_claude_triggers WHERE user_id = ?1").bind(user.id).first<{ updatedAt: string }>();
-  return json({ configured: Boolean(row), updatedAt: row?.updatedAt ?? null });
+  const today = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'contest_case.generate' AND actor_id = ?1 AND date(created_at, '-4 hours') = date('now', '-4 hours')").bind(user.id).first<{ n: number }>().catch(() => null);
+  return json({ configured: Boolean(row), updatedAt: row?.updatedAt ?? null, today: Number(today?.n ?? 0) });
 }
 
 export async function saveMyTrigger(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
@@ -42,6 +43,8 @@ export async function generateContestation(env: AppEnv, user: SessionUser, caseI
   const files = await env.DB.prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN (SELECT COUNT(*) FROM contest_case_pages p WHERE p.file_id = f.id) < f.pages THEN 1 ELSE 0 END) AS incomplete
     FROM contest_case_files f WHERE f.case_id = ?1`).bind(caseId).first<{ n: number; incomplete: number | null }>();
   if (!files?.n) throw new HttpError("Envie ao menos um documento antes de gerar.", 422);
+  const models = await env.DB.prepare("SELECT COUNT(*) AS n FROM contest_models").first<{ n: number }>();
+  if (!models?.n) throw new HttpError("Cadastre os modelos antes de gerar: aba \"Modelos\" → Adicionar modelos. Sem eles o Claude não redige.", 422);
   if (files.incomplete) throw new HttpError("Há documento que ainda não terminou de enviar. Aguarde ou envie de novo.", 422);
   // O disparo não tem proteção contra repetição: dois cliques criariam duas execuções.
   if (row.requestedAt && Date.now() - Date.parse(row.requestedAt) < WAIT_MINUTES * 60_000) throw new HttpError(`Este caso já foi enviado ao Claude há pouco. Aguarde ${WAIT_MINUTES} minutos antes de gerar de novo.`, 429);
@@ -72,7 +75,11 @@ export async function generateContestation(env: AppEnv, user: SessionUser, caseI
     console.error(JSON.stringify({ event: "contestation.fire_failed", status: response.status }));
     if (response.status === 401 || response.status === 403) return failed("O Claude recusou o token. Gere um novo na tarefa e atualize em \"Minha tarefa do Claude\".", 422);
     if (response.status === 404) return failed("A tarefa não foi encontrada no Claude. Confira a Fire URL em \"Minha tarefa do Claude\".", 422);
-    if (response.status === 429) return failed("Limite de disparos ou de uso da assinatura do Claude atingido. Tente mais tarde.", 429);
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get("retry-after"));
+      const when = Number.isFinite(seconds) && seconds > 0 ? ` Libera de novo por volta das ${new Date(Date.now() + seconds * 1000).toLocaleTimeString("pt-BR", { timeZone: "America/Manaus", hour: "2-digit", minute: "2-digit" })} (Manaus).` : " Tente mais tarde.";
+      return failed(`LIMITE ATINGIDO: a sua assinatura do Claude ou o limite de disparos esgotou por agora.${when}`, 429);
+    }
     return failed(`O Claude respondeu com erro (${response.status}). Tente de novo em instantes.`);
   }
   const payload = await response.json().catch(() => null) as { claude_code_session_url?: unknown } | null;
