@@ -83,3 +83,23 @@
 :root[data-theme="dark"] .process-linked-row.task-from-controladoria.task-row-todo, :root[data-theme="dark"] .process-linked-row.task-from-controladoria.task-row-in_progress { --ts-bg: #1a2444; --ts-bar: #6b8ff0; --ts-text: #e4ebff; }
 .task-controladoria-flag { justify-self: start; padding: 2px 9px; border-radius: 999px; background: #4a6fdc; color: #fff; font-size: 10px; font-style: normal; font-weight: 800; }
 :root[data-theme="dark"] .task-controladoria-flag { background: #6b8ff0; color: #0e1530; }
+
+/* Concluída: verde e riscada (agenda e processo). */
+.process-linked-row .process-task-title { font-style: normal; }
+.process-linked-row.task-row-done .process-task-title { text-decoration: line-through; }
+.calendar-event-row.calendar-event-done, .calendar-day-event-detail.calendar-event-done,
+.calendar-event-row.calendar-event-done:hover, .calendar-day-event-detail.calendar-event-done:hover { border-color: #7fbf8f !important; background: #e7f5ea !important; box-shadow: inset 4px 0 #2f8a4a !important; animation: none !important; }
+.calendar-event-done .calendar-event-open, .calendar-event-done .calendar-event-open span, .calendar-event-done .calendar-event-open strong, .calendar-event-done .calendar-event-open small,
+.calendar-event-done .calendar-event-confirm, .calendar-event-done .calendar-event-remove,
+.calendar-day-event-detail.calendar-event-done span, .calendar-day-event-detail.calendar-event-done strong, .calendar-day-event-detail.calendar-event-done small { color: #1f4f2d !important; }
+.calendar-event-done .calendar-event-open > strong, .calendar-day-event-detail.calendar-event-done > strong { text-decoration: line-through; }
+.calendar-event-done-tag, .calendar-event-partial-tag { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; padding: 1px 6px; border-radius: 999px; font-size: 8px; font-weight: 800; white-space: nowrap; vertical-align: middle; }
+.calendar-event-done-tag, .calendar-event-done .calendar-event-open span .calendar-event-done-tag, .calendar-day-event-detail.calendar-event-done span .calendar-event-done-tag { background: #2f8a4a; color: #fff !important; }
+.calendar-event-partial-tag { background: #e7f5ea; color: #1f4f2d !important; border: 1px solid #7fbf8f; }
+:root[data-theme="dark"] .calendar-event-row.calendar-event-done, :root[data-theme="dark"] .calendar-day-event-detail.calendar-event-done,
+:root[data-theme="dark"] .calendar-event-row.calendar-event-done:hover, :root[data-theme="dark"] .calendar-day-event-detail.calendar-event-done:hover { border-color: #4fb36f !important; background: #16301f !important; box-shadow: inset 4px 0 #4fb36f !important; }
+:root[data-theme="dark"] .calendar-event-done .calendar-event-open, :root[data-theme="dark"] .calendar-event-done .calendar-event-open span, :root[data-theme="dark"] .calendar-event-done .calendar-event-open strong, :root[data-theme="dark"] .calendar-event-done .calendar-event-open small,
+:root[data-theme="dark"] .calendar-event-done .calendar-event-confirm, :root[data-theme="dark"] .calendar-event-done .calendar-event-remove,
+:root[data-theme="dark"] .calendar-day-event-detail.calendar-event-done span, :root[data-theme="dark"] .calendar-day-event-detail.calendar-event-done strong, :root[data-theme="dark"] .calendar-day-event-detail.calendar-event-done small { color: #def5e5 !important; }
+:root[data-theme="dark"] .calendar-event-done .calendar-event-open span .calendar-event-done-tag, :root[data-theme="dark"] .calendar-day-event-detail.calendar-event-done span .calendar-event-done-tag { color: #fff !important; }
+.calendar-event-row .calendar-event-partial-tag { margin-left: 0; max-width: calc(100% - 14px); white-space: normal; line-height: 1.2; }

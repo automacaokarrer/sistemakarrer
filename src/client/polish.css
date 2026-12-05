@@ -2540,3 +2540,6 @@ body:has(.chat-layout) .sidebar .task-alert-launcher { bottom: auto; }
 .contract-stepper-quick button.selected { border-color: #3e8f4f; background: rgb(62 143 79 / 16%); color: #3e8f4f; }
 :root[data-theme="dark"] .contract-stepper-quick button.selected { border-color: #5fbf74; color: #8fe0a2; background: rgb(95 191 116 / 20%); }
 
+
+.bubble.other-channel { border: 1px dashed #c2a26e; }
+.message-channel-tag { margin-bottom: 4px; font-size: 10px; font-weight: 700; letter-spacing: .02em; opacity: .75; }

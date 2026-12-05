@@ -190,6 +190,26 @@ export async function createTask(request: Request, env: AppEnv, user: SessionUse
   return json({ task: { id } }, { status: 201 });
 }
 
+const AUTO_COMPLETED_NOTE = "Providência concluída automaticamente: todas as tarefas vinculadas foram finalizadas.";
+
+/** Tarefa reaberta: desfaz só a baixa automática. Baixa dada por uma pessoa na intimação permanece. */
+async function reopenPublicationsFromTask(env: AppEnv, user: SessionUser, taskId: string): Promise<void> {
+  const links = await env.DB.prepare("SELECT publication_id AS publicationId FROM publication_tasks WHERE task_id = ?1").bind(taskId).all<{ publicationId: string }>();
+  for (const { publicationId } of links.results) {
+    const publication = await env.DB.prepare("SELECT operational_status AS status FROM judicial_publications WHERE id = ?1").bind(publicationId).first<{ status: string }>();
+    if (publication?.status !== "completed") continue;
+    // Última ação que mudou a situação (comentários, redistribuição e afins não contam).
+    const last = await env.DB.prepare(`SELECT action_type AS actionType, observation FROM publication_actions
+      WHERE publication_id = ?1 AND (action_type IN ('completed', 'read') OR (action_type = 'status' AND situation IS NOT NULL))
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`).bind(publicationId).first<{ actionType: string; observation: string | null }>();
+    if (last?.actionType !== "completed" || last.observation !== AUTO_COMPLETED_NOTE) continue;
+    await env.DB.prepare("UPDATE judicial_publications SET operational_status = 'action_started', updated_at = ?1 WHERE id = ?2").bind(new Date().toISOString(), publicationId).run();
+    await env.DB.prepare(`INSERT INTO publication_actions (id, publication_id, actor_id, action_type, situation, observation)
+      VALUES (?1, ?2, ?3, 'status', 'action_started', ?4)`)
+      .bind(crypto.randomUUID(), publicationId, user.id, "Providência reaberta: uma tarefa vinculada a esta intimação voltou a ficar pendente.").run();
+  }
+}
+
 async function syncPublicationStatusFromTask(env: AppEnv, user: SessionUser, taskId: string): Promise<void> {
   const links = await env.DB.prepare("SELECT publication_id AS publicationId FROM publication_tasks WHERE task_id = ?1").bind(taskId).all<{ publicationId: string }>();
   for (const link of links.results) {
@@ -203,7 +223,7 @@ async function syncPublicationStatusFromTask(env: AppEnv, user: SessionUser, tas
       await env.DB.prepare("UPDATE judicial_publications SET operational_status = 'completed', updated_at = ?1 WHERE id = ?2").bind(now, publicationId).run();
       await env.DB.prepare(`INSERT INTO publication_actions (id, publication_id, actor_id, action_type, situation, observation)
         VALUES (?1, ?2, ?3, 'completed', 'completed', ?4)`)
-        .bind(crypto.randomUUID(), publicationId, user.id, "Providência concluída automaticamente: todas as tarefas vinculadas foram finalizadas.").run();
+        .bind(crypto.randomUUID(), publicationId, user.id, AUTO_COMPLETED_NOTE).run();
     } else if (pending && (publication.status === "new" || publication.status === "in_analysis")) {
       await env.DB.prepare("UPDATE judicial_publications SET operational_status = 'action_started', updated_at = ?1 WHERE id = ?2").bind(now, publicationId).run();
       await env.DB.prepare(`INSERT INTO publication_actions (id, publication_id, actor_id, action_type, situation, observation)
@@ -235,6 +255,7 @@ export async function updateTask(request: Request, env: AppEnv, user: SessionUse
     .bind(title, description, status, priority, assigneeId, dueAt, contactId, conversationId, processId, linkUrl, now, taskId).run();
   await audit(env, user, "task.update", "task", taskId, { status, priority });
   if (status === "done") await syncPublicationStatusFromTask(env, user, taskId);
+  else if (row.status === "done" && status !== "cancelled") await reopenPublicationsFromTask(env, user, taskId);
   return json({ ok: true });
 }
 

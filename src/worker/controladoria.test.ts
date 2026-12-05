@@ -388,3 +388,22 @@ describe("sugestão de responsável quando o advogado não está ligado a um usu
     expect(similarUser(["Maria Silva"], users)).toBeNull();
   });
 });
+
+describe("vencidos sem baixa: indício de cumprimento", () => {
+  it("marca só quem tem tarefa concluída no mesmo processo depois da publicação, sem dar baixa", async () => {
+    const { sqlite, add, call } = setup();
+    const before = new Date(Date.parse(`${manausDate()}T00:00:00Z`) - 3 * 86_400_000).toISOString().slice(0, 10);
+    const ids = [add({ due: before, published: "2026-01-10" }), add({ due: before, published: "2026-01-10" }), add({ due: before, published: "2026-01-10" })];
+    ids.forEach((id, index) => sqlite.prepare("UPDATE judicial_publications SET process_id = ? WHERE id = ?").run(`proc${index}`, id));
+    const task = (id: string, processId: string, completedAt: string) => sqlite.prepare("INSERT INTO tasks (id, process_id, title, status, priority, completed_at) VALUES (?, ?, 'Protocolar', 'done', 'normal', ?)").run(id, processId, completedAt);
+    task("t-depois", "proc0", "2026-01-12T15:00:00.000Z");
+    task("t-antes", "proc1", "2026-01-05T15:00:00.000Z");
+    const all = await call();
+    expect(all.lost).toMatchObject({ total: 3, comIndicio: 1, semIndicio: 2 });
+    const withEvidence = await call("?lostEvidence=com");
+    expect(withEvidence.lost.total).toBe(1);
+    expect(withEvidence.lost.items[0]).toMatchObject({ id: ids[0], indicio: { titulo: "Protocolar", em: "2026-01-12" } });
+    expect((await call("?lostEvidence=sem")).lost.total).toBe(2);
+    expect(all.kpis.perdidos).toBe(3);
+  });
+});

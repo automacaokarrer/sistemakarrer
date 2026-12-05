@@ -11,6 +11,8 @@ interface StalledProcess {
   activeParties: string[]; passiveParties: string[]; court: string | null; comarca: string | null; lastTitle: string | null;
   movementCount: number; publicationCount: number; classe: string | null; assunto: string | null; orgaoJulgador: string | null;
   responsibleSource?: "cadastro" | "tarefa" | "advogado" | null; lastDjenOn?: string | null; lastDatajudOn?: string | null; djenCheckedOn?: string | null; archived?: boolean;
+  diagnosis?: { situation: string; label: string; confidence: string; source: string | null; date: string | null; evidence: string | null; reviewedBy: string | null; reviewVerdict: string | null; detected: string } | null;
+  inSample?: boolean;
 }
 interface HistoryProgress { djenChecked?: number; totalWithCnj: number; synced: number; pending: number; failing: number; notFound: number; events: number; lastRunAt: string | null }
 interface StalledData {
@@ -19,6 +21,8 @@ interface StalledData {
   byResponsible: Array<{ id: string | null; name: string; total: number }>;
   pagination: { page: number; limit: number; total: number; pages: number };
   items: StalledProcess[];
+  situations?: Array<{ key: string; label: string; total: number }>; options?: Array<{ key: string; label: string }>;
+  sample?: { total: number; reviewed: number; correct: number }; unclassified?: number;
 }
 
 const DAY_OPTIONS = [15, 30, 60, 90, 180];
@@ -33,7 +37,9 @@ export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { on
   const [applied, setApplied] = useState("");
   const [responsibleId, setResponsibleId] = useState("");
   const [withoutTask, setWithoutTask] = useState(false);
-  const [scope, setScope] = useState<"historico" | "sem-registro" | "arquivados" | "todos">("historico");
+  const [scope, setScope] = useState<"historico" | "sem-registro" | "arquivados" | "todos" | "amostra">("historico");
+  const [situation, setSituation] = useState("");
+  const [classifying, setClassifying] = useState("");
   const [page, setPage] = useState(0);
   const [data, setData] = useState<StalledData | null>(null);
   const [error, setError] = useState("");
@@ -59,7 +65,7 @@ export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { on
   }
 
   useEffect(() => { const timer = window.setTimeout(() => setApplied(query.trim()), 350); return () => window.clearTimeout(timer); }, [query]);
-  useEffect(() => { setPage(0); }, [days, applied, responsibleId, withoutTask, scope]);
+  useEffect(() => { setPage(0); }, [days, applied, responsibleId, withoutTask, scope, situation]);
 
   const load = useCallback(async () => {
     const current = ++sequence.current;
@@ -70,6 +76,7 @@ export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { on
       if (applied) params.set("q", applied);
       if (responsibleId) params.set("responsibleId", responsibleId);
       if (withoutTask) params.set("withoutTask", "1");
+      if (situation) params.set("situation", situation);
       const result = await api<StalledData>(`/api/controladoria/stalled?${params.toString()}`);
       if (current !== sequence.current) return;
       if (!result || !result.kpis || !Array.isArray(result.items)) throw new Error("Resposta inesperada de Processos parados.");
@@ -79,9 +86,25 @@ export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { on
     } finally {
       if (current === sequence.current) setLoading(false);
     }
-  }, [days, applied, responsibleId, withoutTask, scope, page, reloadKey]);
+  }, [days, applied, responsibleId, withoutTask, scope, situation, page, reloadKey]);
   useEffect(() => { void load(); }, [load]);
 
+  async function classifyAll() {
+    setClassifying("Classificando...");
+    try {
+      let since: string | undefined;
+      let done = 0;
+      for (let round = 0; round < 60; round += 1) {
+        const result: { processed: number; remaining: number; since: string } = await api("/api/controladoria/diagnosis/run", { method: "POST", body: JSON.stringify({ since }) });
+        if (typeof result?.remaining !== "number") throw new Error("Resposta inesperada.");
+        since = result.since; done += result.processed;
+        setClassifying(`Classificando... ${done} de ${done + result.remaining}`);
+        if (!result.remaining || !result.processed) break;
+      }
+      setClassifying("Classificação atualizada.");
+      await load();
+    } catch (reason) { setClassifying(reason instanceof Error ? reason.message : "Não foi possível classificar."); }
+  }
   const kpis = data?.kpis;
   const filtersActive = Boolean(applied || responsibleId || withoutTask);
   return <div id="controladoria-panel" role="tabpanel" className="controladoria-tab-body" aria-label="Processos parados">
@@ -101,6 +124,19 @@ export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { on
     {kpis && typeof kpis.conferidosDjen === "number" && <p className={`controladoria-djen-check${kpis.conferidosDjen < kpis.parados ? " partial" : ""}`} role="status"><CircleAlert size={14} /> <span><b>{kpis.conferidosDjen} de {kpis.parados}</b> processos parados já conferidos no DJEN.{kpis.conferidosDjen < kpis.parados ? " Os demais ainda podem ter movimentação mais nova: confira o selo de cada um antes de afirmar que está parado." : ""}{progress && typeof progress.djenChecked === "number" ? ` Na base toda: ${progress.djenChecked.toLocaleString("pt-BR")} de ${progress.totalWithCnj.toLocaleString("pt-BR")}.` : ""}</span></p>}
 
     {error && <div className="client-notice error" role="alert">{error}</div>}
+
+    {data?.sample && <div className="card controladoria-diagnosis" aria-label="O que está acontecendo">
+      <div className="controladoria-diagnosis-head"><div><strong>O que está acontecendo</strong><small>Identificado nos movimentos do DataJud e nos textos do DJEN. <b>Confirmado</b> = código oficial do tribunal; <b>provável</b> = lido do texto; sem prova, fica "não identificado".</small></div>
+        <button type="button" className="outline" disabled={classifying.startsWith("Classificando")} onClick={() => void classifyAll()}><RefreshCw size={13} className={classifying.startsWith("Classificando") ? "spin" : ""} /> Classificar agora</button>
+        <button type="button" className={`outline${scope === "amostra" ? " active" : ""}`} onClick={() => { setSituation(""); setScope(scope === "amostra" ? "historico" : "amostra"); }}>Conferência da amostra ({data.sample.reviewed} de {data.sample.total})</button></div>
+      {classifying && <p role="status">{classifying}</p>}
+      {data.sample.reviewed > 0 && <p>Acerto medido na conferência: <b>{Math.round((data.sample.correct / data.sample.reviewed) * 100)}%</b> ({data.sample.correct} de {data.sample.reviewed} conferidos).</p>}
+      {Boolean(data.unclassified) && <p>{data.unclassified} processos ainda não classificados.</p>}
+      <div className="controladoria-evidence" role="group" aria-label="Filtrar por situação">
+        <button type="button" aria-pressed={!situation} className={situation ? "" : "active"} onClick={() => setSituation("")}>Todas</button>
+        {data.situations?.map((entry) => <button type="button" key={entry.key} aria-pressed={situation === entry.key} className={situation === entry.key ? "active" : ""} onClick={() => setSituation(entry.key)}>{entry.label} <b>{entry.total}</b></button>)}
+      </div>
+    </div>}
 
     <div className="controladoria-kpis controladoria-kpis-4" aria-label="Indicadores">
       <StalledKpi label="Parados (com histórico)" value={kpis?.parados} hint={`última movimentação há ${days}+ dias`} onClick={() => setScope("historico")} active={scope === "historico"} />
@@ -124,8 +160,8 @@ export function StalledTab({ onOpenProcess, canRunHistory, reloadKey = 0 }: { on
     </div>
 
     <div className="card controladoria-block">
-      <header className="controladoria-block-head"><div><h2>Processos <b>{data?.pagination.total ?? 0}</b></h2><small>Do mais parado para o menos parado.</small></div>{loading && <LoaderCircle className="spin" size={18} />}</header>
-      {data?.items.length ? <div className="controladoria-stalled-list">{data.items.map((item) => <StalledCard key={item.id} item={item} onOpen={onOpenProcess} onRefreshed={() => { void load(); void loadProgress(); }} />)}</div>
+      <header className="controladoria-block-head"><div><h2>Processos <b>{data?.pagination.total ?? 0}</b></h2><small>{scope === "amostra" ? "Amostra para conferência: abra o processo e diga se a situação confere." : "Do parado há menos tempo para o parado há mais tempo."}</small></div>{loading && <LoaderCircle className="spin" size={18} />}</header>
+      {data?.items.length ? <div className="controladoria-stalled-list">{data.items.map((item) => <StalledCard key={item.id} item={item} options={data.options ?? []} reviewing={scope === "amostra"} onOpen={onOpenProcess} onRefreshed={() => { void load(); void loadProgress(); }} />)}</div>
         : <p className="controladoria-empty">{loading ? "Carregando..." : filtersActive ? "Nenhum processo parado com estes filtros." : scope === "historico" ? `Nenhum processo com histórico está parado há ${days} dias ou mais.` : `Nenhum processo nesta seleção.`}</p>}
       {data && <Pager page={page} total={data.pagination.total} size={PAGE_SIZE} onPage={setPage} />}
     </div>
@@ -192,7 +228,37 @@ function MovementsPanel({ processId, hasCnj, onRefreshed }: { processId: string;
   </div>;
 }
 
-function StalledCard({ item, onOpen, onRefreshed }: { item: StalledProcess; onOpen?: (processId: string) => void; onRefreshed: () => void }) {
+const CONFIDENCE_LABEL: Record<string, string> = { confirmado: "Confirmado", provavel: "Provável", conferido: "Conferido pela equipe", nenhuma: "Sem prova" };
+
+function DiagnosisBox({ item, options, reviewing, onReviewed }: { item: StalledProcess; options: Array<{ key: string; label: string }>; reviewing: boolean; onReviewed: () => void }) {
+  const [wrong, setWrong] = useState(false);
+  const [situation, setSituation] = useState("");
+  const [note, setNote] = useState("");
+  const [message, setMessage] = useState("");
+  const diagnosis = item.diagnosis;
+  if (!diagnosis) return null;
+  async function send(verdict: "correct" | "wrong") {
+    setMessage("Salvando...");
+    try {
+      await api("/api/controladoria/diagnosis/review", { method: "POST", body: JSON.stringify({ processId: item.id, verdict, situation: verdict === "wrong" ? situation : undefined, note }) });
+      setMessage(""); setWrong(false); onReviewed();
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : "Não foi possível salvar."); }
+  }
+  return <div className={`controladoria-situation is-${diagnosis.confidence}`}>
+    <p><b>{diagnosis.label}</b> <em>{CONFIDENCE_LABEL[diagnosis.confidence] ?? diagnosis.confidence}</em>{diagnosis.reviewVerdict === "wrong" ? <small>corrigido por {diagnosis.reviewedBy ?? "equipe"} (o sistema tinha lido "{diagnosis.detected}")</small> : diagnosis.reviewedBy ? <small>conferido por {diagnosis.reviewedBy}</small> : null}</p>
+    {diagnosis.evidence && <small className="proof">Prova{diagnosis.source ? ` (${diagnosis.source}` : ""}{diagnosis.source && diagnosis.date ? `, ${isoLabel(diagnosis.date)}` : ""}{diagnosis.source ? ")" : ""}: “{diagnosis.evidence.slice(0, 260)}”</small>}
+    {reviewing && <div className="controladoria-review">
+      <button type="button" onClick={() => void send("correct")}>Confere</button>
+      <button type="button" aria-expanded={wrong} onClick={() => setWrong((value) => !value)}>Não confere</button>
+      {wrong && <><select aria-label="Situação correta" value={situation} onChange={(event) => setSituation(event.target.value)}><option value="">Situação correta...</option>{options.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}</select>
+        <input aria-label="Observação" placeholder="Observação (opcional)" value={note} onChange={(event) => setNote(event.target.value)} />
+        <button type="button" disabled={!situation} onClick={() => void send("wrong")}>Salvar correção</button></>}
+      {message && <span role="status">{message}</span>}
+    </div>}
+  </div>;
+}
+
+function StalledCard({ item, options, reviewing, onOpen, onRefreshed }: { item: StalledProcess; options: Array<{ key: string; label: string }>; reviewing: boolean; onOpen?: (processId: string) => void; onRefreshed: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const level = severity(item.stalledDays);
   const progress = [item.phase, item.stage, item.situation].filter(Boolean).join(" · ");
@@ -208,6 +274,7 @@ function StalledCard({ item, onOpen, onRefreshed }: { item: StalledProcess; onOp
       <p className="controladoria-stalled-meta"><CalendarClock size={13} /> {item.neverMoved ? <>Nenhuma movimentação desde o cadastro ({isoLabel(item.lastActivityOn)})</> : <>{KIND_LABEL[item.lastActivityKind]}: <b>{isoLabel(item.lastActivityOn)}</b>{item.lastTitle && item.lastActivityKind === "linha do tempo" ? <> — {item.lastTitle}</> : null}</>}</p>
       {item.djenCheckedOn !== undefined && <p className="controladoria-stalled-meta sources"><Landmark size={13} /> <span>DJEN: <b>{item.lastDjenOn ? isoLabel(item.lastDjenOn) : "nada encontrado"}</b> · DataJud: <b>{item.lastDatajudOn ? isoLabel(item.lastDatajudOn) : "sem dados"}</b></span>
         <em className={item.djenCheckedOn ? "ok" : "pending"}>{item.djenCheckedOn ? `Conferido no DJEN em ${isoLabel(item.djenCheckedOn)}` : "DJEN ainda não conferido"}</em>{item.archived && <em className="archived">Arquivado no tribunal</em>}</p>}
+      <DiagnosisBox item={item} options={options} reviewing={reviewing} onReviewed={onRefreshed} />
       <div className="controladoria-stalled-tags">
         <span className="who"><User size={12} /> {item.responsible ? `${item.responsible}${item.responsibleSource === "tarefa" ? " (pela tarefa)" : item.responsibleSource === "advogado" ? " (advogado do processo)" : ""}` : "Sem responsável"}</span>
         {item.lawyers.length > 0 && item.responsibleSource !== "advogado" && <span>{item.lawyers.slice(0, 2).join(", ")}{item.lawyers.length > 2 ? ` +${item.lawyers.length - 2}` : ""}</span>}

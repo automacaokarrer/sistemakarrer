@@ -23,7 +23,7 @@ for (const theme of ["dark", "light"] as const) {
         body = {
           today: "2026-11-28", kpis: { intimacoesDoDia: 0, venceHoje: 0, venceAmanha: 0, abertos: 23, perdidos: 25, audiencias7d: 0 },
           month: { ref: "2026-11", total: 23, days: [{ date: "2026-11-30", open: 23, done: 0 }] },
-          selectedDay: { date: "2026-11-30", items: dayAll }, lost: { total: 25, items: lostAll.slice(offset, offset + 10) }, responsaveis: [],
+          selectedDay: { date: "2026-11-30", items: dayAll }, lost: url.searchParams.get("lostEvidence") === "com" ? { total: 1, items: [{ ...lostAll[0], indicio: { titulo: "Protocolar embargos", em: "2026-11-19", responsavel: "Andrezza" } }], comIndicio: 1, semIndicio: 24 } : { total: 25, items: lostAll.slice(offset, offset + 10), comIndicio: 1, semIndicio: 24 }, responsaveis: [],
           chegadas: { dia: "2026-11-28", hoje: true, total: 0, itens: [] }, filtros: { tribunais: [], tipos: [] }, regras: { sugeridasNaoValidadas: 0 },
         };
       }
@@ -64,6 +64,11 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.locator(".controladoria-row.lost")).toHaveCount(5);
     // Trocar de página não perde a do outro bloco.
     await expect(pagers.first()).toContainText("21–23 de 23");
+
+    await page.getByRole("button", { name: /Com indício de cumprimento/ }).click();
+    await expect(page.locator(".controladoria-row.lost")).toHaveCount(1);
+    await expect(page.locator(".controladoria-indicio")).toContainText("Protocolar embargos");
+    await page.locator(".controladoria-evidence").locator("..").screenshot({ path: `test-results/vencidos-${theme}-${info.project.name}.png` });
 
     // Modal enriquecido (volta ao dia página 1 para abrir o item d1).
     await pagers.first().getByRole("button", { name: "1", exact: true }).click();

@@ -5,6 +5,7 @@
  */
 import { HttpError, json, readJson } from "./http";
 import { audit } from "./repository";
+import { SITUATIONS, Situation } from "./process-diagnosis";
 import { manausDate } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -24,6 +25,9 @@ export interface StalledProcess {
   lastDjenOn: string | null; lastDatajudOn: string | null; djenCheckedOn: string | null;
   /** O último lançamento do tribunal é o arquivamento/baixa: não é "processo parado". */
   archived: boolean;
+  /** O que está acontecendo, com a prova; nulo enquanto não classificado. */
+  diagnosis: { situation: Situation; label: string; confidence: string; source: string | null; date: string | null; evidence: string | null; reviewedBy: string | null; reviewVerdict: string | null; detected: string } | null;
+  inSample: boolean;
 }
 
 interface Row {
@@ -32,6 +36,8 @@ interface Row {
   timelineOn: string | null; publicationOn: string | null; openTasks: number; nextTaskTitle: string | null; nextTaskDueAt: string | null;
   activeNames: string | null; passiveNames: string | null; court: string | null; comarca: string | null; lastTitle: string | null; movementCount: number; publicationCount: number;
   djClasse: string | null; djAssuntos: string | null; djOrgao: string | null;
+  dgSituation?: string | null; dgConfidence?: string | null; dgSource?: string | null; dgDate?: string | null; dgEvidence?: string | null; dgSample?: number | null;
+  dgVerdict?: string | null; dgReviewOf?: string | null; dgReviewSituation?: string | null; dgReviewer?: string | null;
   taskAssigneeId?: string | null; taskAssigneeName?: string | null; djenOn?: string | null; datajudOn?: string | null; djenCheckedAt?: string | null;
 }
 
@@ -66,7 +72,20 @@ export function stalledText(months: number, days: number): string {
   return [monthPart, dayPart].filter(Boolean).join(" e ");
 }
 
+/** A conferência da equipe vale enquanto a classificação automática continuar sendo a mesma que foi conferida. */
+function diagnosisOf(row: Row): StalledProcess["diagnosis"] {
+  if (!row.dgSituation || !(row.dgSituation in SITUATIONS)) return null;
+  const reviewed = Boolean(row.dgVerdict) && row.dgReviewOf === row.dgSituation;
+  const situation = (reviewed && row.dgVerdict === "wrong" && row.dgReviewSituation ? row.dgReviewSituation : row.dgSituation) as Situation;
+  return {
+    situation, label: SITUATIONS[situation], confidence: reviewed ? "conferido" : row.dgConfidence ?? "nenhuma",
+    source: row.dgSource ?? null, date: row.dgDate ?? null, evidence: row.dgEvidence ?? null,
+    reviewedBy: reviewed ? row.dgReviewer ?? null : null, reviewVerdict: reviewed ? row.dgVerdict ?? null : null, detected: SITUATIONS[row.dgSituation as Situation],
+  };
+}
+
 export function toStalled(row: Row, today: string): StalledProcess {
+  const diagnosis = diagnosisOf(row);
   const timeline = row.timelineOn?.slice(0, 10) ?? null;
   const publication = row.publicationOn?.slice(0, 10) ?? null;
   let lastActivityOn = row.createdOn.slice(0, 10);
@@ -82,7 +101,8 @@ export function toStalled(row: Row, today: string): StalledProcess {
     id: row.id, internalCode: row.internalCode, cnj: row.cnj, title: row.title, clientNames: row.clientNames, responsible: owner.name, responsibleId: owner.id,
     responsibleSource: owner.source, lastDjenOn: latest(row.djenOn, publication), lastDatajudOn: latest(row.datajudOn), djenCheckedOn: latest(row.djenCheckedAt),
     // Intimação posterior ao arquivamento reabre a questão: aí volta a contar como parado.
-    archived: kind === "linha do tempo" && ARCHIVED_TITLE.test((row.lastTitle ?? "").trim()),
+    archived: diagnosis?.situation === "arquivado" && diagnosis.confidence !== "provavel" ? true : diagnosis?.confidence === "conferido" ? false : kind === "linha do tempo" && ARCHIVED_TITLE.test((row.lastTitle ?? "").trim()),
+    diagnosis, inSample: Boolean(row.dgSample),
     phase: row.phase, stage: row.stage, situation: row.situation, lawyers,
     lastActivityOn, lastActivityKind: kind, stalledDays: daysBetween(lastActivityOn, today), stalledMonths: monthsAndDays(lastActivityOn, today).months, stalledRestDays: monthsAndDays(lastActivityOn, today).days, neverMoved: kind === "cadastro",
     openTasks: Number(row.openTasks ?? 0), nextTask: row.nextTaskTitle ? { title: row.nextTaskTitle, dueAt: row.nextTaskDueAt } : null,
@@ -98,7 +118,9 @@ export async function loadStalledProcesses(env: AppEnv, today: string): Promise<
 }
 
 async function loadStalledRows(env: AppEnv): Promise<Row[]> {
-  const rows = await env.DB.prepare(`SELECT p.id, p.internal_code AS internalCode, p.cnj_number AS cnj, p.title, p.phase, p.stage, p.situation,
+  const rows = await env.DB.prepare(`SELECT dg.situation AS dgSituation, dg.confidence AS dgConfidence, dg.source AS dgSource, dg.evidence_date AS dgDate, dg.evidence AS dgEvidence, dg.sample AS dgSample,
+      dg.review_verdict AS dgVerdict, dg.review_of AS dgReviewOf, dg.review_situation AS dgReviewSituation, (SELECT ru.name FROM users ru WHERE ru.id = dg.reviewed_by) AS dgReviewer,
+      p.id, p.internal_code AS internalCode, p.cnj_number AS cnj, p.title, p.phase, p.stage, p.situation,
       p.responsible_user_id AS responsibleId, u.name AS responsible, substr(p.created_at, 1, 10) AS createdOn,
       (SELECT GROUP_CONCAT(pp.name, ', ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'client') AS clientNames,
       (SELECT GROUP_CONCAT(ml.full_name, '|') FROM process_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.process_id = p.id) AS lawyerNames,
@@ -121,7 +143,7 @@ async function loadStalledRows(env: AppEnv): Promise<Row[]> {
       (SELECT COUNT(*) FROM tasks t WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled')) AS openTasks,
       (SELECT t.title FROM tasks t WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled') ORDER BY t.due_at IS NULL, t.due_at ASC LIMIT 1) AS nextTaskTitle,
       (SELECT t.due_at FROM tasks t WHERE t.process_id = p.id AND t.status NOT IN ('done', 'cancelled') ORDER BY t.due_at IS NULL, t.due_at ASC LIMIT 1) AS nextTaskDueAt
-    FROM legal_processes p LEFT JOIN users u ON u.id = p.responsible_user_id WHERE p.status = 'active' LIMIT 5000`).all<Row>();
+    FROM legal_processes p LEFT JOIN users u ON u.id = p.responsible_user_id LEFT JOIN process_diagnosis dg ON dg.process_id = p.id WHERE p.status = 'active' LIMIT 5000`).all<Row>();
   return rows.results ?? [];
 }
 
@@ -135,15 +157,18 @@ export async function controladoriaStalled(env: AppEnv, _user: SessionUser, url:
   // Em produção (29/11/2026) 2.307 dos 2.628 processos ativos NÃO têm nenhum registro (importados sem histórico): misturá-los esconderia
   // os que de fato pararam. Por padrão só entram os que TÊM histórico; "sem-registro" e "todos" são escolhas explícitas.
   const rawScope = url.searchParams.get("scope");
-  const scope = rawScope === "sem-registro" || rawScope === "todos" || rawScope === "arquivados" ? rawScope : "historico";
+  const scope = rawScope === "sem-registro" || rawScope === "todos" || rawScope === "arquivados" || rawScope === "amostra" ? rawScope : "historico";
+  const situation = (url.searchParams.get("situation") ?? "").trim();
   const page = Math.max(1, Math.min(Number(url.searchParams.get("page") ?? 1) || 1, 500));
 
   const everyoneRows = await loadStalledRows(env);
 
 
-  const everyone = everyoneRows.map((row) => toStalled(row, today)).filter((item) => item.stalledDays >= days);
+  const classified = everyoneRows.map((row) => toStalled(row, today));
+  const sample = classified.filter((item) => item.inSample);
+  const everyone = classified.filter((item) => item.stalledDays >= days);
   const stalledOnes = everyone.filter((item) => !item.neverMoved && !item.archived);
-  const all = scope === "todos" ? everyone : scope === "sem-registro" ? everyone.filter((item) => item.neverMoved) : scope === "arquivados" ? everyone.filter((item) => item.archived) : stalledOnes;
+  const all = scope === "amostra" ? sample : scope === "todos" ? everyone : scope === "sem-registro" ? everyone.filter((item) => item.neverMoved) : scope === "arquivados" ? everyone.filter((item) => item.archived) : stalledOnes;
   const byResponsible = new Map<string, { id: string | null; name: string; total: number }>();
   for (const item of all) {
     const key = item.responsibleId ?? "none";
@@ -151,13 +176,15 @@ export async function controladoriaStalled(env: AppEnv, _user: SessionUser, url:
     entry.total += 1;
     byResponsible.set(key, entry);
   }
+  const situations = (Object.keys(SITUATIONS) as Situation[]).map((key) => ({ key, label: SITUATIONS[key], total: all.filter((item) => item.diagnosis?.situation === key).length })).filter((entry) => entry.total);
   const matches = (item: StalledProcess): boolean => {
+    if (situation && item.diagnosis?.situation !== situation) return false;
     if (responsibleId && (responsibleId === "none" ? item.responsibleId : item.responsibleId !== responsibleId)) return false;
     if (withoutTask && item.openTasks > 0) return false;
     if (query && !`${item.internalCode} ${item.cnj ?? ""} ${item.cnj?.replace(/\D/g, "") ?? ""} ${item.title} ${item.clientNames ?? ""}`.toLowerCase().includes(query)) return false;
     return true;
   };
-  const filtered = all.filter(matches).sort((a, b) => b.stalledDays - a.stalledDays || a.internalCode.localeCompare(b.internalCode));
+  const filtered = all.filter(matches).sort((a, b) => a.stalledDays - b.stalledDays || a.internalCode.localeCompare(b.internalCode));
   return json({
     today, days, scope,
     kpis: {
@@ -168,6 +195,9 @@ export async function controladoriaStalled(env: AppEnv, _user: SessionUser, url:
       maisDe90: all.filter((item) => item.stalledDays >= 90).length,
       nuncaMovimentados: everyone.filter((item) => item.neverMoved).length,
     },
+    situations, options: Object.entries(SITUATIONS).map(([key, label]) => ({ key, label })),
+    sample: { total: sample.length, reviewed: sample.filter((item) => item.diagnosis?.reviewVerdict).length, correct: sample.filter((item) => item.diagnosis?.reviewVerdict === "correct").length },
+    unclassified: classified.filter((item) => !item.diagnosis).length,
     byResponsible: [...byResponsible.values()].sort((a, b) => b.total - a.total),
     pagination: { page, limit: STALLED_PAGE_SIZE, total: filtered.length, pages: Math.max(1, Math.ceil(filtered.length / STALLED_PAGE_SIZE)) },
     items: filtered.slice((page - 1) * STALLED_PAGE_SIZE, page * STALLED_PAGE_SIZE),

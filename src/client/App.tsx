@@ -68,9 +68,11 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import React, { ClipboardEvent, DragEvent, FocusEvent, FormEvent, forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { ClipboardEvent, DragEvent, FocusEvent, FormEvent, forwardRef, Fragment, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazyPage, PageBoundary } from "./lazy-page";
 import { createPortal } from "react-dom";
 import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, initials, NETWORK_ERROR } from "./api";
+import { dayLabel, withinLoaded } from "./chat-timeline";
 import { matchesSearch } from "./search";
 import { MAX_TOP_LEVEL_FOLDERS, MAX_TOTAL_FILES, uploadFolderEntries, type DroppedEntry } from "./drive-folder-upload";
 import { leadStageColor, leadStageLabel, leadStageOptions, leadStageValue } from "./types";
@@ -105,14 +107,14 @@ const urlPattern = /https?:\/\/[^\s<>]+/gi;
 const trailingUrlPunctuation = /[),.!?;:]+$/;
 const linkPreviewCache = new Map<string, Promise<LinkPreviewData | null>>();
 // Páginas pesadas fora do atendimento carregam sob demanda: o primeiro carregamento (login/chat) baixa bem menos JavaScript.
-const ControladoriaPage = lazy(() => import("./ControladoriaPage").then((module) => ({ default: module.ControladoriaPage })));
-const PublicationsPage = lazy(() => import("./PublicationsPage").then((module) => ({ default: module.PublicationsPage })));
-const ProcessesPage = lazy(() => import("./ProcessesPage").then((module) => ({ default: module.ProcessesPage })));
-const LegalPage = lazy(() => import("./LegalPage").then((module) => ({ default: module.LegalPage })));
-const AgentsPage = lazy(() => import("./AgentsPage").then((module) => ({ default: module.AgentsPage })));
-const ContractsPage = lazy(() => import("./ContractsPage").then((module) => ({ default: module.ContractsPage })));
-const ApiHubPage = lazy(() => import("./ApiHubPage").then((module) => ({ default: module.ApiHubPage })));
-const AccessoryProcessesPage = lazy(() => import("./AccessoryProcessesPage").then((module) => ({ default: module.AccessoryProcessesPage })));
+const ControladoriaPage = lazyPage(() => import("./ControladoriaPage").then((module) => ({ default: module.ControladoriaPage })));
+const PublicationsPage = lazyPage(() => import("./PublicationsPage").then((module) => ({ default: module.PublicationsPage })));
+const ProcessesPage = lazyPage(() => import("./ProcessesPage").then((module) => ({ default: module.ProcessesPage })));
+const LegalPage = lazyPage(() => import("./LegalPage").then((module) => ({ default: module.LegalPage })));
+const AgentsPage = lazyPage(() => import("./AgentsPage").then((module) => ({ default: module.AgentsPage })));
+const ContractsPage = lazyPage(() => import("./ContractsPage").then((module) => ({ default: module.ContractsPage })));
+const ApiHubPage = lazyPage(() => import("./ApiHubPage").then((module) => ({ default: module.ApiHubPage })));
+const AccessoryProcessesPage = lazyPage(() => import("./AccessoryProcessesPage").then((module) => ({ default: module.AccessoryProcessesPage })));
 
 const dashboardViews = new Set<View>(["welcome", "chat", "leads", "contracts", "clients", "processes", "accessory", "drive", "calendar", "tasks", "publications", "controladoria", "legal", "agents", "settings", "activity", "api-hub"]);
 
@@ -547,6 +549,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
     <div className="app-shell">
       <Sidebar view={view} user={user} unread={conversations.filter((item) => !item.lostAt).reduce((sum, item) => sum + item.unreadCount, 0)} teamUnread={teamUnread} teamMentions={teamMentions} teamChatOpen={teamChatOpen} onTeamChat={() => setTeamChatOpen((current) => !current)} onNavigate={navigate} onLogout={logout} />
       <main className="workspace">
+        <PageBoundary key={view}>
         <Suspense fallback={<div className="page-loader"><LoaderCircle className="spin" /> Carregando...</div>}>
         {loading ? <div className="page-loader"><LoaderCircle className="spin" /> Carregando atendimento...</div> : null}
         {view === "welcome" && <WelcomePage user={user} onNavigate={navigate} />}
@@ -568,6 +571,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "activity" && user.role === "admin" && <ActivityPage />}
         {view === "api-hub" && user.role === "admin" && <ApiHubPage currentUser={user} />}
         </Suspense>
+        </PageBoundary>
       </main>
       <TeamChat user={user} open={teamChatOpen} onClose={() => setTeamChatOpen(false)} onCounts={updateTeamCounts} />
       <TaskAlertPopup user={user} onOpenTasks={() => navigate("tasks")} />
@@ -1128,7 +1132,7 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
     setHasMore(false);
     setSendError("");
     try {
-      const data = await api<{ messages: Message[]; hasMore: boolean; nextCursor: string | null }>(`/api/conversations/${conversation.id}/messages?limit=40`);
+      const data = await api<{ messages: Message[]; hasMore: boolean; nextCursor: string | null }>(`/api/conversations/${conversation.id}/messages?limit=40&history=all`);
       setMessages(data.messages);
       messagesCache.set(conversation.id, data.messages);
       setHasMore(data.hasMore);
@@ -1163,7 +1167,7 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
     const previousHeight = pane?.scrollHeight ?? 0;
     const previousTop = pane?.scrollTop ?? 0;
     try {
-      const data = await api<{ messages: Message[]; hasMore: boolean; nextCursor: string | null }>(`/api/conversations/${conversation.id}/messages?limit=40&before=${encodeURIComponent(nextCursor)}`);
+      const data = await api<{ messages: Message[]; hasMore: boolean; nextCursor: string | null }>(`/api/conversations/${conversation.id}/messages?limit=40&history=all&before=${encodeURIComponent(nextCursor)}`);
       setMessages((current) => {
         const known = new Set(current.map((message) => message.id));
         return [...data.messages.filter((message) => !known.has(message.id)), ...current];
@@ -1183,7 +1187,7 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
 
   const syncRecentMessages = useCallback(async () => {
     if (document.visibilityState !== "visible") return;
-    const data = await api<{ messages: Message[] }>(`/api/conversations/${conversation.id}/messages?limit=40`);
+    const data = await api<{ messages: Message[] }>(`/api/conversations/${conversation.id}/messages?limit=40&history=all`);
     setMessages((current) => {
       const byId = new Map(current.map((message) => [message.id, message]));
       for (const message of data.messages) byId.set(message.id, message);
@@ -1539,11 +1543,16 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
   const timeline = useMemo(() => {
     const items: Array<{ key: string; createdAt: string; message?: Message; assignment?: AssignmentEvent; entry?: ConversationEntryEvent }> = [
       ...messages.map((message) => ({ key: "message:" + message.id, createdAt: message.createdAt, message })),
-      ...assignmentEvents.map((assignment) => ({ key: "assignment:" + assignment.id, createdAt: assignment.createdAt, assignment })),
-      ...entryEvents.map((entry) => ({ key: "entry:" + entry.id, createdAt: entry.createdAt, entry })),
+      ...withinLoaded(assignmentEvents, messages[0]?.createdAt, hasMore).map((assignment) => ({ key: "assignment:" + assignment.id, createdAt: assignment.createdAt, assignment })),
+      ...withinLoaded(entryEvents, messages[0]?.createdAt, hasMore).map((entry) => ({ key: "entry:" + entry.id, createdAt: entry.createdAt, entry })),
     ];
     return items.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-  }, [messages, assignmentEvents, entryEvents]);
+  }, [messages, assignmentEvents, entryEvents, hasMore]);
+  // Se o que veio não enche a tela não há o que rolar: busca o trecho anterior sozinho.
+  useEffect(() => {
+    const pane = messagesRef.current;
+    if (!loading && hasMore && pane && pane.clientHeight > 0 && pane.scrollHeight <= pane.clientHeight) void loadOlderMessages();
+  }, [timeline, loading, hasMore, loadOlderMessages]);
 
   return (
     <div className={`conversation-panel ${tagModal || statusFlowModal ? "modal-open" : ""}`}>
@@ -1569,12 +1578,14 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
       <div ref={messagesRef} className="messages" onLoadCapture={() => { if (stickToBottomRef.current) pinToBottom(); }} onScroll={(event) => { const pane = event.currentTarget; stickToBottomRef.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80; if (pane.scrollTop < 120 && scrollSettledRef.current) void loadOlderMessages(); }}>
         {loading && <div className="loading-messages"><LoaderCircle className="spin" size={15} /> Carregando mensagens...</div>}
         {loadingOlder && <div className="loading-messages"><LoaderCircle className="spin" size={15} /> Carregando mensagens anteriores...</div>}
-        <div className="date-pill">Hoje</div>
-        {timeline.map((item) => item.message
-          ? (item.message.kind === "lead_lost" || item.message.kind === "lead_reopened") ? <LeadStatusNotice key={item.key} message={item.message} /> : <MessageBubble key={item.key} message={item.message} isGroup={Boolean(conversation.isGroup)} onImageOpen={setOpenImage} onReply={setReplyTo} onUpdated={(updated) => { setMessages((current) => current.map((entry) => entry.id === updated.id ? updated : entry)); void onRefresh().catch(() => undefined); }} />
-          : item.assignment
-            ? <AssignmentNotice key={item.key} event={item.assignment} />
-            : <ConversationEntryNotice key={item.key} event={item.entry!} />)}
+        {timeline.map((item, index) => <Fragment key={item.key}>
+          {(index === 0 || dayLabel(timeline[index - 1].createdAt) !== dayLabel(item.createdAt)) && <div className="date-pill">{dayLabel(item.createdAt)}</div>}
+          {item.message
+            ? (item.message.kind === "lead_lost" || item.message.kind === "lead_reopened") ? <LeadStatusNotice message={item.message} /> : <MessageBubble message={item.message} channelTag={item.message.otherChannelRef ? channels.find((channel) => channel.instanceRef === item.message!.otherChannelRef)?.label ?? "outro número" : undefined} isGroup={Boolean(conversation.isGroup)} onImageOpen={setOpenImage} onReply={item.message.otherChannelRef ? undefined : setReplyTo} onUpdated={(updated) => { setMessages((current) => current.map((entry) => entry.id === updated.id ? { ...updated, otherChannelRef: entry.otherChannelRef } : entry)); void onRefresh().catch(() => undefined); }} />
+            : item.assignment
+              ? <AssignmentNotice event={item.assignment} />
+              : <ConversationEntryNotice event={item.entry!} />}
+        </Fragment>)}
         {sendError && <div className="message-error" role="alert">{sendError}</div>}
         {!loading && messages.length === 0 && <Empty text="Este cliente foi cadastrado no CRM e ainda não trocou mensagens no WhatsApp. Escreva abaixo para iniciar a conversa." dark />}
         <div ref={endRef} />
@@ -1765,7 +1776,7 @@ function ConversationEntryNotice({ event }: { event: ConversationEntryEvent }) {
   return <div className="assignment-notice"><UserCheck size={12} /><span>Atendimento acessado por {event.userName} · {time}</span></div>;
 }
 
-function MessageBubble({ message, onImageOpen, onUpdated, onReply, isGroup = false }: { isGroup?: boolean; message: Message; onImageOpen: (image: { url: string; alt: string; downloadUrl: string }) => void; onUpdated: (message: Message) => void; onReply?: (message: Message) => void }) {
+function MessageBubble({ message, onImageOpen, onUpdated, onReply, isGroup = false, channelTag }: { channelTag?: string; isGroup?: boolean; message: Message; onImageOpen: (image: { url: string; alt: string; downloadUrl: string }) => void; onUpdated: (message: Message) => void; onReply?: (message: Message) => void }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.body ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -1828,7 +1839,8 @@ function MessageBubble({ message, onImageOpen, onUpdated, onReply, isGroup = fal
 
   return (
     <div className={`message-row ${message.direction}`}>
-      <div className={`bubble ${message.type}${message.kind === "sticker" ? " sticker" : ""}${message.kind ? ` kind-${message.kind}` : ""}${message.taskDoneAt ? " task-done" : ""}`}>
+      <div className={`bubble ${message.type}${message.kind === "sticker" ? " sticker" : ""}${message.kind ? ` kind-${message.kind}` : ""}${message.taskDoneAt ? " task-done" : ""}${channelTag ? " other-channel" : ""}`}>
+        {channelTag && <div className="message-channel-tag">Pelo número {channelTag}</div>}
         {message.direction === "inbound" && message.senderParticipant && <div className="message-participant">{message.senderParticipant}</div>}
         {message.deletedAt ? <p className="message-deleted">Mensagem apagada</p> : <>
           {message.payload?.forwarded === true && <div className="message-forwarded"><CornerUpRight size={11} /> Encaminhada</div>}
@@ -2625,6 +2637,17 @@ function calendarEventPriority(event: CalendarEvent): number {
   return 50;
 }
 
+/** Cartão concluído: todas as tarefas finalizadas e, na intimação, a situação já com baixa. */
+function calendarCompletion(event: CalendarEvent): { done: boolean; partial: string | null } {
+  const tasks = event.relatedTaskSummaries ?? [];
+  const finished = tasks.filter((task) => task.status === "done").length;
+  const allFinished = finished === tasks.length;
+  const done = event.isTask
+    ? (tasks.length ? allFinished : event.taskStatus === "done")
+    : Boolean(event.publicationId) && event.status === "completed" && allFinished;
+  return { done, partial: !done && finished > 0 && !allFinished ? `${finished} de ${tasks.length} concluídas` : null };
+}
+
 function calendarGridEvents(events: CalendarEvent[]): CalendarEvent[] {
   const grouped = new Map<string, CalendarEvent>();
   const publicationsWithDeadline = new Set(events.filter((event) => event.publicationId && calendarOperationalDeadlineKinds.has(event.deadlineKind ?? "")).map((event) => event.publicationId as string));
@@ -2644,10 +2667,27 @@ function calendarGridEvents(events: CalendarEvent[]): CalendarEvent[] {
     const relatedTaskSummaries = [...currentTasks, ...eventTasks].filter((task, index, list) => list.findIndex((item) => item.id === task.id) === index);
     const currentPriority = calendarEventPriority(current);
     const eventPriority = calendarEventPriority(event);
-    const representative = eventPriority < currentPriority || (eventPriority === currentPriority && event.startsAt < current.startsAt) ? event : current;
+    // Entre duas tarefas, a pendente representa o cartão (não esconder o que falta atrás da concluída).
+    const openFirst = current.isTask && event.isTask && (current.taskStatus === "done") !== (event.taskStatus === "done");
+    const representative = openFirst
+      ? (event.taskStatus === "done" ? current : event)
+      : eventPriority < currentPriority || (eventPriority === currentPriority && event.startsAt < current.startsAt) ? event : current;
     grouped.set(key, { ...representative, relatedTaskCount: relatedTaskSummaries.length || undefined, relatedTaskSummaries: relatedTaskSummaries.length ? relatedTaskSummaries : undefined });
   }
   return [...grouped.values()];
+}
+
+/** O servidor entrega no máximo 200 tarefas por página: a agenda percorre todas as páginas do período. */
+async function loadCalendarTasks(from: string, to: string): Promise<Task[]> {
+  const byId = new Map<string, Task>();
+  let pages = 1;
+  for (let page = 1; page <= pages; page += 1) {
+    const result = await api<{ tasks: Task[]; pagination?: { pages?: number } }>(`/api/tasks?dueFrom=${encodeURIComponent(from)}&dueTo=${encodeURIComponent(to)}&limit=200&page=${page}`);
+    if (!Array.isArray(result.tasks)) break;
+    result.tasks.forEach((task) => byId.set(task.id, task));
+    pages = result.pagination?.pages ?? 1;
+  }
+  return [...byId.values()];
 }
 
 function CalendarPage({ contacts, conversations, currentUser }: { contacts: Contact[]; conversations: Conversation[]; currentUser: User }) {
@@ -2720,12 +2760,12 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [result, taskResult] = await Promise.all([
+      const [result, monthTasks] = await Promise.all([
         api<{ events: CalendarEvent[] }>(`/api/calendar/events?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`),
-        api<{ tasks: Task[] }>(`/api/tasks?dueFrom=${encodeURIComponent(range.from)}&dueTo=${encodeURIComponent(range.to)}&limit=200`),
+        loadCalendarTasks(range.from, range.to),
       ]);
       setEvents(result.events.map(calendarEventPresentation));
-      setTasksForMonth(Array.isArray(taskResult.tasks) ? taskResult.tasks.filter((task) => task.status !== "cancelled") : []);
+      setTasksForMonth(monthTasks.filter((task) => task.status !== "cancelled"));
     } finally { setLoading(false); }
   }, [range]);
   useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Nao foi possivel carregar a agenda.", tone: "error" })); }, [load]);
@@ -2822,7 +2862,7 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
     <div className="calendar-agenda-note"><CalendarDays size={15} /><div><strong>Agenda organizada por intimação</strong><small>Cada cartão é marcado pelo prazo fatal. A meta ideal fica como referência no detalhe, junto da disponibilização, publicação e início da contagem.</small></div></div>
     <div className="calendar-summary-strip" aria-label="Resumo da agenda"><div className="calendar-summary-card calendar-summary-card-period"><span>Período exibido</span><strong>{monthLabel}</strong><small>Visão mensal</small></div><div className="calendar-summary-card calendar-summary-card-publications"><span>Intimações</span><strong>{visibleIntimacaoCount}</strong><small>Cartões agrupados</small></div><div className="calendar-summary-card calendar-summary-card-tasks"><span>Tarefas com prazo</span><strong>{visibleTaskCount}</strong><small>Vinculadas à agenda</small></div><div className="calendar-summary-card calendar-summary-card-pending"><span>Aguardando confirmação</span><strong>{visibleSuggestionCount}</strong><small>Prazos sugeridos pelo DJEN</small></div></div>
     {showForm && <form className="card planning-form" onSubmit={create}><div className="planning-form-heading"><CalendarDays size={20} /><div><strong>Novo compromisso</strong><small>Salvo diretamente no Google Calendar institucional.</small></div></div><div className="planning-form-grid"><label>Titulo<input name="title" required placeholder="Ex.: Reuniao com cliente" /></label><label>Local ou link<input name="location" placeholder="Escritorio, Meet ou endereco" /></label><label>Inicio<input name="startsAt" type="datetime-local" value={draftStartAt} onChange={(event) => setDraftStartAt(event.target.value)} required /></label><label>Fim<input name="endsAt" type="datetime-local" value={draftEndAt} onChange={(event) => setDraftEndAt(event.target.value)} required /></label><label>Cliente<select value={selectedContactId} onChange={(event) => setSelectedContactId(event.target.value)}><option value="">Sem vinculo</option>{contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name ?? contact.phone}</option>)}</select></label><label>Conversa/Lead<select value={selectedConversationId} onChange={(event) => setSelectedConversationId(event.target.value)}><option value="">Sem vinculo</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.name}</option>)}</select></label><label>Responsavel<select value={selectedAssigneeId} onChange={(event) => setSelectedAssigneeId(event.target.value)}>{attendants.map((attendant) => <option key={attendant.id} value={attendant.id}>{attendant.name}</option>)}</select></label><label className="planning-form-wide">Descricao<textarea name="description" placeholder="Pauta, documentos ou observacoes" /></label></div><div className="form-actions"><button type="button" className="outline" onClick={() => setShowForm(false)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Salvando..." : "Salvar compromisso"}</button></div></form>}
-    <div className="card calendar-shell"><div className="calendar-grid-scroll"><div className="calendar-weekdays">{weekdays.map((weekday) => <span key={weekday}>{weekday}</span>)}</div><div className="calendar-grid">{loading ? <div className="calendar-loading"><LoaderCircle className="spin" size={20} /> Carregando agenda...</div> : gridDays.map((day) => { const key = calendarDateKey(day); const dayEvents = eventsByDay.get(key) ?? []; const isCurrentMonth = day.getMonth() === month.getMonth(); const isToday = key === todayKey; return <article className={`calendar-day${isCurrentMonth ? "" : " calendar-day-muted"}${isToday ? " calendar-day-today" : ""}`} key={key}><button type="button" className={`calendar-day-number${isToday ? " is-today" : ""}`} onClick={() => openNewForDay(day)} aria-label={`Criar compromisso em ${day.toLocaleDateString("pt-BR")}`}>{day.getDate()}</button><div className="calendar-day-events">{dayEvents.slice(0, 4).map((item) => { if (item.isTask) return <div className={`calendar-event-row calendar-event-task priority-${item.taskPriority ?? "normal"}`} key={item.id}><button type="button" className="calendar-event-open" title={item.title} onClick={() => { const task = tasksForMonth.find((entry) => entry.id === item.taskId); if (task) setEditingTask(task); }}><span><ListTodo size={10} /> Tarefa{item.responsibleName ? ` · ${item.responsibleName}` : ""}</span><strong>{item.title}</strong></button></div>; const suggestion = item.source === "suggestion"; const rowClass = item.isCriminal ? "calendar-event-row calendar-event-criminal" : `calendar-event-row${suggestion ? ` calendar-event-suggestion calendar-event-${item.deadlineKind ?? "source"}` : ""}`; const criminalMeta = item.isCriminal ? [item.courtBody ?? item.tribunal, item.cnjNumber].filter(Boolean).join(" · ") : ""; return <div className={rowClass} key={item.id}><button type="button" className="calendar-event-open" onClick={() => setSelectedEvent(item)} title={item.title}><span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(item.deadlineKind)}` : item.allDay ? "Dia inteiro" : new Date(item.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}{!item.isTask && item.relatedTaskSummaries?.[0] && <small className="calendar-event-related-task"><ListTodo size={10} /><span>{item.relatedTaskSummaries[0].title}</span><b>{item.relatedTaskCount === 1 ? "1 tarefa" : `${item.relatedTaskCount} tarefas`}</b></small>}{item.isCriminal && <b className="calendar-event-criminal-tag"><AlertTriangle size={9} /> Criminal</b>}</span><strong>{item.title}</strong>{criminalMeta && <small className="calendar-event-criminal-meta">{criminalMeta}</small>}</button>{suggestion ? <button type="button" className="calendar-event-confirm" onClick={() => void confirmSuggestion(item)} aria-label={`Confirmar ${item.title}`} title="Confirmar na agenda" disabled={busy}><Check size={12} /></button> : <button type="button" className="calendar-event-remove" onClick={() => void remove(item)} aria-label={`Excluir ${item.title}`}>×</button>}</div>; })}{dayEvents.length > 4 && <button type="button" className="calendar-more" onClick={() => setExpandedDay({ day, events: dayEvents })}>+{dayEvents.length - 4} mais</button>}</div></article>; })}</div></div></div>
+    <div className="card calendar-shell"><div className="calendar-grid-scroll"><div className="calendar-weekdays">{weekdays.map((weekday) => <span key={weekday}>{weekday}</span>)}</div><div className="calendar-grid">{loading ? <div className="calendar-loading"><LoaderCircle className="spin" size={20} /> Carregando agenda...</div> : gridDays.map((day) => { const key = calendarDateKey(day); const dayEvents = eventsByDay.get(key) ?? []; const isCurrentMonth = day.getMonth() === month.getMonth(); const isToday = key === todayKey; return <article className={`calendar-day${isCurrentMonth ? "" : " calendar-day-muted"}${isToday ? " calendar-day-today" : ""}`} key={key}><button type="button" className={`calendar-day-number${isToday ? " is-today" : ""}`} onClick={() => openNewForDay(day)} aria-label={`Criar compromisso em ${day.toLocaleDateString("pt-BR")}`}>{day.getDate()}</button><div className="calendar-day-events">{dayEvents.slice(0, 4).map((item) => { const { done, partial } = calendarCompletion(item); const doneClass = done ? " calendar-event-done" : ""; const doneTag = done ? <b className="calendar-event-done-tag"><Check size={9} /> Concluída</b> : partial ? <b className="calendar-event-partial-tag">{partial}</b> : null; if (item.isTask) return <div className={`calendar-event-row calendar-event-task priority-${item.taskPriority ?? "normal"}${doneClass}`} key={item.id}><button type="button" className="calendar-event-open" title={item.title} onClick={() => { const task = tasksForMonth.find((entry) => entry.id === item.taskId); if (task) setEditingTask(task); }}><span><ListTodo size={10} /> Tarefa{item.responsibleName ? ` · ${item.responsibleName}` : ""}{doneTag}</span><strong>{item.title}</strong></button></div>; const suggestion = item.source === "suggestion"; const rowClass = item.isCriminal ? "calendar-event-row calendar-event-criminal" : `calendar-event-row${suggestion ? ` calendar-event-suggestion calendar-event-${item.deadlineKind ?? "source"}` : ""}`; const criminalMeta = item.isCriminal ? [item.courtBody ?? item.tribunal, item.cnjNumber].filter(Boolean).join(" · ") : ""; return <div className={`${rowClass}${doneClass}`} key={item.id}><button type="button" className="calendar-event-open" onClick={() => setSelectedEvent(item)} title={item.title}><span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(item.deadlineKind)}` : item.allDay ? "Dia inteiro" : new Date(item.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}{!item.isTask && item.relatedTaskSummaries?.[0] && <small className="calendar-event-related-task"><ListTodo size={10} /><span>{item.relatedTaskSummaries[0].title}</span><b>{item.relatedTaskCount === 1 ? "1 tarefa" : `${item.relatedTaskCount} tarefas`}</b></small>}{item.isCriminal && <b className="calendar-event-criminal-tag"><AlertTriangle size={9} /> Criminal</b>}{doneTag}</span><strong>{item.title}</strong>{criminalMeta && <small className="calendar-event-criminal-meta">{criminalMeta}</small>}</button>{suggestion ? <button type="button" className="calendar-event-confirm" onClick={() => void confirmSuggestion(item)} aria-label={`Confirmar ${item.title}`} title="Confirmar na agenda" disabled={busy}><Check size={12} /></button> : <button type="button" className="calendar-event-remove" onClick={() => void remove(item)} aria-label={`Excluir ${item.title}`}>×</button>}</div>; })}{dayEvents.length > 4 && <button type="button" className="calendar-more" onClick={() => setExpandedDay({ day, events: dayEvents })}>+{dayEvents.length - 4} mais</button>}</div></article>; })}</div></div></div>
     {selectedEvent && <CalendarEventModal event={selectedEvent} attendants={attendants} onClose={() => setSelectedEvent(null)} onDelete={() => void remove(selectedEvent)} onConfirm={() => void confirmSuggestion(selectedEvent)} onReject={() => void rejectSuggestion(selectedEvent)} onUpdate={(changes) => updateSuggestion(selectedEvent, changes)} onUpdateAssignee={(assigneeId) => updateAssignee(selectedEvent, assigneeId)} />}
     {expandedDay && <CalendarDayEventsModal day={expandedDay.day} events={expandedDay.events} onClose={() => setExpandedDay(null)} onSelect={(event) => { setExpandedDay(null); setSelectedEvent(event); }} onSelectTask={(taskId) => { const task = tasksForMonth.find((entry) => entry.id === taskId); if (task) { setExpandedDay(null); setEditingTask(task); } }} />}
     {editingTask && <TaskEditModal task={editingTask} attendants={attendants} processes={taskProcesses} busy={taskBusy} onClose={() => setEditingTask(null)} onSave={(changes) => void saveTask(editingTask, changes)} onDelete={() => void removeTask(editingTask)} />}
@@ -2850,15 +2890,18 @@ function CalendarDayEventsModal({ day, events, onClose, onSelect, onSelectTask }
       <header><div className="calendar-event-modal-icon"><CalendarDays size={19} /></div><div><span className="calendar-event-modal-kicker">Agenda</span><h2>Eventos do dia</h2><p>{day.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" })}</p></div><button className="calendar-event-modal-close" onClick={onClose} aria-label="Fechar"><X size={19} /></button></header>
       <div className="calendar-day-events-list">
         {events.map((event) => {
-          if (event.isTask) return <button type="button" className={`calendar-day-event-detail calendar-event-task priority-${event.taskPriority ?? "normal"}`} key={event.id} onClick={() => event.taskId && onSelectTask(event.taskId)}>
-            <span><ListTodo size={10} /> Tarefa{event.responsibleName ? ` · ${event.responsibleName}` : ""}</span>
+          const { done, partial } = calendarCompletion(event);
+          const doneClass = done ? " calendar-event-done" : "";
+          const doneTag = done ? <b className="calendar-event-done-tag"><Check size={9} /> Concluída</b> : partial ? <b className="calendar-event-partial-tag">{partial}</b> : null;
+          if (event.isTask) return <button type="button" className={`calendar-day-event-detail calendar-event-task priority-${event.taskPriority ?? "normal"}${doneClass}`} key={event.id} onClick={() => event.taskId && onSelectTask(event.taskId)}>
+            <span><ListTodo size={10} /> Tarefa{event.responsibleName ? ` · ${event.responsibleName}` : ""}{doneTag}</span>
             <strong>{event.title}</strong>
             <small>{taskStatusLabels[event.taskStatus ?? "todo"]}</small>
           </button>;
           const suggestion = event.source === "suggestion";
           const criminalMeta = event.isCriminal ? [event.courtBody ?? event.tribunal, event.cnjNumber].filter(Boolean).join(" · ") : "";
-          return <button type="button" className={`calendar-day-event-detail${event.isCriminal ? " calendar-event-criminal" : ""}`} key={event.id} onClick={() => onSelect(event)}>
-            <span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(event.deadlineKind)}` : event.allDay ? "Dia inteiro" : new Date(event.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}{event.isCriminal && <b className="calendar-event-criminal-tag"><AlertTriangle size={9} /> Criminal</b>}</span>
+          return <button type="button" className={`calendar-day-event-detail${event.isCriminal ? " calendar-event-criminal" : ""}${doneClass}`} key={event.id} onClick={() => onSelect(event)}>
+            <span>{suggestion ? `Sugerido · ${calendarDeadlineLabel(event.deadlineKind)}` : event.allDay ? "Dia inteiro" : new Date(event.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}{event.isCriminal && <b className="calendar-event-criminal-tag"><AlertTriangle size={9} /> Criminal</b>}{doneTag}</span>
             <strong>{event.title}</strong>
             {!event.isTask && event.relatedTaskSummaries?.[0] && <small className="calendar-event-related-task"><ListTodo size={10} /> {event.relatedTaskSummaries[0].title}{event.relatedTaskCount && event.relatedTaskCount > 1 ? ` · +${event.relatedTaskCount - 1} tarefas` : ""}</small>}
             <small>{criminalMeta || (event.publicationId ? "Intimação vinculada" : "Compromisso")}</small>

@@ -67,18 +67,18 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByText("Ferramenta auxiliar:")).toBeVisible();
     // Guias: a primeira é a página construída; as demais mostram "Disponível em breve".
     const tabs = page.getByRole("tablist", { name: "Seções da Controladoria" });
-    await expect(tabs.getByRole("tab")).toHaveText([/Prazos e intimações/, /^Fases dos clientes$/, /^Processos parados$/, /Caixas.*em breve/, /Painel.*em breve/, /Meus prazos.*em breve/]);
+    await expect(tabs.getByRole("tab")).toHaveText([/Prazos e intimações/, /^Fases dos clientes$/, /^Processos parados$/, /^Caixas$/, /^Painel$/, /Meus prazos.*em breve/]);
     await expect(tabs.getByRole("tab", { name: /Prazos e intimações/ })).toHaveAttribute("aria-selected", "true");
-    await tabs.getByRole("tab", { name: /Caixas/ }).click();
+    await tabs.getByRole("tab", { name: /Meus prazos/ }).click();
     await expect(page.getByRole("tabpanel")).toContainText("Disponível em breve");
     await expect(page.locator(".controladoria-kpis")).toHaveCount(0);
     if (info.project.name === "desktop") await page.screenshot({ path: `tmp/controladoria-soon-${theme}.png` });
-    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
     await expect(tabs.getByRole("tab", { name: /Painel/ })).toHaveAttribute("aria-selected", "true");
     await tabs.getByRole("tab", { name: /Prazos e intimações/ }).click();
     await expect(page.locator(".controladoria-kpis")).toBeVisible();
     await expect(page.locator(".controladoria-kpi").filter({ has: page.getByText("Prazos em aberto", { exact: true }) })).toContainText("132");
-    await expect(page.locator(".controladoria-kpi").filter({ has: page.getByText("Prazos perdidos", { exact: true }) })).toContainText("73");
+    await expect(page.locator(".controladoria-kpi").filter({ has: page.getByText("Vencidos sem baixa", { exact: true }) })).toContainText("73");
     await expect(page.locator(".controladoria-day.selected")).toContainText("30");
     await expect(rows.first()).toContainText("Embargos de declaração (sugerido)");
     await expect(rows.first()).toContainText("MANAUS AMBIENTAL S.A.");

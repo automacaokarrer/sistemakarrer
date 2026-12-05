@@ -250,6 +250,18 @@ describe("histórico de mensagens do chat", () => {
       expect(data.messages).toHaveLength(2);
       expect(data.messages[0]).toMatchObject({ id: "message-1", senderName: "Ana", senderAvatarUrl: "/api/chat/users/ana/avatar", body: "Olá" });
       expect(data.messages[1]).toMatchObject({ id: "message-2", senderName: null, body: "Oi, tudo bem?" });
+
+      // Outro número do mesmo cliente: só entra com history=all, marcado e sem edição; a paginação atravessa os dois.
+      db.exec(`INSERT INTO conversation_channels VALUES ('channel-2', 'conversation-1', 'contact-1', 'second');
+        INSERT INTO messages (id, conversation_id, channel_id, direction, type, body, status, created_at) VALUES ('old-1', 'conversation-1', 'channel-2', 'inbound', 'text', 'Antes', 'received', '2026-10-21T10:00:00.000Z');`);
+      const page = async (query: string) => await (await listMessages(env, "conversation-1", new URL(`https://crm.test/m?${query}`))).json() as { messages: Array<{ id: string; otherChannelRef?: string; canEdit: boolean }>; hasMore: boolean; nextCursor: string };
+      expect((await page("limit=40")).messages).toHaveLength(2);
+      const first = await page("limit=2&history=all");
+      expect(first.messages.map((item) => item.id)).toEqual(["message-1", "message-2"]);
+      expect(first.hasMore).toBe(true);
+      const older = await page(`limit=2&history=all&before=${encodeURIComponent(first.nextCursor)}`);
+      expect(older.messages).toMatchObject([{ id: "old-1", otherChannelRef: "second", canEdit: false }]);
+      expect(older.hasMore).toBe(false);
     } finally { db.close(); }
   });
 });

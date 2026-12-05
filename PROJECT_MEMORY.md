@@ -1,3 +1,56 @@
+## 4/12/2026 (8) — "Prazo de recurso" corrigido e commit
+
+Aprovado ("siga"). Sentença com mais de 45 dias sem fato posterior vai para a nova caixa "Conferir trânsito" (provável). tsc ok; unitários 599/601 (mcp.test após 20h); e2e das caixas 4/4. Commit na branch juridico-protocolo com tudo publicado desde 3/12. A correção ainda NÃO está publicada.
+
+## 4/12/2026 (7) — Controladoria: Caixas e Etapa 3 (cobrança) PUBLICADAS 20f1b816, migration 0096 aplicada (sem commit; rollback bd9e9c2c). Site: 2.651 itens; sem dados 1.529; não identificado 140; prazo de recurso 242 (provável excesso: sentença antiga sem trânsito registrado fica na caixa — corrigir). Cobrança DESLIGADA; prévia: 21 tarefas atrasadas (Cellyne 10, Kariny 9, Andrezza 1, Rodrigo 1)
+
+Pedido com prints de referência: aba Caixas com dado real + Etapa 3. Feito (local): src/shared/boxes.ts, process-boxes.ts (códigos DataJud = confirmado; texto = provável; grupo "A identificar" para sem prova/sem dados), calculado junto da classificação (cron/botão), controladoria-boxes.ts (movimentar à mão vale até fato posterior do tribunal; responsável padrão), controladoria-charge.ts (1 mensagem por pessoa, autor "Controladoria", dia útil a partir de 8h30, NASCE DESLIGADA; só admin liga no Painel com confirmação), migration 0096. Caixas que o tribunal não informa (documentação pendente, pronto para ajuizar, alvará a pedir/pedido, recebido) só manual. tsc ok; unitários 599/601 (2 do mcp.test após 20h); e2e controladoria 20/20. Próximo: publicar, atualizar caixas, mostrar prévia da cobrança; depois Etapa 2 (prazos x agenda) e 4 (fases).
+
+## 4/12/2026 (6) — Controladoria Etapa 1 (situação de cada processo) PUBLICADA bd9e9c2c, migration 0095 aplicada, classificação rodada (sem commit; rollback 7231b5e2). No site: 689 parados (30d), 189 arquivados em lista própria, amostra de 100 com 0 conferidos. Falta Etapas 2, 3 (cobrança no chat) e 4
+
+Aprovado: implementar a Etapa 1 e seguir para as demais. Cobrança: chat interno, marcando o responsável pela tarefa, mensagem amigável perguntando como está, sempre identificada como Controladoria. Quem confere a amostra: Dra. Kariny. Equipe: Dr. Alysson e Dra. Kariny são os donos/responsáveis; Cellyne ("Celina") e Andrezza ("Andresa") advogadas; Rodrigo advogado contratado (ligar usuários a advogados monitorados exige aprovação da mudança de dados).
+Feito (local): process-diagnosis.ts (códigos TPU = confirmado; texto DJEN = provável; sem regra = não identificado; sem fonte = sem dados), process-diagnosis-store.ts, migration 0095, rotas /api/controladoria/diagnosis/{run,review}, reclassificação na manutenção (240/rodada), tela em Processos parados com filtro, prova e conferência de amostra de 100. Medição nos dados reais (só leitura, 2.644): sem dados 1.533; não identificado 289; julgado 346; arquivado ~203; providência 109; concluso 47; documento 31; suspenso 36; pagamento 21; acordo 19; transitado 10. tsc ok; unitários só falham os 2 do mcp.test após 20h; e2e stalled 4/4.
+Próximo: publicar, classificar, amostra para a Dra. Kariny; Etapa 2 (prazos x agenda), 3 (cobrança no chat), 4 (fases).
+
+## 4/12/2026 (5) — Controladoria automática e integrada: plano apresentado, aguardando aprovação
+
+Pedido: classificar o que acontece em cada processo (DataJud + DJEN), prazos reais, coordenar fases do cliente, tarefas, agenda e cobrança da equipe. Medição (só leitura): 2.644 ativos; 1.111 com alguma fonte (348 com movimentos DataJud, 328 com intimação); 1.533 sem fonte nenhuma. 210 tarefas abertas, 20 atrasadas, 7 sem prazo, 12 sem processo. 0 de 7 usuários ligados a advogado monitorado. Dito ao responsável: 100% de acerto por regex não é garantível; classificar só com evidência e declarar "não identificado". Nada implementado.
+
+## 4/12/2026 (4) — Controladoria Fase 1 PUBLICADA 7231b5e2 (sem commit; rollback e1af1fe7). Conferido no site: 100 vencidos sem baixa, 16 com indício, parados do menor para o maior. Aguardando verificação do responsável antes da Fase 2
+
+Aprovada pelo responsável. src/client/lazy-page.tsx (recarrega 1x e PageBoundary em vez de tela preta); parados do menos para o mais parado (MCP e relatório por WhatsApp continuam do mais parado); "Vencidos sem baixa" com indício (tarefa concluída no processo após a publicação; filtro lostEvidence; não dá baixa). Sem migration. tsc ok; unitários 588/590: as 2 falhas são do mcp.test.ts depois das 20h de Manaus (datas UTC no teste; 21/21 com relógio de tarde), a corrigir; e2e controladoria + page-failure 18/18. Fase 2 (motivo da parada, tabela nova) não iniciada.
+
+## 4/12/2026 (3) — Controladoria: diagnóstico (só leitura) e plano aguardando aprovação
+
+Pedido: tela preta ao abrir pelo menu; conferir "100 prazos perdidos", processos parados e "738 sem tarefa"; mostrar o motivo da parada; ordenar do menos parado para o mais parado.
+- Tela preta: não reproduzida com página recém-carregada. Hipótese (pelo código): aba aberta antes de uma publicação pede o arquivo antigo da página (lazy), recebe 404 e, sem ErrorBoundary, o app inteiro some. Não provado no computador do usuário.
+- 100 perdidos = 75 de prazo escrito + 25 de regra, 92 processos, nenhum com tarefa ligada; sem baixa não prova perda. 17 das 134 intimações vencidas com prazo escrito têm tarefa concluída no mesmo processo depois da publicação. 398 de 718 intimações seguem "new".
+- Parados (30d): 782; 569 é "90+ dias"; 738 sem tarefa. 1.520 sem registro; 96 arquivados. Amostra de 550: 548 sem fase/situação. 74 de 2.644 ativos com responsável.
+- Próximo passo: aprovação do plano (erro de carregamento, ordem, conferência dos perdidos, motivo da parada).
+
+## 4/12/2026 (2) — Agenda carrega todas as tarefas do período
+
+Aprovado e PUBLICADO e1af1fe7, sem migration, sem commit. App.tsx loadCalendarTasks percorre as páginas de /api/tasks (200 por página). Teste e2e com 450 tarefas; 589 unitários ok. No site real: 195 de 195 (ainda abaixo de 200, a segunda página só foi exercitada no teste). Resolve o risco anotado abaixo. Rollback = b63cc26a.
+
+## 4/12/2026 — Tarefa concluída verde e riscada (agenda e processo); reabrir desfaz a baixa automática
+
+Aprovado pelo responsável ("faça" e "Publicar agora"). PUBLICADO b63cc26a, sem migration, ainda sem commit. Conferido no site: cartões concluídos verdes e riscados.
+- Evidência: agenda não tinha estado de concluída; a baixa na intimação ao concluir todas as tarefas já funcionava (71 de 71), mas não era desfeita ao reabrir.
+- Agenda (App.tsx calendarCompletion): tarefa ou intimação concluída fica verde, riscada, selo "Concluída"; parcial mostra "N de M concluídas". Processo: título da tarefa concluída riscado.
+- tasks.ts reopenPublicationsFromTask: reabrir volta a intimação para "providência iniciada" só se a baixa foi a automática.
+- Prazos, sugestões e Google Agenda não mudam.
+- Validação: tsc app e worker, 589 testes de unidade, e2e calendar-done (claro/escuro, desktop/celular), process-task e task-status-colors.
+- Rollback = versão d11988cf (as mudanças de 3/12 também seguem sem commit).
+- Risco observado: a agenda busca no máximo 200 tarefas por período e dezembro/2026 já tem 192; acima disso as concluídas são as primeiras a sumir. Próximo passo: paginar essa busca (aguarda aprovação).
+
+## 3/12/2026 (5) — Aviso fora do horário (Etapa 1) e histórico do chat pelos dois números
+
+Publicado d11988cf, sem migration. 587 testes de unidade; e2e do chat ok. Ainda não commitado.
+- Aviso da Luna (src/worker/luna-weekend.ts, offHoursKey): fora de seg-sex 09h-17h30 de Manaus e em feriados (holidays.ts), 1 por conversa por período fechado. Não envia para grupo, mensagem com mais de 15 min, equipe ativa nos últimos 30 min, nem (em dia útil) onde a Luna autônoma já responde. Tabela weekend_auto_replies reaproveitada.
+- Chat: messages?history=all segue pelo histórico dos outros números do cliente (marcados "Pelo número X", sem responder/editar/apagar); datas reais por dia; avisos de acesso antigos só aparecem quando as mensagens da época carregam.
+- Falta: primeiro envio real do aviso a observar; lista de feriados editável pela equipe (hoje é fixa no código).
+- Plano apresentado, não implementado: Etapa 2 = vincular clientes a processos (só 18 de 41 com contrato têm vínculo; 24 de 2.670 processos); Etapa 3 = resposta de andamento em linguagem simples, começando em modo sugestão.
+
 ## 3/12/2026 (4) — Fases dos clientes refeita e 4 consultas novas para o Claude
 
 Publicado: 2c5d5825 (página) e 04bb9328 (ferramentas), sem migration. 584 testes de unidade.

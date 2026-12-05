@@ -602,6 +602,30 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     const { sweepDjen } = await import("./process-history");
     return json(await sweepDjen(env, { limit: 6, budgetMs: 60_000 }));
   }
+  if (method === "POST" && pathname === "/api/controladoria/diagnosis/run") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    const { runDiagnosis } = await import("./process-diagnosis-store");
+    return runDiagnosis(request, env, user);
+  }
+  if (method === "POST" && pathname === "/api/controladoria/diagnosis/review") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    const { reviewDiagnosis } = await import("./process-diagnosis-store");
+    return reviewDiagnosis(request, env, user);
+  }
+  if (pathname === "/api/controladoria/boxes" && method === "GET") {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return (await import("./controladoria-boxes")).controladoriaBoxes(env, url);
+  }
+  if (method === "POST" && (pathname === "/api/controladoria/boxes/move" || pathname === "/api/controladoria/boxes/owner")) {
+    requireAnyPermission(user, ["publications", "settings"]);
+    const boxes = await import("./controladoria-boxes");
+    return pathname.endsWith("/move") ? boxes.moveBox(request, env, user) : boxes.setBoxOwner(request, env, user);
+  }
+  if (pathname === "/api/controladoria/charge" && (method === "GET" || method === "POST")) {
+    requireAnyPermission(user, ["publications", "settings"]);
+    const charge = await import("./controladoria-charge");
+    return method === "GET" ? charge.chargeOverview(env) : charge.setCharge(request, env, user);
+  }
   if (method === "GET" && pathname === "/api/controladoria/stalled") {
     requireAnyPermission(user, ["processes", "publications", "settings"]);
     return controladoriaStalled(env, user, url);
@@ -1017,6 +1041,7 @@ export default {
   async scheduled(controller, env, ctx): Promise<void> {
     // Cron das :30: só a manutenção da Controladoria (partes e análise das intimações), em execução própria.
     if (controller.cron === "30 10-23 * * *") {
+      ctx.waitUntil(import("./controladoria-charge").then((module) => module.runDailyCharge(env, new Date(controller.scheduledTime))).catch((reason) => console.error(JSON.stringify({ event: "controladoria.charge_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
       ctx.waitUntil(scheduledPublicationMaintenance(env).catch((reason) => console.error(JSON.stringify({ event: "publications.maintenance_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
       return;
     }

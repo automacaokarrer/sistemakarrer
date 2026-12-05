@@ -4,6 +4,7 @@ import { api } from "./api";
 import { formatCnj, isoLabel, PAGE_SIZE, Pager } from "./controladoria-shared";
 import { PhasesTab } from "./ControladoriaPhases";
 import { StalledTab } from "./ControladoriaStalled";
+import { BoxesTab, ChargeTab } from "./ControladoriaBoxes";
 import { legalTextParagraphs } from "./legal-text";
 import { ModalActions, ModalShell } from "./ui/ModalShell";
 import "./controladoria.css";
@@ -17,6 +18,7 @@ interface Item {
   processCode: string | null; prazoDias: number | null; prazoMetodo: string | null; publicadaEm: string | null; copias: number; ids: string[];
   tarefa?: { id: string; status: string; origem: string | null; responsavel: string | null } | null;
   andamento?: { classe: string | null; assunto: string | null; ultima: string | null; aguardandoDesde: string | null; sentenca: string | null } | null;
+  indicio?: { titulo: string; em: string; responsavel: string | null } | null;
 }
 interface Arrival extends Omit<Item, "dueOn" | "businessDays"> { dueOn: string | null; businessDays: number | null; capturadaEm: string; publicadaEm: string | null; orgao: string | null; classe: string | null; determinacao: string | null; providencia: string | null; atencao: string[] }
 interface Slim { id: string; dueOn: string; businessDays: number; titulo: string; tipo: string; cliente: string | null; contraparte: string | null; cnj: string | null; origem: "texto" | "regra"; processCode: string | null; prazoDias: number | null; prazoMetodo: string | null; publicadaEm: string | null; copias: number }
@@ -35,7 +37,7 @@ interface Overview {
   kpis: { intimacoesDoDia: number; venceHoje: number; venceAmanha: number; abertos: number; perdidos: number; audiencias7d: number; perdidosDetalhe?: { texto: number; regra: number; copiasReunidas: number } };
   month: { ref: string; total: number; days: Array<{ date: string; open: number; done: number }> };
   selectedDay: { date: string; items: Item[] };
-  lost: { total: number; items: Item[] };
+  lost: { total: number; items: Item[]; comIndicio?: number; semIndicio?: number };
   responsaveis: Person[];
   chegadas: { dia: string; hoje: boolean; total: number; itens: Arrival[]; dias?: Array<{ dia: string; total: number }> };
   filtros: { tribunais: string[]; tipos: string[] };
@@ -48,8 +50,8 @@ const TABS: Array<{ id: TabId; label: string; ready: boolean; icon: typeof Hourg
   { id: "prazos", label: "Prazos e intimações", ready: true, icon: CalendarDays, title: "Prazos e intimações", text: "" },
   { id: "fases", label: "Fases dos clientes", ready: true, icon: LayoutDashboard, title: "Fases dos clientes", text: "" },
   { id: "parados", label: "Processos parados", ready: true, icon: Hourglass, title: "Processos parados", text: "Vai mostrar os processos que estão há muito tempo sem movimentação, para a equipe agir antes que algo se perca." },
-  { id: "caixas", label: "Caixas", ready: false, icon: Inbox, title: "Caixas", text: "Vai organizar os processos em caixas por fase de trabalho, para cada setor ver o que está na sua fila." },
-  { id: "painel", label: "Painel", ready: false, icon: LayoutDashboard, title: "Painel", text: "Vai reunir os números gerais da operação jurídica em um só lugar, com a visão da equipe inteira." },
+  { id: "caixas", label: "Caixas", ready: true, icon: Inbox, title: "Caixas", text: "Vai organizar os processos em caixas por fase de trabalho, para cada setor ver o que está na sua fila." },
+  { id: "painel", label: "Painel", ready: true, icon: LayoutDashboard, title: "Painel", text: "Vai reunir os números gerais da operação jurídica em um só lugar, com a visão da equipe inteira." },
   { id: "meus", label: "Meus prazos", ready: false, icon: CalendarCheck, title: "Meus prazos", text: "Vai listar só os prazos direcionados a você, com o que vence primeiro no topo." },
 ];
 const TAB_KEY = "karrer.controladoria.tab";
@@ -87,6 +89,7 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
   const [month, setMonth] = useState("");
   const [day, setDay] = useState("");
   const [lostPage, setLostPage] = useState(0);
+  const [lostEvidence, setLostEvidence] = useState<"" | "com" | "sem">("");
   const [arrivalDay, setArrivalDay] = useState("");
   const [dayPage, setDayPage] = useState(0);
   const [filters, setFilters] = useState<Filters>({ q: "", tribunal: "", tipo: "", desfecho: "" });
@@ -119,6 +122,7 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
       if (filters.tipo) params.set("tipo", filters.tipo);
       if (filters.desfecho) params.set("desfecho", filters.desfecho);
       params.set("lostOffset", String(lostPage * PAGE_SIZE));
+      if (lostEvidence) params.set("lostEvidence", lostEvidence);
       if (arrivalDay) params.set("arrivalDay", arrivalDay);
       const data = await api<Overview>(`/api/controladoria/overview?${params.toString()}`);
       if (current !== sequence.current) return;
@@ -129,7 +133,7 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
     } finally {
       if (current === sequence.current) setLoading(false);
     }
-  }, [month, day, appliedQuery, filters.tribunal, filters.tipo, filters.desfecho, lostPage, arrivalDay]);
+  }, [month, day, appliedQuery, filters.tribunal, filters.tipo, filters.desfecho, lostPage, lostEvidence, arrivalDay]);
 
   // Mudou filtro/mês/dia: volta para a primeira página; mudou só a página dos perdidos: recarrega.
   useEffect(() => { setLostPage(0); setDayPage(0); }, [month, day, appliedQuery, filters.tribunal, filters.tipo, filters.desfecho]);
@@ -210,8 +214,10 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
     {modalProcessId && renderProcessModal?.(modalProcessId, () => { setModalProcessId(null); setProcessReload((value) => value + 1); })}
 
     {tab === "fases" && <PhasesTab />}
+    {tab === "caixas" && <BoxesTab onOpenProcess={renderProcessModal ? setModalProcessId : onOpenProcess} reloadKey={processReload} />}
+    {tab === "painel" && <ChargeTab canToggle={canRunHistory} />}
 
-    {tab !== "prazos" && tab !== "parados" && tab !== "fases" && (() => {
+    {tab === "meus" && (() => {
       const current = TABS.find((item) => item.id === tab) ?? TABS[2];
       const Icon = current.icon;
       return <section id="controladoria-panel" role="tabpanel" className="card controladoria-soon" aria-label={current.title}>
@@ -229,7 +235,7 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
       <Kpi label="Intimações do dia" value={kpis?.intimacoesDoDia} hint="capturadas hoje" />
       <Kpi label="Vencem hoje · amanhã" value={kpis ? `${kpis.venceHoje} · ${kpis.venceAmanha}` : undefined} tone={kpis && kpis.venceHoje > 0 ? "warn" : undefined} hint="prazos em aberto" />
       <Kpi label="Prazos em aberto" value={kpis?.abertos} hint="a vencer" />
-      <Kpi label="Prazos perdidos" value={kpis?.perdidos} tone={kpis && kpis.perdidos > 0 ? "danger" : undefined} hint="sem baixa" />
+      <Kpi label="Vencidos sem baixa" value={kpis?.perdidos} tone={kpis && kpis.perdidos > 0 ? "danger" : undefined} hint="conferir se já foram cumpridos" />
       <Kpi label="Audiências · 7 dias" value={kpis?.audiencias7d} hint="data informada no texto" />
     </div>
 
@@ -261,8 +267,13 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
     </div>
 
     <div className="card controladoria-block">
-      <header className="controladoria-block-head"><div><h2>Prazos perdidos <b className="danger">{overview?.lost.total ?? 0}</b></h2><small>Prazos vencidos sem baixa. Marque "Cumprido" quando a providência já foi tomada.</small>{overview?.kpis.perdidosDetalhe && <details className="controladoria-howto"><summary>De onde vem este número?</summary><p>São prazos que já passaram da data e cuja intimação ainda <b>não foi baixada como cumprida</b> no sistema. Hoje: <b>{overview.kpis.perdidosDetalhe.texto}</b> lidos do texto da intimação (ex.: “prazo de 15 dias úteis”, contados a partir da publicação) e <b>{overview.kpis.perdidosDetalhe.regra}</b> prazos padrão <i>sugeridos</i> pela regra do sistema (sentença/acórdão sem prazo escrito). {overview.kpis.perdidosDetalhe.copiasReunidas > 0 ? <>O PJe manda uma intimação por parte para o mesmo ato; <b>{overview.kpis.perdidosDetalhe.copiasReunidas}</b> cópias iguais foram reunidas e contam como um prazo só. </> : null}Nenhum foi validado por advogado: pode já ter sido cumprido fora do sistema e faltar só a baixa. Confira cada um no processo.</p></details>}</div></header>
-      {overview?.lost.items.length ? <><div className="controladoria-list">{overview.lost.items.map((item) => <DeadlineRow key={item.id} item={item} lost onText={setTextItem} onDone={setDoneItem} onRedistribute={setRedistributionItem} onAndamento={setAndamentoItem} onCreate={openCreate} onUndo={(id) => void undoTask(id)} creating={creating} />)}</div><Pager page={lostPage} total={overview.lost.total} onPage={setLostPage} /></> : <p className="controladoria-empty">{loading ? "Carregando..." : "Nenhum prazo perdido."}</p>}
+      <header className="controladoria-block-head"><div><h2>Vencidos sem baixa <b className="danger">{overview ? (overview.lost.comIndicio === undefined ? overview.lost.total : overview.lost.comIndicio + (overview.lost.semIndicio ?? 0)) : 0}</b></h2><small>Passaram da data e ninguém marcou como cumpridos: isso não prova que o prazo foi perdido. Confira e marque "Cumprido" quando a providência já foi tomada.</small>{overview?.kpis.perdidosDetalhe && <details className="controladoria-howto"><summary>De onde vem este número?</summary><p>São prazos que já passaram da data e cuja intimação ainda <b>não foi baixada como cumprida</b> no sistema. Hoje: <b>{overview.kpis.perdidosDetalhe.texto}</b> lidos do texto da intimação (ex.: “prazo de 15 dias úteis”, contados a partir da publicação) e <b>{overview.kpis.perdidosDetalhe.regra}</b> prazos padrão <i>sugeridos</i> pela regra do sistema (sentença/acórdão sem prazo escrito). {overview.kpis.perdidosDetalhe.copiasReunidas > 0 ? <>O PJe manda uma intimação por parte para o mesmo ato; <b>{overview.kpis.perdidosDetalhe.copiasReunidas}</b> cópias iguais foram reunidas e contam como um prazo só. </> : null}Nenhum foi validado por advogado: pode já ter sido cumprido fora do sistema e faltar só a baixa. Confira cada um no processo.</p></details>}</div></header>
+      {overview && typeof overview.lost.comIndicio === "number" && <div className="controladoria-evidence" role="group" aria-label="Filtrar vencidos por indício de cumprimento">
+        {([["", "Todos", overview.lost.comIndicio + (overview.lost.semIndicio ?? 0)], ["com", "Com indício de cumprimento", overview.lost.comIndicio], ["sem", "Sem indício", overview.lost.semIndicio ?? 0]] as const).map(([value, label, total]) =>
+          <button type="button" key={value} aria-pressed={lostEvidence === value} className={lostEvidence === value ? "active" : ""} onClick={() => { setLostEvidence(value); setLostPage(0); }}>{label} <b>{total}</b></button>)}
+        <small>Indício = há tarefa concluída no mesmo processo depois da publicação. Nada é baixado sozinho.</small>
+      </div>}
+      {overview?.lost.items.length ? <><div className="controladoria-list">{overview.lost.items.map((item) => <DeadlineRow key={item.id} item={item} lost onText={setTextItem} onDone={setDoneItem} onRedistribute={setRedistributionItem} onAndamento={setAndamentoItem} onCreate={openCreate} onUndo={(id) => void undoTask(id)} creating={creating} />)}</div><Pager page={lostPage} total={overview.lost.total} onPage={setLostPage} /></> : <p className="controladoria-empty">{loading ? "Carregando..." : "Nenhum prazo vencido sem baixa."}</p>}
 
     </div>
 
@@ -342,7 +353,7 @@ function PersonCard({ person, today, onText }: { person: Person; today: string; 
     <dl>
       <div><dd>{person.abertos}</dd><dt>em aberto</dt></div>
       <div><dd className={person.hojeAmanha ? "warn" : ""}>{person.hojeAmanha}</dd><dt>hoje/amanhã</dt></div>
-      <div><dd className={person.perdidos ? "danger" : ""}>{person.perdidos}</dd><dt>perdidos</dt></div>
+      <div><dd className={person.perdidos ? "danger" : ""}>{person.perdidos}</dd><dt>sem baixa</dt></div>
       {person.origem === "equipe" && tasks ? <div><dd className={tasks.vencidas ? "danger" : ""}>{tasks.abertas}</dd><dt>tarefas abertas</dt></div> : <div><dd>{person.audiencias}</dd><dt>audiências 7d</dt></div>}
     </dl>
     <div className="controladoria-person-types controladoria-person-slot">{person.tipos.map((entry) => <span key={entry.tipo}>{entry.tipo} <b>{entry.total}</b></span>)}</div>
@@ -507,6 +518,7 @@ function DeadlineRow({ item, lost, onText, onDone, onRedistribute, onAndamento, 
       {item.audiencia && <p className="controladoria-hearing"><CalendarDays size={13} /> Audiência em {isoLabel(item.audiencia.slice(0, 10))}{item.audiencia.length > 10 ? ` às ${item.audiencia.slice(11)}` : ""}</p>}
       {item.andamento && <p className="controladoria-andamento"><Landmark size={12} /> <b>Andamento (CNJ):</b> {[item.andamento.classe, item.andamento.assunto, item.andamento.ultima ? `última movimentação: ${item.andamento.ultima}` : null].filter(Boolean).join(" · ")}</p>}
       {item.baseLegal && <p className="muted"><AlertTriangle size={12} /> {item.baseLegal}</p>}
+      {lost && item.indicio && <p className="controladoria-indicio"><CheckCircle2 size={13} /> <span><b>Pode já ter sido cumprido:</b> tarefa “{item.indicio.titulo}” concluída em {isoLabel(item.indicio.em)}{item.indicio.responsavel ? ` por ${item.indicio.responsavel}` : ""}. Confira antes de dar baixa.</span></p>}
     </div>
     <div className="controladoria-row-side"><span className="controladoria-owner">{item.responsavel ?? "Sem responsável"}</span>
       <div className="controladoria-row-actions"><button type="button" onMouseEnter={() => prefetchPublication(item.id)} onFocus={() => prefetchPublication(item.id)} onClick={() => onText(item)}><FileText size={13} /> Inteiro teor</button><button type="button" onClick={() => onAndamento(item)}><Landmark size={13} /> Andamento</button><button type="button" onClick={() => onDone(item)}><CheckCircle2 size={13} /> Cumprido</button><button type="button" onClick={() => onRedistribute(item)}><Repeat2 size={13} /> Pedir redistribuição</button><TaskControl item={item} creating={creating} onCreate={onCreate} onUndo={onUndo} /></div></div>

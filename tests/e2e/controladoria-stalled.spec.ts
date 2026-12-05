@@ -12,6 +12,7 @@ for (const theme of ["dark", "light"] as const) {
   test(`Controladoria › Processos parados (${theme}): lista, filtros e abrir processo`, async ({ page }, info) => {
     const queries: string[] = [];
     let runs = 0;
+    const reviews: unknown[] = [];
     let refreshes = 0;
     await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, theme);
     await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
@@ -22,10 +23,11 @@ for (const theme of ["dark", "light"] as const) {
       else if (p === "/api/controladoria/stalled") {
         queries.push(url.search);
         const pageNumber = Number(url.searchParams.get("page") ?? 1);
-        const all = [card("s1", 1), card("s2", 2, { neverMoved: true, lastActivityKind: "cadastro", stalledDays: 120, responsible: null, responsibleId: null }), ...Array.from({ length: 21 }, (_, index) => card(`s${index + 3}`, index + 3))];
-        body = { today: "2026-11-30", days: Number(url.searchParams.get("days") ?? 30), kpis: { parados: 23, semTarefaAberta: 11, maisDe90: 6, nuncaMovimentados: 1 }, byResponsible: [{ id: "u-r", name: "Rodrigo", total: 22 }, { id: null, name: "Sem responsável", total: 1 }],
+        const all = [card("s1", 1, { inSample: true, diagnosis: { situation: "pagamento", label: "Pagamento / alvará", confidence: "provavel", source: "DJEN", date: "2026-08-20", evidence: "expeca-se alvara em favor do patrono", reviewedBy: null, reviewVerdict: null, detected: "Pagamento / alvará" } }), card("s2", 2, { neverMoved: true, lastActivityKind: "cadastro", stalledDays: 120, responsible: null, responsibleId: null }), ...Array.from({ length: 21 }, (_, index) => card(`s${index + 3}`, index + 3))];
+        body = { today: "2026-11-30", sample: { total: 100, reviewed: 4, correct: 3 }, situations: [{ key: "pagamento", label: "Pagamento / alvará", total: 21 }, { key: "arquivado", label: "Arquivado", total: 203 }, { key: "nao_identificado", label: "Não identificado", total: 289 }], options: [{ key: "acordo", label: "Acordo homologado" }], unclassified: 0, days: Number(url.searchParams.get("days") ?? 30), kpis: { parados: 23, semTarefaAberta: 11, maisDe90: 6, nuncaMovimentados: 1 }, byResponsible: [{ id: "u-r", name: "Rodrigo", total: 22 }, { id: null, name: "Sem responsável", total: 1 }],
           pagination: { page: pageNumber, limit: 10, total: 23, pages: 3 }, items: all.slice((pageNumber - 1) * 10, pageNumber * 10) };
       }
+      else if (p === "/api/controladoria/diagnosis/review") reviews.push(route.request().postDataJSON());
       else if (p === "/api/controladoria/process-movements/refresh") { refreshes += 1; body = { queued: true, djenInserted: 2, djenError: null, datajudQueued: true }; }
       else if (p === "/api/controladoria/process-movements") body = { process: { id: "s1", code: "KRR-2026-1A", title: "CLIENTE 1", cnj: "00004717520258042200" }, totals: { timeline: 4, publications: 2 },
         datajud: { status: "ok", classe: "Procedimento Comum Cível", assuntos: ["Indenização por Dano Moral"], orgao: "Vara Única de Anamã", ajuizamento: "2025-06-10", atualizacao: "2026-10-13T09:00:00.000Z", fetchedAt: "2026-11-30T10:00:00.000Z", message: null }, sync: null,
@@ -94,6 +96,7 @@ for (const theme of ["dark", "light"] as const) {
     await strip.getByRole("button", { name: "Buscar agora" }).click();
     await expect.poll(() => runs).toBe(1);
     // Menus suspensos próprios: abrem por cima, com descrição e contagem.
+    await page.locator(".controladoria-stalled-filters").evaluate((node) => node.scrollIntoView({ block: "start" }));
     await page.getByRole("button", { name: /Mostrar/ }).click();
     const menu = page.getByRole("listbox", { name: "Mostrar" });
     await expect(menu).toBeVisible();
@@ -118,5 +121,20 @@ for (const theme of ["dark", "light"] as const) {
     await expect.poll(() => queries.at(-1) ?? "").toContain("page=2");
     await page.getByRole("button", { name: "Limpar filtros" }).click();
     await expect.poll(() => queries.at(-1) ?? "").not.toContain("withoutTask");
+    // Situação identificada, com a prova, e conferência da amostra.
+    await expect(first.locator(".controladoria-situation")).toContainText("Pagamento / alvará");
+    await expect(first.locator(".controladoria-situation")).toContainText("Provável");
+    await expect(first.locator(".controladoria-situation")).toContainText("expeca-se alvara");
+    await expect(page.locator(".controladoria-diagnosis")).toContainText("75% (3 de 4 conferidos)");
+    await page.getByRole("button", { name: /Conferência da amostra/ }).click();
+    await expect.poll(() => queries.at(-1) ?? "").toContain("scope=amostra");
+    await first.getByRole("button", { name: "Não confere" }).click();
+    await first.getByLabel("Situação correta").selectOption("acordo");
+    await page.screenshot({ path: `test-results/diagnostico-${theme}-${info.project.name}.png` });
+    await first.getByRole("button", { name: "Salvar correção" }).click();
+    await expect.poll(() => reviews.length).toBe(1);
+    expect(reviews[0]).toMatchObject({ processId: "s1", verdict: "wrong", situation: "acordo" });
+    await page.getByRole("button", { name: /Arquivado 203/ }).click();
+    await expect.poll(() => queries.at(-1) ?? "").toContain("situation=arquivado");
   });
 }

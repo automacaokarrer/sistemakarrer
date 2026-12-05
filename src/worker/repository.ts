@@ -314,22 +314,35 @@ export async function listMessages(env: AppEnv, conversationId: string, url: URL
   const requested = Number(url.searchParams.get("limit") ?? 40);
   const limit = Number.isFinite(requested) ? Math.min(Math.max(requested, 1), 100) : 40;
   const before = url.searchParams.get("before");
-  let statement: D1PreparedStatement;
+  // history=all: a rolagem do chat segue pelo histórico dos outros números do mesmo cliente.
+  const refs = new Map<string, string>();
+  if (url.searchParams.get("history") === "all") {
+    const siblings = await env.DB.prepare("SELECT id, instance_ref AS instanceRef FROM conversation_channels WHERE conversation_id = ?1")
+      .bind(channel.conversationId).all<{ id: string; instanceRef: string }>();
+    for (const sibling of siblings.results) refs.set(sibling.id, sibling.instanceRef);
+  }
+  const ids = [channel.channelId, ...[...refs.keys()].filter((id) => id !== channel.channelId)];
+  const where = `channel_id IN (${ids.map(() => "?").join(", ")}) AND NOT (COALESCE(messages.kind, '') = 'notification' AND messages.body LIKE '%REVOKE%')`;
+  const values: Array<string | number> = [...ids];
+  let cursor = "";
   if (before) {
     const separator = before.lastIndexOf("|");
     if (separator < 1) throw new HttpError("Cursor inválido.", 422);
     const createdAt = before.slice(0, separator);
-    const id = before.slice(separator + 1);
-    statement = env.DB.prepare(`${messageSelect} WHERE channel_id = ?1 AND NOT (COALESCE(messages.kind, '') = 'notification' AND messages.body LIKE '%REVOKE%') AND (messages.created_at < ?2 OR (messages.created_at = ?2 AND messages.id < ?3)) ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?4`)
-      .bind(channel.channelId, createdAt, id, limit + 1);
-  } else {
-    statement = env.DB.prepare(`${messageSelect} WHERE channel_id = ?1 AND NOT (COALESCE(messages.kind, '') = 'notification' AND messages.body LIKE '%REVOKE%') ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?2`).bind(channel.channelId, limit + 1);
+    cursor = " AND (messages.created_at < ? OR (messages.created_at = ? AND messages.id < ?))";
+    values.push(createdAt, createdAt, before.slice(separator + 1));
   }
-  const result = await statement.all<StoredMessageRow>();
+  const result = await env.DB.prepare(`${messageSelect} WHERE ${where}${cursor} ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`)
+    .bind(...values, limit + 1).all<StoredMessageRow>();
   const hasMore = result.results.length > limit;
   const messages = result.results.slice(0, limit).reverse();
   const oldest = messages[0];
-  return json({ messages: messages.map(presentMessage), hasMore, nextCursor: hasMore && oldest ? `${oldest.createdAt}|${oldest.id}` : null });
+  return json({
+    // Mensagem de outro número é só leitura: não se edita nem apaga a partir daqui.
+    messages: messages.map(presentMessage).map((message) => message.conversationId === channel.channelId ? message
+      : { ...message, otherChannelRef: refs.get(message.conversationId), canEdit: false, canDelete: false }),
+    hasMore, nextCursor: hasMore && oldest ? `${oldest.createdAt}|${oldest.id}` : null,
+  });
 }
 
 export async function listConversationNotes(env: AppEnv, conversationId: string): Promise<Response> {

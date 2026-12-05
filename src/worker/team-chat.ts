@@ -161,6 +161,11 @@ export async function postSystemNotice(env: AppEnv, body: string, mentionUserIds
   await publishTeamNotice(env, { id: null, name: SYSTEM_AUTHOR_NAME }, body, mentionUserIds);
 }
 
+/** Aviso assinado pela Controladoria, marcando o responsável. */
+export async function postControladoriaNotice(env: AppEnv, body: string, mentionUserIds: string[]): Promise<void> {
+  await publishTeamNotice(env, { id: null, name: "Controladoria" }, body, mentionUserIds);
+}
+
 async function publishTeamNotice(env: AppEnv, author: { id: string | null; name: string }, body: string, mentionUserIds: string[]): Promise<void> {
   try {
     const mentions = [...new Set(mentionUserIds)].filter((id) => id && id !== author.id).slice(0, 10);

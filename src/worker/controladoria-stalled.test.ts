@@ -24,7 +24,7 @@ function setup() {
 describe("Processos parados", () => {
   it("dias corridos entre datas", () => { expect(daysBetween("2026-11-01", "2026-11-30")).toBe(29); expect(daysBetween("2026-11-30", "2026-11-01")).toBe(0); });
 
-  it("lista só processos ATIVOS sem movimentação (linha do tempo ou intimação) há mais de N dias, do mais parado ao menos", async () => {
+  it("lista só processos ATIVOS sem movimentação (linha do tempo ou intimação) há mais de N dias, do menos parado ao mais", async () => {
     const { sqlite, call, ago, process } = setup();
     sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified, active) VALUES ('r1', 'Rodrigo', 'r@k.test', 'h', 's', 'attendant', 1, 1)").run();
     process("a", 300, "active", "r1"); // movimentação na linha do tempo há 40 dias
@@ -39,16 +39,16 @@ describe("Processos parados", () => {
     sqlite.prepare("INSERT INTO process_timeline (id, process_id, title, source, happened_at) VALUES ('t2', 'f', 'Movimento', 'judicial', ?)").run(ago(5));
 
     const result = await call();
-    expect(result.items.map((item: { id: string }) => item.id)).toEqual(["b", "a"]);
-    expect(result.items[0]).toMatchObject({ stalledDays: 100, lastActivityKind: "intimação", openTasks: 1, nextTask: { title: "Conferir andamento" } });
-    expect(result.items[1]).toMatchObject({ stalledDays: 40, lastActivityKind: "linha do tempo", responsible: "Rodrigo" });
+    expect(result.items.map((item: { id: string }) => item.id)).toEqual(["a", "b"]);
+    expect(result.items[1]).toMatchObject({ stalledDays: 100, lastActivityKind: "intimação", openTasks: 1, nextTask: { title: "Conferir andamento" } });
+    expect(result.items[0]).toMatchObject({ stalledDays: 40, lastActivityKind: "linha do tempo", responsible: "Rodrigo" });
     expect(result.scope).toBe("historico");
     expect(result.kpis).toEqual({ parados: 2, semTarefaAberta: 1, maisDe90: 1, nuncaMovimentados: 1, arquivados: 0, conferidosDjen: 0 });
     // Processo sem nenhum registro (só cadastro) fica de fora por padrão e entra só por escolha.
     const never = await call("?scope=sem-registro");
     expect(never.items.map((item: { id: string }) => item.id)).toEqual(["c"]);
     expect(never.items[0]).toMatchObject({ stalledDays: 50, lastActivityKind: "cadastro", neverMoved: true });
-    expect((await call("?scope=todos")).items.map((item: { id: string }) => item.id)).toEqual(["b", "c", "a"]);
+    expect((await call("?scope=todos")).items.map((item: { id: string }) => item.id)).toEqual(["a", "c", "b"]);
     expect((await call("?days=60")).items.map((item: { id: string }) => item.id)).toEqual(["b"]);
     expect((await call("?withoutTask=1")).items.map((item: { id: string }) => item.id)).toEqual(["a"]);
     expect((await call("?responsibleId=r1")).items.map((item: { id: string }) => item.id)).toEqual(["a"]);

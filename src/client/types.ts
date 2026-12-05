@@ -232,6 +232,8 @@ export interface Message {
   kind?: string | null;
   payload?: Record<string, unknown> | null;
   reactions?: Array<{ emoji: string; by: string; fromMe: boolean }>;
+  /** Preenchido quando a mensagem é de outro número do mesmo cliente. */
+  otherChannelRef?: string;
 }
 
 export interface AssignmentEvent {

@@ -44,6 +44,8 @@ export interface ControladoriaItem {
   /** Resumo do DataJud já em cache (nunca consulta o CNJ na abertura da tela). */
   /** Tarefa já ligada a esta intimação (qualquer origem). */
   tarefa?: { id: string; status: string; origem: string | null; responsavel: string | null } | null;
+  /** Tarefa concluída no mesmo processo depois da publicação: sinal de que o prazo pode já ter sido cumprido (não dá baixa). */
+  indicio?: { titulo: string; em: string; responsavel: string | null } | null;
   andamento?: { classe: string | null; assunto: string | null; ultima: string | null; aguardandoDesde: string | null; sentenca: string | null } | null;
 }
 
@@ -271,6 +273,19 @@ async function attachAndamento(env: AppEnv, items: ControladoriaItem[]): Promise
   } catch { /* tabela ainda não migrada */ }
 }
 
+async function attachIndicios(env: AppEnv, items: ControladoriaItem[]): Promise<void> {
+  const rows = (await env.DB.prepare(`SELECT t.process_id AS processId, t.title, t.completed_at AS at, u.name AS responsavel FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id
+    WHERE t.status = 'done' AND t.process_id IS NOT NULL AND t.completed_at IS NOT NULL ORDER BY t.completed_at DESC LIMIT 5000`).all<{ processId: string; title: string; at: string; responsavel: string | null }>()
+    .catch(() => ({ results: [] as Array<{ processId: string; title: string; at: string; responsavel: string | null }> }))).results ?? [];
+  const byProcess = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) if (!byProcess.has(row.processId)) byProcess.set(row.processId, row);
+  for (const item of items) {
+    const task = item.processId ? byProcess.get(item.processId) : undefined;
+    const done = task ? manausDay(task.at.includes("T") ? task.at : `${task.at.replace(" ", "T")}Z`) : null;
+    item.indicio = task && done && item.publicadaEm && done >= item.publicadaEm.slice(0, 10) ? { titulo: task.title, em: done, responsavel: task.responsavel } : null;
+  }
+}
+
 async function cnjOfPublication(env: AppEnv, user: SessionUser, publicationId: string): Promise<string> {
   const values: Array<string | number> = [publicationId];
   const scope = scopeWhere(user, values);
@@ -356,6 +371,10 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
   const open = filtered.filter((item) => !item.done);
   const lost = open.filter((item) => item.dueOn < today).sort((a, b) => b.dueOn.localeCompare(a.dueOn));
   const upcoming = open.filter((item) => item.dueOn >= today);
+  await attachIndicios(env, lost);
+  const evidence = url.searchParams.get("lostEvidence");
+  const lostShown = evidence === "com" ? lost.filter((item) => item.indicio) : evidence === "sem" ? lost.filter((item) => !item.indicio) : lost;
+  const comIndicio = lost.filter((item) => item.indicio).length;
   const tomorrow = nextBusinessDay(today, holidays);
 
   // KPIs sempre sobre o conjunto SEM filtros de busca (os números do topo não mudam ao filtrar a lista).
@@ -420,9 +439,9 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
   });
   await attachArrivalInsights(env, arrivalItems, new Map(recentRows.map((row) => [row.id, row])));
 
-  await attachTarefas(env, [...dayItems, ...lost.slice(lostOffset, lostOffset + PAGE_SIZE), ...arrivalItems]);
+  await attachTarefas(env, [...dayItems, ...lostShown.slice(lostOffset, lostOffset + PAGE_SIZE), ...arrivalItems]);
 
-  await attachAndamento(env, [...dayItems, ...lost.slice(lostOffset, lostOffset + PAGE_SIZE)]);
+  await attachAndamento(env, [...dayItems, ...lostShown.slice(lostOffset, lostOffset + PAGE_SIZE)]);
   const tribunais = [...new Set(items.map((item) => item.tribunal).filter((value): value is string => Boolean(value)))].sort();
   const tipos = [...new Set(items.map((item) => item.tipo))].sort();
   return json({
@@ -442,7 +461,7 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
     },
     month: { ref: month, total: [...monthDays.values()].reduce((sum, entry) => sum + entry.open, 0), days: [...monthDays.entries()].map(([date, entry]) => ({ date, ...entry })).sort((a, b) => a.date.localeCompare(b.date)) },
     selectedDay: { date: defaultDay, items: dayItems },
-    lost: { total: lost.length, items: lost.slice(lostOffset, lostOffset + PAGE_SIZE) },
+    lost: { total: lostShown.length, items: lostShown.slice(lostOffset, lostOffset + PAGE_SIZE), comIndicio, semIndicio: lost.length - comIndicio },
     responsaveis: [...responsibles.values()].sort((a, b) => b.perdidos + b.abertos + (b.tarefas?.abertas ?? 0) - (a.perdidos + a.abertos + (a.tarefas?.abertas ?? 0))).map((entry) => ({ ...entry, tipos: [...entry.tipos.entries()].map(([tipo, total]) => ({ tipo, total })).sort((x, y) => y.total - x.total).slice(0, 4) })),
     chegadas: { dia: arrivalDay, hoje: arrivalDay === today, total: arrivalItems.length, itens: arrivalItems, dias: arrivalDays.map((entry) => ({ dia: entry.day, total: Number(entry.total) })) },
     filtros: { tribunais, tipos },

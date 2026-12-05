@@ -94,3 +94,36 @@ describe("sincronização entre conclusão de tarefa e status da intimação na 
     } finally { sqlite.close(); }
   });
 });
+
+describe("reabertura de tarefa e baixa da intimação", () => {
+  const patch = (env: AppEnv, taskId: string, status: string) => updateTask(new Request("https://example.test/api/tasks/" + taskId, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status }) }), env, { id: "user-1" } as SessionUser, taskId);
+  const setup = () => {
+    const sqlite = new DatabaseSync(":memory:");
+    loadSchema(sqlite);
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)").run("user-1", "Usuário de teste", "test@example.test", "test-hash", "test-salt");
+    insertPublication(sqlite, "pub-1");
+    insertTask(sqlite, "task-1", "todo");
+    sqlite.prepare("INSERT INTO publication_tasks (publication_id, task_id) VALUES (?, ?)").run("pub-1", "task-1");
+    return { sqlite, env: buildEnv(sqlite), status: () => (sqlite.prepare("SELECT operational_status AS status FROM judicial_publications WHERE id = 'pub-1'").get() as { status: string }).status };
+  };
+
+  it("desfaz a baixa automática quando a tarefa volta a ficar pendente", async () => {
+    const { sqlite, env, status } = setup();
+    try {
+      await patch(env, "task-1", "done");
+      expect(status()).toBe("completed");
+      await patch(env, "task-1", "in_progress");
+      expect(status()).toBe("action_started");
+    } finally { sqlite.close(); }
+  });
+
+  it("mantém a baixa dada por uma pessoa na intimação", async () => {
+    const { sqlite, env, status } = setup();
+    try {
+      await patch(env, "task-1", "done");
+      sqlite.prepare("INSERT INTO publication_actions (id, publication_id, action_type, situation) VALUES ('manual', 'pub-1', 'completed', 'completed')").run();
+      await patch(env, "task-1", "todo");
+      expect(status()).toBe("completed");
+    } finally { sqlite.close(); }
+  });
+});
