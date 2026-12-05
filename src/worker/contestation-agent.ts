@@ -146,7 +146,7 @@ async function storeFile(request: Request, env: AppEnv, user: SessionUser, caseI
   const fileName = (url.searchParams.get("filename") ?? "").replace(/[\u0000-\u001f\u007f"\\/]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
   if (!fileName) throw new HttpError("Informe o nome do arquivo.", 422);
   const mime = (request.headers.get("content-type") ?? "application/octet-stream").split(";")[0].trim().toLowerCase();
-  if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(mime)) throw new HttpError("Envie PDF ou imagem (JPG, PNG ou WEBP).", 415);
+  if (!["application/pdf", "image/jpeg", "image/png", "image/webp", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(mime)) throw new HttpError("Envie PDF, Word (.docx), texto (.txt) ou imagem (JPG, PNG, WEBP).", 415);
   const pages = Math.min(Math.max(Math.trunc(Number(url.searchParams.get("pages") ?? "1")) || 1, 1), MAX_PAGES_PER_FILE);
   const key = `contest/${caseId}/${id}/original`;
   await env.MEDIA.put(key, request.body, { httpMetadata: { contentType: mime }, customMetadata: { uploadedBy: user.id, fileName: encodeURIComponent(fileName) } });

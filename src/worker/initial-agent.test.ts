@@ -88,7 +88,7 @@ describe("agente de petição inicial: caso, arquivos e leitura pelo conector", 
     expect(ctx.objects.has(`initial/${caseId}/${fileId}/original`)).toBe(true);
     expect(ctx.objects.has(`initial/${caseId}/${fileId}/p1.jpg`)).toBe(true);
     await expect(uploadInitialPage(new Request("https://crm.test/x", { method: "POST", body: new FormData() }), ctx.env, caseId, fileId, 3)).rejects.toThrow(/fora do intervalo/);
-    await expect(uploadInitialFile(new Request("https://crm.test/x", { method: "POST", headers: { "Content-Type": "text/html", "Content-Length": "3" }, body: "abc" }), ctx.env, ctx.user, caseId, new URL("https://crm.test/x?filename=a.html"))).rejects.toThrow(/PDF ou imagem/);
+    await expect(uploadInitialFile(new Request("https://crm.test/x", { method: "POST", headers: { "Content-Type": "text/html", "Content-Length": "3" }, body: "abc" }), ctx.env, ctx.user, caseId, new URL("https://crm.test/x?filename=a.html"))).rejects.toThrow(/Envie PDF, Word/);
   });
 
   it("o conector lista pendentes, lê páginas com imagem e salva uma petição por banco", async () => {

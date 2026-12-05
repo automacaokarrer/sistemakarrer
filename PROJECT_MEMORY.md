@@ -1,3 +1,11 @@
+## 5/12/2026 (10) — Agentes aceitam Word (.docx) e texto (.txt) (local, aguardando publicação)
+
+Pedido com print (conversa do WhatsApp .txt e peça .docx recusados). src/client/text-documents.ts extrai texto no navegador em páginas; vale para inicial e contestação; .doc antigo recusado com orientação; jszip declarado no package.json; sem migration. tsc ok; unitários de documentos e da inicial ok; e2e upload, contestação e inicial ok. Limitação: página de Word/txt não tem imagem para o visor de origem e não serve de recorte do contrato.
+
+## 5/12/2026 (9) — Tarefa do Claude do responsável cadastrada no CRM
+
+Conector /mcp/contestacao conectado (5 ferramentas); tarefa "Karrer - Contestação" (só API, só esse conector); Fire URL e token salvos no CRM às 18:14 UTC (auditoria claude_trigger.save). Nenhum disparo ainda. Próximo: teste de ponta a ponta com caso contendo petição inicial, citação e contrato (o caso "Teste" tem 162 páginas de contestações prontas). Melhoria possível: deixar o painel "Minha tarefa do Claude" mais visível (passou despercebido).
+
 ## 5/12/2026 (8) — Contestação "Gerar" PUBLICADO (c57fc686), tarefa do Claude por usuário
 
 Migration 0098 aplicada. Decisão: cada usuário cadastra a própria tarefa (tabela user_claude_triggers cifrada; painel "Minha tarefa do Claude" na contestação; nada no API Hub). 608 unitários, 25 e2e. Rollback 8a08ad5f. Falta: o responsável adicionar o conector https://crmkarrer.com.br/mcp/contestacao, criar a tarefa, cadastrar Fire URL e token, e testar de ponta a ponta (não testado com o Claude real).

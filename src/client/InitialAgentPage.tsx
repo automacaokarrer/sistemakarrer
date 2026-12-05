@@ -25,8 +25,12 @@ const isCaseList = (value: unknown): value is { cases: CaseSummary[] } => valid(
 const isCaseDetail = (value: unknown): value is CaseDetail => valid(value, (item) => typeof item.id === "string" && Array.isArray(item.files) && Array.isArray(item.petitions));
 
 export function guessMime(file: File): string {
-  if (file.type) return file.type;
   const name = file.name.toLowerCase();
+  // Pelo nome primeiro: o Windows às vezes informa outro tipo para .docx e .txt.
+  if (name.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  if (name.endsWith(".txt")) return "text/plain";
+  if (name.endsWith(".doc")) return "application/msword";
+  if (file.type) return file.type;
   if (name.endsWith(".pdf")) return "application/pdf";
   if (name.endsWith(".png")) return "image/png";
   if (name.endsWith(".webp")) return "image/webp";
@@ -90,9 +94,9 @@ export function DropZone({ onFiles, disabled, compact, label = "Adicionar docume
     <span className="ia-drop-icon"><UploadCloud size={compact ? 24 : 34} /></span>
     <strong>{over ? "Solte os arquivos aqui" : title}</strong>
     <span className="ia-drop-or">ou <u>clique aqui para escolher no seu computador</u></span>
-    <small>PDF, JPG, PNG ou WEBP · até 20 MB cada · pode enviar vários de uma vez</small>
+    <small>PDF, Word (.docx), texto (.txt), JPG, PNG ou WEBP · até 20 MB cada · pode enviar vários de uma vez</small>
     <span className="ia-drop-btn">Escolher arquivos</span>
-    <input ref={inputRef} type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" hidden aria-label="Escolher documentos"
+    <input ref={inputRef} type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp,text/plain,.txt,.docx" hidden aria-label="Escolher documentos"
       onClick={(event) => event.stopPropagation()} onChange={(event) => { onFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
   </div>;
 }
@@ -170,7 +174,7 @@ export function InitialAgentPage() {
   async function uploadFiles(targetId: string, picked: File[], retry?: { itemId: string; serverId: string }) {
     const files = picked.filter((file) => !isSystemJunk(file));
     const ignored = picked.length - files.length;
-    setNotice(ignored ? `${ignored} arquivo(s) de sistema ignorado(s) (como desktop.ini): só PDF e imagens são enviados.` : "");
+    setNotice(ignored ? `${ignored} arquivo(s) de sistema ignorado(s) (como desktop.ini): só documentos e imagens são enviados.` : "");
     if (!files.length) return;
     uploadingRef.current = true;
     for (const file of files) {
@@ -181,7 +185,7 @@ export function InitialAgentPage() {
       else setUploads((current) => [...current, { id, name: file.name, stage: "Abrindo o arquivo…", done: 0, total: 1, file, caseId: targetId }]);
       try {
         const mime = guessMime(file);
-        if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(mime)) throw new Error("Use PDF ou imagem (JPG, PNG, WEBP).");
+        if (!["application/pdf", "image/jpeg", "image/png", "image/webp", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(mime)) throw new Error("Use PDF, Word (.docx), texto (.txt) ou imagem. Word antigo (.doc): salve como .docx.");
         const opened = await openDocument(file);
         try {
           patch({ stage: "Enviando o original…", total: opened.pages });

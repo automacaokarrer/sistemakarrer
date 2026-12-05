@@ -65,8 +65,18 @@ async function openImage(file: File): Promise<OpenedDocument> {
   };
 }
 
+/** Word e texto: páginas só de texto. O leitor é carregado apenas quando necessário. */
+async function openText(file: File, kind: "txt" | "docx"): Promise<OpenedDocument> {
+  const { readTextDocument } = await import("./text-documents");
+  const pages = await readTextDocument(await file.arrayBuffer(), kind);
+  return { pages: pages.length, close: () => undefined, page: async (number) => ({ number, text: pages[number - 1] ?? "", image: null }) };
+}
+
 export function openDocument(file: File): Promise<OpenedDocument> {
-  return file.type === "application/pdf" ? openPdf(file) : openImage(file);
+  const name = file.name.toLowerCase();
+  if (name.endsWith(".docx")) return openText(file, "docx");
+  if (name.endsWith(".txt") || file.type === "text/plain") return openText(file, "txt");
+  return file.type === "application/pdf" || name.endsWith(".pdf") ? openPdf(file) : openImage(file);
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {

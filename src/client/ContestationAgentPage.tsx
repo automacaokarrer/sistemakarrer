@@ -131,7 +131,7 @@ export function ContestationAgentPage() {
   async function uploadFiles(targetId: string, picked: File[], retry?: { itemId: string; serverId: string }) {
     const files = picked.filter((file) => !isSystemJunk(file));
     const ignored = picked.length - files.length;
-    setNotice(ignored ? `${ignored} arquivo(s) de sistema ignorado(s): só PDF e imagens são enviados.` : "");
+    setNotice(ignored ? `${ignored} arquivo(s) de sistema ignorado(s): só documentos e imagens são enviados.` : "");
     if (!files.length) return;
     uploadingRef.current = true;
     for (const file of files) {
@@ -142,7 +142,7 @@ export function ContestationAgentPage() {
       else setUploads((current) => [...current, { id, name: file.name, stage: "Abrindo o arquivo…", done: 0, total: 1, file, caseId: targetId }]);
       try {
         const mime = guessMime(file);
-        if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(mime)) throw new Error("Use PDF ou imagem (JPG, PNG, WEBP).");
+        if (!["application/pdf", "image/jpeg", "image/png", "image/webp", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(mime)) throw new Error("Use PDF, Word (.docx), texto (.txt) ou imagem. Word antigo (.doc): salve como .docx.");
         const opened = await openDocument(file);
         try {
           patch({ stage: "Enviando o original…", total: opened.pages });
