@@ -44,10 +44,10 @@ function cleanTitle(value: unknown): string {
   return title;
 }
 
-interface CaseRow { id: string; title: string; status: string; createdBy: string; createdByName: string | null; createdAt: string; updatedAt: string; readAt: string | null; reviewedAt: string | null; reviewedByName: string | null; files: number }
+interface CaseRow { id: string; title: string; status: string; createdBy: string; createdByName: string | null; createdAt: string; updatedAt: string; readAt: string | null; reviewedAt: string | null; reviewedByName: string | null; generationAt?: string | null; generationUrl?: string | null; files: number }
 
 const CASE_SELECT = `SELECT c.id, c.title, c.status, c.created_by AS createdBy, u.name AS createdByName, c.created_at AS createdAt, c.updated_at AS updatedAt, c.read_at AS readAt,
-  c.reviewed_at AS reviewedAt, r.name AS reviewedByName,
+  c.reviewed_at AS reviewedAt, r.name AS reviewedByName, c.generation_requested_at AS generationAt, c.generation_url AS generationUrl,
   (SELECT COUNT(*) FROM contest_case_files f WHERE f.case_id = c.id) AS files
   FROM contest_cases c LEFT JOIN users u ON u.id = c.created_by LEFT JOIN users r ON r.id = c.reviewed_by`;
 
@@ -361,7 +361,7 @@ export async function mcpMinutaData(env: AppEnv, args: Record<string, unknown>):
   return {
     caso: base.title, caso_id: base.id,
     dados_conferidos_por_advogado: Boolean(base.reviewedAt),
-    aviso: base.reviewedAt ? null : "Os dados ainda não foram conferidos por um advogado: você pode ler, mas só poderá gravar a minuta depois da conferência.",
+    aviso: base.reviewedAt ? null : "Os dados ainda não foram conferidos por um advogado: a minuta pode ser gravada e sairá marcada como NÃO CONFERIDA. Seja especialmente fiel aos documentos.",
     campos,
     pedidos_do_autor: data.requests.map((item) => ({ texto: item.text, valor_em_centavos: item.valueCents })),
     pendencias_da_leitura: data.pendencies,
@@ -381,11 +381,10 @@ export async function mcpMinutaData(env: AppEnv, args: Record<string, unknown>):
   };
 }
 
-/** Grava as partes escritas pelo Claude (só com os dados conferidos). Valida variáveis e recusa valores em reais escritos à mão. */
+/** Grava as partes escritas pelo Claude (sem conferência prévia, a minuta sai marcada como não conferida). Valida variáveis e recusa valores em reais escritos à mão. */
 export async function mcpSaveMinuta(env: AppEnv, user: SessionUser, args: Record<string, unknown>): Promise<unknown> {
   const caseId = typeof args.caso_id === "string" ? args.caso_id : "";
   const base = await loadCase(env, caseId);
-  if (!base.reviewedAt) throw new HttpError("Os dados deste caso ainda não foram conferidos por um advogado. Peça a conferência na página Agentes antes de gravar a minuta.", 409);
   const sections = args.secoes && typeof args.secoes === "object" ? args.secoes as Record<string, unknown> : {};
   const entries = Object.entries(sections);
   if (!entries.length) throw new HttpError("Envie pelo menos uma parte em 'secoes'.", 422);

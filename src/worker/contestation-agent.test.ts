@@ -187,11 +187,10 @@ describe("minuta: partes escritas pelo Claude", () => {
   }
   const secoes = (fileId: string) => ({ tempestividade: { texto: "O prazo vai de {{calc.prazo_inicio}} a {{calc.prazo_final}}.", fontes: [{ arquivo_id: fileId, pagina: 2 }, { arquivo_id: "arquivo-de-outro-caso", pagina: 1 }] }, sintese_fatos: { texto: "O autor {{partes.autor_nome}} alega X." } });
 
-  it("só grava com os dados conferidos; valida variáveis, recusa R$ escrito à mão e guarda a origem", async () => {
+  it("grava a minuta; valida variáveis, recusa R$ escrito à mão e guarda a origem", async () => {
     const { mcpMinutaData, mcpSaveMinuta } = await import("./contestation-agent");
     const ctx = setup();
     const { caseId, fileId } = await conferido(ctx);
-    await expect(mcpSaveMinuta(ctx.env, ctx.user, { caso_id: caseId, secoes: secoes(fileId) })).rejects.toThrow(/ainda não foram conferidos/);
     await updateContestationData(jsonRequest("PATCH", { reviewed: true }), ctx.env, ctx.user, caseId);
 
     await expect(mcpSaveMinuta(ctx.env, ctx.user, { caso_id: caseId, secoes: { tempestividade: { texto: "Valor de R$ 50.000,00" } } })).rejects.toThrow(/valor em reais escrito à mão/);

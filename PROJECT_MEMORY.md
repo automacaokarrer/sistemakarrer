@@ -1,3 +1,27 @@
+## 5/12/2026 (8) — Contestação "Gerar" PUBLICADO (c57fc686), tarefa do Claude por usuário
+
+Migration 0098 aplicada. Decisão: cada usuário cadastra a própria tarefa (tabela user_claude_triggers cifrada; painel "Minha tarefa do Claude" na contestação; nada no API Hub). 608 unitários, 25 e2e. Rollback 8a08ad5f. Falta: o responsável adicionar o conector https://crmkarrer.com.br/mcp/contestacao, criar a tarefa, cadastrar Fire URL e token, e testar de ponta a ponta (não testado com o Claude real).
+
+## 5/12/2026 (7) — Contestação: botão Gerar + conector restrito implementados (local, aguardando migration/publicação)
+
+Aprovado ("conector separado"). /mcp/contestacao (5 ferramentas, OAuth por usuário); contestation-generate.ts (dispara só api.anthropic.com/.../fire com CLAUDE_CONTEST_FIRE_URL/TOKEN do API Hub; só envia o id do caso; trava de 5 min); migration 0098; minuta sem conferência prévia, marcada NÃO CONFERIDA; botão "Gerar" (modo manual recolhido). tsc ok; unitários 607/607; e2e 22/22. Novo requisito: a advogada conectará a conta dela do mesmo jeito (OAuth já é por usuário; Fire URL/token é por tarefa e hoje é um par único do escritório); o responsável quer que o Claude use skills/plugins autorizados (docs: skills da conta claude.ai carregam em sessões na nuvem; plugins da conta não documentado).
+
+## 5/12/2026 (6) — Contestação: botão "Gerar" acionando o Claude (pesquisa e plano, aguardando aprovação)
+
+Pedido: botão Gerar envia ao Claude via MCP, o Claude lê e devolve para gerar o arquivo; depois o mesmo na inicial. Documentação oficial (code.claude.com/docs/en/routines; platform.claude.com .../routines-fire): tarefa na nuvem pode ser disparada por POST /v1/claude_code/routines/{trig_}/fire com token por tarefa, usa a assinatura (Pro/Max/Team), usa conectores do claude.ai, limite 30/h por tarefa, prévia experimental; conector personalizado não citado explicitamente (testar). MCP é só puxado pelo Claude: o CRM não "empurra". Antes de implementar: usuário cria a tarefa, liga o conector com ações e cadastra o token pelo API Hub. Pendente decisão sobre a trava de "dados conferidos" antes da minuta.
+
+## 5/12/2026 (5) — Impressão da inicial CORRIGIDA e publicada (8a08ad5f)
+
+O responsável autorizou de novo e o deploy passou (o bloqueio anterior foi do modo automático). Conferido no site com o caso salvo (gravação real; print interceptado): impressão chamada com a petição montada, editor não recriado, segundo clique também chama. Falta o responsável confirmar a janela de pré-visualização no navegador. Sem commit ainda. Rollback: 2f10f582. Dano moral variável segue sem regra.
+
+## 5/12/2026 (4) — Correção da impressão pronta no computador; PUBLICAÇÃO BLOQUEADA pelo classificador; levantamento do dano moral
+
+Aprovado pelo responsável. Restaurada a janela de impressão (download direto removido), key do editor só com o id, formulário sincroniza sem recriar, teste imita o servidor: tsc ok, e2e initial-agent 7/7. `npm run deploy` foi NEGADO pelo classificador de permissões (não contornado). Produção segue c5e7a158 (download direto, não funciona). Sem commit. Dano moral: sem base para cálculo variável (0 intimações sobre prestamista/venda casada, 2 lançamentos sem valor; 1 só modelo do escritório, R$ 20.000). Aguardando a regra ou exemplos.
+
+## 5/12/2026 (3) — CAUSA RAIZ do "PDF não gera" na inicial (provada); download direto publicado não resolve
+
+Publicado c5e7a158 (commit dc91671) com download direto; o responsável rejeitou: quer a JANELA DE IMPRESSÃO com pré-visualização e a causa corrigida, sem contornar. Causa: InitialAgentPage usa key={id:updatedAt} no PetitionEditor; "Gerar PDF" salva antes, o servidor muda updated_at, o editor é REMONTADO (a "piscada") e o setPrinting(true) vai para o componente descartado: nada abre. Vale para a impressão antiga e para o download novo. Testes não pegaram porque o mock devolvia sempre a mesma data (cópia do teste com data nova falhou: sem download). Solução proposta (aguardando aprovação): voltar à janela de impressão, key só com o id (sincronizando o formulário quando os dados mudam) e teste imitando o servidor.
+
 ## 5/12/2026 (2) — Inicial baixa o PDF direto (local, aguardando publicação)
 
 Aprovado: trocar a janela de impressão por arquivo. src/client/initial-pdf-export.ts (jsPDF, timbrado, lê a petição montada); InitialAgentPage usa PdfRoot. tsc ok; e2e initial-agent 7/7 baixando o arquivo; PDF conferido visualmente (20 páginas no exemplo de 3 contratos). Responsável respondeu que o DANO MORAL VARIA: aguardando a regra para calcular dano moral e valor da causa (hoje texto fixo R$ 20.000 e causa digitada).

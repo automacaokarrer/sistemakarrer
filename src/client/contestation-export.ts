@@ -6,7 +6,7 @@ import type { DraftSection, MemoBlock } from "../worker/contestation-draft";
 import { pdfSafeText } from "./publication-report-pdf";
 
 export interface Letterhead { bytes: Uint8Array; dataUrl: string }
-export interface ExportInput { title: string; subtitle: string; sections: DraftSection[]; reviewedBy: string | null; letterhead: Letterhead | null }
+export interface ExportInput { title: string; subtitle: string; sections: DraftSection[]; reviewedBy: string | null; letterhead: Letterhead | null; unchecked?: boolean }
 
 const MARKER = /(\[(?:PREENCHER|RASCUNHO|SEM TEXTO|TEXTO-BASE)[^\]]*\])/;
 
@@ -51,6 +51,7 @@ export async function buildContestationDocx(input: ExportInput): Promise<Blob> {
     ? new TextRun({ text: part, bold: true, font: FONT, size: 24, highlight: "yellow" })
     : new TextRun({ text: part, bold, font: FONT, size: 24 }));
   const children: InstanceType<typeof Paragraph>[] = [];
+  if (input.unchecked) children.push(new Paragraph({ children: runs("[RASCUNHO — dados não conferidos pelo advogado]", true), spacing: { after: 200 } }));
   for (const { section, label } of numberedHeadings(input.sections)) {
     if (label) children.push(new Paragraph({ children: [new TextRun({ text: label, bold: true, font: FONT, size: 24 })], spacing: { before: 280, after: 160 }, alignment: AlignmentType.LEFT, keepNext: true }));
     const notice = sectionNotice(section);

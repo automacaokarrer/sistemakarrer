@@ -13,7 +13,7 @@ import { DOC_TYPES, REQUIRED_DOCS, SECTIONS, docTypeLabel, type ContestationData
 type CaseStatus = "draft" | "awaiting_read" | "read";
 interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; updatedAt: string; files: number; reviewedAt: string | null }
 interface CaseFile { id: string; fileName: string; mime: string; size: number; pages: number; readPages: number; docType: string | null }
-interface CaseDetail extends Omit<CaseSummary, "files"> { reviewedByName: string | null; files: CaseFile[]; data: ContestationData; missingFields: string[]; missingDocuments: string[] }
+interface CaseDetail extends Omit<CaseSummary, "files"> { reviewedByName: string | null; generationAt?: string | null; generationUrl?: string | null; files: CaseFile[]; data: ContestationData; missingFields: string[]; missingDocuments: string[] }
 
 const BASE = "/api/contestation-cases";
 const STATUS_LABEL: Record<CaseStatus, string> = { draft: "Reunindo documentos", awaiting_read: "Aguardando o Claude", read: "Dados extraídos" };
@@ -37,6 +37,36 @@ function FieldInput({ def, value, onChange }: { def: FieldDef; value: string | n
   if (def.type === "money") return <input aria-label={label} inputMode="decimal" placeholder="0,00" value={text} onChange={(event) => { setText(event.target.value); const cents = parseMoneyToCents(event.target.value); onChange(event.target.value.trim() === "" ? null : cents); }} />;
   if (def.type === "int") return <input aria-label={label} inputMode="numeric" value={text} onChange={(event) => { const digits = event.target.value.replace(/\D/g, ""); setText(digits); onChange(digits === "" ? null : Number(digits)); }} />;
   return <input aria-label={label} value={typeof value === "string" ? value : ""} onChange={(event) => onChange(event.target.value || null)} />;
+}
+
+/** Cada usuário cadastra a própria tarefa na nuvem do Claude; o token é só de escrita (nunca volta para a tela). */
+function MyClaudeTask() {
+  const [state, setState] = useState<{ configured: boolean; updatedAt: string | null } | null>(null);
+  const [url, setUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [message, setMessage] = useState("");
+  const load = useCallback(async () => {
+    try { const result = await api<{ configured: boolean; updatedAt: string | null }>("/api/contestation-claude"); if (typeof result?.configured === "boolean") setState(result); } catch { /* painel opcional */ }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  async function send(method: "PUT" | "DELETE") {
+    setMessage("");
+    try {
+      await api("/api/contestation-claude", { method, body: method === "PUT" ? JSON.stringify({ url, token }) : undefined });
+      setUrl(""); setToken(""); setMessage(method === "PUT" ? "Tarefa salva." : "Tarefa removida."); await load();
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : "Não foi possível salvar."); }
+  }
+  if (!state) return null;
+  return <details className="ct-manual ct-my-claude"><summary>Minha tarefa do Claude: {state.configured ? "cadastrada" : "falta cadastrar"}</summary>
+    <p>Cole a <b>Fire URL</b> e o <b>Token</b> da tarefa criada na SUA conta em claude.ai/code/routines. O uso é cobrado na sua assinatura. O token é guardado cifrado e não aparece de novo.</p>
+    <div className="ct-my-claude-fields">
+      <input aria-label="Fire URL" placeholder="https://api.anthropic.com/v1/claude_code/routines/trig_.../fire" value={url} onChange={(event) => setUrl(event.target.value)} autoComplete="off" />
+      <input aria-label="Token da tarefa" type="password" placeholder="Token" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="new-password" />
+      <button type="button" className="outline" disabled={!url.trim() || !token.trim()} onClick={() => void send("PUT")}>Salvar tarefa</button>
+      {state.configured && <button type="button" className="outline" onClick={() => void send("DELETE")}>Remover</button>}
+    </div>
+    {message && <p role="status">{message}</p>}
+  </details>;
 }
 
 export function ContestationAgentPage() {
@@ -191,6 +221,17 @@ export function ContestationAgentPage() {
   const setRequests = (requests: PlaintiffRequest[]) => { if (draft) change({ ...draft, requests }); };
 
   const request = detail ? `Leia os documentos do caso "${detail.title}" (caso_id ${detail.id}) para a contestação no sistema Karrer: use contestacao_casos, leia todos os arquivos com contestacao_ler_arquivo e devolva os dados com contestacao_salvar_dados, informando de qual arquivo e página saiu cada dado. Não invente o que não achar.` : "";
+  async function generate() {
+    if (!detail) return;
+    setBusy(true); setError("");
+    try {
+      const data = await api<unknown>(`${BASE}/${encodeURIComponent(detail.id)}/generate`, { method: "POST", body: "{}" });
+      if (!isCaseDetail(data)) throw new Error("Resposta inesperada ao gerar.");
+      applyDetail(data, true);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível enviar ao Claude."); }
+    finally { setBusy(false); }
+  }
+
   async function copyRequest() {
     try { await navigator.clipboard.writeText(request); setCopied(true); window.setTimeout(() => setCopied(false), 2000); } catch { setError("Não consegui copiar. Selecione o texto e copie manualmente."); }
   }
@@ -267,13 +308,30 @@ export function ContestationAgentPage() {
               <button type="button" onClick={() => void removeFile(file.id)} aria-label={`Remover ${file.fileName}`}><X size={14} /></button>
             </li>)}</ul>}
             <div className="ia-claude">
-              <div><strong>Peça ao Claude</strong><p>No Claude (com o conector Karrer ligado e <b>Permitir ações</b> ativo), cole o pedido abaixo. Ele lê os documentos e devolve os dados; eles aparecem aqui sozinhos.</p><code>{request}</code></div>
+              {(() => {
+                const written = Object.keys(detail.data.draft?.claude ?? {}).length > 0;
+                const recent = Boolean(detail.generationAt) && Date.now() - Date.parse(detail.generationAt!) < 30 * 60_000;
+                const running = recent && !written;
+                return <><div><strong>Gerar a contestação</strong>
+                  <p role="status">{running ? "Enviado ao Claude. Ele está lendo os documentos; os dados e a minuta aparecem aqui sozinhos (pode levar alguns minutos)."
+                    : written ? "Minuta recebida. Confira no passo 5 e baixe em Word. Ela sai marcada como não conferida até o advogado revisar."
+                    : detail.generationAt ? "O Claude foi acionado, mas a minuta ainda não chegou. Abra o acompanhamento ou gere de novo."
+                    : "Envie os documentos e clique em Gerar: o Claude lê, preenche os dados e escreve a minuta."}</p>
+                  {detail.generationUrl && <a href={detail.generationUrl} target="_blank" rel="noreferrer">Acompanhar no Claude</a>}</div>
+                  <div className="ia-claude-actions">
+                    <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written ? "Gerar de novo" : "Gerar"}</button>
+                  </div></>;
+              })()}
+            </div>
+            <MyClaudeTask />
+            <details className="ct-manual"><summary>Fazer pelo chat do Claude (sem o botão)</summary>
+              <p>No Claude, com o conector Karrer ligado e <b>Permitir ações</b> ativo, cole o pedido abaixo.</p><code>{request}</code>
               <div className="ia-claude-actions">
-                <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || detail.status === "awaiting_read" || Boolean(detail.reviewedAt)} onClick={() => void send("", "PATCH", { status: "awaiting_read" })}><CheckCircle2 size={15} /> {detail.status === "awaiting_read" ? "Aguardando o Claude…" : "Marcar como pronto para o Claude"}</button>
+                <button type="button" className="outline" disabled={busy || pendingUpload || detail.files.length === 0 || detail.status === "awaiting_read" || Boolean(detail.reviewedAt)} onClick={() => void send("", "PATCH", { status: "awaiting_read" })}>{detail.status === "awaiting_read" ? "Aguardando o Claude…" : "Marcar como pronto para o Claude"}</button>
                 <button type="button" className="outline" onClick={() => void copyRequest()}><ClipboardCopy size={15} /> {copied ? "Copiado!" : "Copiar pedido"}</button>
                 {detail.status === "awaiting_read" && <button type="button" className="outline" onClick={() => void send("", "PATCH", { status: "draft" })}>Cancelar espera</button>}
               </div>
-            </div>
+            </details>
           </section>
           {hasData && <section className="ia-panel ct-data">
             <header><div><span className="ia-step">Passo 3</span><h2>Dados extraídos</h2><small>{filled} de {totalFields} campos preenchidos{draft.requests.length ? ` · ${draft.requests.length} pedido(s) do autor` : ""}</small></div>

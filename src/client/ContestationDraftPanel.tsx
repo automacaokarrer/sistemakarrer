@@ -55,13 +55,13 @@ export function ContestationDraftPanel({ caseTitle, dataReviewed, data, onChange
     setExporting(kind); setError(""); setMessage("");
     try {
       const base = `contestacao-${slug(caseTitle)}`;
-      const subtitle = `${caseTitle} · gerada em ${new Date().toLocaleString("pt-BR")}${draftState.reviewedBy ? ` · revisada por ${draftState.reviewedBy}` : " · NÃO revisada"}`;
+      const subtitle = `${dataReviewed ? "" : "MINUTA NÃO CONFERIDA · "}${caseTitle} · gerada em ${new Date().toLocaleString("pt-BR")}${draftState.reviewedBy ? ` · revisada por ${draftState.reviewedBy}` : " · NÃO revisada"}`;
       if (kind === "memo") {
         const doc = buildMemoPdf(`Memória de cálculo — ${caseTitle}`, subtitle, calcMemo(data));
         downloadBlob(doc.output("blob"), `memoria-de-calculo-${slug(caseTitle)}.pdf`);
       } else {
         const letterhead = await loadLetterhead();
-        const input = { title: `Contestação — ${caseTitle}`, subtitle, sections: assembled.sections, reviewedBy: draftState.reviewedBy, letterhead };
+        const input = { title: `Contestação — ${caseTitle}`, subtitle, unchecked: !dataReviewed, sections: assembled.sections, reviewedBy: draftState.reviewedBy, letterhead };
         if (kind === "docx") downloadBlob(await buildContestationDocx(input), `${base}.docx`);
         else downloadBlob(buildContestationPdf(input).output("blob"), `${base}.pdf`);
       }
@@ -80,7 +80,7 @@ export function ContestationDraftPanel({ caseTitle, dataReviewed, data, onChange
 
     <div className="ia-claude">
       <div><strong>Peça ao Claude as partes do caso</strong>
-        <p>{dataReviewed ? "No Claude (conector Karrer ligado e Permitir ações ativo), cole o pedido abaixo. Ele grava as partes aqui, e a minuta se atualiza sozinha." : "Primeiro marque os dados como conferidos (passo 3): o Claude só grava a minuta com os dados conferidos."}</p>
+        <p>{dataReviewed ? "O botão Gerar já pede isto. Para pedir pelo chat, cole o texto abaixo." : "Os dados ainda não foram conferidos: a minuta sai marcada como NÃO CONFERIDA. Confira antes de protocolar."}</p>
         <code>{request}</code></div>
       <div className="ia-claude-actions"><button type="button" className="outline" onClick={() => void copyRequest()}><ClipboardCopy size={15} /> {copied ? "Copiado!" : "Copiar pedido"}</button></div>
     </div>

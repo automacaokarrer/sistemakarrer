@@ -1,0 +1,83 @@
+/**
+ * Botão "Gerar": dispara a tarefa na nuvem do Claude (assinatura do escritório), que lê o caso pelo conector restrito
+ * /mcp/contestacao e grava dados e minuta aqui. Só o identificador do caso é enviado no disparo.
+ */
+import { decryptApiHubValue, encryptApiHubValue } from "./api-hub-secrets";
+import { getContestationCaseData } from "./contestation-agent";
+import { HttpError, json, readJson } from "./http";
+import { audit } from "./repository";
+import type { AppEnv, SessionUser } from "./types";
+
+const FIRE_URL = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9_-]+\/fire$/;
+const WAIT_MINUTES = 5;
+
+/** O próprio usuário vê se já cadastrou (nunca o endereço nem o token). */
+export async function getMyTrigger(env: AppEnv, user: SessionUser): Promise<Response> {
+  const row = await env.DB.prepare("SELECT updated_at AS updatedAt FROM user_claude_triggers WHERE user_id = ?1").bind(user.id).first<{ updatedAt: string }>();
+  return json({ configured: Boolean(row), updatedAt: row?.updatedAt ?? null });
+}
+
+export async function saveMyTrigger(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
+  const input = await readJson<{ url?: unknown; token?: unknown }>(request);
+  const url = typeof input.url === "string" ? input.url.trim() : "";
+  const token = typeof input.token === "string" ? input.token.trim() : "";
+  if (!FIRE_URL.test(url)) throw new HttpError("A Fire URL deve ser o endereço de disparo copiado da tarefa (https://api.anthropic.com/v1/claude_code/routines/trig_.../fire).", 422);
+  if (token.length < 20 || token.length > 500 || /\s/.test(token)) throw new HttpError("Cole o token completo, sem espaços.", 422);
+  await env.DB.prepare(`INSERT INTO user_claude_triggers (user_id, url_ciphertext, token_ciphertext, updated_at) VALUES (?1, ?2, ?3, ?4)
+    ON CONFLICT(user_id) DO UPDATE SET url_ciphertext = excluded.url_ciphertext, token_ciphertext = excluded.token_ciphertext, updated_at = excluded.updated_at`)
+    .bind(user.id, await encryptApiHubValue(env, url), await encryptApiHubValue(env, token), new Date().toISOString()).run();
+  await audit(env, user, "claude_trigger.save", "user", user.id, {});
+  return getMyTrigger(env, user);
+}
+
+export async function deleteMyTrigger(env: AppEnv, user: SessionUser): Promise<Response> {
+  await env.DB.prepare("DELETE FROM user_claude_triggers WHERE user_id = ?1").bind(user.id).run();
+  await audit(env, user, "claude_trigger.delete", "user", user.id, {});
+  return getMyTrigger(env, user);
+}
+
+export async function generateContestation(env: AppEnv, user: SessionUser, caseId: string, send: typeof fetch = fetch): Promise<Response> {
+  const row = await env.DB.prepare("SELECT id, generation_requested_at AS requestedAt FROM contest_cases WHERE id = ?1").bind(caseId).first<{ id: string; requestedAt: string | null }>();
+  if (!row) throw new HttpError("Caso não encontrado.", 404);
+  const files = await env.DB.prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN (SELECT COUNT(*) FROM contest_case_pages p WHERE p.file_id = f.id) < f.pages THEN 1 ELSE 0 END) AS incomplete
+    FROM contest_case_files f WHERE f.case_id = ?1`).bind(caseId).first<{ n: number; incomplete: number | null }>();
+  if (!files?.n) throw new HttpError("Envie ao menos um documento antes de gerar.", 422);
+  if (files.incomplete) throw new HttpError("Há documento que ainda não terminou de enviar. Aguarde ou envie de novo.", 422);
+  // O disparo não tem proteção contra repetição: dois cliques criariam duas execuções.
+  if (row.requestedAt && Date.now() - Date.parse(row.requestedAt) < WAIT_MINUTES * 60_000) throw new HttpError(`Este caso já foi enviado ao Claude há pouco. Aguarde ${WAIT_MINUTES} minutos antes de gerar de novo.`, 429);
+  // Cada um dispara a PRÓPRIA tarefa: o uso vai para a assinatura de quem clicou.
+  const own = await env.DB.prepare("SELECT url_ciphertext AS url, token_ciphertext AS token FROM user_claude_triggers WHERE user_id = ?1").bind(user.id).first<{ url: string; token: string }>();
+  if (!own) throw new HttpError("Cadastre a sua tarefa do Claude (em \"Minha tarefa do Claude\", nesta página) antes de gerar.", 422);
+  const url = await decryptApiHubValue(env, own.url);
+  const token = await decryptApiHubValue(env, own.token);
+  // O token só pode ir para o endereço oficial de disparo.
+  if (!FIRE_URL.test(url)) throw new HttpError("O endereço cadastrado não é um endereço de disparo do Claude.", 422);
+
+  const stamp = new Date().toISOString();
+  await env.DB.prepare("UPDATE contest_cases SET status = 'awaiting_read', generation_requested_at = ?1, generation_url = NULL, updated_at = datetime('now') WHERE id = ?2").bind(stamp, caseId).run();
+  const failed = async (message: string, status = 502): Promise<never> => {
+    await env.DB.prepare("UPDATE contest_cases SET generation_requested_at = NULL WHERE id = ?1").bind(caseId).run();
+    throw new HttpError(message, status);
+  };
+  let response: Response;
+  try {
+    response = await send(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "anthropic-version": "2023-06-01", "anthropic-beta": "experimental-cc-routine-2026-04-01", "Content-Type": "application/json" },
+      body: JSON.stringify({ text: `caso: ${caseId}` }),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch { return failed("Não consegui falar com o Claude. Tente de novo em instantes."); }
+  if (!response.ok) {
+    console.error(JSON.stringify({ event: "contestation.fire_failed", status: response.status }));
+    if (response.status === 401 || response.status === 403) return failed("O Claude recusou o token. Gere um novo na tarefa e atualize em \"Minha tarefa do Claude\".", 422);
+    if (response.status === 404) return failed("A tarefa não foi encontrada no Claude. Confira a Fire URL em \"Minha tarefa do Claude\".", 422);
+    if (response.status === 429) return failed("Limite de disparos ou de uso da assinatura do Claude atingido. Tente mais tarde.", 429);
+    return failed(`O Claude respondeu com erro (${response.status}). Tente de novo em instantes.`);
+  }
+  const payload = await response.json().catch(() => null) as { claude_code_session_url?: unknown } | null;
+  const session = typeof payload?.claude_code_session_url === "string" && payload.claude_code_session_url.startsWith("https://claude.ai/") ? payload.claude_code_session_url : null;
+  await env.DB.prepare("UPDATE contest_cases SET generation_url = ?1 WHERE id = ?2").bind(session, caseId).run();
+  await audit(env, user, "contest_case.generate", "contest_case", caseId, {});
+  return json(await getContestationCaseData(env, caseId), { status: 202 });
+}

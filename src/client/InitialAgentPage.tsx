@@ -1,8 +1,9 @@
 import { CheckCircle2, ClipboardCopy, Download, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Scissors, Trash2, UploadCloud, UserRound, X } from "lucide-react";
+import { printLight } from "./theme";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
-import { InitialPetitionBody, Letterhead, LetterFooter, MORAL_DAMAGES_CENTS } from "./InitialPetitionDocument";
+import { InitialPetitionBody, LETTERHEAD_URL, Letterhead, LetterFooter, MORAL_DAMAGES_CENTS } from "./InitialPetitionDocument";
 import { centsToInput, cropPageImage, openDocument, parseMoneyToCents } from "./initialPdf";
 import { ModalShell } from "./ui";
 import { formatBRL, normalizePetitionData, sumInsuranceCents, type PetitionContract, type PetitionCrop, type PetitionData } from "../worker/initial-petition-data";
@@ -365,7 +366,7 @@ function PetitionsPanel({ caseDetail, onChanged }: { caseDetail: CaseDetail; onC
   return <section className="ia-panel">
     <header><div><h2>Petições para revisar</h2><small>{caseDetail.petitions.length} banco(s) neste caso</small></div></header>
     {caseDetail.petitions.length > 1 && <div className="ia-tabs" role="tablist">{caseDetail.petitions.map((item) => <button key={item.id} type="button" role="tab" aria-selected={item.id === current.id} className={item.id === current.id ? "active" : ""} onClick={() => setActive(item.id)}>{item.bankName}{item.reviewed ? " ✓" : ""}</button>)}</div>}
-    <PetitionEditor key={`${current.id}:${current.updatedAt}`} caseDetail={caseDetail} petition={current} onChanged={onChanged} />
+    <PetitionEditor key={current.id} caseDetail={caseDetail} petition={current} onChanged={onChanged} />
   </section>;
 }
 
@@ -381,6 +382,13 @@ function PetitionEditor({ caseDetail, petition, onChanged }: { caseDetail: CaseD
   const [cropFor, setCropFor] = useState<number | null>(null);
   const [preview, setPreview] = useState(false);
   const [printing, setPrinting] = useState(false);
+  // Os dados mudaram no servidor (salvamento ou nova leitura do Claude): atualiza o formulário SEM recriar o editor.
+  const [loadedAt, setLoadedAt] = useState(petition.updatedAt);
+  if (loadedAt !== petition.updatedAt) {
+    setLoadedAt(petition.updatedAt);
+    setData(petition.data);
+    setCause(centsToInput(petition.causeValueCents));
+  }
   const crops = useCropImages(caseDetail.id, data.contracts);
   const causeCents = parseMoneyToCents(cause);
   const total = sumInsuranceCents(data);
@@ -408,7 +416,7 @@ function PetitionEditor({ caseDetail, petition, onChanged }: { caseDetail: CaseD
 
   async function printPdf() {
     if (missing.length) return;
-    if (await save()) { setMessage("Gerando o PDF..."); setPrinting(true); }
+    if (await save()) setPrinting(true);
   }
 
   const sheet = <InitialPetitionBody data={data} causeValueCents={causeCents} crops={crops} issuedOn={new Date()} />;
@@ -460,35 +468,37 @@ function PetitionEditor({ caseDetail, petition, onChanged }: { caseDetail: CaseD
       <button type="button" className="outline" disabled={saving} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Salvar alterações</button>
       <button type="button" className="outline" onClick={() => setPreview(true)}><Eye size={15} /> Ver petição</button>
       <button type="button" className="outline" disabled={saving} onClick={() => void save({ reviewed: !petition.reviewed })}><CheckCircle2 size={15} /> {petition.reviewed ? "Revisada (desmarcar)" : "Marcar como revisada"}</button>
-      <button type="button" className="primary" disabled={missing.length > 0 || saving || printing} onClick={() => void printPdf()}><Download size={15} /> Gerar PDF</button>
+      <button type="button" className="primary" disabled={missing.length > 0 || saving} onClick={() => void printPdf()}><Download size={15} /> Gerar PDF</button>
     </div>
     {cropFor !== null && <CropModal caseDetail={caseDetail} contract={data.contracts[cropFor]} onClose={() => setCropFor(null)} onApply={(change) => { setContract(cropFor, change); setCropFor(null); }} />}
     {preview && <ModalShell title="Petição inicial" subtitle={`${data.author.name} × ${data.bank.name}`} className="ia-preview-modal" onClose={() => setPreview(false)}><div className="ia-sheet"><Letterhead variant="screen" />{sheet}<LetterFooter /></div></ModalShell>}
-    {printing && <PdfRoot data={data} onDone={() => { setPrinting(false); setMessage("PDF baixado. Procure na pasta Downloads."); }} onError={(text) => { setPrinting(false); setMessage(text); }}>{sheet}</PdfRoot>}
+    {printing && <PrintRoot data={data} onDone={() => setPrinting(false)}>{sheet}</PrintRoot>}
   </div>;
 }
 
-/** Monta a petição fora da tela, gera o arquivo PDF e baixa. Sem janela de impressão. */
-function PdfRoot({ data, onDone, onError, children }: { data: PetitionData; onDone: () => void; onError: (message: string) => void; children: React.ReactNode }) {
-  const host = useRef<HTMLDivElement>(null);
-  const started = useRef(false);
+function PrintRoot({ data, onDone, children }: { data: PetitionData; onDone: () => void; children: React.ReactNode }) {
+  // O pai recria onDone a cada render: guarda em ref para a impressão disparar UMA vez por geração.
+  const done = useRef(onDone);
+  done.current = onDone;
+  const title = `Inicial - ${data.author.name} - ${data.bank.name}`;
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    void (async () => {
-      try {
-        const body = host.current?.querySelector<HTMLElement>(".ip-body");
-        if (!body) throw new Error("A petição não foi montada.");
-        const [{ buildInitialPdf, initialPdfName }, { loadLetterhead }] = await Promise.all([import("./initial-pdf-export"), import("./contestation-export")]);
-        const letterhead = await loadLetterhead();
-        if (!letterhead) throw new Error("Não foi possível carregar o papel timbrado. Tente de novo.");
-        const name = initialPdfName(data.author.name, data.bank.name);
-        buildInitialPdf(body, letterhead, name.replace(/\.pdf$/, "")).save(name);
-        onDone();
-      } catch (reason) { onError(reason instanceof Error ? reason.message : "Não foi possível gerar o PDF."); }
-    })();
-  }, [data, onDone, onError]);
-  return createPortal(<div className="ip-print-root" aria-hidden="true" ref={host}>{children}</div>, document.body);
+    const previousTitle = document.title;
+    document.title = title;
+    const finish = () => done.current();
+    window.addEventListener("afterprint", finish);
+    // Só imprime depois que a imagem do timbrado estiver decodificada, senão a 1ª folha sai sem ele.
+    let timer = 0;
+    let cancelled = false;
+    const image = new Image();
+    image.src = LETTERHEAD_URL;
+    const start = () => { if (!cancelled) timer = window.setTimeout(() => printLight(), 250); };
+    image.decode().then(start, start);
+    return () => { cancelled = true; window.clearTimeout(timer); window.removeEventListener("afterprint", finish); document.title = previousTitle; };
+  }, [title]);
+  return createPortal(<div className="ip-print-root" aria-hidden="true">
+    <div className="ip-print-bg"><Letterhead variant="print" /></div>
+    <table className="ip-print-flow"><thead><tr><td><div className="ip-head-space" /></td></tr></thead><tbody><tr><td>{children}</td></tr></tbody><tfoot><tr><td><div className="ip-foot-space" /></td></tr></tfoot></table>
+  </div>, document.body);
 }
 
 type Rect = { x: number; y: number; w: number; h: number };

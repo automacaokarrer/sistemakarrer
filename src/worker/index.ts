@@ -180,10 +180,19 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     const initialPetition = routeMatch(pathname, /^\/api\/initial-cases\/([^/]+)\/petitions\/([^/]+)$/);
     if (method === "PATCH" && initialPetition) return updateInitialPetition(request, env, user, decodeURIComponent(initialPetition[1]), decodeURIComponent(initialPetition[2]));
   }
+  if (pathname === "/api/contestation-claude") {
+    requireAnyPermission(user, ["legal", "settings"]);
+    const claude = await import("./contestation-generate");
+    if (method === "GET") return claude.getMyTrigger(env, user);
+    if (method === "PUT") return claude.saveMyTrigger(request, env, user);
+    if (method === "DELETE") return claude.deleteMyTrigger(env, user);
+  }
   if (pathname.startsWith("/api/contestation-cases")) {
     requireContestationAccess(user);
     if (method === "GET" && pathname === "/api/contestation-cases") return listContestationCases(env);
     if (method === "POST" && pathname === "/api/contestation-cases") return createContestationCase(request, env, user);
+    const contestGenerate = routeMatch(pathname, /^\/api\/contestation-cases\/([^/]+)\/generate$/);
+    if (contestGenerate && method === "POST") return (await import("./contestation-generate")).generateContestation(env, user, decodeURIComponent(contestGenerate[1]));
     const contestCase = routeMatch(pathname, /^\/api\/contestation-cases\/([^/]+)$/);
     if (contestCase) {
       const caseId = decodeURIComponent(contestCase[1]);

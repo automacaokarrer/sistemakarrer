@@ -51,6 +51,8 @@ async function setup(page: Page, data: unknown, patches: unknown[]) {
       const sent = route.request().postDataJSON() as { data?: unknown; causeValueCents?: number | null };
       patches.push(sent);
       current = detail(sent.data ?? data, sent.causeValueCents ?? null);
+      // Como o servidor real: cada gravação muda a data de atualização (era o que escondia o erro da impressão).
+      current.petitions[0].updatedAt = new Date(Date.now() + patches.length * 1000).toISOString();
       body = current;
     } else if (url.pathname === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
     else if (url.pathname === "/api/contacts") body = { contacts: [] };
@@ -80,14 +82,12 @@ test("agente de inicial: revisão, valor da causa manual, recorte do contrato e 
 
   await page.getByLabel("Valor da causa").fill("20.190,26");
   await expect(generate).toBeEnabled();
-  const [file] = await Promise.all([page.waitForEvent("download"), generate.click()]);
+  await generate.click();
+  await expect.poll(() => patches.length).toBeGreaterThan(0);
   expect(patches.at(-1)?.causeValueCents).toBe(2019026);
-  expect(file.suggestedFilename()).toMatch(/^Inicial - IZAURA .*.pdf$/);
-  await file.saveAs(`tmp/ia-um-${testInfo.project.name}.pdf`);
-  await expect(page.locator(".ia-message")).toContainText("PDF baixado");
-  expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(0); // sem janela de impressão
-  // Segundo clique também baixa (antes a impressão ficava presa).
-  await Promise.all([page.waitForEvent("download"), generate.click()]);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+  await expect(page.locator(".ia-message")).toContainText("Alterações salvas"); // o editor não foi recriado
+  await expect(page.getByLabel("Valor da causa")).toHaveValue("20.190,26");
 
   await page.getByRole("button", { name: "Ver petição" }).click();
   const sheet = page.locator(".ia-sheet");
@@ -122,10 +122,12 @@ test("agente de inicial: vários contratos do mesmo banco, autor masculino e ger
   await expect(sheet.locator(".ip-figure")).toHaveCount(3);
   await page.getByRole("button", { name: "Fechar" }).click();
 
-  // Arquivo baixado de verdade: confere páginas, timbrado em todas e o texto.
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Gerar PDF" }).click()]);
-  await download.saveAs("tmp/ia-sample.pdf");
-  const pdf = fs.readFileSync("tmp/ia-sample.pdf");
+  // PDF real: gera com o CSS de impressão e confere páginas e timbrado repetido em todas.
+  await page.getByRole("button", { name: "Gerar PDF" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+  await page.emulateMedia({ media: "print" });
+  const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
+  fs.writeFileSync("tmp/ia-sample.pdf", pdf);
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf), useSystemFonts: true }).promise;
   expect(doc.numPages).toBeGreaterThan(8);
