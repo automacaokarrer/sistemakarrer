@@ -1,3 +1,7 @@
+## 5/12/2026 (11) — Envio de documentos dos agentes mais rápido (local, aguardando publicação)
+
+Antes publicado: 530bc018 (Word/txt), commit 296cd2b. Pedido: leitura lenta (PDF de 113 páginas). Causa: uma página por vez, esperando o servidor. Feito: page-upload.ts envia 4 ao mesmo tempo; na contestação, página com texto digital vira imagem de 1000px (inicial mantém 1500 por causa do recorte). tsc, unitários do cliente e e2e dos agentes ok. Ganho ainda NÃO medido.
+
 ## 5/12/2026 (10) — Agentes aceitam Word (.docx) e texto (.txt) (local, aguardando publicação)
 
 Pedido com print (conversa do WhatsApp .txt e peça .docx recusados). src/client/text-documents.ts extrai texto no navegador em páginas; vale para inicial e contestação; .doc antigo recusado com orientação; jszip declarado no package.json; sem migration. tsc ok; unitários de documentos e da inicial ok; e2e upload, contestação e inicial ok. Limitação: página de Word/txt não tem imagem para o visor de origem e não serve de recorte do contrato.

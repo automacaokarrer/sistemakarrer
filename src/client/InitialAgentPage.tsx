@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
 import { InitialPetitionBody, LETTERHEAD_URL, Letterhead, LetterFooter, MORAL_DAMAGES_CENTS } from "./InitialPetitionDocument";
+import { sendPages } from "./page-upload";
 import { centsToInput, cropPageImage, openDocument, parseMoneyToCents } from "./initialPdf";
 import { ModalShell } from "./ui";
 import { formatBRL, normalizePetitionData, sumInsuranceCents, type PetitionContract, type PetitionCrop, type PetitionData } from "../worker/initial-petition-data";
@@ -191,20 +192,16 @@ export function InitialAgentPage() {
           patch({ stage: "Enviando o original…", total: opened.pages });
           const response = await sendWithRetry(() => fetch(`/api/initial-cases/${encodeURIComponent(targetId)}/files?filename=${encodeURIComponent(file.name)}&pages=${opened.pages}&id=${serverId}`, { method: "POST", headers: { "Content-Type": mime }, body: file, credentials: "same-origin" }));
           if (!response.ok) throw new Error(await responseError(response, "Não foi possível enviar o arquivo."));
-          const failed: Array<{ page: number; reason: string }> = [];
-          for (let page = 1; page <= opened.pages; page += 1) {
-            patch({ stage: `Lendo a página ${page} de ${opened.pages}…`, done: page - 1 });
-            try {
-              const prepared = await opened.page(page);
-              const sent = await sendWithRetry(() => {
-                const form = new FormData();
-                form.set("text", prepared.text);
-                if (prepared.image) form.set("image", prepared.image, `p${page}.jpg`);
-                return fetch(`/api/initial-cases/${encodeURIComponent(targetId)}/files/${serverId}/pages/${page}`, { method: "POST", body: form, credentials: "same-origin" });
-              });
-              if (!sent.ok) throw new Error(await responseError(sent, "falha ao gravar"));
-            } catch (reason) { failed.push({ page, reason: reason instanceof Error ? reason.message : "falha" }); }
-          }
+          patch({ stage: `Enviando ${opened.pages} página(s)…`, done: 0 });
+          const failed = await sendPages(opened.pages, (page) => opened.page(page), async (page, prepared) => {
+            const sent = await sendWithRetry(() => {
+              const form = new FormData();
+              form.set("text", prepared.text);
+              if (prepared.image) form.set("image", prepared.image, `p${page}.jpg`);
+              return fetch(`/api/initial-cases/${encodeURIComponent(targetId)}/files/${serverId}/pages/${page}`, { method: "POST", body: form, credentials: "same-origin" });
+            });
+            if (!sent.ok) throw new Error(await responseError(sent, "falha ao gravar"));
+          }, (done) => patch({ stage: `Página ${done} de ${opened.pages}…`, done }));
           if (failed.length) throw new Error(`${failed.length} de ${opened.pages} página(s) não foram enviadas (${failed.slice(0, 3).map((item) => item.page).join(", ")}${failed.length > 3 ? "…" : ""}): ${failed[0].reason}`);
         } finally { opened.close(); }
         patch({ stage: "Pronto", done: 1, total: 1 });

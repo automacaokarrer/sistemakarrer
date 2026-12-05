@@ -20,7 +20,11 @@ function canvasToJpeg(canvas: HTMLCanvasElement): Promise<Blob | null> {
   });
 }
 
-async function openPdf(file: File): Promise<OpenedDocument> {
+/** Página com bastante texto digital não precisa de imagem grande: o texto vai junto e a imagem serve só para conferir. */
+const SMALL_WIDTH = 1000;
+const TEXT_ENOUGH = 600;
+
+async function openPdf(file: File, smallerTextPages: boolean): Promise<OpenedDocument> {
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
   const pdf = await task.promise;
   return {
@@ -29,15 +33,16 @@ async function openPdf(file: File): Promise<OpenedDocument> {
     page: async (number) => {
       const page = await pdf.getPage(number);
       const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: Math.min(2.5, TARGET_WIDTH / base.width) });
+      const content = await page.getTextContent();
+      const text = content.items.map((item) => ("str" in item ? item.str + ("hasEOL" in item && item.hasEOL ? "\n" : " ") : "")).join("").replace(/[ \t]+/g, " ").trim();
+      const width = smallerTextPages && text.length >= TEXT_ENOUGH ? SMALL_WIDTH : TARGET_WIDTH;
+      const viewport = page.getViewport({ scale: Math.min(2.5, width / base.width) });
       const canvas = document.createElement("canvas");
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
       const context = canvas.getContext("2d");
       if (!context) return { number, text: "", image: null };
       await page.render({ canvas, canvasContext: context, viewport }).promise;
-      const content = await page.getTextContent();
-      const text = content.items.map((item) => ("str" in item ? item.str + ("hasEOL" in item && item.hasEOL ? "\n" : " ") : "")).join("").replace(/[ \t]+/g, " ").trim();
       const image = await canvasToJpeg(canvas);
       page.cleanup();
       return { number, text, image };
@@ -72,11 +77,11 @@ async function openText(file: File, kind: "txt" | "docx"): Promise<OpenedDocumen
   return { pages: pages.length, close: () => undefined, page: async (number) => ({ number, text: pages[number - 1] ?? "", image: null }) };
 }
 
-export function openDocument(file: File): Promise<OpenedDocument> {
+export function openDocument(file: File, options: { smallerTextPages?: boolean } = {}): Promise<OpenedDocument> {
   const name = file.name.toLowerCase();
   if (name.endsWith(".docx")) return openText(file, "docx");
   if (name.endsWith(".txt") || file.type === "text/plain") return openText(file, "txt");
-  return file.type === "application/pdf" || name.endsWith(".pdf") ? openPdf(file) : openImage(file);
+  return file.type === "application/pdf" || name.endsWith(".pdf") ? openPdf(file, Boolean(options.smallerTextPages)) : openImage(file);
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {

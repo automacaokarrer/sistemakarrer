@@ -6,6 +6,7 @@ import { ContestationDraftPanel } from "./ContestationDraftPanel";
 import { ContestationStrategyPanel } from "./ContestationStrategyPanel";
 import { ContestationThesesPanel } from "./ContestationThesesPanel";
 import { DropZone, fileSize, guessMime, isSystemJunk, responseError, sendWithRetry, shortDate, valid, type UploadItem } from "./InitialAgentPage";
+import { sendPages } from "./page-upload";
 import { centsToInput, openDocument, parseMoneyToCents } from "./initialPdf";
 import { ModalShell } from "./ui";
 import { DOC_TYPES, REQUIRED_DOCS, SECTIONS, docTypeLabel, type ContestationData, type FieldDef, type FieldSource, type PlaintiffRequest } from "../worker/contestation-data";
@@ -143,25 +144,21 @@ export function ContestationAgentPage() {
       try {
         const mime = guessMime(file);
         if (!["application/pdf", "image/jpeg", "image/png", "image/webp", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(mime)) throw new Error("Use PDF, Word (.docx), texto (.txt) ou imagem. Word antigo (.doc): salve como .docx.");
-        const opened = await openDocument(file);
+        const opened = await openDocument(file, { smallerTextPages: true });
         try {
           patch({ stage: "Enviando o original…", total: opened.pages });
           const response = await sendWithRetry(() => fetch(`${BASE}/${encodeURIComponent(targetId)}/files?filename=${encodeURIComponent(file.name)}&pages=${opened.pages}&id=${serverId}`, { method: "POST", headers: { "Content-Type": mime }, body: file, credentials: "same-origin" }));
           if (!response.ok) throw new Error(await responseError(response, "Não foi possível enviar o arquivo."));
-          const failed: Array<{ page: number; reason: string }> = [];
-          for (let page = 1; page <= opened.pages; page += 1) {
-            patch({ stage: `Lendo a página ${page} de ${opened.pages}…`, done: page - 1 });
-            try {
-              const prepared = await opened.page(page);
-              const sent = await sendWithRetry(() => {
-                const form = new FormData();
-                form.set("text", prepared.text);
-                if (prepared.image) form.set("image", prepared.image, `p${page}.jpg`);
-                return fetch(`${BASE}/${encodeURIComponent(targetId)}/files/${serverId}/pages/${page}`, { method: "POST", body: form, credentials: "same-origin" });
-              });
-              if (!sent.ok) throw new Error(await responseError(sent, "falha ao gravar"));
-            } catch (reason) { failed.push({ page, reason: reason instanceof Error ? reason.message : "falha" }); }
-          }
+          patch({ stage: `Enviando ${opened.pages} página(s)…`, done: 0 });
+          const failed = await sendPages(opened.pages, (page) => opened.page(page), async (page, prepared) => {
+            const sent = await sendWithRetry(() => {
+              const form = new FormData();
+              form.set("text", prepared.text);
+              if (prepared.image) form.set("image", prepared.image, `p${page}.jpg`);
+              return fetch(`${BASE}/${encodeURIComponent(targetId)}/files/${serverId}/pages/${page}`, { method: "POST", body: form, credentials: "same-origin" });
+            });
+            if (!sent.ok) throw new Error(await responseError(sent, "falha ao gravar"));
+          }, (done) => patch({ stage: `Página ${done} de ${opened.pages}…`, done }));
           if (failed.length) throw new Error(`${failed.length} de ${opened.pages} página(s) não foram enviadas (${failed.slice(0, 3).map((item) => item.page).join(", ")}${failed.length > 3 ? "…" : ""}): ${failed[0].reason}`);
         } finally { opened.close(); }
         patch({ stage: "Pronto", done: 1, total: 1 });
