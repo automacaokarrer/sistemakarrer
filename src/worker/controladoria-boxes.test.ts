@@ -57,6 +57,8 @@ describe("regras da auditoria", () => {
     expect(classifyBox([move(246, "2026-01-01"), move(51, "2026-02-01")], []).box).toBe("nao_identificado");
     expect(classifyBox([move(848, "2026-03-01")], []).box).toBe("conferir_transito");
     expect(classifyBox([move(219, "2026-01-01"), move(848, "2026-03-01")], []).box).toBe("calculo");
+    expect(classifyBox([move(220, "2026-01-01"), move(237, "2026-02-01"), move(848, "2026-03-01")], []).box).toBe("conferir_transito");
+    expect(classifyBox([move(220, "2026-01-01"), move(848, "2026-03-01")], []).box).toBe("improcedente");
     expect(classifyBox([move(848, "2026-03-01")], [], "2026-04-01", "Cumprimento de sentença")).toMatchObject({ box: "cumprimento_protocolado", confidence: "confirmado" });
     expect(classifyBox([], [pub("2026-03-01", "texto sem comando", "acordao")]).box).toBe("aguardando_transito");
   });

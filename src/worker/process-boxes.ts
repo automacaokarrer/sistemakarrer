@@ -71,7 +71,9 @@ function latestBox(movements: DiagnosisMovement[], texts: DiagnosisText[]): BoxR
     // Depois do trânsito: só vai para o cálculo com resultado favorável registrado; sem prova do resultado, fica para conferir.
     if (code === TRANSIT) {
       const has = (...codes: number[]) => sorted.some((other) => codes.includes(Number(other.codigo)));
-      box = has(219, 221, 237, 238) ? "calculo" : has(220) ? "improcedente" : "conferir_transito";
+      // Resultados opostos no mesmo processo (improcedência e procedência/provimento): só a leitura dos autos resolve.
+      const favorable = has(219, 221, 237, 238);
+      box = favorable && !has(220) ? "calculo" : has(220) && !favorable ? "improcedente" : "conferir_transito";
       confidence = "provavel";
     }
     if (!box && ACTIVITY.has(code)) activity = true;
