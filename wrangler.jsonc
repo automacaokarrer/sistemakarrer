@@ -5,7 +5,7 @@
   "compatibility_date": "2026-09-06",
   "compatibility_flags": ["nodejs_compat"],
   "triggers": {
-    "crons": ["0 10-23 * * *", "30 10-23 * * *"]
+    "crons": ["0 10-23 * * *", "30 10-23 * * *", "15 0-9 * * *"]
   },
   "assets": {
     "binding": "ASSETS",

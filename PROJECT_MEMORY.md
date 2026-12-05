@@ -1,3 +1,12 @@
+## 4/12/2026 (13) — Busca noturna e lista dos antigos PUBLICADAS 6594d783
+
+Aprovado. Cron novo "15 0-9 * * *" (20h-5h Manaus): night-recovery.ts (DataJud, DJEN, reclassificação; não envia mensagem). Caixa "Sem dados": filtro "Só até 2019" e "Baixar planilha". Sem migration. 600/602 (mcp.test após 20h). Linha de base em 4/12: sem dados 1.529; DataJud 24h 132 ok / 140 erro. Medir em 3 dias (7/12). Rollback: c465d172. Primeira rodada noturna ainda não observada.
+
+## 4/12/2026 (12) — Processos sem dados: diagnóstico (só leitura), plano aguardando aprovação
+
+Antes: Contrarrazões publicado c465d172, commit b8b3369 (Contrarrazões 2; Conferir trânsito 253).
+1.529 sem dados: 946 nunca tentados no DataJud; 565 falharam (563 HTTP 429); 17 não localizados; 1 sem índice. DJEN já consultou 502 deles sem erro e sem resultado. Tribunais: TJAM 1.292, TRF1 118, TRT11 102. Muitos antigos (2013-2019). DataJud nas últimas 24h: 132 com sucesso, 140 com erro. Proposta: rodadas de busca também fora do horário atual (cron novo), medir por 3 dias; lista dos antigos para a equipe revisar.
+
 ## 4/12/2026 (11) — Contrarrazões antigas vão para "Conferir trânsito"
 
 Antes: cartões publicados 5ce78250, commit 8989c0a (cobrança desligada). Aprovado ("ok"): mesma regra de 45 dias para Contrarrazões. Testado; aguardando publicação. A conferir pelo responsável antes de ligar a cobrança: tarefa de 317 dias com data suspeita e "PAGAR CLIENTE" repetidas.

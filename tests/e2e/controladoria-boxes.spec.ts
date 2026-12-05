@@ -30,6 +30,9 @@ for (const theme of ["light", "dark"] as const) {
     await page.screenshot({ path: `test-results/caixas-${theme}-${info.project.name}.png` });
     await page.getByLabel("Mover KRR-1").selectOption("contrarrazoes");
     await expect.poll(() => posts.at(-1)?.body).toMatchObject({ processId: "p1", box: "contrarrazoes" });
+    await page.getByRole("button", { name: /Sem dados do tribunal/ }).click();
+    await page.getByLabel("Só até 2019").check();
+    await expect(page.getByRole("button", { name: "Baixar planilha" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
     await page.getByRole("tab", { name: "Painel" }).click();
     await expect(page.locator(".charge-card li")).toHaveCount(2);

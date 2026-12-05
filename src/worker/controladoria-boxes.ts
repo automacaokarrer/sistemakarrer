@@ -23,7 +23,15 @@ export async function controladoriaBoxes(env: AppEnv, url: URL): Promise<Respons
     const page = Math.max(1, Number(url.searchParams.get("page") ?? 1) || 1);
     const query = `%${(url.searchParams.get("q") ?? "").trim().slice(0, 80)}%`;
     const where = `${FROM} AND ${EFFECTIVE} = ?1 AND (p.title LIKE ?2 OR p.internal_code LIKE ?2 OR COALESCE(p.cnj_number, '') LIKE ?2)`;
-    const total = await env.DB.prepare(`SELECT COUNT(*) AS n ${where}`).bind(box, query).first<{ n: number }>();
+    // Antigos sem informação: processos de 2019 para trás (ano do número CNJ), os mais antigos primeiro.
+    const old = box === "sem_dados" && url.searchParams.get("old") === "1";
+    const scoped = old ? `${where} AND length(p.normalized_cnj) = 20 AND substr(p.normalized_cnj, 10, 4) <= '2019'` : where;
+    if (url.searchParams.get("export") === "1") {
+      const rows = (await env.DB.prepare(`SELECT p.internal_code AS code, p.title, p.cnj_number AS cnj, p.court, p.comarca, substr(p.normalized_cnj, 10, 4) AS year,
+          (SELECT u.name FROM users u WHERE u.id = p.responsible_user_id) AS responsible ${scoped} ORDER BY year, p.internal_code LIMIT 3000`).bind(box, query).all()).results ?? [];
+      return json({ rows });
+    }
+    const total = await env.DB.prepare(`SELECT COUNT(*) AS n ${scoped}`).bind(box, query).first<{ n: number }>();
     const items = (await env.DB.prepare(`SELECT p.id, p.internal_code AS code, p.title, p.cnj_number AS cnj, b.auto_box AS autoBox, b.confidence, b.source, b.evidence_date AS date, b.evidence,
         b.manual_box AS manualBox, b.moved_at AS movedAt, (SELECT u.name FROM users u WHERE u.id = b.moved_by) AS movedBy,
         (SELECT u.name FROM users u WHERE u.id = p.responsible_user_id) AS responsible, p.court, p.comarca,
@@ -32,8 +40,8 @@ export async function controladoriaBoxes(env: AppEnv, url: URL): Promise<Respons
         (SELECT t.title FROM tasks t WHERE t.process_id = p.id AND t.status IN ('todo', 'in_progress') ORDER BY t.due_at IS NULL, t.due_at LIMIT 1) AS nextTask,
         (SELECT u.name FROM tasks t JOIN users u ON u.id = t.assignee_id WHERE t.process_id = p.id AND t.status IN ('todo', 'in_progress') ORDER BY t.due_at IS NULL, t.due_at LIMIT 1) AS nextTaskOwner,
         (SELECT COUNT(*) FROM judicial_publications jp WHERE jp.process_id = p.id AND jp.cancelled_at IS NULL) AS publications,
-        ${EFFECTIVE} AS box ${where}
-      ORDER BY b.evidence_date IS NULL, b.evidence_date DESC, p.internal_code LIMIT ?3 OFFSET ?4`).bind(box, query, PAGE, (page - 1) * PAGE).all()).results ?? [];
+        ${EFFECTIVE} AS box ${scoped}
+      ORDER BY ${old ? "substr(p.normalized_cnj, 10, 4)," : ""} b.evidence_date IS NULL, b.evidence_date DESC, p.internal_code LIMIT ?3 OFFSET ?4`).bind(box, query, PAGE, (page - 1) * PAGE).all()).results ?? [];
     list = { box, page, limit: PAGE, total: Number(total?.n ?? 0), items, referrals: box === "triagem" ? referrals : [] };
   }
   return json({ totals, total: Object.values(totals).reduce((sum, value) => sum + value, 0), referrals: referrals.length, owners, users, updatedAt: state?.at ?? null, classified: Number(state?.n ?? 0), list });

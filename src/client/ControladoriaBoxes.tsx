@@ -69,6 +69,7 @@ export function BoxesTab({ onOpenProcess, reloadKey = 0 }: { onOpenProcess?: (pr
   const [box, setBox] = useState("");
   const [page, setPage] = useState(0);
   const [query, setQuery] = useState("");
+  const [onlyOld, setOnlyOld] = useState(false);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,13 +78,13 @@ export function BoxesTab({ onOpenProcess, reloadKey = 0 }: { onOpenProcess?: (pr
     const current = ++sequence.current;
     try {
       const params = new URLSearchParams();
-      if (box) { params.set("box", box); params.set("page", String(page + 1)); if (query.trim()) params.set("q", query.trim()); }
+      if (box) { params.set("box", box); params.set("page", String(page + 1)); if (query.trim()) params.set("q", query.trim()); if (box === "sem_dados" && onlyOld) params.set("old", "1"); }
       const result = await api<BoxesData>(`/api/controladoria/boxes?${params.toString()}`);
       if (current !== sequence.current) return;
       if (!result?.totals || !Array.isArray(result.users)) throw new Error("Resposta inesperada das Caixas.");
       setData(result); setError("");
     } catch (reason) { if (current === sequence.current) setError(reason instanceof Error ? reason.message : "Não foi possível carregar as caixas."); }
-  }, [box, page, query, reloadKey]);
+  }, [box, page, query, onlyOld, reloadKey]);
   useEffect(() => { void load(); }, [load]);
 
   const send = async (path: string, body: unknown) => {
@@ -95,6 +96,23 @@ export function BoxesTab({ onOpenProcess, reloadKey = 0 }: { onOpenProcess?: (pr
     try { await classifyAllProcesses(setProgress); setProgress("Caixas atualizadas."); await load(); }
     catch (reason) { setProgress(reason instanceof Error ? reason.message : "Não foi possível atualizar."); }
     finally { setBusy(false); }
+  };
+  const exportList = async () => {
+    try {
+      const params = new URLSearchParams({ box, export: "1" });
+      if (onlyOld) params.set("old", "1");
+      if (query.trim()) params.set("q", query.trim());
+      const result = await api<{ rows: Array<Record<string, string | null>> }>(`/api/controladoria/boxes?${params.toString()}`);
+      if (!Array.isArray(result?.rows)) throw new Error("Resposta inesperada ao exportar.");
+      // Célula começando com = + - @ vira fórmula na planilha: neutraliza com apóstrofo.
+      const cell = (value: string | null) => `"${String(value ?? "").replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
+      const lines = [["Código", "Processo", "Número CNJ", "Ano", "Tribunal", "Comarca", "Responsável", "Situação conferida (preencher)"], ...result.rows.map((row) => [row.code, row.title, row.cnj, row.year, row.court, row.comarca, row.responsible, ""])];
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.map((line) => line.map(cell).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+      link.download = `processos-${box}${onlyOld ? "-ate-2019" : ""}.csv`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível exportar."); }
   };
   const ownerOf = (key: string) => data?.owners.find((entry) => entry.box === key)?.userId ?? "";
   const ownerName = (key: string) => data?.users.find((user) => user.id === ownerOf(key))?.name;
@@ -116,7 +134,9 @@ export function BoxesTab({ onOpenProcess, reloadKey = 0 }: { onOpenProcess?: (pr
       {group.boxes.some(([key]) => key === box) && <div className="boxes-list" role="region" aria-label={`Processos em ${BOX_LABELS[box]}`}>
         <div className="boxes-list-head"><strong>{BOX_LABELS[box]}</strong>
           <label>Responsável padrão <select aria-label="Responsável padrão" value={ownerOf(box)} onChange={(event) => void send("/api/controladoria/boxes/owner", { box, userId: event.target.value })}><option value="">Sem responsável</option>{data.users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label>
-          <input aria-label="Buscar processo na caixa" placeholder="Buscar nome, código ou número" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></div>
+          <input aria-label="Buscar processo na caixa" placeholder="Buscar nome, código ou número" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} />
+          {box === "sem_dados" && <label><input type="checkbox" checked={onlyOld} onChange={(event) => { setOnlyOld(event.target.checked); setPage(0); }} /> Só até 2019</label>}
+          <button type="button" className="outline" onClick={() => void exportList()}>Baixar planilha</button></div>
         {!list ? <p className="controladoria-empty"><LoaderCircle className="spin" size={14} /> Carregando...</p> : <>
           {list.referrals.length > 0 && <ul className="boxes-referrals">{list.referrals.map((item) => <li key={item.id}><b>{item.name ?? "Cliente"}</b> <small>contrato no Jurídico desde {isoLabel(item.createdAt.slice(0, 10))}, aguardando protocolo</small></li>)}</ul>}
           {list.items.length === 0 && list.referrals.length === 0 && <p className="controladoria-empty">Nenhum processo nesta caixa.</p>}

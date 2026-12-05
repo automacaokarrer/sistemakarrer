@@ -1039,6 +1039,11 @@ export default {
     }
   },
   async scheduled(controller, env, ctx): Promise<void> {
+    // Madrugada (20h-5h de Manaus): só busca de dados do tribunal e reclassificação. Não envia nada a ninguém.
+    if (controller.cron === "15 0-9 * * *") {
+      ctx.waitUntil(import("./night-recovery").then((module) => module.runNightRecovery(env)).catch((reason) => console.error(JSON.stringify({ event: "controladoria.night_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
+      return;
+    }
     // Cron das :30: só a manutenção da Controladoria (partes e análise das intimações), em execução própria.
     if (controller.cron === "30 10-23 * * *") {
       ctx.waitUntil(import("./controladoria-charge").then((module) => module.runDailyCharge(env, new Date(controller.scheduledTime))).catch((reason) => console.error(JSON.stringify({ event: "controladoria.charge_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));

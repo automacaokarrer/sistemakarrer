@@ -52,6 +52,19 @@ describe("caixas", () => {
   });
 });
 
+describe("antigos sem dados", () => {
+  it("filtra até 2019 pelo ano do número e exporta a lista", async () => {
+    const { sqlite, env } = setup();
+    const add = (id: string, cnj: string) => sqlite.prepare("INSERT INTO legal_processes (id, internal_code, title, status, cnj_number, normalized_cnj, created_at) VALUES (?, ?, 'Processo', 'active', ?, ?, '2025-01-01T00:00:00Z')").run(id, "K-" + id, cnj, cnj);
+    add("velho", "00000010120158040001"); add("novo", "00000020120258040001");
+    await refreshDiagnoses(env, {});
+    const call = async (query: string) => (await controladoriaBoxes(env, new URL("https://crm.test/api/controladoria/boxes?box=sem_dados" + query))).json() as Promise<Record<string, any>>;
+    expect((await call("")).list.total).toBe(2);
+    expect((await call("&old=1")).list.items.map((item: { id: string }) => item.id)).toEqual(["velho"]);
+    expect((await call("&old=1&export=1")).rows).toMatchObject([{ code: "K-velho", year: "2015" }]);
+  });
+});
+
 describe("cobrança da Controladoria", () => {
   it("só cobra tarefa atrasada, uma mensagem por pessoa, só quando ligada, em dia útil e uma vez por dia", async () => {
     const { sqlite, env } = setup();
