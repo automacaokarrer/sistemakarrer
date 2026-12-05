@@ -29,6 +29,10 @@ describe("caixas", () => {
     expect(classifyBox([move(220, "2026-02-01"), move(848, "2026-03-01")], []).box).toBe("improcedente");
     expect(classifyBox([move(219, "2026-02-01")], [pub("2026-03-01", "Intime-se a parte recorrida para apresentar contrarrazões.")]).box).toBe("contrarrazoes");
     expect(classifyBox([], [pub("2026-03-01", "Cite-se a parte ré.")]).box).toBe("aguardando_citacao");
+    for (const text of ["Havendo interposicao de recurso: intime-se a parte recorrida para apresentar contrarrazoes.", "Decorrido o prazo, conclusos para sentenca.", "Apos o transito em julgado, expeca-se alvara.", "Caso haja pedido, cite-se."]) {
+      expect(classifyBox([], [pub("2026-03-01", text)]).box).toBe("nao_identificado");
+    }
+    expect(classifyBox([], [pub("2026-03-01", "Havendo recurso, intime-se para contrarrazoes. Cite-se a parte re.")]).box).toBe("aguardando_citacao");
     expect(classifyBox([move(246, "2026-02-01")], [pub("2026-03-01", "Cite-se.")]).box).toBe("arquivado");
   });
 

@@ -28,12 +28,24 @@ const TITLE_BOXES: Array<[RegExp, string]> = [
   [/^distribuic/, "ajuizado"],
 ];
 
+/** "Havendo recurso, intime-se...", "após, conclusos para sentença": é o que fazer SE ou DEPOIS, não o que já aconteceu. */
+const CONDITIONAL = /\b(havendo|caso|em caso|na hipotese|se houver|se interpost|sobrevindo|apos|decorrido|com o transito|transitad[oa]|transitando|certificado o transito|oportunamente)\b/;
+
+/** Primeiro trecho em que o comando aparece sem condição na mesma frase. */
+function firmMatch(body: string, pattern: RegExp): RegExpExecArray | null {
+  for (const match of body.matchAll(new RegExp(pattern.source, "g"))) {
+    const start = Math.max(body.lastIndexOf(". ", match.index), body.lastIndexOf("; ", match.index), match.index - 160);
+    if (!CONDITIONAL.test(body.slice(Math.max(0, start), match.index + match[0].length))) return match as RegExpExecArray;
+  }
+  return null;
+}
+
 export function readBox(item: DiagnosisText): { box: string; evidence: string } | null {
   const body = plain(item.text);
   const basic = readPublication(item);
   if (basic && (basic.situation === "arquivado" || basic.situation === "acordo")) return { box: basic.situation, evidence: basic.evidence };
   for (const [box, pattern] of TEXT_BOXES) {
-    const match = pattern.exec(body);
+    const match = firmMatch(body, pattern);
     if (match) return { box, evidence: body.slice(Math.max(0, match.index - 80), match.index + 180).trim() };
   }
   const title = plain(item.title);

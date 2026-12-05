@@ -1,3 +1,7 @@
+## 4/12/2026 (9) — Caixas: comando condicional deixa de contar como fato
+
+Publicado 69dae13f (Conferir trânsito: 242; sentença mais recente 19/10, correto). Achado na conferência: "havendo recurso, intime-se..." e "decorrido o prazo, conclusos" viravam fato (ex.: 10 de 17 em Contrarrazões). Corrigido em process-boxes.ts (firmMatch), testes das caixas ok; aguardando publicação e commit. A situação "Intimação com providência" (process-diagnosis.ts) tem o mesmo tipo de risco e NÃO foi revista; a amostra da Dra. Kariny mede.
+
 ## 4/12/2026 (8) — "Prazo de recurso" corrigido e commit
 
 Aprovado ("siga"). Sentença com mais de 45 dias sem fato posterior vai para a nova caixa "Conferir trânsito" (provável). tsc ok; unitários 599/601 (mcp.test após 20h); e2e das caixas 4/4. Commit na branch juridico-protocolo com tudo publicado desde 3/12. A correção ainda NÃO está publicada.
