@@ -8,7 +8,8 @@ import type { AppEnv, SessionUser } from "./types";
 
 const LISTED = 6;
 
-export interface Charge { userId: string; name: string; total: number; message: string }
+export interface ChargeTask { title: string; code: string | null; due: string; daysLate: number }
+export interface Charge { userId: string; name: string; total: number; message: string; tasks: ChargeTask[] }
 
 function shortName(name: string): string {
   const lower = name.toLowerCase();
@@ -24,11 +25,12 @@ export async function buildCharges(env: AppEnv, today = manausDate()): Promise<C
       FROM tasks t JOIN users u ON u.id = t.assignee_id LEFT JOIN legal_processes lp ON lp.id = t.process_id
       WHERE t.status IN ('todo', 'in_progress') AND t.due_at IS NOT NULL AND u.active = 1 AND u.email_verified = 1 ORDER BY t.due_at`)
     .all<{ title: string; dueAt: string; userId: string; name: string; code: string | null }>()).results ?? [];
-  const byUser = new Map<string, { name: string; lines: string[] }>();
+  const byUser = new Map<string, { name: string; lines: string[]; tasks: ChargeTask[] }>();
   for (const row of rows) {
     const due = new Date(Date.parse(row.dueAt) - 4 * 3_600_000).toISOString().slice(0, 10);
     if (due >= today) continue;
-    const entry = byUser.get(row.userId) ?? { name: row.name, lines: [] };
+    const entry = byUser.get(row.userId) ?? { name: row.name, lines: [], tasks: [] };
+    entry.tasks.push({ title: row.title, code: row.code, due, daysLate: Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${due}T00:00:00Z`)) / 86_400_000) });
     entry.lines.push(`• ${row.title}${row.code ? ` (${row.code})` : ""} — venceu em ${due.slice(8)}/${due.slice(5, 7)}`);
     byUser.set(row.userId, entry);
   }
@@ -36,7 +38,7 @@ export async function buildCharges(env: AppEnv, today = manausDate()): Promise<C
     const total = entry.lines.length;
     const rest = total > LISTED ? `\n… e mais ${total - LISTED}.` : "";
     return {
-      userId, name: entry.name, total,
+      userId, name: entry.name, total, tasks: entry.tasks,
       message: `Aqui é a Controladoria. Olá, @${shortName(entry.name)}! Tudo bem?\nPode me contar como ${total === 1 ? "está esta tarefa que passou do prazo" : `estão estas ${total} tarefas que passaram do prazo`}?\n${entry.lines.slice(0, LISTED).join("\n")}${rest}\nSe já foi feito, é só concluir a tarefa. Se precisar de ajuda ou de mais prazo, responda por aqui. Obrigada!`,
     };
   }).sort((a, b) => b.total - a.total);

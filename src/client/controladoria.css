@@ -693,3 +693,63 @@
 .boxes-charge pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--theme-text-muted); font: inherit; font-size: 12px; line-height: 1.5; }
 .boxes-group > button { justify-self: start; }
 @media (max-width: 640px) { .boxes-head p { text-align: left; } .boxes-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Cartões ricos das caixas e da cobrança. */
+.boxes-list .boxes-item { display: flex; flex-wrap: nowrap; justify-content: flex-start; gap: 13px; padding: 14px 15px; border-left: 4px solid #8a8378; border-radius: 13px; background: var(--theme-control); transition: transform .15s ease, box-shadow .15s ease; }
+.boxes-list .boxes-item:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgb(0 0 0 / 14%); }
+.boxes-list .boxes-item.level-confirmado { border-left-color: #2f8a4a; }
+.boxes-list .boxes-item.level-provavel { border-left-color: #d97706; }
+.boxes-list .boxes-item.level-manual { border-left-color: #4a6fdc; }
+.boxes-avatar { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, #f0d48a, #b98a2e); color: #2b2316; font-size: 13px; font-weight: 800; }
+.boxes-list .boxes-item > .boxes-item-body { flex: 1; display: grid; gap: 8px; min-width: 0; }
+.boxes-item-body header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.boxes-item-body header strong { flex: 1 1 220px; font-size: 14px; }
+.boxes-item-body header .versus { color: var(--theme-text-muted); font-weight: 600; }
+.boxes-badge { padding: 3px 10px; border-radius: 999px; background: #8a8378; color: #fff; font-size: 10px; font-style: normal; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.boxes-badge.is-confirmado { background: #2f8a4a; }
+.boxes-badge.is-provavel { background: #b45309; }
+.boxes-badge.is-manual { background: #4a6fdc; }
+.boxes-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.boxes-pills span { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 9px; border: 1px solid var(--theme-border-strong); border-radius: 999px; color: var(--theme-text-muted); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
+.boxes-pills span.code { border-color: var(--theme-accent); color: var(--theme-accent); font-weight: 800; }
+.boxes-pills span.missing, .boxes-pills span.old { border-color: #b45309; color: #b45309; }
+:root[data-theme="dark"] .boxes-pills span.missing, :root[data-theme="dark"] .boxes-pills span.old { border-color: #f0b429; color: #f0b429; }
+.boxes-proof { margin: 0; padding: 8px 11px; border-radius: 9px; background: rgb(128 120 108 / 12%); color: var(--theme-text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.boxes-proof b { display: block; margin-bottom: 2px; color: var(--theme-text-strong); font-size: 10px; letter-spacing: .07em; text-transform: uppercase; }
+.boxes-warn { display: flex; gap: 6px; align-items: center; margin: 0; color: #d97706; font-size: 12px; }
+.boxes-item-body footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; }
+.boxes-task { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--theme-text-muted); font-size: 11px; font-weight: 700; overflow-wrap: anywhere; }
+.boxes-task.none { color: #c0392f; }
+:root[data-theme="dark"] .boxes-task.none { color: #ff8b7e; }
+.boxes-item-actions label { display: inline-flex; align-items: center; gap: 6px; color: var(--theme-text-muted); }
+.boxes-item-actions button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 1px solid var(--theme-border-strong); border-radius: 9px; background: transparent; color: var(--theme-text-strong); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.charge-hero { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 16px 18px; }
+.charge-hero > div:first-of-type { flex: 1 1 300px; }
+.charge-hero h3 { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; margin: 0 0 4px; color: var(--theme-text-strong); font-size: 16px; }
+.charge-hero h3 em { padding: 2px 10px; border-radius: 999px; background: #8a8378; color: #fff; font-size: 10px; font-style: normal; text-transform: uppercase; }
+.charge-hero.on h3 em { background: #2f8a4a; }
+.charge-hero p { margin: 0; color: var(--theme-text-muted); font-size: 12px; }
+.charge-hero-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; background: linear-gradient(135deg, #f0d48a, #b98a2e); color: #2b2316; }
+.charge-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.charge-kpis div { display: grid; gap: 4px; padding: 13px 15px; border: 1px solid var(--theme-border-strong); border-radius: 12px; }
+.charge-kpis span { color: var(--theme-text-muted); font-size: 10px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
+.charge-kpis strong { color: var(--theme-text-strong); font-size: 28px; line-height: 1; }
+.charge-kpis small { font-size: 12px; }
+.charge-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; align-items: start; }
+.charge-card { display: grid; gap: 11px; padding: 15px 16px; min-width: 0; }
+.charge-card header { display: flex; gap: 11px; align-items: center; }
+.charge-card header div { flex: 1; display: grid; min-width: 0; }
+.charge-card header strong { color: var(--theme-text-strong); font-size: 13px; overflow-wrap: anywhere; }
+.charge-card header small { color: var(--theme-text-muted); font-size: 11px; }
+.charge-card header > b { display: grid; place-items: center; min-width: 34px; height: 34px; border-radius: 999px; background: #c0392f; color: #fff; font-size: 14px; }
+.charge-card ul { display: grid; gap: 7px; max-height: 330px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.charge-card li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 10px; background: rgb(128 120 108 / 11%); }
+.charge-card li div { display: grid; gap: 2px; min-width: 0; }
+.charge-card li strong { color: var(--theme-text-strong); font-size: 12px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.charge-card li small { color: var(--theme-text-muted); font-size: 11px; }
+.charge-card .days { display: grid; flex: none; place-items: center; width: 44px; padding: 4px 0; border-radius: 9px; background: #b45309; color: #fff; font-size: 14px; font-weight: 800; line-height: 1.1; }
+.charge-card .days.high { background: #c0392f; }
+.charge-card li .days small { color: #fff; font-size: 9px; font-weight: 700; }
+.charge-card summary { display: inline-flex; gap: 6px; align-items: center; color: var(--theme-accent); font-size: 12px; font-weight: 700; cursor: pointer; }
+.charge-card pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: rgb(128 120 108 / 12%); color: var(--theme-text-muted); font: inherit; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .boxes-list .boxes-item > .boxes-avatar { display: none; } }

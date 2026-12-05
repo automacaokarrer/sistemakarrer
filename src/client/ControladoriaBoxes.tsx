@@ -1,16 +1,55 @@
-import { LoaderCircle, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowRightLeft, Bell, BellOff, CalendarClock, CircleAlert, ExternalLink, Landmark, ListTodo, LoaderCircle, MessageSquare, Newspaper, RefreshCw, User } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BOX_GROUPS, BOX_LABELS } from "../shared/boxes";
 import { api } from "./api";
 import { formatCnj, isoLabel, Pager } from "./controladoria-shared";
 
-interface BoxItem { id: string; code: string; title: string; cnj: string | null; autoBox: string | null; confidence: string | null; source: string | null; date: string | null; evidence: string | null; manualBox: string | null; movedAt: string | null; movedBy: string | null; responsible: string | null; box: string }
+interface BoxItem { id: string; code: string; title: string; cnj: string | null; autoBox: string | null; confidence: string | null; source: string | null; date: string | null; evidence: string | null; manualBox: string | null; movedAt: string | null; movedBy: string | null; responsible: string | null; box: string; court?: string | null; comarca?: string | null; clients?: string | null; openTasks?: number; nextTask?: string | null; nextTaskOwner?: string | null; publications?: number }
 interface BoxesData {
   totals: Record<string, number>; total: number; referrals: number; updatedAt: string | null; classified: number;
   owners: Array<{ box: string; userId: string }>; users: Array<{ id: string; name: string }>;
   list: { box: string; page: number; limit: number; total: number; items: BoxItem[]; referrals: Array<{ id: string; name: string | null; createdAt: string }> } | null;
 }
 const CONFIDENCE: Record<string, string> = { confirmado: "Confirmado", provavel: "Provável", nenhuma: "Sem prova" };
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "?") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+}
+const daysSince = (date: string): number => Math.max(0, Math.floor((Date.now() - Date.parse(`${date}T12:00:00Z`)) / 86_400_000));
+
+function ProcessCard({ item, onMove, onOpen }: { item: BoxItem; onMove: (box: string) => void; onOpen?: (id: string) => void }) {
+  const manual = item.manualBox === item.box && Boolean(item.movedAt);
+  const level = manual ? "manual" : item.confidence ?? "nenhuma";
+  const age = item.date ? daysSince(item.date) : null;
+  const [first, ...rest] = item.title.split(/\s+x\s+/i);
+  const where = [item.court, item.comarca].filter(Boolean).join(" · ");
+  return <article className={`boxes-item level-${level}`}>
+    <span className="boxes-avatar" aria-hidden="true">{initials(item.clients?.split(",")[0] || first)}</span>
+    <div className="boxes-item-body">
+      <header><strong>{first}{rest.length > 0 && <span className="versus"> × {rest.join(" × ")}</span>}</strong>
+        <em className={`boxes-badge is-${level}`}>{manual ? "Movido à mão" : CONFIDENCE[level]}</em></header>
+      <div className="boxes-pills"><span className="code">{item.code}</span><span>{formatCnj(item.cnj)}</span>
+        {where && <span><Landmark size={11} /> {where}</span>}
+        <span className={item.responsible ? "" : "missing"}><User size={11} /> {item.responsible ?? "Sem responsável"}</span>
+        {Boolean(item.publications) && <span><Newspaper size={11} /> {item.publications} {item.publications === 1 ? "intimação" : "intimações"}</span>}
+        {age !== null && <span className={age > 90 ? "old" : ""}><CalendarClock size={11} /> {age === 0 ? "hoje" : `há ${age} ${age === 1 ? "dia" : "dias"}`}</span>}</div>
+      {manual ? <p className="boxes-proof">Colocado nesta caixa{item.movedBy ? ` por ${item.movedBy}` : ""} em {isoLabel(item.movedAt!.slice(0, 10))}.</p>
+        : item.evidence ? <p className="boxes-proof"><b>{item.source ?? "Fonte"}{item.date ? ` · ${isoLabel(item.date)}` : ""}</b>“{item.evidence.slice(0, 220)}”</p>
+        : <p className="boxes-proof"><CircleAlert size={12} /> Sem informação do tribunal que permita concluir.</p>}
+      {item.manualBox && item.manualBox !== item.box && <p className="boxes-warn"><AlertTriangle size={12} /> O tribunal trouxe novidade depois da movimentação manual ({BOX_LABELS[item.manualBox]}).</p>}
+      <footer>
+        {item.openTasks ? <span className="boxes-task"><ListTodo size={12} /> {item.openTasks} {item.openTasks === 1 ? "tarefa aberta" : "tarefas abertas"}{item.nextTask ? ` · ${item.nextTask.slice(0, 60)}` : ""}{item.nextTaskOwner ? ` (${item.nextTaskOwner.split(" ")[0]})` : ""}</span>
+          : <span className="boxes-task none"><CircleAlert size={12} /> Sem tarefa aberta</span>}
+        <div className="boxes-item-actions">
+          <label><ArrowRightLeft size={13} /><select aria-label={`Mover ${item.code}`} value="" onChange={(event) => event.target.value && onMove(event.target.value)}>
+            <option value="">Mover para...</option>{BOX_GROUPS.map((entry) => <optgroup key={entry.key} label={entry.label}>{entry.boxes.filter(([key]) => key !== item.box).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</optgroup>)}</select></label>
+          {onOpen && <button type="button" onClick={() => onOpen(item.id)}><ExternalLink size={13} /> Abrir processo</button>}
+        </div>
+      </footer>
+    </div>
+  </article>;
+}
 
 /** Recalcula situação e caixa de todos os processos, em lotes pequenos para não pesar no servidor. */
 export async function classifyAllProcesses(onProgress: (text: string) => void): Promise<void> {
@@ -81,18 +120,7 @@ export function BoxesTab({ onOpenProcess, reloadKey = 0 }: { onOpenProcess?: (pr
         {!list ? <p className="controladoria-empty"><LoaderCircle className="spin" size={14} /> Carregando...</p> : <>
           {list.referrals.length > 0 && <ul className="boxes-referrals">{list.referrals.map((item) => <li key={item.id}><b>{item.name ?? "Cliente"}</b> <small>contrato no Jurídico desde {isoLabel(item.createdAt.slice(0, 10))}, aguardando protocolo</small></li>)}</ul>}
           {list.items.length === 0 && list.referrals.length === 0 && <p className="controladoria-empty">Nenhum processo nesta caixa.</p>}
-          {list.items.map((item) => <article key={item.id} className="boxes-item">
-            <div><strong>{item.title}</strong><small>{item.code} · {formatCnj(item.cnj)}{item.responsible ? ` · ${item.responsible}` : ""}</small>
-              {item.manualBox === item.box && item.movedAt ? <small className="proof">Movido à mão{item.movedBy ? ` por ${item.movedBy}` : ""} em {isoLabel(item.movedAt.slice(0, 10))}.</small>
-                : item.evidence ? <small className="proof"><em className={`is-${item.confidence}`}>{CONFIDENCE[item.confidence ?? "nenhuma"]}</em> {item.source ? `${item.source}, ` : ""}{item.date ? `${isoLabel(item.date)}: ` : ""}“{item.evidence.slice(0, 200)}”</small>
-                : <small className="proof">Sem informação do tribunal que permita concluir.</small>}
-              {item.manualBox && item.manualBox !== item.box && <small className="proof warn">O tribunal trouxe novidade depois da movimentação manual ({BOX_LABELS[item.manualBox]}).</small>}</div>
-            <div className="boxes-item-actions">
-              <select aria-label={`Mover ${item.code}`} value="" onChange={(event) => event.target.value && void send("/api/controladoria/boxes/move", { processId: item.id, box: event.target.value })}>
-                <option value="">Mover para...</option>{BOX_GROUPS.map((entry) => <optgroup key={entry.key} label={entry.label}>{entry.boxes.filter(([key]) => key !== item.box).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</optgroup>)}</select>
-              {onOpenProcess && <button type="button" className="outline" onClick={() => onOpenProcess(item.id)}>Abrir processo</button>}
-            </div>
-          </article>)}
+          {list.items.map((item) => <ProcessCard key={item.id} item={item} onOpen={onOpenProcess} onMove={(target) => void send("/api/controladoria/boxes/move", { processId: item.id, box: target })} />)}
           <Pager page={page} total={list.total} size={list.limit} onPage={setPage} />
         </>}
       </div>}
@@ -100,7 +128,7 @@ export function BoxesTab({ onOpenProcess, reloadKey = 0 }: { onOpenProcess?: (pr
   </div>;
 }
 
-interface ChargeData { enabled: boolean; lastDay: string | null; charges: Array<{ userId: string; name: string; total: number; message: string }> }
+interface ChargeData { enabled: boolean; lastDay: string | null; charges: Array<{ userId: string; name: string; total: number; message: string; tasks?: Array<{ title: string; code: string | null; due: string; daysLate: number }> }> }
 
 export function ChargeTab({ canToggle }: { canToggle?: boolean }) {
   const [data, setData] = useState<ChargeData | null>(null);
@@ -118,16 +146,28 @@ export function ChargeTab({ canToggle }: { canToggle?: boolean }) {
     try { await api("/api/controladoria/charge", { method: "POST", body: JSON.stringify({ enabled }) }); setConfirming(false); await load(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível salvar."); }
   };
+  const late = data?.charges.flatMap((charge) => charge.tasks ?? []) ?? [];
   return <div id="controladoria-panel" role="tabpanel" className="controladoria-tab-body" aria-label="Painel">
-    <div className="card boxes-group">
-      <h3>Cobrança da equipe no chat interno <b>{data?.enabled ? "Ligada" : "Desligada"}</b></h3>
-      <p className="boxes-progress">Em dia útil, a partir das 8h30, a Controladoria manda uma mensagem por pessoa com as tarefas atrasadas dela, marcando o responsável. Abaixo, exatamente o que seria enviado hoje.</p>
-      {error && <div className="client-notice error" role="alert">{error}</div>}
+    <div className={`card charge-hero${data?.enabled ? " on" : ""}`}>
+      <span className="charge-hero-icon" aria-hidden="true">{data?.enabled ? <Bell size={22} /> : <BellOff size={22} />}</span>
+      <div><h3>Cobrança da equipe no chat interno <em>{data?.enabled ? "Ligada" : "Desligada"}</em></h3>
+        <p>Em dia útil, a partir das 8h30, a Controladoria manda uma mensagem por pessoa com as tarefas atrasadas dela, marcando o responsável.</p></div>
       {canToggle && data && (data.enabled ? <button type="button" className="outline" onClick={() => void toggle(false)}>Desligar cobrança</button>
         : confirming ? <div className="boxes-confirm"><span>As mensagens passarão a ser enviadas à equipe automaticamente. Ligar?</span><button type="button" className="primary" onClick={() => void toggle(true)}>Sim, ligar</button><button type="button" className="outline" onClick={() => setConfirming(false)}>Cancelar</button></div>
         : <button type="button" className="primary" onClick={() => setConfirming(true)}>Ligar cobrança</button>)}
-      {data?.charges.length === 0 && <p className="controladoria-empty">Nenhuma tarefa atrasada hoje.</p>}
-      {data?.charges.map((charge) => <article key={charge.userId} className="boxes-charge"><strong>{charge.name} <b>{charge.total}</b></strong><pre>{charge.message}</pre></article>)}
     </div>
+    {error && <div className="client-notice error" role="alert">{error}</div>}
+    {data && <div className="charge-kpis">
+      <div><span>Tarefas atrasadas</span><strong>{late.length || data.charges.reduce((sum, charge) => sum + charge.total, 0)}</strong></div>
+      <div><span>Pessoas a cobrar</span><strong>{data.charges.length}</strong></div>
+      <div><span>Maior atraso</span><strong>{late.length ? Math.max(...late.map((task) => task.daysLate)) : 0}<small> dias</small></strong></div>
+    </div>}
+    {data?.charges.length === 0 && <p className="controladoria-empty">Nenhuma tarefa atrasada hoje.</p>}
+    <div className="charge-grid">{data?.charges.map((charge) => <article key={charge.userId} className="card charge-card">
+      <header><span className="boxes-avatar" aria-hidden="true">{initials(charge.name)}</span><div><strong>{charge.name}</strong><small>{charge.total} {charge.total === 1 ? "tarefa atrasada" : "tarefas atrasadas"}</small></div><b>{charge.total}</b></header>
+      <ul>{(charge.tasks ?? []).map((task, index) => <li key={index}><span className={task.daysLate > 7 ? "days high" : "days"}>{task.daysLate}<small>{task.daysLate === 1 ? "dia" : "dias"}</small></span>
+        <div><strong>{task.title}</strong><small>{task.code ? `${task.code} · ` : ""}venceu em {isoLabel(task.due)}</small></div></li>)}</ul>
+      <details><summary><MessageSquare size={13} /> Ver a mensagem que será enviada</summary><pre>{charge.message}</pre></details>
+    </article>)}</div>
   </div>;
 }

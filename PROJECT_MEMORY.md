@@ -1,3 +1,7 @@
+## 4/12/2026 (10) — Cartões ricos das Caixas e da cobrança (local, aguardando publicação)
+
+Publicado antes: ae5c0df2 (comando condicional; Contrarrazões 17 → 7; Conferir trânsito 248), commit 2be51c1. Pedido: cartões mais bonitos e completos. Feito: avatar, selos, pílulas (código, CNJ, vara, responsável, intimações, idade), prova destacada, tarefa aberta; cobrança com indicadores e lista de tarefas por dias de atraso. Sem migration. tsc, testes das caixas ok. Cobrança segue desligada.
+
 ## 4/12/2026 (9) — Caixas: comando condicional deixa de contar como fato
 
 Publicado 69dae13f (Conferir trânsito: 242; sentença mais recente 19/10, correto). Achado na conferência: "havendo recurso, intime-se..." e "decorrido o prazo, conclusos" viravam fato (ex.: 10 de 17 em Contrarrazões). Corrigido em process-boxes.ts (firmMatch), testes das caixas ok; aguardando publicação e commit. A situação "Intimação com providência" (process-diagnosis.ts) tem o mesmo tipo de risco e NÃO foi revista; a amostra da Dra. Kariny mede.
