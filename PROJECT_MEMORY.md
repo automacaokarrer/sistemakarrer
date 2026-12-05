@@ -1,3 +1,7 @@
+## 4/12/2026 (11) — Contrarrazões antigas vão para "Conferir trânsito"
+
+Antes: cartões publicados 5ce78250, commit 8989c0a (cobrança desligada). Aprovado ("ok"): mesma regra de 45 dias para Contrarrazões. Testado; aguardando publicação. A conferir pelo responsável antes de ligar a cobrança: tarefa de 317 dias com data suspeita e "PAGAR CLIENTE" repetidas.
+
 ## 4/12/2026 (10) — Cartões ricos das Caixas e da cobrança (local, aguardando publicação)
 
 Publicado antes: ae5c0df2 (comando condicional; Contrarrazões 17 → 7; Conferir trânsito 248), commit 2be51c1. Pedido: cartões mais bonitos e completos. Feito: avatar, selos, pílulas (código, CNJ, vara, responsável, intimações, idade), prova destacada, tarefa aberta; cobrança com indicadores e lista de tarefas por dias de atraso. Sem migration. tsc, testes das caixas ok. Cobrança segue desligada.

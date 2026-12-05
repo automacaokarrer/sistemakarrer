@@ -27,7 +27,8 @@ describe("caixas", () => {
     expect(classifyBox([move(26, "2026-01-01"), move(219, "2026-02-01")], [], "2026-02-10").box).toBe("prazo_recurso");
     expect(classifyBox([move(219, "2026-02-01")], [], "2026-06-01")).toMatchObject({ box: "conferir_transito", confidence: "provavel" });
     expect(classifyBox([move(220, "2026-02-01"), move(848, "2026-03-01")], []).box).toBe("improcedente");
-    expect(classifyBox([move(219, "2026-02-01")], [pub("2026-03-01", "Intime-se a parte recorrida para apresentar contrarrazões.")]).box).toBe("contrarrazoes");
+    expect(classifyBox([move(219, "2026-02-01")], [pub("2026-03-01", "Intime-se a parte recorrida para apresentar contrarrazões.")], "2026-03-10").box).toBe("contrarrazoes");
+    expect(classifyBox([], [pub("2026-03-01", "Intime-se a parte recorrida para apresentar contrarrazões.")], "2026-06-01")).toMatchObject({ box: "conferir_transito", confidence: "provavel" });
     expect(classifyBox([], [pub("2026-03-01", "Cite-se a parte ré.")]).box).toBe("aguardando_citacao");
     for (const text of ["Havendo interposicao de recurso: intime-se a parte recorrida para apresentar contrarrazoes.", "Decorrido o prazo, conclusos para sentenca.", "Apos o transito em julgado, expeca-se alvara.", "Caso haja pedido, cite-se."]) {
       expect(classifyBox([], [pub("2026-03-01", text)]).box).toBe("nao_identificado");

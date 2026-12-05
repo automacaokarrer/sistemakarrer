@@ -53,12 +53,12 @@ export function readBox(item: DiagnosisText): { box: string; evidence: string } 
   return byTitle ? { box: byTitle[1], evidence: item.title } : null;
 }
 
-/** Depois disso a sentença não está mais em prazo de recurso (15 dias úteis, com folga); falta conferir se transitou ou se houve recurso. */
+/** Depois disso o prazo de recurso ou de contrarrazões (15 dias úteis, com folga) já passou; falta conferir se transitou ou se o recurso subiu. */
 const APPEAL_WINDOW_DAYS = 45;
 
 export function classifyBox(movements: DiagnosisMovement[], texts: DiagnosisText[], today = new Date().toISOString().slice(0, 10)): BoxResult {
   const result = latestBox(movements, texts);
-  if (result.box !== "prazo_recurso" || !result.date) return result;
+  if ((result.box !== "prazo_recurso" && result.box !== "contrarrazoes") || !result.date) return result;
   const age = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${result.date}T00:00:00Z`)) / 86_400_000;
   return age > APPEAL_WINDOW_DAYS ? { ...result, box: "conferir_transito", confidence: "provavel" } : result;
 }
