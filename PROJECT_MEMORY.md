@@ -1,4 +1,24 @@
-## 4/12/2026 (15) — Classificação: texto integral do DJEN e regras corrigidas (aguardando migration/publicação)
+## 5/12/2026 (2) — Inicial baixa o PDF direto (local, aguardando publicação)
+
+Aprovado: trocar a janela de impressão por arquivo. src/client/initial-pdf-export.ts (jsPDF, timbrado, lê a petição montada); InitialAgentPage usa PdfRoot. tsc ok; e2e initial-agent 7/7 baixando o arquivo; PDF conferido visualmente (20 páginas no exemplo de 3 contratos). Responsável respondeu que o DANO MORAL VARIA: aguardando a regra para calcular dano moral e valor da causa (hoje texto fixo R$ 20.000 e causa digitada).
+
+## 5/12/2026 — Agente inicial de venda casada: "PDF não gera" (diagnóstico, só leitura)
+
+No site real, "Gerar PDF" no caso salvo está habilitado, salva e chama window.print() com a petição montada (gravação e impressão interceptadas no teste; nada alterado). A falha é no passo da janela de impressão do navegador (não reproduzida). Modelo Karrer (1 contrato): dano moral fixo R$ 20.000; valor da causa = materiais em dobro + 20.000 (20.211,68 = 211,68 + 20.000). O caso salvo tem causa 10.000,00 digitada; pelo modelo seria 21.050,00. Proposta aguardando aprovação: baixar arquivo PDF real (jsPDF, timbrado) e preencher o valor da causa automaticamente.
+
+## 4/12/2026 (18) — Encerramento: retomar em 5/12 decidindo como seguir
+
+Produção 2f10f582, migrations até 0097, commit ba28788 (sem push; este arquivo sem commit). Medir: sem dados 1.529; DataJud 24h 132 ok/140 erro; textos DJEN 65 completos/3.019 cortados; busca noturna não observada. Aguardando: decisão sobre pedir credencial ao TJAM; cobrança desligada (revisar tarefa de 317 dias e "PAGAR CLIENTE" repetidas); conferência da amostra pela Dra. Kariny; Etapas 2 e 4; 2 testes do mcp.test após 20h.
+
+## 4/12/2026 (17) — Teste do webservice do Projudi/TJAM: EXIGE AUTENTICAÇÃO DE SISTEMA
+
+Autorizado pelo responsável. Um processo cível sem sigilo (código KRR-2026-0A9784FB), nada gravado. verificarDisponibilidade = true; consultarProcessosPorNumero e consultarProcesso responderam "Não foi possível autenticar o sistema". Sem credencial (sistemaTribunal/systemPass) não há dado nenhum; a informação de "sem cadastro" não se confirmou. DataJud marca o processo de teste como Eproc (outros recentes também): confirmar com o TJAM qual sistema/serviço cobre cada processo antes de pedir credencial. Nada implementado.
+
+## 4/12/2026 (16) — Resultado misto publicado (2f10f582, commit ba28788) e pesquisa de integração com PJe/tribunal
+
+Pesquisa (4/12/2026): o TJAM publica webservice de consulta do Projudi: https://projudi.tjam.jus.br/projudi/webservices/consultaProcessualWebService?wsdl (responde publicamente; página de Dados Abertos do TJAM diz não exigir cadastro, citação via resumo, conferir). Operações: consultarProcesso, consultarProcessosPorAdvogado (OAB), consultarDocumento etc.; parâmetros opcionais sistemaTribunal/systemPass (pode exigir credencial); movimentações nas listagens; retorna dados pessoais. NENHUMA operação chamada. SAJ: consultasaj.tjam.jus.br/mniws (não lido). PJe/TRF1/TRT11: MNI com credenciais do advogado, tribunal a tribunal (fonte secundária). Próximo: com autorização, testar com UM processo.
+
+## 4/12/2026 (15) — Classificação: texto integral do DJEN e regras corrigidas PUBLICADO 25afd26c, migration 0097 aplicada, commit f37d76f. Antes→depois: não identificado 142→125, prazo de recurso 0→32, conferir trânsito 253→240, arquivado 202→197, improcedente 2→0 (revisar: trânsito com resultados mistos vai para Cálculo; deveria ser Conferir trânsito). Texto DJEN: 65 completos, 3.019 ainda cortados (recuperação gradual). Sistema não acessa o PJe
 
 Pedido: corrigir, ler o texto inteiro, bater com o tribunal; sempre pedir confirmação e subir para produção. Informado que 100% não é garantível. Feito: migration 0097 (full_text na linha do tempo; último registro em process_boxes; reenfileira no DJEN quem tem texto cortado); trava de frase condicional nos dois classificadores; tipo da intimação considerado; arquivamento com ato posterior vira "não identificado"; trânsito sem resultado favorável vira "Conferir trânsito"; classe "Cumprimento/Execução" do DataJud vale; cartão mostra o último registro com data e fonte. tsc ok; 602/604 (mcp.test após 20h).
 
