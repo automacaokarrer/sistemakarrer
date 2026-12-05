@@ -1,3 +1,4 @@
+import { ContestationDownloads } from "./ContestationDownloads";
 import { BookOpenCheck, CheckCircle2, ClipboardCopy, FileSearch, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
@@ -330,6 +331,12 @@ export function ContestationAgentPage() {
               </div>
             </details>
           </section>
+          {(() => {
+            const written = Object.keys(detail.data.draft?.claude ?? {}).length > 0;
+            return <>
+              {written && <ContestationDownloads caseTitle={detail.title} dataReviewed={Boolean(detail.reviewedAt)} data={draft} />}
+              {hasData && <details className="ct-details" key={`${detail.id}-${written}`} open={!written || undefined}>
+                <summary>Ver dados, cálculo e conferência (opcional)</summary>
           {hasData && <section className="ia-panel ct-data">
             <header><div><span className="ia-step">Passo 3</span><h2>Dados extraídos</h2><small>{filled} de {totalFields} campos preenchidos{draft.requests.length ? ` · ${draft.requests.length} pedido(s) do autor` : ""}</small></div>
               <span className={`ct-review${detail.reviewedAt ? " done" : ""}`}>{detail.reviewedAt ? `Conferido${detail.reviewedByName ? ` por ${detail.reviewedByName}` : ""}` : "Aguardando conferência"}</span></header>
@@ -369,6 +376,9 @@ export function ContestationAgentPage() {
           {hasData && <ContestationStrategyPanel data={draft} onChange={(strategy) => change({ ...draft, strategy })} onOpenSource={setViewing} onOpenLibrary={() => setView("library")} dirty={dirty} busy={busy} onSave={() => void send("/data", "PATCH", { data: draft }, "Estratégia salva.")} />}
           {hasData && <ContestationDraftPanel caseTitle={detail.title} dataReviewed={Boolean(detail.reviewedAt)} data={draft} onChange={(next) => change({ ...draft, draft: next })} onOpenSource={setViewing} dirty={dirty} busy={busy}
             onSave={() => void send("/data", "PATCH", { data: draft }, "Edições da minuta salvas.")} onReview={(reviewed) => void send("/data", "PATCH", { draftReviewed: reviewed }, reviewed ? "Minuta marcada como revisada." : "Revisão da minuta reaberta.")} />}
+              </details>}
+            </>;
+          })()}
         </>}
       </div>
     </div>

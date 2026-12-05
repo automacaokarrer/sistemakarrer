@@ -302,15 +302,15 @@ export const mcpTools: McpToolDefinition[] = [
   {
     name: "contestacao_ler_arquivo",
     title: "Ler documento de um caso de contestação",
-    description: "Lê as páginas de um documento do processo (petição inicial, decisões, citação, contrato, relatório financeiro, notificações). Cada página vem com o TEXTO extraído e a IMAGEM da página. Leia até 6 páginas por chamada e siga 'proxima_pagina' até acabar. Anote o arquivo_id e a página de onde sai cada dado: ele é a origem que o advogado confere na tela.",
+    description: "Lê as páginas de um documento do processo (petição inicial, decisões, citação, contrato, relatório financeiro, notificações, conversas). Devolve o TEXTO de até 20 páginas por chamada; a IMAGEM vem automaticamente só nas páginas sem texto suficiente (digitalizadas), no máximo 6 por chamada. Siga proxima_pagina até o fim de cada arquivo. Use incluir_imagem=true quando precisar ver tabela, assinatura ou carimbo.",
     inputSchema: {
       type: "object",
       properties: {
         caso_id: { type: "string" },
         arquivo_id: { type: "string" },
         pagina_inicial: { type: "integer", minimum: 1, description: "Primeira página a ler (padrão 1)." },
-        quantidade: { type: "integer", minimum: 1, maximum: 6, description: "Quantas páginas (padrão 3, máximo 6)." },
-        incluir_imagem: { type: "boolean", description: "false = só texto (mais leve), quando o texto já basta." },
+        quantidade: { type: "integer", minimum: 1, maximum: 20, description: "Quantas páginas (padrão 20)." },
+        incluir_imagem: { type: "boolean", description: "true = trazer a imagem mesmo havendo texto (máximo 6 páginas); false = nunca trazer imagem." },
       },
       required: ["caso_id", "arquivo_id"],
       additionalProperties: false,

@@ -68,7 +68,8 @@ async function handleMessage(env: AppEnv, principal: McpPrincipal, message: unkn
       const extra = result && typeof result === "object" && Array.isArray((result as { __content?: unknown }).__content) ? (result as { __content: unknown[] }).__content : null;
       if (extra) {
         const { __content: _omit, ...summary } = result as Record<string, unknown>;
-        return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(summary) }, ...extra], structuredContent: summary, isError: false });
+        // Sem structuredContent: o cliente do Claude, quando ele existe, mostra só o resumo e descarta o texto das páginas.
+        return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(summary) }, ...extra], isError: false });
       }
       return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result, isError: false });
     } catch (reason) {

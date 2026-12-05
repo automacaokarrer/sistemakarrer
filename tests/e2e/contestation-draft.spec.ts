@@ -69,6 +69,17 @@ test("minuta: partes do Claude + biblioteca + cálculo, pendências, edição, r
   await page.getByRole("button", { name: "Agentes", exact: true }).click();
   await page.locator(".ia-cases li button").first().click();
 
+  // Com a minuta pronta, o que aparece primeiro é o download; os detalhes ficam recolhidos.
+  const ready = page.locator(".ct-ready");
+  await expect(ready).toContainText("Contestação pronta");
+  await expect(page.locator(".ct-draft")).toBeHidden();
+  const [word] = await Promise.all([page.waitForEvent("download"), ready.getByRole("button", { name: /Baixar contestação/ }).click()]);
+  expect(word.suggestedFilename()).toMatch(/^contestacao-.*.docx$/);
+  const [points] = await Promise.all([page.waitForEvent("download"), ready.getByRole("button", { name: "Pontos a conferir" }).click()]);
+  expect(points.suggestedFilename()).toMatch(/^pontos-a-conferir-.*.docx$/);
+  await page.screenshot({ path: `test-results/contestacao-pronta-${info.project.name}.png` });
+  await page.getByText("Ver dados, cálculo e conferência (opcional)").click();
+
   const panel = page.locator(".ct-draft");
   await expect(panel).toContainText("Minuta da contestação");
   await expect(panel).toContainText("2/7 partes do Claude");

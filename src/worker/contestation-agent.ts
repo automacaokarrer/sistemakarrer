@@ -261,27 +261,38 @@ export async function mcpContestCases(env: AppEnv, args: Record<string, unknown>
   return { total: cases.length, casos: cases, proximo_passo: "Para cada arquivo, chame contestacao_ler_arquivo (pagina_inicial/quantidade) até ler todas as páginas; depois chame contestacao_salvar_dados." };
 }
 
+const TEXT_BATCH = 20, IMAGE_BATCH = 6, ENOUGH_TEXT = 600, MAX_BATCH_CHARS = 60_000;
+
 export async function mcpReadContestFile(env: AppEnv, args: Record<string, unknown>): Promise<{ summary: Record<string, unknown>; blocks: McpContentBlock[] }> {
   const caseId = typeof args.caso_id === "string" ? args.caso_id : "";
   const fileId = typeof args.arquivo_id === "string" ? args.arquivo_id : "";
   const file = await env.DB.prepare("SELECT id, file_name AS nome, mime, pages FROM contest_case_files WHERE id = ?1 AND case_id = ?2").bind(fileId, caseId).first<{ id: string; nome: string; mime: string; pages: number }>();
   if (!file) throw new HttpError("Arquivo não encontrado neste caso. Use contestacao_casos para ver os ids.", 404);
   const start = Math.max(1, Math.trunc(Number(args.pagina_inicial ?? 1)) || 1);
-  const quantity = Math.min(Math.max(Math.trunc(Number(args.quantidade ?? 3)) || 3, 1), 6);
-  const withImage = args.incluir_imagem !== false;
+  // Página com texto vai sem imagem e em lote grande (até 20 por chamada); imagem só onde não há texto (digitalizada) ou se pedida.
+  const forceImage = args.incluir_imagem === true;
+  const noImage = args.incluir_imagem === false;
+  const asked = Math.min(Math.max(Math.trunc(Number(args.quantidade ?? TEXT_BATCH)) || TEXT_BATCH, 1), TEXT_BATCH);
+  const limit = forceImage ? Math.min(asked, IMAGE_BATCH) : TEXT_BATCH;
   const pages = await env.DB.prepare("SELECT page_number AS n, text, image_key AS imageKey FROM contest_case_pages WHERE file_id = ?1 AND page_number >= ?2 AND page_number < ?3 ORDER BY page_number")
-    .bind(fileId, start, start + quantity).all<{ n: number; text: string; imageKey: string | null }>();
+    .bind(fileId, start, start + limit).all<{ n: number; text: string; imageKey: string | null }>();
   const blocks: McpContentBlock[] = [];
   const delivered: number[] = [];
+  let images = 0, chars = 0, stoppedAt: number | null = null;
   for (const page of pages.results ?? []) {
+    const text = page.text.trim();
+    const needsImage = Boolean(page.imageKey) && !noImage && (forceImage || text.length < ENOUGH_TEXT);
+    if ((needsImage && images >= IMAGE_BATCH) || (delivered.length && chars + text.length > MAX_BATCH_CHARS)) { stoppedAt = page.n; break; }
     delivered.push(page.n);
-    blocks.push({ type: "text", text: `--- ${file.nome} · página ${page.n} de ${file.pages} (arquivo_id=${file.id}) ---\n${page.text.trim() ? `Texto da página:\n${page.text.trim()}` : "(sem texto extraível: leia pela imagem)"}` });
-    if (withImage && page.imageKey) {
-      const object = await env.MEDIA.get(page.imageKey);
-      if (object) blocks.push({ type: "image", data: base64(await object.arrayBuffer()), mimeType: "image/jpeg" });
+    chars += text.length;
+    blocks.push({ type: "text", text: `--- ${file.nome} · página ${page.n} de ${file.pages} (arquivo_id=${file.id}) ---\n${text ? `Texto da página:\n${text}` : "(sem texto extraível: leia pela imagem)"}` });
+    if (needsImage) {
+      const object = await env.MEDIA.get(page.imageKey!);
+      if (object) { blocks.push({ type: "image", data: base64(await object.arrayBuffer()), mimeType: "image/jpeg" }); images += 1; }
     }
   }
-  const next = start + quantity <= file.pages ? start + quantity : null;
+  const following = stoppedAt ?? start + limit;
+  const next = following <= file.pages ? following : null;
   return {
     summary: { caso_id: caseId, arquivo_id: file.id, arquivo: file.nome, total_de_paginas: file.pages, paginas_entregues: delivered, proxima_pagina: next, aviso: delivered.length ? undefined : "Nenhuma página lida disponível neste intervalo (o envio da tela pode não ter terminado)." },
     blocks,

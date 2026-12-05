@@ -1,3 +1,15 @@
+## 5/12/2026 (14) — Simplificação da contestação implementada; biblioteca carregada; aguardando publicação
+
+Aprovado: pontos a conferir em arquivo separado e carregar a biblioteca. 35 blocos de teses carregados como rascunho em produção (autorizado). Local: mcp.ts sem structuredContent nas páginas (texto de Word/txt passa a chegar); leitura até 20 páginas com texto sem imagem; tela com "Contestação pronta" (Baixar Word / Pontos a conferir) e detalhes recolhidos. tsc ok, 612 unitários, 14 e2e. Deploy negado pelo modo automático (não havia pergunta de publicação); sem commit.
+
+## 5/12/2026 (13) — Contestação: texto não chegou ao Claude, lentidão e tela pesada (diagnóstico, aguardando aprovação)
+
+Teste real: 47 leituras em 8,5 min + ~3,5 min para gravar (total ~12 min). Word (41.503 caracteres) e .txt (9.716) estão gravados, mas o Claude disse não receber nada: causa provável em mcp.ts, resposta de arquivo envia content + structuredContent (só o resumo); sem imagem, o cliente fica só com o resumo. Biblioteca de teses com 0 itens (11 blocos vazios). Proposta: remover structuredContent dessas respostas; página com texto vai sem imagem e em lotes maiores; tela só com documentos, Gerar e Baixar Word, detalhes recolhidos; carregar biblioteca.
+
+## 5/12/2026 (12) — PRIMEIRO TESTE REAL do botão Gerar FUNCIONOU; envio mais rápido publicado
+
+Publicado 1b46cbbc, commit 78eebdf (envio paralelo; ganho não medido). Caso de teste d3b7d1a1 (6 arquivos, 161 páginas): disparo 18:54 UTC, dados gravados 19:05, minuta gravada ~19:06 (51 campos, 7/7 partes do Claude). Na tela: 18 partes, 2 prontas, 5 com pendência, 11 SEM TEXTO (blocos de teses da biblioteca), 12 marcações [PREENCHER]. A tarefa na nuvem aceitou o conector e gravou sozinha. Conferir biblioteca de teses (botão "Carregar rascunhos dos modelos"). Entre os documentos estava a contestação pronta do caso (.docx), o que pode ter influenciado o teste.
+
 ## 5/12/2026 (11) — Envio de documentos dos agentes mais rápido (local, aguardando publicação)
 
 Antes publicado: 530bc018 (Word/txt), commit 296cd2b. Pedido: leitura lenta (PDF de 113 páginas). Causa: uma página por vez, esperando o servidor. Feito: page-upload.ts envia 4 ao mesmo tempo; na contestação, página com texto digital vira imagem de 1000px (inicial mantém 1500 por causa do recorte). tsc, unitários do cliente e e2e dos agentes ok. Ganho ainda NÃO medido.
