@@ -753,3 +753,5 @@
 .charge-card summary { display: inline-flex; gap: 6px; align-items: center; color: var(--theme-accent); font-size: 12px; font-weight: 700; cursor: pointer; }
 .charge-card pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: rgb(128 120 108 / 12%); color: var(--theme-text-muted); font: inherit; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .boxes-list .boxes-item > .boxes-avatar { display: none; } }
+.boxes-last { display: flex; gap: 6px; align-items: flex-start; margin: 0; color: var(--theme-text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.boxes-last b { color: var(--theme-text-strong); }

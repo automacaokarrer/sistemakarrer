@@ -33,7 +33,7 @@ export async function controladoriaBoxes(env: AppEnv, url: URL): Promise<Respons
     }
     const total = await env.DB.prepare(`SELECT COUNT(*) AS n ${scoped}`).bind(box, query).first<{ n: number }>();
     const items = (await env.DB.prepare(`SELECT p.id, p.internal_code AS code, p.title, p.cnj_number AS cnj, b.auto_box AS autoBox, b.confidence, b.source, b.evidence_date AS date, b.evidence,
-        b.manual_box AS manualBox, b.moved_at AS movedAt, (SELECT u.name FROM users u WHERE u.id = b.moved_by) AS movedBy,
+        b.last_event AS lastEvent, b.last_event_on AS lastEventOn, b.last_event_source AS lastEventSource, b.manual_box AS manualBox, b.moved_at AS movedAt, (SELECT u.name FROM users u WHERE u.id = b.moved_by) AS movedBy,
         (SELECT u.name FROM users u WHERE u.id = p.responsible_user_id) AS responsible, p.court, p.comarca,
         (SELECT GROUP_CONCAT(pp.name, ', ') FROM process_parties pp WHERE pp.process_id = p.id AND pp.role = 'client') AS clients,
         (SELECT COUNT(*) FROM tasks t WHERE t.process_id = p.id AND t.status IN ('todo', 'in_progress')) AS openTasks,

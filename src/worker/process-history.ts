@@ -19,7 +19,10 @@ export interface HistoryRunResult {
 }
 
 interface Candidate { id: string; cnj: string; status: string | null; attempts: number }
-interface HistoryEvent { key: string; type: string; title: string; description: string | null; at: string }
+interface HistoryEvent { key: string; type: string; title: string; description: string | null; at: string; fullText?: string | null }
+
+/** Texto gigante: guarda o começo e principalmente o FIM, onde fica o comando do juiz. */
+const keepText = (value: string): string => value.length > 60_000 ? `${value.slice(0, 20_000)} … ${value.slice(-40_000)}` : value;
 
 function minutesFromNow(minutes: number): string { return new Date(Date.now() + minutes * 60_000).toISOString(); }
 function plain(value: string): string { return value.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim(); }
@@ -40,6 +43,8 @@ async function insertEvents(env: AppEnv, processId: string, events: HistoryEvent
     const result = await env.DB.prepare(`INSERT OR IGNORE INTO process_timeline (id, process_id, event_type, title, description, source, happened_at, external_key)
       VALUES (?1, ?2, ?3, ?4, ?5, 'judicial', ?6, ?7)`).bind(crypto.randomUUID(), processId, event.type, event.title.slice(0, 240), event.description?.slice(0, 1200) ?? null, event.at, event.key).run();
     inserted += Number(result.meta?.changes ?? 0);
+    // Completa também o que já estava lançado só com o começo do texto.
+    if (event.fullText) await env.DB.prepare("UPDATE process_timeline SET full_text = ?1 WHERE process_id = ?2 AND external_key = ?3 AND full_text IS NULL").bind(event.fullText, processId, event.key).run();
   }
   return inserted;
 }
@@ -71,7 +76,7 @@ export async function pullDjenHistory(env: AppEnv, candidate: { id: string; cnj:
     if (!id || known.has(id) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
     const kind = String(item.tipoDocumento ?? item.tipoComunicacao ?? "Comunicação").trim();
     const body = plain(String(item.texto ?? item.conteudoComunicacao ?? item.conteudo ?? ""));
-    return [{ key: `djen:${id}`, type: "djen", title: `${kind} publicada no DJEN`, description: [item.nomeOrgao ? String(item.nomeOrgao) : null, body ? body.slice(0, 500) : null].filter(Boolean).join(" — ") || null, at: `${day}T12:00:00.000Z` }];
+    return [{ key: `djen:${id}`, type: "djen", title: `${kind} publicada no DJEN`, description: [item.nomeOrgao ? String(item.nomeOrgao) : null, body ? body.slice(0, 500) : null].filter(Boolean).join(" — ") || null, at: `${day}T12:00:00.000Z`, fullText: body ? keepText(body) : null }];
   });
   const inserted = await insertEvents(env, candidate.id, events);
   await env.DB.prepare("UPDATE process_history_sync SET djen_events = MAX(djen_events, ?1) WHERE process_id = ?2").bind(inserted, candidate.id).run().catch(() => undefined);
@@ -177,7 +182,8 @@ export async function sweepDjen(env: AppEnv, options: { limit?: number; budgetMs
   const retryBefore = new Date(started - DJEN_RETRY_HOURS * 3_600_000).toISOString();
   const recheckBefore = new Date(started - DJEN_RECHECK_DAYS * 86_400_000).toISOString();
   const rows = await env.DB.prepare(`SELECT p.id, p.normalized_cnj AS cnj ${DJEN_DUE}
-    ORDER BY CASE WHEN c.process_id IS NULL THEN 0 ELSE 1 END,
+    ORDER BY CASE WHEN EXISTS (SELECT 1 FROM process_timeline pt WHERE pt.process_id = p.id AND pt.event_type = 'djen' AND pt.full_text IS NULL AND length(pt.description) >= 480) THEN 0 ELSE 1 END,
+      CASE WHEN c.process_id IS NULL THEN 0 ELSE 1 END,
       CASE WHEN EXISTS (SELECT 1 FROM process_timeline pt WHERE pt.process_id = p.id AND pt.event_type IN ('datajud', 'djen')) OR EXISTS (SELECT 1 FROM judicial_publications jp WHERE jp.process_id = p.id) THEN 0 ELSE 1 END,
       c.last_try_at, p.updated_at DESC LIMIT ?3`).bind(retryBefore, recheckBefore, options.limit ?? 30).all<{ id: string; cnj: string }>();
   let streak = 0;

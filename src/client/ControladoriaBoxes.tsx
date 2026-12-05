@@ -4,7 +4,7 @@ import { BOX_GROUPS, BOX_LABELS } from "../shared/boxes";
 import { api } from "./api";
 import { formatCnj, isoLabel, Pager } from "./controladoria-shared";
 
-interface BoxItem { id: string; code: string; title: string; cnj: string | null; autoBox: string | null; confidence: string | null; source: string | null; date: string | null; evidence: string | null; manualBox: string | null; movedAt: string | null; movedBy: string | null; responsible: string | null; box: string; court?: string | null; comarca?: string | null; clients?: string | null; openTasks?: number; nextTask?: string | null; nextTaskOwner?: string | null; publications?: number }
+interface BoxItem { id: string; code: string; title: string; cnj: string | null; autoBox: string | null; confidence: string | null; source: string | null; date: string | null; evidence: string | null; manualBox: string | null; movedAt: string | null; movedBy: string | null; responsible: string | null; box: string; court?: string | null; comarca?: string | null; clients?: string | null; openTasks?: number; nextTask?: string | null; nextTaskOwner?: string | null; publications?: number; lastEvent?: string | null; lastEventOn?: string | null; lastEventSource?: string | null }
 interface BoxesData {
   totals: Record<string, number>; total: number; referrals: number; updatedAt: string | null; classified: number;
   owners: Array<{ box: string; userId: string }>; users: Array<{ id: string; name: string }>;
@@ -37,6 +37,7 @@ function ProcessCard({ item, onMove, onOpen }: { item: BoxItem; onMove: (box: st
       {manual ? <p className="boxes-proof">Colocado nesta caixa{item.movedBy ? ` por ${item.movedBy}` : ""} em {isoLabel(item.movedAt!.slice(0, 10))}.</p>
         : item.evidence ? <p className="boxes-proof"><b>{item.source ?? "Fonte"}{item.date ? ` · ${isoLabel(item.date)}` : ""}</b>“{item.evidence.slice(0, 220)}”</p>
         : <p className="boxes-proof"><CircleAlert size={12} /> Sem informação do tribunal que permita concluir.</p>}
+      {item.lastEvent && item.lastEventOn && <p className="boxes-last"><Landmark size={12} /> <span><b>Último registro no tribunal:</b> {item.lastEvent} · {isoLabel(item.lastEventOn)} ({item.lastEventSource})</span></p>}
       {item.manualBox && item.manualBox !== item.box && <p className="boxes-warn"><AlertTriangle size={12} /> O tribunal trouxe novidade depois da movimentação manual ({BOX_LABELS[item.manualBox]}).</p>}
       <footer>
         {item.openTasks ? <span className="boxes-task"><ListTodo size={12} /> {item.openTasks} {item.openTasks === 1 ? "tarefa aberta" : "tarefas abertas"}{item.nextTask ? ` · ${item.nextTask.slice(0, 60)}` : ""}{item.nextTaskOwner ? ` (${item.nextTaskOwner.split(" ")[0]})` : ""}</span>

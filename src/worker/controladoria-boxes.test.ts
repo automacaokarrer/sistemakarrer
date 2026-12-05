@@ -52,6 +52,24 @@ describe("caixas", () => {
   });
 });
 
+describe("regras da auditoria", () => {
+  it("não afirma arquivado com ato posterior, nem cálculo sem resultado favorável, e usa a classe e o tipo", () => {
+    expect(classifyBox([move(246, "2026-01-01"), move(51, "2026-02-01")], []).box).toBe("nao_identificado");
+    expect(classifyBox([move(848, "2026-03-01")], []).box).toBe("conferir_transito");
+    expect(classifyBox([move(219, "2026-01-01"), move(848, "2026-03-01")], []).box).toBe("calculo");
+    expect(classifyBox([move(848, "2026-03-01")], [], "2026-04-01", "Cumprimento de sentença")).toMatchObject({ box: "cumprimento_protocolado", confidence: "confirmado" });
+    expect(classifyBox([], [pub("2026-03-01", "texto sem comando", "acordao")]).box).toBe("aguardando_transito");
+  });
+
+  it("lê o comando que fica no fim de um texto longo guardado na linha do tempo", async () => {
+    const { sqlite, env } = setup();
+    sqlite.prepare("INSERT INTO legal_processes (id, internal_code, title, status, created_at) VALUES ('a', 'K-1', 'Processo', 'active', '2025-01-01T00:00:00Z')").run();
+    sqlite.prepare("INSERT INTO process_timeline (id, process_id, event_type, title, description, full_text, source, happened_at) VALUES ('t', 'a', 'djen', 'Despacho publicada no DJEN', 'começo', ?, 'judicial', '2026-03-01T12:00:00Z')").run("Relatorio. ".repeat(300) + "Cite-se a parte re.");
+    await refreshDiagnoses(env, {});
+    expect(sqlite.prepare("SELECT auto_box AS box, last_event_source AS source FROM process_boxes").get()).toEqual({ box: "aguardando_citacao", source: "DJEN" });
+  });
+});
+
 describe("antigos sem dados", () => {
   it("filtra até 2019 pelo ano do número e exporta a lista", async () => {
     const { sqlite, env } = setup();

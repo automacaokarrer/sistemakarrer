@@ -1,3 +1,15 @@
+## 4/12/2026 (15) — Classificação: texto integral do DJEN e regras corrigidas (aguardando migration/publicação)
+
+Pedido: corrigir, ler o texto inteiro, bater com o tribunal; sempre pedir confirmação e subir para produção. Informado que 100% não é garantível. Feito: migration 0097 (full_text na linha do tempo; último registro em process_boxes; reenfileira no DJEN quem tem texto cortado); trava de frase condicional nos dois classificadores; tipo da intimação considerado; arquivamento com ato posterior vira "não identificado"; trânsito sem resultado favorável vira "Conferir trânsito"; classe "Cumprimento/Execução" do DataJud vale; cartão mostra o último registro com data e fonte. tsc ok; 602/604 (mcp.test após 20h).
+
+## 4/12/2026 (14) — Auditoria da classificação (só leitura), correção aguardando aprovação
+
+Antes: busca noturna 6594d783, commit 288558f (sem push). Pedido: conferir se há aqui os 3 erros achados em outro sistema (movimentos fora de ordem; Remessa 123 como pagamento; afirmação dura por inferência fraca).
+- Ordem: 530 de 533 registros do DataJud vêm fora de ordem, mas o código ordena por data (formato único ISO). Não ocorre.
+- Código 123: não é usado. Pagamento vem só de texto (21 caixas).
+- Achados nossos: texto do DJEN na linha do tempo cortado em 500 caracteres (3.056 de 6.477; 86 dos 142 não identificados têm texto cortado; 655 processos sem intimação completa); intimações capturadas entram sem título nas regras; 5 de 192 "Arquivado" com conclusão/decisão posterior; 92 com conclusão ou mudança de classe depois do trânsito que a caixa ignora; trânsito vira "Cálculo" sem exigir resultado favorável; diagnóstico (Processos parados) sem a trava de frase condicional que as caixas têm.
+- Plano: corrigir regras; guardar o final do texto do DJEN e buscar de novo; reclassificar; medir antes/depois.
+
 ## 4/12/2026 (13) — Busca noturna e lista dos antigos PUBLICADAS 6594d783
 
 Aprovado. Cron novo "15 0-9 * * *" (20h-5h Manaus): night-recovery.ts (DataJud, DJEN, reclassificação; não envia mensagem). Caixa "Sem dados": filtro "Só até 2019" e "Baixar planilha". Sem migration. 600/602 (mcp.test após 20h). Linha de base em 4/12: sem dados 1.529; DataJud 24h 132 ok / 140 erro. Medir em 3 dias (7/12). Rollback: c465d172. Primeira rodada noturna ainda não observada.

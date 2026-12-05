@@ -1,5 +1,5 @@
 /** Em que caixa o processo está, pelo fato mais recente do tribunal (código do DataJud ou comando lido no texto do DJEN). */
-import { DiagnosisMovement, DiagnosisText, plain, readPublication } from "./process-diagnosis";
+import { ACTIVITY, DiagnosisMovement, DiagnosisText, firmMatch, plain, readPublication } from "./process-diagnosis";
 
 export interface BoxResult { box: string; confidence: "confirmado" | "provavel" | "nenhuma"; source: "DataJud" | "DJEN" | null; date: string | null; evidence: string | null }
 
@@ -28,18 +28,6 @@ const TITLE_BOXES: Array<[RegExp, string]> = [
   [/^distribuic/, "ajuizado"],
 ];
 
-/** "Havendo recurso, intime-se...", "após, conclusos para sentença": é o que fazer SE ou DEPOIS, não o que já aconteceu. */
-const CONDITIONAL = /\b(havendo|caso|em caso|na hipotese|se houver|se interpost|sobrevindo|apos|decorrido|com o transito|transitad[oa]|transitando|certificado o transito|oportunamente)\b/;
-
-/** Primeiro trecho em que o comando aparece sem condição na mesma frase. */
-function firmMatch(body: string, pattern: RegExp): RegExpExecArray | null {
-  for (const match of body.matchAll(new RegExp(pattern.source, "g"))) {
-    const start = Math.max(body.lastIndexOf(". ", match.index), body.lastIndexOf("; ", match.index), match.index - 160);
-    if (!CONDITIONAL.test(body.slice(Math.max(0, start), match.index + match[0].length))) return match as RegExpExecArray;
-  }
-  return null;
-}
-
 export function readBox(item: DiagnosisText): { box: string; evidence: string } | null {
   const body = plain(item.text);
   const basic = readPublication(item);
@@ -56,8 +44,14 @@ export function readBox(item: DiagnosisText): { box: string; evidence: string } 
 /** Depois disso o prazo de recurso ou de contrarrazões (15 dias úteis, com folga) já passou; falta conferir se transitou ou se o recurso subiu. */
 const APPEAL_WINDOW_DAYS = 45;
 
-export function classifyBox(movements: DiagnosisMovement[], texts: DiagnosisText[], today = new Date().toISOString().slice(0, 10)): BoxResult {
+/** Fases anteriores ao cumprimento: se o tribunal já reclassificou o processo como cumprimento/execução, ele passou delas. */
+const BEFORE_ENFORCEMENT = new Set(["ajuizado", "calculo", "conferir_transito", "aguardando_transito", "prazo_recurso", "nao_identificado"]);
+
+export function classifyBox(movements: DiagnosisMovement[], texts: DiagnosisText[], today = new Date().toISOString().slice(0, 10), classe: string | null = null): BoxResult {
   const result = latestBox(movements, texts);
+  if (classe && BEFORE_ENFORCEMENT.has(result.box) && /^(cumprimento de sentenca|cumprimento provisorio|execucao)/.test(plain(classe))) {
+    return { box: "cumprimento_protocolado", confidence: "confirmado", source: "DataJud", date: result.date, evidence: `Classe do processo no DataJud: ${classe}` };
+  }
   if ((result.box !== "prazo_recurso" && result.box !== "contrarrazoes") || !result.date) return result;
   const age = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${result.date}T00:00:00Z`)) / 86_400_000;
   return age > APPEAL_WINDOW_DAYS ? { ...result, box: "conferir_transito", confidence: "provavel" } : result;
@@ -68,14 +62,23 @@ function latestBox(movements: DiagnosisMovement[], texts: DiagnosisText[]): BoxR
   const sorted = [...movements].filter((move) => move.dataHora).sort((a, b) => b.dataHora.localeCompare(a.dataHora));
   let reopened = false;
   let fromCode: BoxResult | null = null;
+  let activity = false;
   for (const move of sorted) {
     const code = Number(move.codigo);
     if (REOPEN.has(code)) { reopened = true; continue; }
     let box: string | undefined = CODE_BOX[code];
     let confidence: BoxResult["confidence"] = "confirmado";
-    // Depois do trânsito: improcedente encerra; os demais seguem para o cálculo (a conferir, por isso "provável").
-    if (code === TRANSIT) { box = sorted.some((other) => Number(other.codigo) === 220) ? "improcedente" : "calculo"; confidence = "provavel"; }
+    // Depois do trânsito: só vai para o cálculo com resultado favorável registrado; sem prova do resultado, fica para conferir.
+    if (code === TRANSIT) {
+      const has = (...codes: number[]) => sorted.some((other) => codes.includes(Number(other.codigo)));
+      box = has(219, 221, 237, 238) ? "calculo" : has(220) ? "improcedente" : "conferir_transito";
+      confidence = "provavel";
+    }
+    if (!box && ACTIVITY.has(code)) activity = true;
     if (!box || (reopened && box === "arquivado")) continue;
+    if (box === "arquivado" && (activity || sorted.some((other) => other.dataHora > move.dataHora && ACTIVITY.has(Number(other.codigo))))) {
+      return { box: "nao_identificado", confidence: "nenhuma", source: "DataJud", date: move.dataHora.slice(0, 10), evidence: "Há arquivamento seguido de novos atos no processo: conferir no tribunal." };
+    }
     fromCode = { box, confidence, source: "DataJud", date: move.dataHora.slice(0, 10), evidence: move.nome };
     break;
   }

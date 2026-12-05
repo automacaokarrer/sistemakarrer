@@ -56,11 +56,26 @@ function sentenceAround(text: string, index: number): string {
   return text.slice(Math.max(0, index - 80), index + 180).trim();
 }
 
+/** "Havendo recurso, intime-se...", "após, conclusos": é o que fazer SE ou DEPOIS, não o que já aconteceu. */
+const CONDITIONAL = /\b(havendo|caso|em caso|na hipotese|se houver|se interpost|sobrevindo|apos|decorrido|com o transito|transitad[oa]|transitando|certificado o transito|oportunamente)\b/;
+
+/** Primeiro trecho em que o comando aparece sem condição na mesma frase. */
+export function firmMatch(body: string, pattern: RegExp): RegExpExecArray | null {
+  for (const match of body.matchAll(new RegExp(pattern.source, "g"))) {
+    const start = Math.max(body.lastIndexOf(". ", match.index), body.lastIndexOf("; ", match.index), match.index - 160);
+    if (!CONDITIONAL.test(body.slice(Math.max(0, start), match.index + match[0].length))) return match as RegExpExecArray;
+  }
+  return null;
+}
+
+/** Atos que mostram o processo andando: depois de um arquivamento, contradizem o "arquivado". */
+export const ACTIVITY = new Set([51, 11010, 12164, 12185, 14739, 12749, 219, 220, 221, 237, 238, 239]);
+
 /** Lê um texto do DJEN; nulo quando nenhuma regra permite concluir. */
 export function readPublication(item: DiagnosisText): { situation: Situation; evidence: string } | null {
   const body = plain(item.text);
   for (const rule of TEXT_RULES) {
-    const match = rule.pattern.exec(body);
+    const match = firmMatch(body, rule.pattern);
     if (!match) continue;
     const around = body.slice(Math.max(0, match.index - 160), match.index + match[0].length + 120);
     if (rule.unless?.test(around)) continue;
@@ -83,18 +98,24 @@ export function diagnose(movements: DiagnosisMovement[], texts: DiagnosisText[])
   let reopened = false;
   let lifted = false;
   let answered = false;
+  let activity = false;
   let fromCodes: Diagnosis | null = null;
   for (const move of sorted) {
     const code = Number(move.codigo);
     const found = (situation: Situation): Diagnosis => ({ situation, confidence: "confirmado", source: "DataJud", date: move.dataHora.slice(0, 10), evidence: [move.nome, ...(move.complementos ?? [])].filter(Boolean).join(" · ") });
     if (REOPEN.has(code)) { reopened = true; continue; }
     if (LIFT.has(code)) { lifted = true; continue; }
-    if (ARCHIVE.has(code)) { if (reopened) continue; fromCodes = found("arquivado"); break; }
+    if (ARCHIVE.has(code)) {
+      if (reopened) continue;
+      if (activity) return { situation: "nao_identificado", confidence: "nenhuma", source: "DataJud", date: move.dataHora.slice(0, 10), evidence: "Há arquivamento seguido de novos atos no processo: conferir no tribunal." };
+      fromCodes = found("arquivado"); break;
+    }
+    if (ACTIVITY.has(code) && !JUDGMENT.has(code) && !CONCLUSION.has(code)) activity = true;
     if (SUSPEND.has(code)) { if (lifted || reopened) continue; fromCodes = found("suspenso"); break; }
     if (AGREEMENT.has(code)) { fromCodes = found("acordo"); break; }
     if (FINAL.has(code)) { fromCodes = found("transitado"); break; }
     if (JUDGMENT.has(code)) { fromCodes = found("julgado"); break; }
-    if (CONCLUSION.has(code)) { if (answered) continue; fromCodes = found("concluso"); break; }
+    if (CONCLUSION.has(code)) { if (answered) { activity = true; continue; } fromCodes = found("concluso"); break; }
     if (ANSWERED.has(code)) answered = true;
   }
   const signals: Signal[] = texts.map((item) => {
