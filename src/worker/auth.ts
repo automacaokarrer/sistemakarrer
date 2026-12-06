@@ -225,6 +225,7 @@ export async function authStatus(request: Request, env: AppEnv) {
     canLegal: number | null;
     canAccessory: number | null;
     canDrive: number | null;
+    isOwner: number | null;
   }>();
   const current = row?.id ? sessionUser({
     id: row.id,
@@ -244,6 +245,7 @@ export async function authStatus(request: Request, env: AppEnv) {
     canLegal: row.canLegal ?? 0,
     canAccessory: row.canAccessory ?? 0,
     canDrive: row.canDrive ?? 0,
+    isOwner: row.isOwner ?? 0,
   }) : null;
   const [maintenance, googleClientId, googleClientSecret, googleRefreshToken, googleServiceEmail, googlePrivateKey, googleFolderId] = await Promise.all([
     getMaintenanceState(env),
