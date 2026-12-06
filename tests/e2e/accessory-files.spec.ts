@@ -17,7 +17,7 @@ test("Assessoria: cada arquivo do cartão tem Abrir e Baixar (e Drive quando já
   const rereads: string[] = [];
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, accessory: true, processes: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, accessory: true, processes: true } };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     let body: unknown = { ok: true };

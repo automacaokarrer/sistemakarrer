@@ -90,6 +90,12 @@ function managedRole(value: unknown, fallback: SessionUser["role"]): "manager" |
   return value;
 }
 
+/** Lista enxuta da equipe (só id e nome) para os seletores de responsável; não expõe e-mails nem permissões. */
+export async function listTeamMembers(env: AppEnv): Promise<Response> {
+  const result = await env.DB.prepare("SELECT id, name FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE").all<{ id: string; name: string }>();
+  return json({ users: result.results ?? [] });
+}
+
 export async function listUsers(env: AppEnv): Promise<Response> {
   const onlineSince = new Date(Date.now() - 6 * 60 * 1000).toISOString();
   const result = await env.DB.prepare(`SELECT u.id, u.name, u.email, u.role, u.active, u.can_chat AS canChat,

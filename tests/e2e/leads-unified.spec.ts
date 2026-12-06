@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 test("Leads: uma linha por pessoa, busca por CPF e atalhos de Documentos/Drive", async ({ page }, info) => {
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, drive: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, drive: true } };
   const now = new Date().toISOString();
   const older = new Date(Date.now() - 86_400_000).toISOString();
   const conv = (id: string, contactId: string, name: string, instanceRef: string, last: string) => ({ id, contactId, createdAt: older, name, phone: "5592999990001", isGroup: false, classification: "hot", stage: "x", score: 1, lastMessage: "oi", lastMessageType: "text", lastMessageAt: last, unreadCount: 0, online: false, lastSeenAt: now, serviceStatus: "new", assigneeId: "a", assigneeName: "Ana", avatarUrl: null, lunaAutonomousEnabled: false, instanceRef, clientType: null });

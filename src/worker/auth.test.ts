@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentUser, requireAdmin, requireAnyPermission, requirePermission, requireSettings, SESSION_IDLE_MS } from "./auth";
+import { currentUser, requireAdmin, requireAnyPermission, requireConnectionHelper, requireOwner, requirePermission, requireSettings, SESSION_IDLE_MS } from "./auth";
 import type { AppEnv } from "./types";
 import { HttpError } from "./http";
 import type { SessionUser } from "./types";
@@ -11,6 +11,7 @@ const user: SessionUser = {
   role: "attendant",
   avatarUrl: null,
   professionalRole: "Administrador",
+  isOwner: false,
   permissions: { chat: true, leads: false, clients: false, publications: false, settings: false, agenda: false, tasks: false, processes: false, legal: false, accessory: false, drive: false },
 };
 
@@ -30,10 +31,18 @@ describe("autorização por módulo", () => {
     expect(() => requireAdmin({ ...user, role: "admin" })).not.toThrow();
   });
 
-  it("reserva as configurações ao administrador mestre", () => {
+  it("reserva as configurações ao administrador PRINCIPAL: nem outro administrador passa", () => {
     expect(() => requireSettings(user)).toThrow(HttpError);
     expect(() => requireSettings({ ...user, role: "manager" })).toThrow(HttpError);
-    expect(() => requireSettings({ ...user, role: "admin" })).not.toThrow();
+    expect(() => requireSettings({ ...user, role: "admin" })).toThrow(HttpError); // administradora mestre sem ser a principal
+    expect(() => requireSettings({ ...user, role: "admin", isOwner: true })).not.toThrow();
+    expect(() => requireOwner({ ...user, role: "admin" })).toThrow(/principal/);
+  });
+
+  it("quem pode reconectar os números: administradores, gerentes e quem usa o atendimento; nunca quem não tem acesso", () => {
+    expect(() => requireConnectionHelper(user)).not.toThrow(); // atendente com chat
+    expect(() => requireConnectionHelper({ ...user, permissions: { ...user.permissions, chat: false, leads: false } })).toThrow(HttpError);
+    expect(() => requireConnectionHelper({ ...user, role: "admin", permissions: { ...user.permissions, chat: false, leads: false } })).not.toThrow();
   });
 });
 

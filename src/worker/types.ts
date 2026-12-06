@@ -43,6 +43,8 @@ export interface SessionUser {
   role: "admin" | "manager" | "attendant";
   avatarUrl: string | null;
   professionalRole: string | null;
+  /** Administrador principal: único com acesso a Configurações, Atividade da equipe e ao API Hub completo. */
+  isOwner: boolean;
   permissions: Permissions;
 }
 

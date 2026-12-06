@@ -17,7 +17,7 @@ for (const theme of ["dark", "light"] as const) {
   test(`cards de intimação (${theme}): identidade nova, alerta de processo sem vínculo e sugestão manual`, async ({ page }, info) => {
     await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, theme);
     await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
     let linked: unknown = null;
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url()); const p = url.pathname; let body: unknown = { ok: true };

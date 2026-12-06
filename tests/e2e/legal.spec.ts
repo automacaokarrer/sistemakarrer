@@ -13,7 +13,7 @@ test("encaminhamentos jurídicos: modal de status persiste via PATCH e atualiza 
   const patches: unknown[] = [];
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "light");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: "/karrer-logo.png", professionalRole: "Administradora", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true, publications: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: "/karrer-logo.png", professionalRole: "Administradora", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true, publications: true } };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
@@ -74,7 +74,7 @@ test("protocolado → cadastrar processo: abre o formulário com o cliente e man
   const referrals = [{ ...referral("a", "Marcelle Salviano", "5592984078295", "pending"), contactCpf: "12345678909" }];
   const created: Array<Record<string, unknown>> = [];
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true, processes: true, publications: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true, processes: true, publications: true } };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
@@ -128,7 +128,7 @@ test("jurídico: tempo entre a assinatura do contrato e o protocolo (cartões, d
   ];
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     let body: unknown = { ok: true };
@@ -165,7 +165,7 @@ test("jurídico: mensagem ao cliente que falhou aparece no cartão e pode ser re
   let resent = 0;
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     let body: unknown = { ok: true };
@@ -196,7 +196,7 @@ test("jurídico: detalhe mostra o responsável pelo ajuizamento e permite inform
   const patches: unknown[] = [];
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     let body: unknown = { ok: true };
@@ -234,7 +234,7 @@ test("jurídico: completar cadastro abre a ficha do cliente com a quantidade de 
   const contact = { id: "k-a", phone: "5592991110000", phone2: null, name: "Cliente Fictício", origin: null, referrerName: null, cpf: null, rg: null, rgIssuer: null, birthDate: null, email: null, email2: null, addressLine: null, city: null, state: null, postalCode: null, bank: null, ccb: null, serviceArea: null, serviceAreaDetails: {}, processType: null, processTypeDetails: {}, profileComplete: false, classification: "warm", leadStage: "contract_signed", signedContracts: 3, createdAt: now };
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     let body: unknown = { ok: true };
@@ -265,7 +265,7 @@ test("jurídico: histórico mostra a fase do cliente e as movimentações em por
   const timeline = [event("1", "legal.contract.alysson.message"), event("2", "legal.contract.team_notice"), event("3", "contract.recorded", { kind: "signed", quantity: 2 }), event("4", "algo.novo.desconhecido")];
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     let body: unknown = { ok: true };

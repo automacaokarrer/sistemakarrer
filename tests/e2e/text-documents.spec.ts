@@ -4,7 +4,7 @@ import JSZip from "jszip";
 test("contestação aceita Word e texto: envia as páginas de texto e recusa .doc antigo", async ({ page }) => {
   const sent: Array<{ path: string; type: string; body: string }> = [];
   await page.routeWebSocket(/\/api\/team-chat\/ws$/,() => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, legal: true, settings: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, legal: true, settings: true } };
   const detail = { id: "c1", title: "Caso", status: "draft", createdByName: "Ana", updatedAt: new Date().toISOString(), reviewedAt: null, reviewedByName: null, files: [], data: { fields: {}, requests: [], pendencies: [] }, missingFields: [], missingDocuments: [] };
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url()); const p = url.pathname; let body: unknown = { ok: true };

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("arquivo da página que sumiu: recarrega uma vez e, se falhar, mostra aviso em vez de tela preta", async ({ page }) => {
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, publications: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, publications: true } };
   await page.route("**/api/**", async (route) => {
     const p = new URL(route.request().url()).pathname;
     const body = p === "/api/auth/status" ? { setupRequired: false, user, features: {} } : p === "/api/conversations" ? { conversations: [] } : p === "/api/contacts" ? { contacts: [] } : p === "/api/team-chat/summary" ? { members: [], unreadCount: 0, mentionCount: 0 } : { ok: true };

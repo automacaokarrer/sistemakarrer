@@ -4,7 +4,7 @@ const msgs = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, authorId: i % 2 
 test("chat interno abre nas mensagens mais recentes e não pula para as antigas", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
   await page.route("**/api/**", async (route) => {
     const p = new URL(route.request().url()).pathname; let body: unknown = { ok: true };
     if (p === "/api/auth/status") body = { setupRequired: false, user, features: { googleDrive: false } };

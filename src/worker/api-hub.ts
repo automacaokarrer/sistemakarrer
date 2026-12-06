@@ -662,8 +662,10 @@ export async function getApiHubEvents(env: AppEnv, url: URL): Promise<Response> 
   return json({ events: result.results, page, pageSize, total, totalPages });
 }
 
-export async function getApiHubSummary(env: AppEnv): Promise<Response> {
+export async function getApiHubSummary(env: AppEnv, full = true): Promise<Response> {
   const instances = await listInstances(env);
+  // Sem ser o administrador principal: só o necessário para reconectar (sem ID da instância, sem URL de webhook, sem eventos nem secrets).
+  if (!full) return json({ instances: instances.map((instance) => ({ ...instance, instanceId: "", webhookUrl: null })), metrics: { total: 0, success: 0, errors: 0 }, events: [], secrets: [] });
   const metrics = await env.DB.prepare(`SELECT COUNT(*) AS total,
     SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS success,
     SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors

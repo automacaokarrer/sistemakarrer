@@ -31,7 +31,7 @@ test("página Contratos: cards, filtros, gráfico e tabelas; atualiza sozinha", 
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   page.on("pageerror", (error) => console.log("PAGEERROR", error.message));
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     let body: unknown = { ok: true };
@@ -114,7 +114,7 @@ test("chat: marcar Contrato assinado pela etiqueta pergunta quantos contratos e 
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   page.on("pageerror", (error) => console.log("PAGEERROR", error.message));
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
   const conversation = { id: "c1", contactId: "k1", name: "Cliente Teste", phone: "5592990000001", createdAt: now, bank: null, stage: "awaiting_contract", classification: "warm", score: 50, lastMessage: "oi", lastMessageType: "text", lastMessageAt: now, unreadCount: 0, online: false, lastSeenAt: now, waitingSince: null, serviceStatus: "in_progress", assigneeId: null, assigneeName: null, avatarUrl: null, instanceRef: "env-default", isGroup: false, archived: false };
   const tags = [{ id: "awaiting_contract", name: "Aguardando contrato", color: "#c79a1e", selected: true, assignedAt: null, assignedByName: null }, { id: "contract_sent", name: "Contrato enviado", color: "#d9731c", selected: false, assignedAt: null, assignedByName: null }, { id: "contract_signed", name: "Contrato assinado", color: "#3e8f4f", selected: false, assignedAt: null, assignedByName: null }];
   await page.route("**/api/**", async (route) => {
@@ -164,7 +164,7 @@ test("relatório em PDF do cliente: folha de impressão legível (claro, fundo b
   });
   page.on("pageerror", (error) => console.log("PAGEERROR", error.message));
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     let body: unknown = { ok: true };
@@ -198,7 +198,7 @@ test("relatório geral em PDF: todos os contratos, horário, gráficos de dias e
   });
   page.on("pageerror", (error) => console.log("PAGEERROR", error.message));
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
   const many = report("all");
   many.signed = Array.from({ length: 38 }, (_, index) => ({ id: "m" + index, contactId: "k" + index, createdAt: new Date(Date.now() - (38 - index) * 20 * 3_600_000).toISOString(), day: day(-Math.floor((38 - index) / 1.3)), clientName: "Cliente Número " + (index + 1) + " da Silva", clientPhone: null, quantity: index % 7 === 0 ? 2 : 1, origin: "traffic" as const, byName: index % 3 === 0 ? null : "Maninho Criativos", source: index % 3 === 0 ? "backfill" : "chat" }));
   await page.route("**/api/**", async (route) => {

@@ -51,7 +51,7 @@ function loadSchema(sqlite: DatabaseSync): void {
 
 const admin: SessionUser = {
   id: "admin-1", name: "Administrador", email: "admin@example.test", role: "admin", avatarUrl: null,
-  professionalRole: "Administrador", permissions: { chat: true, leads: true, clients: true, publications: true, settings: true, agenda: true, tasks: true, processes: true, legal: true, accessory: true, drive: true },
+  professionalRole: "Administrador", isOwner: false, permissions: { chat: true, leads: true, clients: true, publications: true, settings: true, agenda: true, tasks: true, processes: true, legal: true, accessory: true, drive: true },
 };
 
 describe("fundação da Assessoria", () => {

@@ -4,7 +4,7 @@ test("sessão expirada com a tela aberta: recarrega uma vez e volta ao login em 
   let authCalls = 0;
   let expired = false;
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
   await page.route("**/api/**", async (route) => {
     const p = new URL(route.request().url()).pathname;
     if (p === "/api/auth/status") { authCalls += 1; await route.fulfill({ contentType: "application/json", body: JSON.stringify({ setupRequired: false, user: expired ? null : user, features: {} }) }); return; }

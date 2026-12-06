@@ -1,5 +1,5 @@
 import { getMapTile } from "./map-tiles";
-import { activateUser, authStatus, bootstrap, changePassword, login, logout, recordActivity, requireAdmin, requireAnyPermission, requirePermission, requireSettings, requireUser, resetPassword, touchPresence } from "./auth";
+import { activateUser, authStatus, bootstrap, changePassword, login, logout, recordActivity, requireAdmin, requireAnyPermission, requireConnectionHelper, requireOwner, requirePermission, requireSettings, requireUser, resetPassword, touchPresence } from "./auth";
 export { ChatRoom } from "./chat-room";
 import { HttpError, error, json, readJson, routeMatch } from "./http";
 import {
@@ -37,7 +37,7 @@ import {
 } from "./repository";
 import type { AppEnv } from "./types";
 import { handleZApiWebhook } from "./webhook";
-import { createUser, deleteUser, getUserAvatar, listChatAttendants, listLeadAttendants, listUsers, registerUser, sendPasswordReset, updateUserAccess } from "./settings";
+import { createUser, deleteUser, getUserAvatar, listChatAttendants, listLeadAttendants, listTeamMembers, listUsers, registerUser, sendPasswordReset, updateUserAccess } from "./settings";
 import { completeDriveOAuth, createDriveFolder, deleteContactDocument, deleteDriveFile, downloadContactDocument, downloadDriveFile, ensureDriveWatch, handleDriveWebhook, listContactDocuments, listDriveFiles, renameContactDocument, renameDriveFile, startDriveOAuth, thumbnailDriveFile, uploadContactDocuments, uploadDriveFiles } from "./drive";
 import { DRIVE_ROOM, INBOX_ROOM, TEAM_ROOM } from "./realtime";
 import { handleLunaRequest } from "./luna";
@@ -270,8 +270,12 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     const thesisVersions = routeMatch(pathname, /^\/api\/contestation-theses\/([^/]+)\/versions$/);
     if (method === "GET" && thesisVersions) return contestationThesisVersions(env, decodeURIComponent(thesisVersions[1]));
   }
-  if (pathname.startsWith("/api/api-hub/")) requireAdmin(user);
-  if (method === "GET" && pathname === "/api/api-hub/summary") return getApiHubSummary(env);
+  if (pathname.startsWith("/api/api-hub/")) {
+    // Quem não é o administrador principal só vê a lista de números e reconecta (status e QR Code); o resto é só dele.
+    const connectionHelp = method === "GET" && (pathname === "/api/api-hub/summary" || /^\/api\/api-hub\/zapi\/instances\/[^/]+\/(qr|status)$/.test(pathname));
+    if (connectionHelp) requireConnectionHelper(user); else requireOwner(user);
+  }
+  if (method === "GET" && pathname === "/api/api-hub/summary") return getApiHubSummary(env, user.isOwner);
   if (method === "GET" && pathname === "/api/api-hub/events") return getApiHubEvents(env, url);
   if (method === "GET" && pathname === "/api/api-hub/zapi/instances") return listApiHubInstances(env);
   if (method === "POST" && pathname === "/api/api-hub/zapi/instances") return createApiHubInstance(request, env, user);
@@ -334,6 +338,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && pathname === "/api/settings/change-password") {
     await changePassword(request, env, user);
     return json({ ok: true });
+  }
+  if (method === "GET" && pathname === "/api/team/members") {
+    if (user.role !== "admin" && user.role !== "manager" && !user.permissions.publications) throw new HttpError("Acesso negado.", 403);
+    return listTeamMembers(env);
   }
   if (method === "GET" && pathname === "/api/settings/users") {
     requireSettings(user);
@@ -403,11 +411,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return reextractAccessorySubmission(env, decodeURIComponent(accessoryExtract[1]), ctx);
   }
   if (method === "GET" && pathname === "/api/settings/activity") {
-    requireAdmin(user);
+    requireOwner(user);
     return listActivity(env, url);
   }
   if (method === "GET" && pathname === "/api/settings/zapi-health") {
-    requireAdmin(user);
+    requireOwner(user);
     return getZApiHealth(env);
   }
   if (method === "GET" && pathname === "/api/chat/attendants") {
@@ -419,7 +427,7 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return json({ channels: await listZApiChannels(env) });
   }
   if (method === "POST" && pathname === "/api/settings/users") {
-    requireAdmin(user);
+    requireOwner(user);
     return createUser(request, env, user);
   }
   if (method === "GET" && pathname === "/api/conversations") {
@@ -1059,7 +1067,7 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
 
   const userAccess = routeMatch(pathname, /^\/api\/settings\/users\/([^/]+)\/access$/);
   if (method === "PATCH" && userAccess) {
-    requireAdmin(user);
+    requireOwner(user);
     return updateUserAccess(request, env, user, userAccess[1]);
   }
   const userAvatar = routeMatch(pathname, /^\/api\/settings\/users\/([^/]+)\/avatar$/);
@@ -1069,12 +1077,12 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   }
   const userReset = routeMatch(pathname, /^\/api\/settings\/users\/([^/]+)\/send-password-reset$/);
   if (method === "POST" && userReset) {
-    requireAdmin(user);
+    requireOwner(user);
     return sendPasswordReset(request, env, user, userReset[1]);
   }
   const managedUser = routeMatch(pathname, /^\/api\/settings\/users\/([^/]+)$/);
   if (method === "DELETE" && managedUser) {
-    requireAdmin(user);
+    requireOwner(user);
     return deleteUser(env, user, managedUser[1]);
   }
 

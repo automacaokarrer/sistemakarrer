@@ -9,7 +9,7 @@ test("controladoria: aba Fases dos clientes filtra por fase e abre a linha do te
   ];
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); sessionStorage.setItem("karrer.controladoria.tab", "fases"); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true, publications: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true, publications: true } };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     let body: unknown = { ok: true };

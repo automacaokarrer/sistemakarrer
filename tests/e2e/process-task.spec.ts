@@ -5,7 +5,7 @@ const task = { id: "t1", processId: "p1", contactId: null, title: "PETICIONAR NO
 
 test("aba Tarefas e agenda do processo: edita a tarefa no próprio processo, sem ir para a página Tarefas", async ({ page }) => {
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: "/karrer-logo.png", professionalRole: "Administradora", permissions: { chat: true, leads: true, clients: true, settings: true, processes: true, tasks: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: "/karrer-logo.png", professionalRole: "Administradora", permissions: { chat: true, leads: true, clients: true, settings: true, processes: true, tasks: true } };
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "light");
   const taskUrls: string[] = [];
   const patches: unknown[] = [];

@@ -53,7 +53,8 @@ async function passwordHash(password: string, salt: Uint8Array, iterations = ITE
   return bytesToBase64(new Uint8Array(bits));
 }
 
-type UserRow = Omit<SessionUser, "permissions" | "avatarUrl"> & {
+type UserRow = Omit<SessionUser, "permissions" | "avatarUrl" | "isOwner"> & {
+  isOwner?: number | null;
   avatarKey: string | null;
   canChat: number;
   canLeads: number;
@@ -77,6 +78,7 @@ function sessionUser(row: UserRow): SessionUser {
     role: row.role,
     avatarUrl: row.avatarKey ? "/api/account/avatar" : null,
     professionalRole: row.professionalRole,
+    isOwner: Boolean(row.isOwner),
     permissions: {
       chat: elevated || Boolean(row.canChat),
       leads: elevated || Boolean(row.canLeads),
@@ -116,7 +118,7 @@ export async function currentUser(request: Request, env: AppEnv): Promise<Sessio
   const row = await env.DB.prepare(`
     SELECT u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole, u.can_chat AS canChat, u.can_leads AS canLeads,
       u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
-      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive,
+      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.is_owner AS isOwner,
       s.expires_at AS sessionExpiresAt
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.active = 1 AND u.email_verified = 1
@@ -136,7 +138,7 @@ export async function loadSessionUserById(env: AppEnv, userId: string): Promise<
   const row = await env.DB.prepare(`
     SELECT u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole, u.can_chat AS canChat, u.can_leads AS canLeads,
       u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
-      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive
+      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.is_owner AS isOwner
     FROM users u WHERE u.id = ?1 AND u.active = 1 AND u.email_verified = 1
   `).bind(userId).first<UserRow>();
   return row ? sessionUser(row) : null;
@@ -163,8 +165,19 @@ export function requireAdmin(user: SessionUser): void {
   if (user.role !== "admin") throw new HttpError("Acesso exclusivo do administrador.", 403);
 }
 
+/** Só o administrador principal (o "mestre master"): Configurações, Atividade da equipe e o API Hub completo. Nem outro administrador passa. */
+export function requireOwner(user: SessionUser): void {
+  if (!user.isOwner) throw new HttpError("Acesso exclusivo do administrador principal.", 403);
+}
+
 export function requireSettings(user: SessionUser): void {
-  if (user.role !== "admin") throw new HttpError("Acesso exclusivo do administrador mestre.", 403);
+  requireOwner(user);
+}
+
+/** Quem pode ver e reconectar os números (QR Code) quando uma instância cai: a equipe que usa o atendimento. */
+export function requireConnectionHelper(user: SessionUser): void {
+  if (user.isOwner || user.role === "admin" || user.role === "manager" || user.permissions.chat || user.permissions.leads) return;
+  throw new HttpError("Acesso negado.", 403);
 }
 
 async function createSession(userId: string, env: AppEnv): Promise<{ cookie: string }> {
@@ -189,7 +202,7 @@ export async function authStatus(request: Request, env: AppEnv) {
     SELECT account.userCount,
       u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole,
       u.can_chat AS canChat, u.can_leads AS canLeads, u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
-      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive
+      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.is_owner AS isOwner
     FROM (SELECT COUNT(*) AS userCount FROM users) account
     LEFT JOIN sessions s ON s.token_hash = ?1 AND s.expires_at > ?2
     LEFT JOIN users u ON u.id = s.user_id AND u.active = 1 AND u.email_verified = 1
@@ -263,10 +276,10 @@ export async function bootstrap(request: Request, env: AppEnv): Promise<{ user: 
   const name = cleanText(input.name, 120, true)!;
   const email = cleanText(input.email, 180, true)!.toLowerCase();
   const password = await passwordRecord(input.password);
-  const user: SessionUser = { id: crypto.randomUUID(), name, email, role: "admin", avatarUrl: null, professionalRole: "Administrador", permissions: { chat: true, leads: true, clients: true, publications: true, settings: true, agenda: true, tasks: true, processes: true, legal: true, accessory: true, drive: true } };
+  const user: SessionUser = { id: crypto.randomUUID(), name, email, role: "admin", avatarUrl: null, professionalRole: "Administrador", isOwner: true, permissions: { chat: true, leads: true, clients: true, publications: true, settings: true, agenda: true, tasks: true, processes: true, legal: true, accessory: true, drive: true } };
   await env.DB.prepare(`INSERT INTO users
-    (id, name, email, password_hash, password_salt, password_iterations, role, can_chat, can_leads, can_clients, can_publications, can_settings, can_agenda, can_tasks, can_processes, can_legal, can_accessory, can_drive, email_verified)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'admin', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)`)
+    (id, name, email, password_hash, password_salt, password_iterations, role, can_chat, can_leads, can_clients, can_publications, can_settings, can_agenda, can_tasks, can_processes, can_legal, can_accessory, can_drive, email_verified, is_owner)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'admin', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)`)
     .bind(user.id, user.name, user.email, password.hash, password.salt, password.iterations).run();
   const session = await createSession(user.id, env);
   return { user, cookie: session.cookie };
@@ -288,7 +301,7 @@ export async function login(request: Request, env: AppEnv): Promise<{ user: Sess
   };
   const row = await env.DB.prepare(`SELECT id, name, email, role, avatar_key AS avatarKey, professional_role AS professionalRole, password_hash, password_salt, password_iterations,
     can_chat AS canChat, can_leads AS canLeads, can_clients AS canClients, can_publications AS canPublications, can_settings AS canSettings,
-    can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive
+    can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive, is_owner AS isOwner
     FROM users WHERE email = ?1 AND active = 1 AND email_verified = 1`)
     .bind(email).first<UserRow & { password_hash: string; password_salt: string; password_iterations: number }>();
   if (!row) {

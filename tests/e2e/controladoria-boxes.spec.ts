@@ -5,7 +5,7 @@ for (const theme of ["light", "dark"] as const) {
     const posts: Array<{ path: string; body: unknown }> = [];
     await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, theme);
     await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, publications: true, processes: true, settings: true } };
+    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, publications: true, processes: true, settings: true } };
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url()); const p = url.pathname; let body: unknown = { ok: true };
       if (route.request().method() === "POST" && p.startsWith("/api/controladoria/")) posts.push({ path: p, body: route.request().postDataJSON() });

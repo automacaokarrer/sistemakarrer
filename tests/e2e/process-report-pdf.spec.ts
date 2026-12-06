@@ -30,7 +30,7 @@ for (const theme of ["dark", "light"] as const) {
     let detailsUrl = "";
     await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } (window as unknown as { __printed: number }).__printed = 0; window.print = () => { (window as unknown as { __printed: number }).__printed += 1; }; }, theme);
     await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url()); const p = url.pathname; let body: unknown = { ok: true };
       if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };

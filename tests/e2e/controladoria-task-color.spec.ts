@@ -6,7 +6,7 @@ const mk = (id: string, title: string, source: string | null) => ({ id, processI
 test("Tarefa criada pela Controladoria aparece em azul e com a descrição rica", async ({ page }) => {
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, tasks: true, publications: true, processes: true } };
+  const user = { id: "admin-1", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, tasks: true, publications: true, processes: true } };
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url()); const p = url.pathname; let body: unknown = { ok: true };
     if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };

@@ -253,7 +253,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
       if (currentUser.role === "admin") {
         const lawyerResult = await api<{ lawyers: MonitoredLawyer[] }>("/api/publications/lawyers");
         setLawyers(lawyerResult.lawyers);
-        const userResult = await api<{ users: Array<{ id: string; name: string }> }>("/api/settings/users");
+        const userResult = await api<{ users: Array<{ id: string; name: string }> }>("/api/team/members");
         setTeamUsers(userResult.users);
       } else if (currentUser.permissions.leads || currentUser.permissions.publications) {
         const userResult = await api<{ attendants: Array<{ id: string; name: string }> }>("/api/leads/attendants");

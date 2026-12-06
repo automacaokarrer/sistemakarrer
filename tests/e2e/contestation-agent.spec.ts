@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const PNG_1X1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const now = "2026-12-01 12:00:00";
-const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
 
 async function prepare(page: Page, handler: (url: URL, method: string, body: string | null) => { status?: number; body: unknown } | null) {
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); localStorage.setItem("karrer.agents-tab", "contestation"); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");

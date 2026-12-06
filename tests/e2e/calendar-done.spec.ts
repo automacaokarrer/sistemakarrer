@@ -8,7 +8,7 @@ for (const theme of ["light", "dark"] as const) {
   test(`agenda (${theme}): concluída fica verde e riscada; parcial mostra a contagem`, async ({ page }, info) => {
     await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, theme);
     await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-    const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, tasks: true, processes: true, calendar: true } };
+    const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, tasks: true, processes: true, calendar: true } };
     await page.route("**/api/**", async (route) => {
       const p = new URL(route.request().url()).pathname;
       let body: unknown = { ok: true };
@@ -41,7 +41,7 @@ for (const theme of ["light", "dark"] as const) {
 
 test("agenda traz todas as tarefas quando o período passa de uma página", async ({ page }) => {
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, tasks: true, processes: true, calendar: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, tasks: true, processes: true, calendar: true } };
   const all = Array.from({ length: 450 }, (_, index) => task("p" + index, index < 400 ? "todo" : "done", "Tarefa " + index, 9));
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());

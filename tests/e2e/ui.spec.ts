@@ -16,7 +16,7 @@ async function mockDashboard(
   permissions = { chat: true, leads: true, clients: true, settings: true },
 ) {
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: "/karrer-logo.png", professionalRole: "Administradora", permissions };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: "/karrer-logo.png", professionalRole: "Administradora", permissions };
   const conversationOverrides = new Map<string, Record<string, unknown>>();
   const availableTags = [
     { id: "tag-waiting-contract", name: "Aguardando contrato", color: "#9b6a35" },

@@ -15,7 +15,7 @@ for (const theme of ["dark", "light"] as const) {
   test(`intimação (${theme}): sem "Registrar ciência"; providência com contexto, calendário próprio e payload completo`, async ({ page }, info) => {
     await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, theme);
     await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
     let sent: Record<string, unknown> | null = null;
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url()); const p = url.pathname; let body: unknown = { ok: true };
@@ -29,7 +29,7 @@ for (const theme of ["dark", "light"] as const) {
       else if (p === "/api/contacts") body = { contacts: [] };
       else if (p === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
       else if (p === "/api/publications/lawyers") body = { lawyers: [] };
-    else if (p === "/api/settings/users") body = { users: [{ id: "a", name: "Ana" }, { id: "k", name: "Dra. Kariny" }] };
+    else if (p === "/api/team/members") body = { users: [{ id: "a", name: "Ana" }, { id: "k", name: "Dra. Kariny" }] };
       await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
     });
     await page.goto("/?view=publications");
@@ -80,7 +80,7 @@ for (const theme of ["dark", "light"] as const) {
 test("Direcionar prazo usa o calendário próprio e envia a data escolhida", async ({ page }) => {
   await page.addInitScript(() => { try { localStorage.setItem("karrer.theme", "dark"); } catch { /* ignore */ } });
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
   let sent: Record<string, unknown> | null = null;
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url()); const p = url.pathname; let body: unknown = { ok: true };
@@ -94,7 +94,7 @@ test("Direcionar prazo usa o calendário próprio e envia a data escolhida", asy
     else if (p === "/api/contacts") body = { contacts: [] };
     else if (p === "/api/processes") body = { processes: [] };
     else if (p === "/api/publications/lawyers") body = { lawyers: [] };
-    else if (p === "/api/settings/users") body = { users: [{ id: "a", name: "Ana" }, { id: "k", name: "Dra. Kariny" }] };
+    else if (p === "/api/team/members") body = { users: [{ id: "a", name: "Ana" }, { id: "k", name: "Dra. Kariny" }] };
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
   });
   await page.goto("/?view=publications");
@@ -115,7 +115,7 @@ test("Regras de prazo: propostas nascem inativas, a advogada ativa e reprocessa"
   await page.addInitScript(() => { try { localStorage.setItem("karrer.theme", "dark"); } catch { /* ignore */ } });
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
   page.on("dialog", (dialog) => void dialog.accept());
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
   const rules = [
     { id: "prop-sentenca-juizado", actType: "sentenca", classLike: null, courtLike: "%juizado%", days: 10, method: "business", active: false, validated: false, notes: "PROPOSTA: recurso inominado (Lei 9.099/95, arts. 42 e 12-A)", proposal: true },
     { id: "prop-acordao-civel", actType: "acordao", classLike: null, courtLike: "%cível%", days: 15, method: "business", active: false, validated: false, notes: "PROPOSTA: recurso especial/extraordinário (CPC, art. 1.003, §5º)", proposal: true },
@@ -129,7 +129,7 @@ test("Regras de prazo: propostas nascem inativas, a advogada ativa e reprocessa"
     else if (p === "/api/publications/deadline-rules" && method === "GET") body = { rules };
     else if (p.startsWith("/api/publications/deadline-rules/") && method === "PATCH") { const sent = route.request().postDataJSON() as Record<string, unknown>; patches.push(sent); const rule = rules.find((item) => p.endsWith(item.id))!; rule.active = sent.active === true; rule.validated = rule.active || rule.validated; body = { rules }; }
     else if (p === "/api/publications/backfill-deadlines") { backfilled += 1; body = { scanned: 40, updated: 6 }; }
-    else if (p === "/api/settings/users") body = { users: [] };
+    else if (p === "/api/team/members") body = { users: [] };
     else if (p === "/api/publications/lawyers") body = { lawyers: [] };
     else if (p === "/api/conversations") body = { conversations: [] };
     else if (p === "/api/contacts") body = { contacts: [] };

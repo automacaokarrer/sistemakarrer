@@ -38,7 +38,7 @@ async function setup(page: Page, data: unknown, patches: unknown[]) {
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   page.on("pageerror", (error) => console.log("PAGEERROR", error.message));
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
   let current = detail(data);
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
@@ -161,7 +161,7 @@ test("agente de inicial: abas por agente, novo caso com nome do cliente e envio 
   let created: { title: string } | null = null;
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
   const caseDetail = () => ({ id: "c2", title: created?.title ?? "", status: "draft", createdBy: "admin-1", createdByName: "Ana Karrer", createdAt: now, updatedAt: now, readAt: null, files: calls.some((call) => call.startsWith("POST /files")) ? [{ id: "f9", fileName: "rg.png", mime: "image/png", size: 70, pages: 1, readPages: 1, pageList: [] }] : [], petitions: [] });
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
@@ -225,7 +225,7 @@ test("agente de inicial: envio robusto (repete sozinho, ignora desktop.ini e ofe
   const pageCalls: number[] = [];
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
   const detail = () => ({ id: "c3", title: "Cliente Teste", status: "draft", createdBy: "admin-1", createdByName: "Ana Karrer", createdAt: now, updatedAt: now, readAt: null, files: [], petitions: [] });
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());

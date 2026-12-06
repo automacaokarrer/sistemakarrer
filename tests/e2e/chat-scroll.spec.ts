@@ -5,7 +5,7 @@ const all = Array.from({ length: 200 }, (_, i) => mk(i));
 test("chat de atendimento abre nas mensagens mais recentes, inclusive ao voltar a uma conversa em cache, e só carrega antigas ao rolar", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
   const now = new Date().toISOString();
   const conv = (id: string, name: string) => ({ id, contactId: "k" + id, createdAt: now, name, phone: "559299999000" + id.slice(-1), isGroup: false, classification: "warm", stage: "x", score: 1, lastMessage: "oi", lastMessageType: "text", lastMessageAt: now, unreadCount: 0, online: false, lastSeenAt: now, serviceStatus: "new", assigneeId: "a", assigneeName: "Ana", avatarUrl: null, lunaAutonomousEnabled: false, instanceRef: "x" });
   await page.route("**/api/**", async (route) => {
@@ -50,7 +50,7 @@ test("chat de atendimento abre nas mensagens mais recentes, inclusive ao voltar 
 
 test("rolando para cima o histórico segue sozinho até o outro número, com datas e sem avisos soltos no topo", async ({ page }, info) => {
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
   const now = new Date().toISOString();
   const conv = { id: "c1", contactId: "k1", createdAt: now, name: "Maria", phone: "5592999990001", isGroup: false, classification: "warm", stage: "x", score: 1, lastMessage: "oi", lastMessageType: "text", lastMessageAt: now, unreadCount: 0, online: false, lastSeenAt: now, serviceStatus: "new", assigneeId: "a", assigneeName: "Ana", avatarUrl: null, lunaAutonomousEnabled: false, instanceRef: "x" };
   const rows = all.slice(0, 90).map((m, i) => (i < 60 ? { ...m, conversationId: "c9", otherChannelRef: "y" } : m));

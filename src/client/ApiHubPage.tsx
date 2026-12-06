@@ -468,24 +468,28 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
   const configuredSecrets = summary.secrets.filter((secret) => secret.configured).length;
   const criticalMissing = summary.secrets.filter((secret) => secret.critical && !secret.configured).length;
 
-  if (currentUser.role !== "admin") return null;
+  const owner = currentUser.isOwner;
+  if (!owner && !(currentUser.role === "admin" || currentUser.role === "manager" || currentUser.permissions.chat || currentUser.permissions.leads)) return null;
 
-  return <section className="page api-hub-page">
+  return <section className={`page api-hub-page${owner ? "" : " api-hub-limited"}`}>
     <div className="page-heading api-hub-heading">
-      <div><span className="eyebrow">Administração</span><h1>API Hub</h1><p>Central de integrações, webhooks e eventos externos.</p></div>
-      <div className="heading-actions"><button className="outline" type="button" onClick={() => void loadSummary(true)} disabled={refreshing}><RefreshCw size={15} className={refreshing ? "spin" : undefined} /> Atualizar</button><button className="primary" type="button" onClick={() => setFormOpen(true)}><Plus size={16} /> Nova instância</button></div>
+      <div><span className="eyebrow">{owner ? "Administração" : "Conexão dos números"}</span><h1>API Hub</h1><p>{owner ? "Central de integrações, webhooks e eventos externos." : "Se um número cair, verifique o status e reconecte por QR Code."}</p></div>
+      <div className="heading-actions"><button className="outline" type="button" onClick={() => void loadSummary(true)} disabled={refreshing}><RefreshCw size={15} className={refreshing ? "spin" : undefined} /> Atualizar</button>{owner && <button className="primary" type="button" onClick={() => setFormOpen(true)}><Plus size={16} /> Nova instância</button>}</div>
     </div>
 
-    <nav className="api-hub-tabs" aria-label="Seções do API Hub">
+    {owner && <nav className="api-hub-tabs" aria-label="Seções do API Hub">
       {([["diagnostic", "Diagnóstico", ShieldCheck], ["monitor", "Monitor", MonitorCog], ["secrets", "Secrets", KeyRound], ["webhooks", "Webhooks", Webhook], ["docs", "Docs", BookOpen]] as const).map(([key, label, Icon]) => <button key={key} type="button" className={tab === key ? "active" : ""} onClick={() => setTab(key)}><Icon size={16} />{label}</button>)}
       <button type="button" className={tab === "credits" ? "active" : ""} onClick={() => setTab("credits")}><Gauge size={16} />Créditos</button>
       <button type="button" className={tab === "mcp" ? "active" : ""} onClick={() => setTab("mcp")}><Code2 size={16} />MCP</button>
-    </nav>
+    </nav>}
 
     {error && <div className="api-hub-alert error"><AlertTriangle size={17} /><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="Fechar aviso">×</button></div>}
     {notice && <div className="api-hub-alert success"><CheckCircle2 size={17} /><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="Fechar aviso">×</button></div>}
 
-    {loading ? <div className="api-hub-loading"><LoaderCircle className="spin" size={21} /> Carregando diagnóstico...</div> : <>
+    {loading ? <div className="api-hub-loading"><LoaderCircle className="spin" size={21} /> Carregando diagnóstico...</div> : !owner ? <div className="api-hub-content">
+      <section className="api-hub-panel"><header><div><span className="eyebrow">Z-API</span><h2>Instâncias conectadas</h2><p>Verifique o status e, se o número caiu, abra a conexão por QR Code e leia no WhatsApp do aparelho.</p></div><Server size={24} /></header>
+        <div className="api-hub-instance-grid">{summary.instances.length ? summary.instances.map((instance) => <InstanceCard key={instance.id} limited instance={instance} statusBusy={statusBusy === instance.id} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />) : <div className="api-hub-empty"><Server size={28} /><span>Nenhuma instância cadastrada.</span></div>}</div></section>
+    </div> : <>
       {tab === "diagnostic" && <DiagnosticTab summary={summary} configuredSecrets={configuredSecrets} criticalMissing={criticalMissing} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
       {tab === "monitor" && <MonitorTab summary={summary} events={eventData.events} eventSource={eventSource} onEventSource={(value) => { setEventSource(value); setEventPage(1); }} page={eventData.page} pageSize={eventData.pageSize} total={eventData.total} totalPages={eventData.totalPages} eventsLoading={eventsLoading} onPage={setEventPage} onPageSize={(value) => { setEventPageSize(value); setEventPage(1); }} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
       {tab === "secrets" && <SecretsTab onCopy={copyText} summary={summary} onNew={() => setSecretFormOpen(true)} onImport={importEnvSecrets} importBusy={importBusy} onSave={saveSecret} onDelete={deleteSecret} busyName={secretBusy} onGoToDiagnostic={() => setTab("diagnostic")} onEditInstance={setEditInstance} />}
@@ -545,7 +549,7 @@ function DiagnosticTab({ summary, configuredSecrets, criticalMissing, statusBusy
 
 function ActivityIcon() { return <MonitorCog size={24} />; }
 
-function InstanceCard({ instance, statusBusy, onCheck, onQr, onEdit, onDisconnect, onImportChats, onBackfillNames }: { instance: ApiHubInstance; statusBusy: boolean; onCheck: (instance: ApiHubInstance) => void; onQr: (instance: ApiHubInstance) => void; onEdit: (instance: ApiHubInstance) => void; onDisconnect: (instance: ApiHubInstance) => void; onImportChats: (instance: ApiHubInstance) => void; onBackfillNames: (instance: ApiHubInstance) => void }) {
+function InstanceCard({ instance, statusBusy, onCheck, onQr, onEdit, onDisconnect, onImportChats, onBackfillNames, limited = false }: { limited?: boolean; instance: ApiHubInstance; statusBusy: boolean; onCheck: (instance: ApiHubInstance) => void; onQr: (instance: ApiHubInstance) => void; onEdit: (instance: ApiHubInstance) => void; onDisconnect: (instance: ApiHubInstance) => void; onImportChats: (instance: ApiHubInstance) => void; onBackfillNames: (instance: ApiHubInstance) => void }) {
   const status = instanceStatus(instance);
   const reconnectLabel = status.tone === "unknown" ? "Conectar" : "Reconectar";
   const webhookConfigured = instance.managed ? Boolean(instance.webhookUrl) : true;
@@ -554,7 +558,7 @@ function InstanceCard({ instance, statusBusy, onCheck, onQr, onEdit, onDisconnec
       <div className={`api-hub-instance-icon ${status.tone}`}><Wifi size={19} /></div>
       <div>
         <h3>{instance.name}</h3>
-        <p title={instance.instanceId}>ID: <code>{instance.instanceId}</code>{!instance.managed && <span className="api-hub-legacy"> legado</span>}</p>
+        <p title={limited ? undefined : instance.instanceId}>{limited ? null : <>ID: <code>{instance.instanceId}</code></>}{!instance.managed && <span className="api-hub-legacy"> legado</span>}</p>
       </div>
       <span className={`api-hub-status ${status.tone}`} role="status"><i />{status.label}</span>
     </header>
@@ -562,15 +566,15 @@ function InstanceCard({ instance, statusBusy, onCheck, onQr, onEdit, onDisconnec
       <div><dt><Smartphone size={12} /> Celular</dt><dd>{instance.phone ?? <span style={{ color: "#8a4a09" }}>Ainda não pareado</span>}</dd></div>
       <div><dt><Clock3 size={12} /> Última verificação</dt><dd>{formatManausDate(instance.lastCheckedAt)}</dd></div>
       <div><dt><Link2 size={12} /> Tipo</dt><dd>{instance.managed ? "Gerenciada (API Hub)" : "Principal (legada)"}</dd></div>
-      <div><dt><Radio size={12} /> Webhook</dt><dd>{webhookConfigured ? <span style={{ color: "#255f1a" }}>Configurado</span> : <span style={{ color: "#8f1818" }}>Pendente</span>}</dd></div>
+      {!limited && <div><dt><Radio size={12} /> Webhook</dt><dd>{webhookConfigured ? <span style={{ color: "#255f1a" }}>Configurado</span> : <span style={{ color: "#8f1818" }}>Pendente</span>}</dd></div>}
     </dl>
     {instance.lastError && <p className="api-hub-instance-error"><XCircle size={14} /> {instance.lastError}</p>}
     <footer>
       <button className="outline" type="button" onClick={() => onCheck(instance)} disabled={statusBusy}>{statusBusy ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />} Verificar</button>
-      {instance.managed && <button className="outline" type="button" onClick={() => onEdit(instance)}><Pencil size={14} /> Editar</button>}
-      {instance.managed && status.tone === "online" && <button className="outline" type="button" onClick={() => onImportChats(instance)} title="Importa todos os chats (grupos e 1:1) com as últimas 100 mensagens de cada"><Download size={14} /> Importar histórico</button>}
-      {instance.managed && status.tone === "online" && <button className="outline" type="button" onClick={() => onBackfillNames(instance)} title="Consulta a Z-API para preencher nomes de contatos que estão sem nome real"><RefreshCw size={14} /> Atualizar nomes</button>}
-      {status.tone === "online" && <button className="outline api-hub-danger-outline" type="button" onClick={() => onDisconnect(instance)}><XCircle size={14} /> Desconectar</button>}
+      {!limited && instance.managed && <button className="outline" type="button" onClick={() => onEdit(instance)}><Pencil size={14} /> Editar</button>}
+      {!limited && instance.managed && status.tone === "online" && <button className="outline" type="button" onClick={() => onImportChats(instance)} title="Importa todos os chats (grupos e 1:1) com as últimas 100 mensagens de cada"><Download size={14} /> Importar histórico</button>}
+      {!limited && instance.managed && status.tone === "online" && <button className="outline" type="button" onClick={() => onBackfillNames(instance)} title="Consulta a Z-API para preencher nomes de contatos que estão sem nome real"><RefreshCw size={14} /> Atualizar nomes</button>}
+      {!limited && status.tone === "online" && <button className="outline api-hub-danger-outline" type="button" onClick={() => onDisconnect(instance)}><XCircle size={14} /> Desconectar</button>}
       {status.tone !== "online" && <button className="primary" type="button" onClick={() => onQr(instance)}><QrCode size={14} /> {reconnectLabel}</button>}
     </footer>
   </article>;

@@ -4,7 +4,7 @@ for (const theme of ["dark", "light"] as const) {
   test(`aba MCP (${theme}): endereço, passos do Claude/Codex, conexões por usuário e revogação`, async ({ page }, info) => {
     await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, theme);
     await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-    const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
+    const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
     let connections = [
       { id: "g1", userId: "admin-1", userName: "Ana Karrer", clientName: "Claude", createdAt: "2026-11-22T14:00:00Z", lastUsedAt: "2026-11-22T18:00:00Z", allowActions: false, mine: true },
       { id: "g2", userId: "u2", userName: "Dra. Kariny", clientName: "Codex", createdAt: "2026-11-22T15:00:00Z", lastUsedAt: null, allowActions: true, mine: false },

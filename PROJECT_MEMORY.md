@@ -1,3 +1,12 @@
+## 6/12/2026 (20) — Administrador PRINCIPAL: Configurações, Atividade e API Hub restritos (LOCAL, aguardando publicação)
+
+Pedido: só o usuário do responsável ("mestre master") acessa Configurações e Atividade da equipe; qualquer outra pessoa (inclusive a Dra. Karine, administradora) vê no API Hub SÓ o cartão das instâncias, para verificar status e reconectar por QR Code quando cair; Configurações com visual mais premium.
+- Migration 0105: users.is_owner; marca o PRIMEIRO administrador criado (o que instalou o sistema = Maninho Criativos; sem e-mail no código). Bootstrap passa a criar o primeiro admin como principal. SessionUser.isOwner; requireOwner; requireSettings agora exige o principal; requireConnectionHelper (admin, gerente ou quem tem chat/leads).
+- Rotas só do principal: /api/settings/{activity,zapi-health,users (listar/criar), access, send-password-reset, DELETE}, maintenance e todo /api/api-hub/* EXCETO GET summary (versão reduzida: só os números, sem ID da instância, webhook, eventos nem secrets) e GET zapi/instances/:id/{qr,status}. Nova GET /api/team/members (id e nome) para os seletores de responsável (a Central de Intimações deixou de usar /api/settings/users).
+- Tela: menu mostra Configurações e Atividade só ao principal; API Hub aparece para a equipe do atendimento em modo limitado (sem abas, sem Nova instância/Editar/Desconectar/Importar, sem ID nem webhook). Settings com settings-premium.css (Montserrat, cartões, presença, Z-API, tabela de usuários), claro/escuro, desktop/celular.
+- Testes: auth.test (principal x outra administradora), api-hub-limited.test, e2e owner-access (administradora sem Configurações/Atividade/abas; atendente; principal completo), 42 mocks e2e com isOwner:true; vitest 641.
+- Atenção: MCP/outros caminhos que usam SessionUser seguem com a mesma regra; maintenance continua deixando o role admin entrar durante a manutenção.
+
 ## 6/12/2026 (19) — Limite mensal de gerações e créditos por Pix (PUBLICADO: versão 50c781b2, migrations 0103 e 0104)
 
 Pedido: limite de 150 gerações por mês (Inicial + Contestação somadas); passou, o Gerar trava; o cliente pede crédito (aviso no WhatsApp do administrador), o administrador gera a cobrança, e após o pagamento libera +N gerações. Decisões do responsável (AskUserQuestion): vale para o escritório Karrer neste sistema; pagamento por Pix MANUAL (chave e conferência, sem integração); conta cada Gerar aceito pelo Claude.

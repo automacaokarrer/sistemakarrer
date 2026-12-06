@@ -131,8 +131,9 @@ function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "tasks") return user.permissions.tasks || user.role === "admin";
   if (view === "publications" || view === "controladoria") return user.permissions.publications || user.role === "admin";
   if (view === "legal") return user.permissions.legal || user.role === "admin";
-  if (view === "api-hub") return user.role === "admin";
-  return user.role === "admin";
+  // API Hub: o principal vê tudo; a equipe do atendimento vê só os números para reconectar. Configurações e Atividade: só o principal.
+  if (view === "api-hub") return Boolean(user.isOwner) || user.role === "admin" || user.role === "manager" || user.permissions.chat || user.permissions.leads;
+  return Boolean(user.isOwner);
 }
 
 function initialDashboardView(user: User, fallback: View): View {
@@ -567,9 +568,9 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "publications" && (user.permissions.publications || user.role === "admin") && <PublicationsPage currentUser={user} />}
         {view === "controladoria" && (user.permissions.publications || user.role === "admin") && <ControladoriaPage renderProcessModal={user.permissions.processes || user.role === "admin" ? (processId, onClose) => <ProcessesPage modalOnly currentUser={user} contacts={contacts} initialProcessId={processId} onInitialProcessOpened={() => undefined} onModalClosed={onClose} taskEditor={user.permissions.tasks || user.role === "admin" ? (editor) => <ProcessTaskEditor currentUser={user} {...editor} /> : undefined} /> : undefined} canRunHistory={user.role === "admin"} onOpenPublications={() => navigate("publications")} onOpenProcess={user.permissions.processes || user.role === "admin" ? (processId) => { setProcessOpenId(processId); navigate("processes"); } : undefined} />}
         {view === "legal" && (user.permissions.legal || user.role === "admin") && <LegalPage onEditClient={user.permissions.clients ? (contactId) => { setClientEditId(contactId); navigate("clients"); } : undefined} currentUserId={user.id} canRegisterProcess={Boolean(user.permissions.processes || user.role === "admin")} onRegisterProcess={(prefill) => { setProcessPrefill(prefill); navigate("processes"); }} onOpenLead={(conversationId) => { setSelectedId(conversationId); navigate("lead", conversationId); }} onOpenProcess={(processId) => { setProcessOpenId(processId); navigate("processes"); }} />}
-        {view === "settings" && user.role === "admin" && <SettingsPage currentUser={user} />}
-        {view === "activity" && user.role === "admin" && <ActivityPage />}
-        {view === "api-hub" && user.role === "admin" && <ApiHubPage currentUser={user} />}
+        {view === "settings" && user.isOwner && <SettingsPage currentUser={user} />}
+        {view === "activity" && user.isOwner && <ActivityPage />}
+        {view === "api-hub" && canAccessDashboardView("api-hub", user) && <ApiHubPage currentUser={user} />}
         </Suspense>
         </PageBoundary>
       </main>
@@ -876,9 +877,9 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
             <button className="logout-button" title="Sair" aria-label="Sair" onClick={() => void onLogout()}><LogOut size={17} /></button>
           </div>
           <ThemeToggle />
-          {user.role === "admin" && <button className={`settings-nav ${view === "activity" ? "active" : ""}`} onClick={() => onNavigate("activity")}><span><Clock3 size={18} /></span><strong>Atividade da equipe</strong></button>}
-          {user.role === "admin" && <button className={`settings-nav ${view === "api-hub" ? "active" : ""}`} onClick={() => onNavigate("api-hub")}><span><Cable size={18} /></span><strong>API Hub</strong></button>}
-          {user.role === "admin" && <button className={`settings-nav ${view === "settings" ? "active" : ""}`} onClick={() => onNavigate("settings")}><span><Settings size={18} /></span><strong>Configurações</strong></button>}
+          {user.isOwner && <button className={`settings-nav ${view === "activity" ? "active" : ""}`} onClick={() => onNavigate("activity")}><span><Clock3 size={18} /></span><strong>Atividade da equipe</strong></button>}
+          {canAccessDashboardView("api-hub", user) && <button className={`settings-nav ${view === "api-hub" ? "active" : ""}`} onClick={() => onNavigate("api-hub")}><span><Cable size={18} /></span><strong>API Hub</strong></button>}
+          {user.isOwner && <button className={`settings-nav ${view === "settings" ? "active" : ""}`} onClick={() => onNavigate("settings")}><span><Settings size={18} /></span><strong>Configurações</strong></button>}
         </div>
       </div>
     </aside>
@@ -4851,7 +4852,7 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
       <div className="zapi-health-stat is-ok"><span className="zapi-health-stat-icon"><CheckCircle2 size={15} /></span><div><strong>{zapiHealth.last24h.accepted}</strong><span>aceitas</span></div></div>
       <div className={`zapi-health-stat${zapiHealth.last24h.failures > 0 ? " is-danger" : ""}`}><span className="zapi-health-stat-icon"><XCircle size={15} /></span><div><strong>{zapiHealth.last24h.failures}</strong><span>falhas</span></div></div>
       <div className={`zapi-health-stat${zapiHealth.last24h.timeouts > 0 ? " is-warning" : ""}`}><span className="zapi-health-stat-icon"><Clock3 size={15} /></span><div><strong>{zapiHealth.last24h.timeouts}</strong><span>timeouts</span></div></div>
-    </div>{Object.keys(zapiHealth.byOperation).length > 0 && <div className="zapi-health-operations"><strong>Por operação</strong><div className="zapi-health-operation-grid">{Object.entries(zapiHealth.byOperation).map(([operation, metric]) => { const OpIcon = zapiOperationIcons[operation] ?? Send; return <div className="zapi-health-operation" key={operation}><span className="zapi-health-operation-icon"><OpIcon size={14} /></span><div className="zapi-health-operation-body"><strong>{zapiOperationLabels[operation] ?? operation}</strong><div className="zapi-health-operation-stats"><span className="zapi-chip">{metric.requests} chamadas</span><span className={`zapi-chip${metric.failures > 0 ? " is-danger" : ""}`}>{metric.failures} falhas</span><span className={`zapi-chip${metric.timeouts > 0 ? " is-warning" : ""}`}>{metric.timeouts} timeouts</span></div></div></div>; })}</div></div>}</> : <p className="zapi-health-empty">{zapiHealthError || "Carregando diagnóstico da integração..."}</p>}</div>
+    </div>{Object.keys(zapiHealth.byOperation).length > 0 && <div className="zapi-health-operations"><strong>Por operação</strong><div className="zapi-health-operation-grid">{Object.entries(zapiHealth.byOperation).map(([operation, metric]) => { const OpIcon = zapiOperationIcons[operation] ?? Send; return <div className="zapi-health-operation" key={operation}><span className="zapi-health-operation-icon"><OpIcon size={14} /></span><div className="zapi-health-operation-body"><strong>{zapiOperationLabels[operation] ?? operation.replace(/[_-]+/g, " ").replace(/^./, (letter) => letter.toUpperCase())}</strong><div className="zapi-health-operation-stats"><span className="zapi-chip">{metric.requests} chamadas</span><span className={`zapi-chip${metric.failures > 0 ? " is-danger" : ""}`}>{metric.failures} falhas</span><span className={`zapi-chip${metric.timeouts > 0 ? " is-warning" : ""}`}>{metric.timeouts} timeouts</span></div></div></div>; })}</div></div>}</> : <p className="zapi-health-empty">{zapiHealthError || "Carregando diagnóstico da integração..."}</p>}</div>
     <div className="card online-team"><header><div><span className="eyebrow">Presença agora</span><h2>Equipe online</h2></div><strong>{users.filter((user) => user.online).length}</strong></header><div className="online-team-list">{users.filter((user) => user.online).map((user) => <button type="button" key={user.id} onClick={() => open({ kind: "profile", user })}><Avatar name={user.name} imageUrl={user.avatarUrl} size="sm" online /><span><strong>{user.name}</strong><small>{user.professionalRole ?? "Equipe Karrer"}{user.instagram ? ` · ${user.instagram}` : ""}</small></span></button>)}{!users.some((user) => user.online) && <p>Nenhum usuário online neste momento.</p>}</div></div>
     <div className="card users-card"><div className="users-card-head"><div><h2>Usuários e permissões</h2><p>{canManageUsers ? "Somente você, como administrador mestre, pode alterar funções e acessos. As mudanças são validadas pela API." : "Você está em modo de consulta. Somente o administrador mestre pode alterar funções e acessos."}</p></div></div>
       <div className="users-table users-table-head"><span>Usuário</span><span>Status</span><span>Função</span>{accessLabels.map(({ key, label }) => <span key={key}>{label}</span>)}<span>Ações</span></div>

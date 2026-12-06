@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test("API Hub: tarefas do Claude ficam em Secrets, cada cartão grava no agente certo", async ({ page }) => {
   await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
   const puts: string[] = [];
   const configured: Record<string, boolean> = { "/api/contestation-claude": false, "/api/initial-claude": true };
   await page.route("**/api/**", async (route) => {

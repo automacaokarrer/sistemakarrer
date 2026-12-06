@@ -46,6 +46,8 @@ export interface User {
   role: "admin" | "manager" | "attendant";
   avatarUrl: string | null;
   professionalRole: string | null;
+  /** Administrador principal: único com Configurações, Atividade da equipe e o API Hub completo. */
+  isOwner?: boolean;
   permissions: Permissions;
 }
 

@@ -29,7 +29,7 @@ for (const theme of ["dark", "light"] as const) {
     let itemsQuery = "";
     await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } (window as unknown as { __printed: number }).__printed = 0; window.print = () => { (window as unknown as { __printed: number }).__printed += 1; }; }, theme);
     await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+    const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url()); const p = url.pathname; let body: unknown = { ok: true };
       if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
@@ -38,9 +38,9 @@ for (const theme of ["dark", "light"] as const) {
       else if (p === "/api/publications/report") body = { from: "2026-10-31", to: "2026-11-29", total: 336, byStatus: [{ status: "new", total: 300 }, { status: "completed", total: 36 }], byLawyer: [{ lawyerId: "l1", lawyerName: "Kariny Bianca Rodrigues da Silva", total: 200 }], byAssignee: [{ assignedUserId: null, assignedUserName: "Sem responsável", total: 336 }], byTribunal: [{ tribunal: "TJAM", total: 300 }, { tribunal: "TRT11", total: 36 }], deadlines: { onTime: 33, missed: 0, pending: 0, noDeadline: 303 } };
       else if (p === "/api/publications/report/items") { itemsQuery = url.search; body = { from: "2026-10-31", to: "2026-11-29", total: 336, shown: 3, truncated: true, items }; }
       else if (p === "/api/publications/lawyers") body = { lawyers: [] };
-    else if (p === "/api/settings/users") body = { users: [] };
+    else if (p === "/api/team/members") body = { users: [] };
     else if (p === "/api/processes") body = { processes: [] };
-      else if (p === "/api/settings/users") body = { users: [{ id: "u-k", name: "Dra. Kariny" }] };
+      else if (p === "/api/team/members") body = { users: [{ id: "u-k", name: "Dra. Kariny" }] };
       else if (p === "/api/processes") body = { processes: [] };
       else if (p === "/api/conversations") body = { conversations: [] };
       else if (p === "/api/contacts") body = { contacts: [] };
@@ -84,7 +84,7 @@ test("PDF sem a opção: continua só com o resumo (sem lista de intimações)",
   let itemsCalled = false;
   await page.addInitScript(() => { window.print = () => { (window as unknown as { __printed: number }).__printed = ((window as unknown as { __printed?: number }).__printed ?? 0) + 1; }; });
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
   await page.route("**/api/**", async (route) => {
     const p = new URL(route.request().url()).pathname; let body: unknown = { ok: true };
     if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
@@ -93,9 +93,9 @@ test("PDF sem a opção: continua só com o resumo (sem lista de intimações)",
     else if (p === "/api/publications/report") body = { from: "2026-10-31", to: "2026-11-29", total: 5, byStatus: [], byLawyer: [], byAssignee: [], byTribunal: [], deadlines: { onTime: 0, missed: 0, pending: 0, noDeadline: 5 } };
     else if (p === "/api/publications/report/items") { itemsCalled = true; body = { items: [] }; }
     else if (p === "/api/publications/lawyers") body = { lawyers: [] };
-    else if (p === "/api/settings/users") body = { users: [] };
+    else if (p === "/api/team/members") body = { users: [] };
     else if (p === "/api/processes") body = { processes: [] };
-      else if (p === "/api/settings/users") body = { users: [{ id: "u-k", name: "Dra. Kariny" }] };
+      else if (p === "/api/team/members") body = { users: [{ id: "u-k", name: "Dra. Kariny" }] };
       else if (p === "/api/processes") body = { processes: [] };
     else if (p === "/api/conversations") body = { conversations: [] };
     else if (p === "/api/contacts") body = { contacts: [] };
@@ -118,7 +118,7 @@ test("PDF com 300 intimações de texto longo e caracteres especiais gera o arqu
   const long = "PODER JUDICIÁRIO. “Trata-se” de ação – julgo procedentes os pedidos (condenação) ✓ 😀 ń. Ante o exposto, condeno a parte ré ao pagamento de indenização, com correção monetária e juros de mora. ".repeat(9);
   const many = Array.from({ length: 300 }, (_, i) => item("s" + i, i + 1, { text: long, isCriminal: i % 7 === 0 }));
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
   await page.route("**/api/**", async (route) => {
     const p = new URL(route.request().url()).pathname; let body: unknown = { ok: true };
     if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
@@ -127,7 +127,7 @@ test("PDF com 300 intimações de texto longo e caracteres especiais gera o arqu
     else if (p === "/api/publications/report") body = { from: "2026-10-31", to: "2026-11-29", total: 393, byStatus: [{ status: "new", total: 300 }], byLawyer: [], byAssignee: [], byTribunal: [{ tribunal: "TJAM", total: 300 }], deadlines: { onTime: 3, missed: 0, pending: 0, noDeadline: 0 } };
     else if (p === "/api/publications/report/items") body = { from: "2026-10-31", to: "2026-11-29", total: 393, shown: 300, truncated: true, items: many };
     else if (p === "/api/publications/lawyers") body = { lawyers: [] };
-    else if (p === "/api/settings/users") body = { users: [] };
+    else if (p === "/api/team/members") body = { users: [] };
     else if (p === "/api/processes") body = { processes: [] };
     else if (p === "/api/conversations") body = { conversations: [] };
     else if (p === "/api/contacts") body = { contacts: [] };

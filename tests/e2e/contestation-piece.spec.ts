@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test("contestação pronta: pré-visualiza, aprova e só então baixa", async ({ page }, info) => {
   const posts: string[] = [];
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
-  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, legal: true, settings: true } };
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, legal: true, settings: true } };
   const now = new Date().toISOString();
   const detail = { id: "c1", title: "Caso Fictício", status: "read", createdByName: "Ana", updatedAt: now, reviewedAt: null, reviewedByName: null, files: [{ id: "f1", fileName: "inicial.pdf", mime: "application/pdf", size: 1000, pages: 1, readPages: 1, docType: null }], data: { fields: {}, requests: [], pendencies: [], draft: { claude: {}, edits: {} } }, missingFields: [], missingDocuments: [], generationAt: now, pieceAt: new Date(Date.now() + 1000).toISOString(), piece: { sections: [{ titulo: "", texto: "AO JUÍZO FICTÍCIO" }, { titulo: "1. DOS FATOS", texto: "Narrativa de teste." }, { titulo: "2. DOS PEDIDOS", texto: "Requer a improcedência." }], points: ["Data não confirmada."], model: "Modelo A" } };
   await page.route("**/api/**", async (route) => {

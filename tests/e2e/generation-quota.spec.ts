@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const now = new Date().toISOString();
-const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
+const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, legal: true } };
 const quota = (extra: Record<string, unknown> = {}) => ({ period: "2026-12", limit: 150, used: 112, usedMonthly: 112, usedCreditMonth: 0, monthlyRemaining: 38, creditBalance: 0, remaining: 38, blocked: false, low: false, order: null, pix: null, ...extra });
 const caseDetail = { id: "c1", title: "Cliente Teste", status: "draft", createdBy: "admin-1", createdByName: "Ana Karrer", createdAt: now, updatedAt: now, readAt: null, generationAt: null, generationUrl: null, generation: null, files: [{ id: "f1", fileName: "contrato.pdf", mime: "application/pdf", size: 1000, pages: 2, readPages: 2, pageList: [] }], petitions: [] };
 
