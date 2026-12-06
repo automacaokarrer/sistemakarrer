@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("contestação pronta: baixa o Word da peça inteira e cadastra modelos", async ({ page }, info) => {
+test("contestação pronta: pré-visualiza, aprova e só então baixa", async ({ page }, info) => {
   const posts: string[] = [];
   await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
   const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, legal: true, settings: true } };
@@ -11,6 +11,7 @@ test("contestação pronta: baixa o Word da peça inteira e cadastra modelos", a
     if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
     else if (p === "/api/contestation-cases") body = { cases: [{ ...detail, files: 1 }] };
     else if (p === "/api/contestation-cases/c1") body = detail;
+    else if (p === "/api/contestation-cases/c1/approve") body = { approvedBy: "Ana", approvedAt: now };
     else if (p === "/api/contestation-claude") body = { configured: true };
     else if (p === "/api/contestation-models") { if (route.request().method() === "POST") posts.push(route.request().postData() ?? ""); body = { models: posts.length ? [{ id: "m1", name: "modelo", size: 5000, createdAt: now }] : [] }; }
     else if (p === "/api/initial-cases") body = { cases: [] };
@@ -26,21 +27,28 @@ test("contestação pronta: baixa o Word da peça inteira e cadastra modelos", a
   await expect(ready).toContainText("Contestação pronta");
   await expect(page.getByRole("timer")).toContainText("Gerado em 00:01");
   await expect(page.locator(".ct-details")).toHaveCount(0); // sem tela de conferência quando a peça está pronta
-  await expect(page.locator(".ct-piece-sheet")).toContainText("Narrativa de teste.");
-  await page.screenshot({ path: `test-results/peca-na-tela-${info.project.name}.png`, fullPage: true });
-  const [word] = await Promise.all([page.waitForEvent("download"), ready.getByRole("button", { name: /Baixar contestação/ }).click()]);
+  await expect(page.locator(".ct-piece-sheet")).toHaveCount(0); // nada de visualizador solto na página
+  await expect(page.getByRole("button", { name: /Baixar contestação/ })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: /Biblioteca|Modelos/ })).toHaveCount(0);
+  await ready.getByRole("button", { name: "Pré-visualizar" }).click();
+  const modal = page.getByRole("dialog");
+  await expect(modal.locator(".ct-piece-sheet")).toContainText("Narrativa de teste.");
+  await expect(modal.getByRole("button", { name: /Baixar contestação/ })).toHaveCount(0); // só depois de aprovar
+  await page.screenshot({ path: `test-results/previa-${info.project.name}.png` });
+  await modal.getByRole("button", { name: "Aprovar peça" }).click();
+  const [word] = await Promise.all([page.waitForEvent("download"), modal.getByRole("button", { name: /Baixar contestação/ }).click()]);
   await word.saveAs(`tmp/peca-${info.project.name}.docx`);
-  await Promise.all([page.waitForEvent("download"), ready.getByRole("button", { name: "Pontos a conferir" }).click()]);
-  await page.getByRole("tab", { name: "Modelos" }).click();
-  await page.getByLabel("Escolher modelos").setInputFiles({ name: "modelo.txt", mimeType: "text/plain", buffer: Buffer.from("tese ".repeat(600)) });
-  await expect.poll(() => posts.length).toBe(1);
-  expect(posts[0]).toContain("tese tese");
-  await expect(page.getByText("5 mil caracteres")).toBeVisible();
+  await Promise.all([page.waitForEvent("download"), modal.getByRole("button", { name: "Pontos a conferir" }).click()]);
+  await page.screenshot({ path: `test-results/previa-aprovada-${info.project.name}.png` });
+  await page.keyboard.press("Escape");
+  const close = modal.getByRole("button", { name: "Fechar" });
+  if (await modal.count()) await close.first().click();
+  await expect(modal).toHaveCount(0);
   // Gerando: cronômetro correndo e a peça antiga não aparece como pronta.
   detail.generationAt = new Date(Date.now() - 65_000).toISOString();
   detail.pieceAt = new Date(Date.now() - 600_000).toISOString();
   (detail as Record<string, unknown>).generation = { stage: "reading", pagesRead: 60, pagesTotal: 148, current: "inicial.pdf", lastAt: new Date(Date.now() - 4_000).toISOString() };
-  await page.getByRole("tab", { name: "Casos" }).click();
+  await page.locator(".ia-cases li button").first().click();
   await expect(page.getByRole("timer")).toContainText(/Gerando há 01:/);
   await expect(page.locator(".ct-ready")).toHaveCount(0);
   await expect(page.locator(".gen-steps li.current")).toContainText("Lendo documentos");

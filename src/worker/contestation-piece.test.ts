@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { getContestationCaseData } from "./contestation-agent";
-import { mcpPieceInstructions, mcpReadModel, mcpSavePiece, saveContestModel, validatePiece } from "./contestation-piece";
+import { approvePiece, mcpPieceInstructions, mcpReadModel, mcpSavePiece, saveContestModel, validatePiece } from "./contestation-piece";
 import { CONTESTATION_TOOLS } from "./mcp";
 import { mcpTools } from "./mcp-tools";
 import type { AppEnv, SessionUser } from "./types";
@@ -36,6 +36,10 @@ describe("peça inteira", () => {
     sqlite.prepare("INSERT INTO contest_cases (id, title, created_by) VALUES ('c', 'Caso', 'u')").run();
     await mcpSavePiece(env, user, { caso_id: "c", secoes: full, pontos_a_conferir: [] });
     expect((await getContestationCaseData(env, "c")).piece?.sections).toHaveLength(3);
+    await approvePiece(env, { id: "u", name: "Dra. Teste" } as SessionUser, "c");
+    expect((await getContestationCaseData(env, "c")).piece?.approvedBy).toBe("Dra. Teste");
+    await mcpSavePiece(env, user, { caso_id: "c", secoes: full, pontos_a_conferir: [] }); // nova geração zera a aprovação
+    expect((await getContestationCaseData(env, "c")).piece?.approvedBy).toBeUndefined();
     for (const tool of ["contestacao_instrucoes", "contestacao_ler_modelo", "contestacao_salvar_peca"]) {
       expect(CONTESTATION_TOOLS).toContain(tool);
       expect(mcpTools.some((item) => item.name === tool)).toBe(true);

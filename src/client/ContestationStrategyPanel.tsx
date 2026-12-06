@@ -1,4 +1,4 @@
-import { BookOpenCheck, Gavel, RotateCcw } from "lucide-react";
+import { Gavel, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import type { ContestationData, FieldSource, StrategyChoices } from "../worker/contestation-data";
@@ -11,8 +11,8 @@ const GROUPS: Array<[StrategyItem["group"], string]> = [["preliminar", "Prelimin
 const STATE_LABEL = { suggested: "Sugerido", not_applicable: "Não se aplica", unknown: "Sem dados" } as const;
 
 /** Estratégia: quais blocos entram na contestação e por quê. Tudo é sugestão: o advogado liga e desliga. */
-export function ContestationStrategyPanel({ data, onChange, onOpenSource, onOpenLibrary, dirty, busy, onSave }: {
-  data: ContestationData; onChange: (strategy: StrategyChoices) => void; onOpenSource: (source: FieldSource) => void; onOpenLibrary: () => void; dirty: boolean; busy: boolean; onSave: () => void;
+export function ContestationStrategyPanel({ data, onChange, onOpenSource, dirty, busy, onSave }: {
+  data: ContestationData; onChange: (strategy: StrategyChoices) => void; onOpenSource: (source: FieldSource) => void; dirty: boolean; busy: boolean; onSave: () => void;
 }) {
   const [theses, setTheses] = useState<ThesisRow[] | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -42,8 +42,7 @@ export function ContestationStrategyPanel({ data, onChange, onOpenSource, onOpen
   };
 
   return <section className="ia-panel ct-strategy">
-    <header><div><span className="ia-step">Passo 4</span><h2><Gavel size={18} /> Estratégia da defesa</h2><small>{included.length} bloco(s) na peça{theses ? ` · ${withoutReviewed.length} sem texto revisado` : ""}</small></div>
-      <button type="button" className="outline" onClick={onOpenLibrary}><BookOpenCheck size={14} /> Biblioteca de teses</button></header>
+    <header><div><span className="ia-step">Passo 4</span><h2><Gavel size={18} /> Estratégia da defesa</h2><small>{included.length} bloco(s) na peça{theses ? ` · ${withoutReviewed.length} sem texto revisado` : ""}</small></div></header>
     <p className="ct-note">O sistema sugere cada bloco a partir dos dados conferidos e mostra o motivo. <b>É sugestão: você decide.</b> Só texto revisado por advogado entra na minuta como aprovado; os demais aparecem marcados.</p>
     {loadError && <p className="ct-warning" role="alert">{loadError}</p>}
     {GROUPS.map(([group, title]) => {

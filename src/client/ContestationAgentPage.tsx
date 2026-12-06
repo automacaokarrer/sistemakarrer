@@ -1,14 +1,12 @@
 import { ClaudeTaskIfMissing, GenerationSteps } from "./ClaudeTask";
 import { GenerationTimer } from "./GenerationTimer";
-import { ContestationModelsPanel } from "./ContestationModelsPanel";
 import { ContestationDownloads } from "./ContestationDownloads";
-import { BookOpenCheck, CheckCircle2, FileSearch, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
+import { CheckCircle2, FileSearch, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { ContestationCalcPanel } from "./ContestationCalcPanel";
 import { ContestationDraftPanel } from "./ContestationDraftPanel";
 import { ContestationStrategyPanel } from "./ContestationStrategyPanel";
-import { ContestationThesesPanel } from "./ContestationThesesPanel";
 import { DropZone, fileSize, guessMime, isSystemJunk, responseError, sendWithRetry, shortDate, valid, type UploadItem } from "./InitialAgentPage";
 import { sendPages } from "./page-upload";
 import { centsToInput, openDocument, parseMoneyToCents } from "./initialPdf";
@@ -59,7 +57,6 @@ export function ContestationAgentPage() {
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [viewing, setViewing] = useState<FieldSource | null>(null);
-  const [view, setView] = useState<"cases" | "library" | "models">("cases");
   const nameRef = useRef<HTMLInputElement>(null);
   const uploadingRef = useRef(false);
   const dirtyRef = useRef(false);
@@ -232,12 +229,7 @@ export function ContestationAgentPage() {
       <li><span>2</span><strong>Clique em Gerar</strong><small>O Claude lê os documentos e os modelos e escreve a peça inteira. O cronômetro mostra o andamento.</small></li>
       <li><span>3</span><strong>Baixe e revise</strong><small>Baixe o Word e os pontos a conferir. Revise por inteiro antes de protocolar.</small></li>
     </ol>
-    <div className="ct-views" role="tablist" aria-label="Área do agente">
-      <button type="button" role="tab" aria-selected={view === "cases"} className={view === "cases" ? "active" : ""} onClick={() => setView("cases")}><FileText size={14} /> Casos</button>
-      <button type="button" role="tab" aria-selected={view === "library"} className={view === "library" ? "active" : ""} onClick={() => setView("library")}><BookOpenCheck size={14} /> Biblioteca de teses</button>
-      <button type="button" role="tab" aria-selected={view === "models"} className={view === "models" ? "active" : ""} onClick={() => setView("models")}><FileText size={14} /> Modelos</button>
-    </div>
-    {view === "models" ? <ContestationModelsPanel /> : view === "library" ? <ContestationThesesPanel /> : <>
+    <>
     {error && <p className="ia-error" role="alert">{error}</p>}
     {notice && <p className="ia-notice" role="status">{notice}</p>}
     <div className="ia-layout">
@@ -307,7 +299,7 @@ export function ContestationAgentPage() {
           {(() => {
             const written = Boolean(detail.piece) || Object.keys(detail.data.draft?.claude ?? {}).length > 0;
             return <>
-              {written && !(Boolean(detail.generationAt) && (detail.pieceAt ?? "") < detail.generationAt! && Date.now() - Date.parse(detail.generationAt!) < 30 * 60_000) && <ContestationDownloads caseTitle={detail.title} dataReviewed={Boolean(detail.reviewedAt)} data={draft} piece={detail.piece} />}
+              {written && !(Boolean(detail.generationAt) && (detail.pieceAt ?? "") < detail.generationAt! && Date.now() - Date.parse(detail.generationAt!) < 30 * 60_000) && <ContestationDownloads key={`${detail.id}-${detail.pieceAt ?? ""}`} caseId={detail.id} caseTitle={detail.title} dataReviewed={Boolean(detail.reviewedAt)} data={draft} piece={detail.piece} />}
               {hasData && !detail.piece && <details className="ct-details" key={`${detail.id}-${written}`} open={!written || undefined}>
                 <summary>Ver dados, cálculo e conferência (opcional)</summary>
           {hasData && <section className="ia-panel ct-data">
@@ -346,7 +338,7 @@ export function ContestationAgentPage() {
             </div>
           </section>}
           {hasData && <ContestationCalcPanel data={draft} onChange={(calc) => change({ ...draft, calc })} />}
-          {hasData && <ContestationStrategyPanel data={draft} onChange={(strategy) => change({ ...draft, strategy })} onOpenSource={setViewing} onOpenLibrary={() => setView("library")} dirty={dirty} busy={busy} onSave={() => void send("/data", "PATCH", { data: draft }, "Estratégia salva.")} />}
+          {hasData && <ContestationStrategyPanel data={draft} onChange={(strategy) => change({ ...draft, strategy })} onOpenSource={setViewing} dirty={dirty} busy={busy} onSave={() => void send("/data", "PATCH", { data: draft }, "Estratégia salva.")} />}
           {hasData && <ContestationDraftPanel caseTitle={detail.title} dataReviewed={Boolean(detail.reviewedAt)} data={draft} onChange={(next) => change({ ...draft, draft: next })} onOpenSource={setViewing} dirty={dirty} busy={busy}
             onSave={() => void send("/data", "PATCH", { data: draft }, "Edições da minuta salvas.")} onReview={(reviewed) => void send("/data", "PATCH", { draftReviewed: reviewed }, reviewed ? "Minuta marcada como revisada." : "Revisão da minuta reaberta.")} />}
               </details>}
@@ -355,7 +347,7 @@ export function ContestationAgentPage() {
         </>}
       </div>
     </div>
-    </>}
+    </>
     {viewing && detail && <ModalShell title="Origem do dado" subtitle={`${viewing.fileName ?? "Documento"}${viewing.page ? ` · página ${viewing.page}` : ""}`} onClose={() => setViewing(null)}>
       {viewing.fileId && viewing.page ? <img className="ct-page-image" src={`${BASE}/${encodeURIComponent(detail.id)}/files/${encodeURIComponent(viewing.fileId)}/content?page=${viewing.page}`} alt={`Página ${viewing.page} de ${viewing.fileName ?? "documento"}`} /> : <p className="ia-muted">Este dado não tem página de origem registrada.</p>}
     </ModalShell>}

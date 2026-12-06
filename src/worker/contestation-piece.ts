@@ -70,6 +70,16 @@ export async function mcpReadModel(env: AppEnv, args: Record<string, unknown>): 
   return { modelo: model.name, parte: part, total_de_partes: total, texto: model.text.slice((part - 1) * MODEL_PART, part * MODEL_PART), proxima_parte: part < total ? part + 1 : null };
 }
 
+/** O advogado aprovou a peça na pré-visualização: só então os downloads aparecem. Uma nova geração zera a aprovação. */
+export async function approvePiece(env: AppEnv, user: SessionUser, caseId: string): Promise<Response> {
+  const row = await env.DB.prepare("SELECT piece_json AS pieceJson FROM contest_cases WHERE id = ?1").bind(caseId).first<{ pieceJson: string | null }>();
+  if (!row?.pieceJson) throw new HttpError("Este caso ainda não tem peça gerada.", 404);
+  const piece = { ...JSON.parse(row.pieceJson) as Piece, approvedBy: user.name, approvedAt: new Date().toISOString() };
+  await env.DB.prepare("UPDATE contest_cases SET piece_json = ?1, updated_at = datetime('now') WHERE id = ?2").bind(JSON.stringify(piece), caseId).run();
+  await audit(env, user, "contest_case.piece_approve", "contest_case", caseId, {});
+  return json({ approvedBy: piece.approvedBy, approvedAt: piece.approvedAt });
+}
+
 /** Lacuna que o advogado teria de preencher: a peça não pode ter. */
 const GAP = /\[\s*(preencher|completar|inserir|informar|xx+)|\{\{|\bR\$\s*[_x]{2,}|_{5,}\s*\(preencher/i;
 

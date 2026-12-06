@@ -1,3 +1,7 @@
+## 6/12/2026 (6) — Pré-visualização com aprovação; abas de biblioteca e modelos removidas (local, aguardando publicação)
+
+Antes publicado 36cb085a/c8905e0 (etapas; Claude no API Hub). Pedido: tirar biblioteca/modelos; botão Pré-visualizar abre modal; aprovar libera downloads. Feito: ContestationModelsPanel e ThesesPanel removidos (dados e rotas ficam); rota /approve grava quem/quando em piece_json (nova geração zera). Sem migration. tsc ok; e2e contestação 14/14; unitários só os 2 do mcp.test por horário.
+
 ## 6/12/2026 (5) — PRIMEIRA PEÇA INTEIRA pela skill; etapas na tela (local, aguardando publicação)
 
 Teste real: disparo 00:55:57Z, leitura de 148 páginas em ~1 min, peça gravada 01:02:12Z (6 min 15 s, ~46 mil caracteres). Qualidade ainda não conferida por advogado. Implementado (pedido por texto colado da própria proposta): etapas Na fila/Lendo/Redigindo/Pronta a partir das leituras do conector (migration 0100); "Minha tarefa do Claude" e modo manual em API Hub → Claude (na contestação só para quem não cadastrou). tsc ok; e2e ok; unitários só os 2 do mcp.test por horário.

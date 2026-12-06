@@ -199,6 +199,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireContestationAccess(user);
     if (method === "GET" && pathname === "/api/contestation-cases") return listContestationCases(env);
     if (method === "POST" && pathname === "/api/contestation-cases") return createContestationCase(request, env, user);
+    const contestApprove = routeMatch(pathname, /^\/api\/contestation-cases\/([^/]+)\/approve$/);
+    if (contestApprove && method === "POST") return (await import("./contestation-piece")).approvePiece(env, user, decodeURIComponent(contestApprove[1]));
     const contestGenerate = routeMatch(pathname, /^\/api\/contestation-cases\/([^/]+)\/generate$/);
     if (contestGenerate && method === "POST") return (await import("./contestation-generate")).generateContestation(env, user, decodeURIComponent(contestGenerate[1]));
     if (contestGenerate && method === "DELETE") return (await import("./contestation-generate")).cancelGeneration(env, user, decodeURIComponent(contestGenerate[1]));
