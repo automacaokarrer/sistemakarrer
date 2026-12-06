@@ -6,6 +6,7 @@
 import { decryptApiHubValue, encryptApiHubValue } from "./api-hub-secrets";
 import { getInitialCaseData } from "./initial-agent";
 import { HttpError, json, readJson } from "./http";
+import { releaseGeneration, reserveGeneration } from "./generation-quota";
 import { audit } from "./repository";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -63,9 +64,12 @@ export async function generateInitial(env: AppEnv, user: SessionUser, caseId: st
   // O token só pode ir para o endereço oficial de disparo.
   if (!FIRE_URL.test(url)) throw new HttpError("O endereço cadastrado não é um endereço de disparo do Claude.", 422);
 
+  // Limite mensal: reserva a vaga antes do disparo (sem saldo, trava aqui, sem mexer no caso) e devolve se o disparo falhar.
+  const reservation = await reserveGeneration(env, user, "inicial", caseId);
   const stamp = new Date().toISOString();
   await env.DB.prepare("UPDATE initial_cases SET status = 'awaiting_read', generation_requested_at = ?1, generation_url = NULL, progress_json = NULL, updated_at = datetime('now') WHERE id = ?2").bind(stamp, caseId).run();
   const failed = async (message: string, status = 502): Promise<never> => {
+    await releaseGeneration(env, reservation);
     await env.DB.prepare("UPDATE initial_cases SET generation_requested_at = NULL WHERE id = ?1").bind(caseId).run();
     throw new HttpError(message, status);
   };

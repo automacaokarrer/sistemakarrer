@@ -1,4 +1,5 @@
 import { ClaudeTaskCard } from "./ClaudeTaskCard";
+import { GenerationCreditsTab } from "./GenerationCreditsTab";
 import { SecretGuide } from "./ApiHubGuide";
 import { IntegrationsSection } from "./ApiHubIntegrations";
 import { DocsTab, WebhooksTab } from "./ApiHubDocs";
@@ -15,6 +16,7 @@ import {
   Eye,
   EyeOff,
   Clock3,
+  Gauge,
   Globe,
   Link2,
   Radio,
@@ -46,7 +48,7 @@ import { ModalActions, ModalShell } from "./ui";
 import { McpTab } from "./McpTab";
 import type { ApiHubEvent, ApiHubInstance, ApiHubSecretStatus, ApiHubSummary, User } from "./types";
 
-type ApiHubTab = "diagnostic" | "monitor" | "secrets" | "mcp" | "webhooks" | "docs";
+type ApiHubTab = "diagnostic" | "monitor" | "secrets" | "mcp" | "credits" | "webhooks" | "docs";
 
 const emptySummary: ApiHubSummary = {
   instances: [],
@@ -476,6 +478,7 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
 
     <nav className="api-hub-tabs" aria-label="Seções do API Hub">
       {([["diagnostic", "Diagnóstico", ShieldCheck], ["monitor", "Monitor", MonitorCog], ["secrets", "Secrets", KeyRound], ["webhooks", "Webhooks", Webhook], ["docs", "Docs", BookOpen]] as const).map(([key, label, Icon]) => <button key={key} type="button" className={tab === key ? "active" : ""} onClick={() => setTab(key)}><Icon size={16} />{label}</button>)}
+      <button type="button" className={tab === "credits" ? "active" : ""} onClick={() => setTab("credits")}><Gauge size={16} />Créditos</button>
       <button type="button" className={tab === "mcp" ? "active" : ""} onClick={() => setTab("mcp")}><Code2 size={16} />MCP</button>
     </nav>
 
@@ -486,6 +489,7 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
       {tab === "diagnostic" && <DiagnosticTab summary={summary} configuredSecrets={configuredSecrets} criticalMissing={criticalMissing} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
       {tab === "monitor" && <MonitorTab summary={summary} events={eventData.events} eventSource={eventSource} onEventSource={(value) => { setEventSource(value); setEventPage(1); }} page={eventData.page} pageSize={eventData.pageSize} total={eventData.total} totalPages={eventData.totalPages} eventsLoading={eventsLoading} onPage={setEventPage} onPageSize={(value) => { setEventPageSize(value); setEventPage(1); }} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
       {tab === "secrets" && <SecretsTab onCopy={copyText} summary={summary} onNew={() => setSecretFormOpen(true)} onImport={importEnvSecrets} importBusy={importBusy} onSave={saveSecret} onDelete={deleteSecret} busyName={secretBusy} onGoToDiagnostic={() => setTab("diagnostic")} onEditInstance={setEditInstance} />}
+      {tab === "credits" && <GenerationCreditsTab />}
       {tab === "mcp" && <McpTab onCopy={copyText} />}
       {tab === "webhooks" && <WebhooksTab instances={summary.instances} onCopy={copyText} />}
       {tab === "docs" && <DocsTab />}

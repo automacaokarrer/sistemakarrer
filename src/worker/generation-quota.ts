@@ -1,0 +1,181 @@
+/**
+ * Limite mensal de gerações (Inicial + Contestação somadas), crédito extra e pedidos de crédito pagos por Pix.
+ * Conta cada "Gerar" ACEITO pelo Claude: a vaga é reservada antes do disparo e devolvida se o disparo falhar.
+ * Passou do limite, o Gerar trava até haver crédito: o usuário avisa o administrador, que define o pacote e o valor,
+ * e confirma o Pix recebido; a confirmação libera as gerações extras.
+ */
+import { HttpError, json, readJson } from "./http";
+import { manausDate } from "./publications";
+import { audit } from "./repository";
+import { getApiHubSecret } from "./api-hub-secrets";
+import { sendText } from "./zapi";
+import type { AppEnv, SessionUser } from "./types";
+
+export type GenerationAgent = "inicial" | "contestacao";
+
+interface Billing { monthlyLimit: number; pixKey: string | null; pixHolder: string | null; defaultUnits: number; defaultAmountCents: number | null }
+interface OrderRow { id: string; status: "requested" | "awaiting_payment" | "paid" | "cancelled"; requestedBy: string | null; requestedByName: string | null; requestedAt: string; units: number | null; amountCents: number | null; quotedAt: string | null; paidAt: string | null; notes: string | null }
+
+export const QUOTA_PREFIX = "LIMITE DE GERAÇÕES";
+
+export function currentPeriod(date: Date = new Date()): string { return manausDate(date).slice(0, 7); }
+
+async function billing(env: AppEnv): Promise<Billing> {
+  const row = await env.DB.prepare("SELECT monthly_limit AS monthlyLimit, pix_key AS pixKey, pix_holder AS pixHolder, default_units AS defaultUnits, default_amount_cents AS defaultAmountCents FROM generation_billing WHERE id = 1").first<Billing>();
+  return row ?? { monthlyLimit: 150, pixKey: null, pixHolder: null, defaultUnits: 30, defaultAmountCents: null };
+}
+
+const ORDER_SELECT = `SELECT o.id, o.status, o.requested_by AS requestedBy, u.name AS requestedByName, o.requested_at AS requestedAt, o.units, o.amount_cents AS amountCents, o.quoted_at AS quotedAt, o.paid_at AS paidAt, o.notes
+  FROM generation_credit_orders o LEFT JOIN users u ON u.id = o.requested_by`;
+
+async function openOrder(env: AppEnv): Promise<OrderRow | null> {
+  return env.DB.prepare(`${ORDER_SELECT} WHERE o.status IN ('requested', 'awaiting_payment') ORDER BY o.requested_at DESC LIMIT 1`).first<OrderRow>();
+}
+
+export async function quotaStatus(env: AppEnv, includePix = true) {
+  const period = currentPeriod();
+  const settings = await billing(env);
+  const usedRows = await env.DB.prepare("SELECT source, COUNT(*) AS n FROM generation_usage WHERE period = ?1 GROUP BY source").bind(period).all<{ source: string; n: number }>();
+  const usedMonthly = Number((usedRows.results ?? []).find((row) => row.source === "monthly")?.n ?? 0);
+  const usedCreditMonth = Number((usedRows.results ?? []).find((row) => row.source === "credit")?.n ?? 0);
+  const granted = await env.DB.prepare("SELECT COALESCE(SUM(units), 0) AS n FROM generation_credit_orders WHERE status = 'paid'").first<{ n: number }>();
+  const spent = await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_usage WHERE source = 'credit'").first<{ n: number }>();
+  const creditBalance = Math.max(0, Number(granted?.n ?? 0) - Number(spent?.n ?? 0));
+  const monthlyRemaining = Math.max(0, settings.monthlyLimit - usedMonthly);
+  const remaining = monthlyRemaining + creditBalance;
+  const order = await openOrder(env);
+  return {
+    period, limit: settings.monthlyLimit, used: usedMonthly + usedCreditMonth, usedMonthly, usedCreditMonth, monthlyRemaining, creditBalance, remaining, blocked: remaining <= 0, low: remaining > 0 && remaining <= 10,
+    order: order ? { id: order.id, status: order.status, requestedAt: order.requestedAt, requestedByName: order.requestedByName, units: order.units, amountCents: order.amountCents } : null,
+    // A chave Pix só aparece para quem precisa pagar: depois que o administrador definiu o pacote e o valor.
+    pix: includePix && order?.status === "awaiting_payment" && settings.pixKey ? { key: settings.pixKey, holder: settings.pixHolder } : null,
+  };
+}
+
+/** Reserva uma vaga antes de disparar o Claude. Sem saldo, trava com a mensagem que a tela reconhece. */
+export async function reserveGeneration(env: AppEnv, user: SessionUser, agent: GenerationAgent, caseId: string): Promise<string> {
+  const status = await quotaStatus(env, false);
+  if (status.blocked) throw new HttpError(`${QUOTA_PREFIX} ATINGIDO: o limite de ${status.limit} gerações do mês acabou e não há crédito extra. Peça mais crédito ao administrador para continuar.`, 402);
+  const id = crypto.randomUUID();
+  await env.DB.prepare("INSERT INTO generation_usage (id, agent, case_id, user_id, source, period) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+    .bind(id, agent, caseId, user.id, status.monthlyRemaining > 0 ? "monthly" : "credit", status.period).run();
+  return id;
+}
+
+/** O disparo não chegou ao Claude: devolve a vaga. */
+export async function releaseGeneration(env: AppEnv, id: string | null): Promise<void> {
+  if (id) await env.DB.prepare("DELETE FROM generation_usage WHERE id = ?1").bind(id).run().catch(() => undefined);
+}
+
+export async function getQuota(env: AppEnv): Promise<Response> { return json(await quotaStatus(env)); }
+
+async function adminPhone(env: AppEnv): Promise<string | null> {
+  const [own, thiago] = await Promise.all([getApiHubSecret(env, "ADMIN_WHATSAPP_PHONE"), getApiHubSecret(env, "THIAGO_WHATSAPP_PHONE")]);
+  return own || thiago || null;
+}
+
+/** O usuário avisa que o crédito acabou: cria (ou reaproveita) o pedido e manda WhatsApp ao administrador. */
+export async function requestCredit(env: AppEnv, user: SessionUser, ctx?: ExecutionContext, send: typeof sendText = sendText): Promise<Response> {
+  let order = await openOrder(env);
+  if (!order) {
+    const id = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO generation_credit_orders (id, requested_by) VALUES (?1, ?2)").bind(id, user.id).run();
+    await audit(env, user, "generation_credit.request", "generation_credit_order", id, {});
+    order = (await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?1`).bind(id).first<OrderRow>())!;
+  }
+  const status = await quotaStatus(env);
+  // Não repete o aviso em menos de 1 hora para o mesmo pedido.
+  const row = await env.DB.prepare("SELECT notified_at AS at FROM generation_credit_orders WHERE id = ?1").bind(order.id).first<{ at: string | null }>();
+  const recently = row?.at && Date.now() - Date.parse(row.at) < 3_600_000;
+  let notified = Boolean(recently);
+  if (!recently) {
+    const phone = await adminPhone(env);
+    if (phone) {
+      const text = `*Karrer · crédito de gerações*\n${user.name} avisou que o limite de ${status.limit} gerações de ${status.period.split("-").reverse().join("/")} acabou (usadas: ${status.used}).\nPara liberar mais: abra o API Hub → Créditos, defina o pacote e o valor, e confirme o Pix quando cair.`;
+      const work = send(env, phone, text).then(async () => { await env.DB.prepare("UPDATE generation_credit_orders SET notified_at = ?1 WHERE id = ?2").bind(new Date().toISOString(), order!.id).run(); }).catch((reason) => console.error(JSON.stringify({ event: "generation_credit.notify_failed", reason: reason instanceof Error ? reason.message : "unknown" })));
+      if (ctx) ctx.waitUntil(work); else await work;
+      notified = true;
+    }
+  }
+  return json({ ...status, notified }, { status: 201 });
+}
+
+// ---------------------------------------------------------------- administrador
+
+function money(value: unknown, label: string): number {
+  const cents = Number(value);
+  if (!Number.isInteger(cents) || cents < 100 || cents > 100_000_000) throw new HttpError(`${label}: informe um valor válido (em centavos, mínimo R$ 1,00).`, 422);
+  return cents;
+}
+function units(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > 100_000) throw new HttpError("Informe a quantidade de gerações (1 a 100.000).", 422);
+  return n;
+}
+
+export async function adminOverview(env: AppEnv): Promise<Response> {
+  const period = currentPeriod();
+  const settings = await billing(env);
+  const orders = (await env.DB.prepare(`${ORDER_SELECT} ORDER BY o.requested_at DESC LIMIT 40`).all<OrderRow>()).results ?? [];
+  const byAgent = (await env.DB.prepare("SELECT agent, COUNT(*) AS n FROM generation_usage WHERE period = ?1 GROUP BY agent").bind(period).all<{ agent: string; n: number }>()).results ?? [];
+  const byUser = (await env.DB.prepare("SELECT COALESCE(u.name, 'Sem usuário') AS name, COUNT(*) AS n FROM generation_usage g LEFT JOIN users u ON u.id = g.user_id WHERE g.period = ?1 GROUP BY g.user_id ORDER BY n DESC LIMIT 10").bind(period).all<{ name: string; n: number }>()).results ?? [];
+  return json({ status: await quotaStatus(env), settings, orders, byAgent, byUser });
+}
+
+export async function saveBilling(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
+  const input = await readJson<{ monthlyLimit?: unknown; pixKey?: unknown; pixHolder?: unknown; defaultUnits?: unknown; defaultAmountCents?: unknown }>(request);
+  const limit = Number(input.monthlyLimit);
+  if (!Number.isInteger(limit) || limit < 0 || limit > 100_000) throw new HttpError("Informe o limite mensal (0 a 100.000).", 422);
+  const text = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "") || null;
+  const amount = input.defaultAmountCents === null || input.defaultAmountCents === undefined || input.defaultAmountCents === "" ? null : money(input.defaultAmountCents, "Valor padrão");
+  await env.DB.prepare("UPDATE generation_billing SET monthly_limit = ?1, pix_key = ?2, pix_holder = ?3, default_units = ?4, default_amount_cents = ?5, updated_at = ?6 WHERE id = 1")
+    .bind(limit, text(input.pixKey, 300), text(input.pixHolder, 120), units(input.defaultUnits ?? 30), amount, new Date().toISOString()).run();
+  await audit(env, user, "generation_billing.save", "generation_billing", "1", { monthlyLimit: limit });
+  return adminOverview(env);
+}
+
+async function loadOrder(env: AppEnv, id: string): Promise<OrderRow> {
+  const order = await env.DB.prepare(`${ORDER_SELECT} WHERE o.id = ?1`).bind(id).first<OrderRow>();
+  if (!order) throw new HttpError("Pedido não encontrado.", 404);
+  return order;
+}
+
+/** O administrador define o pacote e o valor: o usuário passa a ver o Pix para pagar. */
+export async function quoteOrder(request: Request, env: AppEnv, user: SessionUser, id: string): Promise<Response> {
+  const input = await readJson<{ units?: unknown; amountCents?: unknown; notes?: unknown }>(request);
+  const order = await loadOrder(env, id);
+  if (order.status !== "requested" && order.status !== "awaiting_payment") throw new HttpError("Este pedido já foi encerrado.", 409);
+  if (!(await billing(env)).pixKey) throw new HttpError("Cadastre a chave Pix em Créditos antes de enviar a cobrança.", 422);
+  await env.DB.prepare("UPDATE generation_credit_orders SET status = 'awaiting_payment', units = ?1, amount_cents = ?2, quoted_at = ?3, notes = ?4 WHERE id = ?5")
+    .bind(units(input.units), money(input.amountCents, "Valor"), new Date().toISOString(), typeof input.notes === "string" ? input.notes.trim().slice(0, 300) || null : null, id).run();
+  await audit(env, user, "generation_credit.quote", "generation_credit_order", id, {});
+  return adminOverview(env);
+}
+
+/** Pix recebido: confirma e libera as gerações do pacote. */
+export async function markOrderPaid(env: AppEnv, user: SessionUser, id: string): Promise<Response> {
+  const order = await loadOrder(env, id);
+  if (order.status !== "awaiting_payment" || !order.units) throw new HttpError("Defina o pacote e o valor antes de confirmar o pagamento.", 409);
+  await env.DB.prepare("UPDATE generation_credit_orders SET status = 'paid', paid_at = ?1, confirmed_by = ?2 WHERE id = ?3").bind(new Date().toISOString(), user.id, id).run();
+  await audit(env, user, "generation_credit.paid", "generation_credit_order", id, { units: order.units, amountCents: order.amountCents });
+  return adminOverview(env);
+}
+
+export async function cancelOrder(env: AppEnv, user: SessionUser, id: string): Promise<Response> {
+  const order = await loadOrder(env, id);
+  if (order.status === "paid" || order.status === "cancelled") throw new HttpError("Este pedido já foi encerrado.", 409);
+  await env.DB.prepare("UPDATE generation_credit_orders SET status = 'cancelled' WHERE id = ?1").bind(id).run();
+  await audit(env, user, "generation_credit.cancel", "generation_credit_order", id, {});
+  return adminOverview(env);
+}
+
+/** Liberação direta (Pix recebido sem pedido, cortesia): já nasce paga. */
+export async function grantCredit(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
+  const input = await readJson<{ units?: unknown; amountCents?: unknown; notes?: unknown }>(request);
+  const id = crypto.randomUUID();
+  const amount = input.amountCents === null || input.amountCents === undefined || input.amountCents === "" ? null : money(input.amountCents, "Valor");
+  await env.DB.prepare("INSERT INTO generation_credit_orders (id, status, requested_by, units, amount_cents, quoted_at, paid_at, confirmed_by, notes) VALUES (?1, 'paid', ?2, ?3, ?4, ?5, ?5, ?2, ?6)")
+    .bind(id, user.id, units(input.units), amount, new Date().toISOString(), typeof input.notes === "string" ? input.notes.trim().slice(0, 300) || "Liberação manual" : "Liberação manual").run();
+  await audit(env, user, "generation_credit.grant", "generation_credit_order", id, {});
+  return adminOverview(env);
+}

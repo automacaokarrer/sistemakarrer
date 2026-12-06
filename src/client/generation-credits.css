@@ -1,0 +1,35 @@
+/* Aba "Créditos" do API Hub. Segue o padrão premium do API Hub (tokens do tema, Montserrat). */
+:root[data-theme] .api-hub-page .gc-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
+:root[data-theme] .api-hub-page .gc-stats > div { display: grid; gap: 4px; padding: 16px 18px; border: 1px solid var(--theme-border); border-left: 4px solid var(--theme-accent); border-radius: 16px; background: var(--theme-surface-soft); }
+:root[data-theme] .api-hub-page .gc-stats > div.bad { border-left-color: #d64545; }
+:root[data-theme] .api-hub-page .gc-stats span { color: var(--theme-text-muted); font-size: 10.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+:root[data-theme] .api-hub-page .gc-stats strong { color: var(--theme-text-strong); font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
+:root[data-theme] .api-hub-page .gc-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 16px; }
+:root[data-theme] .api-hub-page .gc-split > div { padding: 14px 16px; border: 1px solid var(--theme-border); border-radius: 14px; background: var(--theme-surface-soft); }
+:root[data-theme] .api-hub-page .gc-split h3 { margin: 0 0 8px; color: var(--theme-text-muted); font-size: 10.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+:root[data-theme] .api-hub-page .gc-split p { display: flex; justify-content: space-between; gap: 10px; margin: 4px 0; color: var(--theme-text); font-size: 13px; }
+:root[data-theme] .api-hub-page .gc-split b { color: var(--theme-text-strong); }
+:root[data-theme] .api-hub-page .gc-msg { margin: 14px 0 0; padding: 10px 14px; border-radius: 12px; background: var(--theme-surface-soft); color: var(--theme-text-muted); font-size: 12.5px; }
+:root[data-theme] .api-hub-page .gc-empty { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--theme-text-muted); font-size: 13px; }
+:root[data-theme] .api-hub-page .gc-order { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--theme-border); border-left: 4px solid #d49a2a; border-radius: 16px; background: var(--theme-surface-soft); }
+:root[data-theme] .api-hub-page .gc-order.awaiting_payment { border-left-color: var(--theme-accent); }
+:root[data-theme] .api-hub-page .gc-order header { display: grid; gap: 4px; }
+:root[data-theme] .api-hub-page .gc-order header > div { display: grid; gap: 4px; }
+:root[data-theme] .api-hub-page .gc-order strong { color: var(--theme-text-strong); font-size: 15px; }
+:root[data-theme] .api-hub-page .gc-order small { color: var(--theme-text-muted); font-size: 12px; }
+:root[data-theme] .api-hub-page .gc-chip { width: fit-content; padding: 3px 10px; border: 1px solid var(--theme-border-strong); border-radius: 999px; color: var(--theme-text-muted); font-size: 10.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+:root[data-theme] .api-hub-page .gc-chip.requested { border-color: #d49a2a; color: #d49a2a; } :root[data-theme] .api-hub-page .gc-chip.awaiting_payment { border-color: var(--theme-accent); color: var(--theme-accent); }
+:root[data-theme] .api-hub-page .gc-chip.paid { border-color: #2f9e5b; color: #2f9e5b; } :root[data-theme] .api-hub-page .gc-chip.cancelled { color: var(--theme-text-faint); }
+:root[data-theme] .api-hub-page .gc-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+:root[data-theme] .api-hub-page .gc-form label { display: grid; gap: 6px; min-width: 0; }
+:root[data-theme] .api-hub-page .gc-form label.wide, :root[data-theme] .api-hub-page .gc-actions { grid-column: 1 / -1; }
+:root[data-theme] .api-hub-page .gc-form label > span { display: flex; align-items: center; gap: 5px; color: var(--theme-text-muted); font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+:root[data-theme] .api-hub-page .gc-form small { color: var(--theme-text-faint); font-size: 10px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+:root[data-theme] .api-hub-page .gc-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+:root[data-theme] .api-hub-page .gc-actions button.ok { background: linear-gradient(135deg, #7fd39b, #2f9e5b); color: #08210f; box-shadow: 0 8px 20px -10px #2f9e5b; }
+:root[data-theme] .api-hub-page .gc-actions button.danger { color: #d64545; }
+:root[data-theme] .api-hub-page .gc-history { display: grid; gap: 10px; margin: 16px 0 0; padding: 0; list-style: none; }
+:root[data-theme] .api-hub-page .gc-history li { display: grid; gap: 3px; padding: 12px 14px; border: 1px solid var(--theme-border); border-radius: 13px; background: var(--theme-surface-soft); }
+:root[data-theme] .api-hub-page .gc-history strong { color: var(--theme-text-strong); font-size: 14px; }
+:root[data-theme] .api-hub-page .gc-history small { color: var(--theme-text-muted); font-size: 12px; }
+@media (max-width: 720px) { :root[data-theme] .api-hub-page .gc-form { grid-template-columns: 1fr; } }

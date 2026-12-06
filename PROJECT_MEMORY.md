@@ -1,3 +1,13 @@
+## 6/12/2026 (19) — Limite mensal de gerações e créditos por Pix (LOCAL, aguardando publicação)
+
+Pedido: limite de 150 gerações por mês (Inicial + Contestação somadas); passou, o Gerar trava; o cliente pede crédito (aviso no WhatsApp do administrador), o administrador gera a cobrança, e após o pagamento libera +N gerações. Decisões do responsável (AskUserQuestion): vale para o escritório Karrer neste sistema; pagamento por Pix MANUAL (chave e conferência, sem integração); conta cada Gerar aceito pelo Claude.
+- Migration 0104: generation_usage (uma linha por geração aceita, source monthly|credit), generation_credit_orders (requested → awaiting_payment → paid|cancelled), generation_billing (id=1: limite, chave Pix, recebedor, pacote padrão).
+- generation-quota.ts: reserveGeneration ANTES do disparo (sem saldo: erro 402 "LIMITE DE GERAÇÕES ATINGIDO…", caso intocado) e releaseGeneration se o disparo falhar; saldo = limite − usadas no mês + créditos pagos − usados de crédito (crédito não expira); requestCredit cria/reaproveita o pedido e manda WhatsApp ao admin (ADMIN_WHATSAPP_PHONE ou THIAGO_WHATSAPP_PHONE) uma vez por hora; a chave Pix só aparece ao usuário depois do administrador enviar a cobrança. Integrado em initial-generate.ts e contestation-generate.ts.
+- Rotas: GET /api/generation-quota e POST /api/generation-quota/request (legal/settings); /api/generation-credits (admin): visão geral, settings, grant, orders/:id/quote|paid|cancel.
+- Telas: QuotaPanel (barra, aviso de poucas, bloqueio, pedido, Pix com copiar) nas páginas Inicial e Contestação; aba "Créditos" no API Hub (uso por agente e pessoa, pedido em aberto, cobrança, confirmar Pix, configuração, liberação manual).
+- Testes: generation-quota.test.ts (4), e2e generation-quota (claro/escuro, bloqueio, Pix, aba do admin), suíte 639.
+- Pendente: publicar (migration 0104); cadastrar a chave Pix e o valor do pacote na aba Créditos; conferir o número do administrador (ADMIN_WHATSAPP_PHONE vazio usa o do Thiago).
+
 ## 6/12/2026 (18) — Prazos das intimações: regras por tipo de ato validadas pela advogada (LOCAL, aguardando publicação)
 
 Pedido: extrair as datas (Ideal/Crítico/Legal "Não informado") das intimações. Diagnóstico (D1): as datas só nascem quando o TEXTO traz "N dias úteis/corridos" ou uma audiência; sentença/acórdão/decisão não trazem o prazo (vem da lei), então só ficam "disponibilização" e "publicação".

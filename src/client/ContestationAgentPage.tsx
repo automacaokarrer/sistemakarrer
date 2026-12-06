@@ -12,6 +12,7 @@ import { sendPages } from "./page-upload";
 import { centsToInput, openDocument, parseMoneyToCents } from "./initialPdf";
 import { ModalShell } from "./ui";
 import { DOC_TYPES, REQUIRED_DOCS, SECTIONS, docTypeLabel, type ContestationData, type FieldDef, type FieldSource, type PlaintiffRequest } from "../worker/contestation-data";
+import { QuotaPanel, isQuotaError, useGenerationQuota } from "./GenerationQuota";
 
 type CaseStatus = "draft" | "awaiting_read" | "read";
 interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; updatedAt: string; files: number; reviewedAt: string | null }
@@ -43,6 +44,7 @@ function FieldInput({ def, value, onChange }: { def: FieldDef; value: string | n
 }
 
 export function ContestationAgentPage() {
+  const { quota, reload: reloadQuota, setQuota } = useGenerationQuota();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | "new" | null>("new");
   const [detail, setDetail] = useState<CaseDetail | null>(null);
@@ -193,8 +195,8 @@ export function ContestationAgentPage() {
     try {
       const data = await api<unknown>(`${BASE}/${encodeURIComponent(detail.id)}/generate`, { method: "POST", body: "{}" });
       if (!isCaseDetail(data)) throw new Error("Resposta inesperada ao gerar.");
-      applyDetail(data, true);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível enviar ao Claude."); }
+      applyDetail(data, true); void reloadQuota();
+    } catch (reason) { const text = reason instanceof Error ? reason.message : "Não foi possível enviar ao Claude."; setError(text); if (isQuotaError(text)) void reloadQuota(); }
     finally { setBusy(false); }
   }
 
@@ -277,6 +279,7 @@ export function ContestationAgentPage() {
               <FileText size={16} /><div><strong>{file.fileName}</strong><small>{docTypeLabel(file.docType)} · {file.pages} página(s) · {fileSize(file.size)}{file.readPages < file.pages ? ` · ${file.readPages}/${file.pages} lidas` : ""}</small></div>
               <button type="button" onClick={() => void removeFile(file.id)} aria-label={`Remover ${file.fileName}`}><X size={14} /></button>
             </li>)}</ul>}
+            <QuotaPanel quota={quota} onChange={setQuota} />
             <div className="ia-claude">
               {(() => {
                 const written = detail.piece ? !detail.generationAt || (detail.pieceAt ?? "") >= detail.generationAt : !detail.generationAt && Object.keys(detail.data.draft?.claude ?? {}).length > 0;
@@ -289,7 +292,7 @@ export function ContestationAgentPage() {
                   <GenerationTimer startedAt={detail.generationAt} finishedAt={detail.pieceAt} running={running} />
                   {detail.generationUrl && <a href={detail.generationUrl} target="_blank" rel="noreferrer">Acompanhar no Claude</a>}</div>
                   <div className="ia-claude-actions">
-                    <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written ? "Gerar de novo" : "Gerar"}</button>
+                    <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running || Boolean(quota?.blocked)} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written ? "Gerar de novo" : "Gerar"}</button>
                     {running && <button type="button" className="outline" disabled={busy} onClick={() => void cancelWait()}>Cancelar espera</button>}
                   </div></>;
               })()}
