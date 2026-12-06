@@ -1,4 +1,4 @@
-## 6/12/2026 (10) — Inicial de venda casada por skill: implementado LOCALMENTE (ainda não publicado)
+## 6/12/2026 (10) — Inicial de venda casada por skill: PUBLICADA (versão 92bcdb12, migration 0101, commit 889fb98)
 
 Pedido: mesmo fluxo da contestação (botão Gerar → Claude lê os documentos → resultado no sistema para aprovação), mas como agente INDEPENDENTE. Reafirmado pelo responsável no meio do trabalho ("não tem nada a ver uma coisa com a outra").
 - Independência: migration 0101 (initial_cases.generation_requested_at/generation_url/progress_json + tabela user_initial_triggers, separada de user_claude_triggers); src/worker/initial-generate.ts; rotas /api/initial-claude e /api/initial-cases/:id/generate; conector restrito /mcp/inicial (só inicial_casos, inicial_ler_arquivo, inicial_salvar_dados; metadados OAuth próprios); skill própria inicial-venda-casada-karrer (pacote fora do git em Downloads/inicial-venda-casada-karrer-skill.zip, sem dados de cliente). Contestação não foi alterada (só ClaudeTask/GenerationTimer ganharam parâmetro de endpoint com o padrão antigo).
@@ -6,7 +6,7 @@ Pedido: mesmo fluxo da contestação (botão Gerar → Claude lê os documentos 
 - Leitura mais rápida: sem imagem até 20 páginas por chamada; com imagem 6. Andamento gravado a partir das leituras.
 - Testes: vitest 620 ok, tsc app/worker ok, Playwright da inicial (9) e contestação (4) ok.
 - Em aberto: regra do dano moral variável (hoje fixo 20.000, editável pelo valor da causa); petições já aprovadas não são substituídas por nova geração; criar tarefa na nuvem + conector "Karrer Inicial" + subir a skill na conta do usuário depois da publicação.
-- Próximo: pergunta explícita de publicação (migration 0101 + deploy + commit), verificar o site, teste real no Claude.
+- Publicado com autorização do responsável; site real conferido (home 200, /mcp/inicial 401 sem token, metadados OAuth próprios, /mcp/contestacao intacto). Esclarecimento dele: a skill e a tarefa ficam na conta dele no Claude (eu não publico skill); o botão chama a tarefa; o texto do modelo fica fixo no sistema. Próximo: ele cria conector Karrer Inicial + tarefa + sobe a skill (zip em Downloads), cadastra a tarefa em API Hub → Claude e faz o teste real.
 
 ## 6/12/2026 (9) — Regra: inicial de venda casada é um agente SEPARADO da contestação
 
