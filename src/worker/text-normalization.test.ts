@@ -42,9 +42,15 @@ describe("normalização de texto recebido de integrações", () => {
     expect(repairMojibake(`foi distribu${r}do e a ação foi distribu${r}da`)).toBe("foi distribuído e a ação foi distribuída");
     expect(repairMojibake(`Juizado Especial C${r}vel, n${r}mero 12, ${r}ltimo ato p${r}blico, ju${r}zo`)).toBe("Juizado Especial Cível, número 12, último ato público, juízo");
     expect(repairMojibake(`JUIZADO ESPECIAL C${r}VEL`)).toBe("JUIZADO ESPECIAL CÍVEL");
-    // Caso ambíguo (a letra pode ser º, ª, ã…): não inventa, deixa como veio.
-    expect(repairMojibake(`também de 10${r}Enunciado 97`)).toBe(`também de 10${r}Enunciado 97`);
+    // Depois de número, o marcador é o ordinal.
+    expect(repairMojibake(`também de 10${r}Enunciado 97, N${r} 123 e ${r}${r}`)).toContain("10º Enunciado 97, Nº 123");
     // Texto sem corrupção não muda.
     expect(repairMojibake("foi distribuído ao juízo cível")).toBe("foi distribuído ao juízo cível");
+  });
+
+  it("recupera qualquer palavra do léxico (não só a lista fixa), com a caixa certa, e não inventa o que não conhece", () => {
+    const r = String.fromCodePoint(0xfffd);
+    expect(repairMojibake(`A decis${r}o e os honor${r}rios; intima${r}${r}o; AUDI${r}NCIA; Audi${r}ncia; indeniza${r}${r}o`)).toBe("A decisão e os honorários; intimação; AUDIÊNCIA; Audiência; indenização");
+    expect(repairMojibake(`s${r}ntese de assuntos in${r}ditos`)).toContain(r); // fora do léxico: não chuta
   });
 });

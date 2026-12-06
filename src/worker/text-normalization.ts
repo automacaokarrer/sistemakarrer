@@ -1,3 +1,5 @@
+import { ACCENT_LEXICON } from "./accent-lexicon";
+
 const WINDOWS_1252_REVERSE: Record<number, number> = {
   0x20ac: 0x80,
   0x201a: 0x82,
@@ -53,6 +55,54 @@ const REPLACEMENT_CORRUPTION_FIXES: Array<[RegExp, string]> = [
   [new RegExp(`intima${REPLACEMENT_MARKER}{2}o`, "giu"), "intima\u00e7\u00e3o"],
 ];
 
+const LEXICON_RANK = new Map<string, number>(ACCENT_LEXICON.split(" ").map((word, index) => [word, index]));
+const CANDIDATE_LETTERS = ["á", "é", "í", "ó", "ú", "â", "ê", "ô", "ã", "õ", "à", "ç", "ü"];
+const LETTER = "A-Za-zÀ-ÖØ-öø-ÿ";
+const TOKEN_WITH_MARKER = new RegExp(`[${LETTER}\uFFFD]*\uFFFD[${LETTER}\uFFFD]*`, "gu");
+
+/** Escolhe a combinação de letras que forma uma palavra conhecida do léxico (a mais frequente vence). */
+function bestWord(pattern: string): string | null {
+  const positions: number[] = [];
+  for (let index = 0; index < pattern.length; index += 1) if (pattern[index] === REPLACEMENT_MARKER) positions.push(index);
+  if (!positions.length || positions.length > 3) return null;
+  let best: { word: string; rank: number } | null = null;
+  const chars = pattern.split("");
+  const walk = (position: number) => {
+    if (position === positions.length) {
+      const word = chars.join("");
+      const rank = LEXICON_RANK.get(word);
+      if (rank !== undefined && (!best || rank < best.rank)) best = { word, rank };
+      return;
+    }
+    for (const letter of CANDIDATE_LETTERS) { chars[positions[position]] = letter; walk(position + 1); }
+    chars[positions[position]] = REPLACEMENT_MARKER;
+  };
+  walk(0);
+  return best ? (best as { word: string }).word : null;
+}
+
+/** Recupera a letra acentuada perdida em QUALQUER palavra do léxico, sem lista fixa de casos; o ordinal depois de número vira º. */
+function repairLooseMarkers(value: string): string {
+  let current = value
+    .replace(new RegExp(`\\b([Nn])${REPLACEMENT_MARKER}(?=\\s?\\d)`, "gu"), "$1º")
+    .replace(new RegExp(`(\\d)${REPLACEMENT_MARKER}(?=[${LETTER}])`, "gu"), "$1º ")
+    .replace(new RegExp(`(\\d)${REPLACEMENT_MARKER}`, "gu"), "$1º");
+  if (!current.includes(REPLACEMENT_MARKER)) return current;
+  current = current.replace(TOKEN_WITH_MARKER, (token) => {
+    if (token.length > 32) return token;
+    const found = bestWord(token.toLowerCase());
+    if (!found) return token;
+    const lettersOnly = token.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ]/g, "");
+    const allUpper = lettersOnly.length > 2 && lettersOnly === lettersOnly.toUpperCase();
+    return found.split("").map((char, index) => {
+      const original = token[index];
+      const upper = original === REPLACEMENT_MARKER ? allUpper : original !== original.toLowerCase();
+      return upper ? char.toUpperCase() : char;
+    }).join("");
+  });
+  return current;
+}
+
 function repairReplacementCorruption(value: string): string {
   let current = value.replace(REPLACEMENT_MOJIBAKE, REPLACEMENT_MARKER);
   for (const [pattern, replacement] of REPLACEMENT_CORRUPTION_FIXES) {
@@ -65,7 +115,7 @@ function repairReplacementCorruption(value: string): string {
       return fixed;
     });
   }
-  return current;
+  return repairLooseMarkers(current);
 }
 
 function mojibakeScore(value: string): number {
