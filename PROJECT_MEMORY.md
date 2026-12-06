@@ -1,4 +1,4 @@
-## 6/12/2026 (13) — Guia dentro de cada cartão do API Hub (LOCAL, aguardando autorização de publicação)
+## 6/12/2026 (13) — Guia dentro de cada cartão do API Hub (PUBLICADO: versão 55c9d4a1, sem migration)
 
 Pedido: explicar em cada cartão para que serve o token, onde conseguir e como trocar, para o cliente ou quem for contratado trocar sem depender de ninguém.
 - src/worker/api-hub-secret-guides.ts: guia por secret (formato, passos para conseguir, como conferir, risco); genérico para secret avulso; específico para INTEGRACAO_*. Entra em listApiHubSecretStatuses (campo guide). Teste garante que todo secret conhecido tem guia próprio.
