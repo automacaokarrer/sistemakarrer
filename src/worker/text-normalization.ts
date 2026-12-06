@@ -36,6 +36,13 @@ const REPLACEMENT_MOJIBAKE = /\u00ef\u00bf(?:\u00bd|\uFFFD)/gu;
 const REPLACEMENT_CORRUPTION_FIXES: Array<[RegExp, string]> = [
   [new RegExp(`distribui${REPLACEMENT_MARKER}{2}o`, "giu"), "distribui\u00e7\u00e3o"],
   [new RegExp(`distribui${REPLACEMENT_MARKER}{2}do`, "giu"), "distribu\u00eddo"],
+  // O tribunal \u00e0s vezes manda s\u00f3 UM marcador no lugar da vogal acentuada: a palavra \u00e9 inequ\u00edvoca, ent\u00e3o a letra volta.
+  [new RegExp(`distribu${REPLACEMENT_MARKER}(do|da|dos|das)\\b`, "giu"), "distribu\u00ed$1"],
+  [new RegExp(`c${REPLACEMENT_MARKER}vel`, "giu"), "c\u00edvel"],
+  [new RegExp(`n${REPLACEMENT_MARKER}mero`, "giu"), "n\u00famero"],
+  [new RegExp(`ju${REPLACEMENT_MARKER}zo`, "giu"), "ju\u00edzo"],
+  [new RegExp(`p${REPLACEMENT_MARKER}blic(o|a|os|as)\\b`, "giu"), "p\u00fablic$1"],
+  [new RegExp(`${REPLACEMENT_MARKER}ltim(o|a|os|as)\\b`, "giu"), "\u00faltim$1"],
   [new RegExp(`justi${REPLACEMENT_MARKER}a`, "giu"), "justi\u00e7a"],
   [new RegExp(`par${REPLACEMENT_MARKER}grafo`, "giu"), "par\u00e1grafo"],
   [new RegExp(`${REPLACEMENT_MARKER}nico`, "giu"), "\u00fanico"],
@@ -50,9 +57,12 @@ function repairReplacementCorruption(value: string): string {
   let current = value.replace(REPLACEMENT_MOJIBAKE, REPLACEMENT_MARKER);
   for (const [pattern, replacement] of REPLACEMENT_CORRUPTION_FIXES) {
     current = current.replace(pattern, (match) => {
+      const letters = match.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ]/g, "");
+      const fixed = match.replace(pattern, replacement);
+      if (letters.length > 2 && letters === letters.toUpperCase()) return fixed.toUpperCase();
       const firstLetter = match.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/)?.[0];
-      if (firstLetter && firstLetter === firstLetter.toUpperCase()) return replacement[0].toUpperCase() + replacement.slice(1);
-      return replacement;
+      if (firstLetter && firstLetter === firstLetter.toUpperCase()) return fixed[0].toUpperCase() + fixed.slice(1);
+      return fixed;
     });
   }
   return current;

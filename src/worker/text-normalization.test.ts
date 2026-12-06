@@ -34,4 +34,17 @@ describe("normalização de texto recebido de integrações", () => {
     expect(repairMojibake(corrupted)).toBe("Distribuição Processual do Segundo Grau do Tribunal de Justiça/AM, no parágrafo único");
     expect(repairMojibake(`Distribui\u00ef\u00bf\ufffd\u00ef\u00bf\ufffdo`)).toBe("Distribuição");
   });
+
+  it("recupera a vogal quando o tribunal manda um único marcador (distribuído, cível, número…)", () => {
+    const r = String.fromCodePoint(0xfffd);
+    // Exatamente como a API do DJEN entrega: os bytes de U+FFFD lidos como Latin-1.
+    expect(repairMojibake("informa que foi distribuï¿½do, nos termos do art. 285")).toBe("informa que foi distribuído, nos termos do art. 285");
+    expect(repairMojibake(`foi distribu${r}do e a ação foi distribu${r}da`)).toBe("foi distribuído e a ação foi distribuída");
+    expect(repairMojibake(`Juizado Especial C${r}vel, n${r}mero 12, ${r}ltimo ato p${r}blico, ju${r}zo`)).toBe("Juizado Especial Cível, número 12, último ato público, juízo");
+    expect(repairMojibake(`JUIZADO ESPECIAL C${r}VEL`)).toBe("JUIZADO ESPECIAL CÍVEL");
+    // Caso ambíguo (a letra pode ser º, ª, ã…): não inventa, deixa como veio.
+    expect(repairMojibake(`também de 10${r}Enunciado 97`)).toBe(`também de 10${r}Enunciado 97`);
+    // Texto sem corrupção não muda.
+    expect(repairMojibake("foi distribuído ao juízo cível")).toBe("foi distribuído ao juízo cível");
+  });
 });

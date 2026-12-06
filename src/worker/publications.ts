@@ -1163,7 +1163,7 @@ async function renormalizeLegacyPublications(env: AppEnv): Promise<void> {
   const lock = await env.DB.prepare("SELECT started_at AS startedAt FROM publication_sync_locks WHERE id = 2 AND sync_id = 'renorm'").first<{ startedAt: string }>();
   if (!lock || lock.startedAt !== startedAt) return;
   try {
-    const rows = await env.DB.prepare("SELECT id, original_text AS originalText FROM judicial_publications WHERE original_text LIKE '%<style%' OR original_text LIKE '%</style>%' OR original_text LIKE '%<script%' OR original_text LIKE '%body{%' OR original_text LIKE '%#div%' LIMIT 100").all<{ id: string; originalText: string }>();
+    const rows = await env.DB.prepare("SELECT id, original_text AS originalText FROM judicial_publications WHERE original_text LIKE '%<style%' OR original_text LIKE '%</style>%' OR original_text LIKE '%<script%' OR original_text LIKE '%body{%' OR original_text LIKE '%#div%' OR instr(original_text, char(65533)) > 0 LIMIT 100").all<{ id: string; originalText: string }>();
     for (const row of rows.results ?? []) {
       const normalized = repairMojibake(stripMarkup(row.originalText));
       if (!normalized || normalized === row.originalText) continue;
