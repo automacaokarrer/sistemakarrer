@@ -1,4 +1,6 @@
 import { ClaudeTaskCard } from "./ClaudeTaskCard";
+import { IntegrationsSection } from "./ApiHubIntegrations";
+import { DocsTab, WebhooksTab } from "./ApiHubDocs";
 import {
   AlertTriangle,
   BookOpen,
@@ -11,7 +13,11 @@ import {
   Download,
   Eye,
   EyeOff,
+  Clock3,
   Globe,
+  Link2,
+  Radio,
+  Smartphone,
   KeyRound,
   Layers,
   LoaderCircle,
@@ -478,7 +484,7 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
     {loading ? <div className="api-hub-loading"><LoaderCircle className="spin" size={21} /> Carregando diagnóstico...</div> : <>
       {tab === "diagnostic" && <DiagnosticTab summary={summary} configuredSecrets={configuredSecrets} criticalMissing={criticalMissing} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
       {tab === "monitor" && <MonitorTab summary={summary} events={eventData.events} eventSource={eventSource} onEventSource={(value) => { setEventSource(value); setEventPage(1); }} page={eventData.page} pageSize={eventData.pageSize} total={eventData.total} totalPages={eventData.totalPages} eventsLoading={eventsLoading} onPage={setEventPage} onPageSize={(value) => { setEventPageSize(value); setEventPage(1); }} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
-      {tab === "secrets" && <SecretsTab summary={summary} onNew={() => setSecretFormOpen(true)} onImport={importEnvSecrets} importBusy={importBusy} onSave={saveSecret} onDelete={deleteSecret} busyName={secretBusy} onGoToDiagnostic={() => setTab("diagnostic")} onEditInstance={setEditInstance} />}
+      {tab === "secrets" && <SecretsTab onCopy={copyText} summary={summary} onNew={() => setSecretFormOpen(true)} onImport={importEnvSecrets} importBusy={importBusy} onSave={saveSecret} onDelete={deleteSecret} busyName={secretBusy} onGoToDiagnostic={() => setTab("diagnostic")} onEditInstance={setEditInstance} />}
       {tab === "mcp" && <McpTab onCopy={copyText} />}
       {tab === "webhooks" && <WebhooksTab instances={summary.instances} onCopy={copyText} />}
       {tab === "docs" && <DocsTab />}
@@ -547,10 +553,10 @@ function InstanceCard({ instance, statusBusy, onCheck, onQr, onEdit, onDisconnec
       <span className={`api-hub-status ${status.tone}`} role="status"><i />{status.label}</span>
     </header>
     <dl>
-      <div><dt>📱 Celular</dt><dd>{instance.phone ?? <span style={{ color: "#8a4a09" }}>Ainda não pareado</span>}</dd></div>
-      <div><dt>🕒 Última verificação</dt><dd>{formatManausDate(instance.lastCheckedAt)}</dd></div>
-      <div><dt>🔗 Tipo</dt><dd>{instance.managed ? "Gerenciada (API Hub)" : "Principal (legada)"}</dd></div>
-      <div><dt>📡 Webhook</dt><dd>{webhookConfigured ? <span style={{ color: "#255f1a" }}>Configurado</span> : <span style={{ color: "#8f1818" }}>Pendente</span>}</dd></div>
+      <div><dt><Smartphone size={12} /> Celular</dt><dd>{instance.phone ?? <span style={{ color: "#8a4a09" }}>Ainda não pareado</span>}</dd></div>
+      <div><dt><Clock3 size={12} /> Última verificação</dt><dd>{formatManausDate(instance.lastCheckedAt)}</dd></div>
+      <div><dt><Link2 size={12} /> Tipo</dt><dd>{instance.managed ? "Gerenciada (API Hub)" : "Principal (legada)"}</dd></div>
+      <div><dt><Radio size={12} /> Webhook</dt><dd>{webhookConfigured ? <span style={{ color: "#255f1a" }}>Configurado</span> : <span style={{ color: "#8f1818" }}>Pendente</span>}</dd></div>
     </dl>
     {instance.lastError && <p className="api-hub-instance-error"><XCircle size={14} /> {instance.lastError}</p>}
     <footer>
@@ -618,7 +624,8 @@ function EventPagination({ page, pageSize, total, totalPages, loading, onPage, o
   </footer>;
 }
 
-function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, busyName, onGoToDiagnostic, onEditInstance }: {
+function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, busyName, onGoToDiagnostic, onEditInstance, onCopy }: {
+  onCopy: (value: string, label: string) => void;
   summary: ApiHubSummary;
   onNew: () => void;
   onImport: () => void;
@@ -660,7 +667,9 @@ function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, bu
   const pendingTotal = summary.secrets.filter((secret) => !secret.configured).length;
   const claudeKey = "Claude · Tarefas";
   const showClaude = !onlyPending && (searching ? "claude tarefa fire url token contestação inicial".includes(needle) || needle.includes("claude") : active === "all" || active === claudeKey);
-  const nothingFound = !visibleKeys.length && !visibleManaged.length && !showClaude;
+  const integrationsKey = "Integrações";
+  const showIntegrations = !onlyPending && (searching ? "integração integrações api url token serviço".includes(needle) || needle.includes("integra") : active === "all" || active === integrationsKey);
+  const nothingFound = !visibleKeys.length && !visibleManaged.length && !showClaude && !showIntegrations;
   return <div className="api-hub-content"><section className="api-hub-panel"><header><div><span className="eyebrow">Proteção</span><h2>Secrets por integração</h2><p>Escolha uma categoria abaixo ou busque pelo nome. Os valores são cifrados no banco e aplicados em tempo real.</p></div><div style={{ display: "flex", gap: 8 }}><button className="outline" type="button" onClick={onImport} disabled={importBusy}>{importBusy ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />} Importar do Worker</button><button className="primary" type="button" onClick={onNew}><Plus size={15} /> Novo secret</button></div></header>
     <div className="api-hub-cats" role="tablist" aria-label="Categorias de secrets">
       <button type="button" role="tab" aria-selected={!searching && !onlyPending && active === "all"} className={`api-hub-cat${!searching && !onlyPending && active === "all" ? " active" : ""}`} onClick={() => { setSelected("all"); setQuery(""); setOnlyPending(false); }}>
@@ -683,6 +692,10 @@ function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, bu
         <span className="api-hub-cat-icon"><Wifi size={18} /></span>
         <span className="api-hub-cat-text"><strong>{managedKey}</strong><small>{managedInstances.length} cadastrada(s)</small></span>
       </button>}
+      <button type="button" role="tab" aria-selected={!searching && !onlyPending && active === integrationsKey} className={`api-hub-cat${!searching && !onlyPending && active === integrationsKey ? " active" : ""}`} onClick={() => { setSelected(integrationsKey); setQuery(""); setOnlyPending(false); }}>
+        <span className="api-hub-cat-icon"><Globe size={18} /></span>
+        <span className="api-hub-cat-text"><strong>{integrationsKey}</strong><small>Cadastre qualquer API</small></span>
+      </button>
       <button type="button" role="tab" aria-selected={!searching && !onlyPending && active === claudeKey} className={`api-hub-cat${!searching && !onlyPending && active === claudeKey ? " active" : ""}`} onClick={() => { setSelected(claudeKey); setQuery(""); setOnlyPending(false); }}>
         <span className="api-hub-cat-icon"><Sparkles size={18} /></span>
         <span className="api-hub-cat-text"><strong>{claudeKey}</strong><small>Contestação e Inicial</small></span>
@@ -710,6 +723,7 @@ function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, bu
         <div className="api-hub-secret-grid">{bucket.map((secret) => <SecretCard key={secret.name} secret={secret} onSave={onSave} onDelete={onDelete} busy={busyName === secret.name} />)}</div>
       </div>;
     })}
+    {showIntegrations && <IntegrationsSection onCopy={onCopy} />}
     {showClaude && <div className="api-hub-secret-section">
       <div className="api-hub-secret-section-heading">
         <div><h3>{claudeKey}</h3><small>Cada agente dispara a própria tarefa do Claude, na sua assinatura</small></div>
@@ -865,12 +879,4 @@ function SecretCard({ secret, onSave, onDelete, busy }: {
       {secret.source === "database" && <button className="api-hub-icon-button danger" type="button" onClick={() => onDelete(secret)} disabled={busy} aria-label={`Remover ${secret.label}`} title="Remover valor salvo (volta ao fallback do Worker se existir)"><Trash2 size={14} /></button>}
     </div>) : <small className="api-hub-secret-readonly">Somente leitura — altere este valor nos secrets do Worker.</small>}
   </form>;
-}
-
-function WebhooksTab({ instances, onCopy }: { instances: ApiHubInstance[]; onCopy: (value: string, label: string) => void }) {
-  return <div className="api-hub-content"><section className="api-hub-panel"><header><div><span className="eyebrow">Entrada de eventos</span><h2>Webhooks por instância</h2><p>Use a URL correspondente ao aparelho que enviará os eventos para o Karrer.</p></div><Webhook size={24} /></header><div className="api-hub-webhook-list">{instances.filter((instance) => instance.managed).map((instance) => <div className="api-hub-webhook-row" key={instance.id}><div><strong>{instance.name}</strong><small>{instance.webhookUrl ? "URL protegida por chave individual" : "URL indisponível até provisionar a chave de cifragem"}</small></div>{instance.webhookUrl ? <button className="outline" type="button" onClick={() => onCopy(instance.webhookUrl!, "Webhook URL")}><Copy size={15} /> Copiar URL</button> : <span className="api-hub-badge warning">Indisponível</span>}</div>)}{!instances.some((instance) => instance.managed) && <div className="api-hub-empty"><Webhook size={28} /><span>Nenhum webhook gerenciado pelo API Hub.</span><small>A instância principal antiga continua usando o endpoint legado configurado no Worker.</small></div>}</div></section></div>;
-}
-
-function DocsTab() {
-  return <div className="api-hub-content"><section className="api-hub-panel api-hub-docs"><header><div><span className="eyebrow">Operação</span><h2>Como funciona</h2><p>Fluxo seguro para conectar e acompanhar as integrações do Karrer.</p></div><BookOpen size={24} /></header><div className="api-hub-doc-grid"><article><QrCode size={20} /><h3>1. QR Code</h3><p>Cadastre uma instância existente e solicite o QR Code. A leitura é feita no WhatsApp do aparelho que será conectado.</p></article><article><ShieldCheck size={20} /><h3>2. Credenciais</h3><p>O token da instância é cifrado no banco. O monitor exibe apenas identificação, status e metadados operacionais.</p></article><article><Webhook size={20} /><h3>3. Webhook</h3><p>Cada instância recebe uma URL com chave individual. O endpoint valida a chave antes de processar mensagens e eventos.</p></article><article><Code2 size={20} /><h3>4. Compatibilidade</h3><p>A instância principal antiga permanece disponível como legado, preservando o chat e os envios existentes.</p></article></div></section><section className="api-hub-panel api-hub-docs"><header><div><span className="eyebrow">Fuso operacional</span><h2>Manaus / Brasil</h2><p>Os horários exibidos no API Hub seguem America/Manaus.</p></div><Cable size={24} /></header><p className="api-hub-doc-copy">A agenda, o Google Calendar e os relatórios existentes não são alterados por esta tela. A integração nova é isolada e só compartilha a infraestrutura já autenticada do Worker.</p></section></div>;
 }

@@ -1,3 +1,11 @@
+## 6/12/2026 (12) — API Hub premium + integrações cadastráveis pela tela (LOCAL, aguardando autorização de publicação)
+
+Pedido do responsável: Secrets, Monitor, Diagnóstico, MCP, Docs e Webhooks mais premium (Montserrat, cartões organizados, ícones, texto formatado) e poder cadastrar integração/secret novo pela interface sem depender de código.
+- Visual: src/client/api-hub-premium.css (camada sobre api-hub.css/api-hub-dark.css; tokens do tema, claro/escuro, mobile). InstanceCard com ícones no lugar de emojis. McpTab reescrita (3 conectores com endereço copiável, passos numerados, ferramentas por conector). ApiHubDocs.tsx: Docs e Webhooks novos (tabela de rotas de entrada, fluxo dos agentes, boas práticas).
+- Integrações: migration 0102 (api_hub_integrations); src/worker/api-hub-integrations.ts (https público apenas, token/extras cifrados em api_hub_secrets, teste ao salvar com status ok/auth/warn/fail, getIntegration(env, slug) para código e agentes); rotas /api/api-hub/integrations (GET/POST/PUT/DELETE/test); UI ApiHubIntegrations.tsx dentro de Secrets (categoria Integrações). Limite honesto: o sistema guarda, cifra, testa e entrega a integração pronta; usar numa funcionalidade nova ainda exige código.
+- Testes: vitest, tsc, Playwright (api-hub-premium, api-hub-integrations, categorias, MCP) ok.
+- Próximo: pergunta de publicação (migration 0102 + deploy + commit), conferir no site real.
+
 ## 6/12/2026 (11) — Correções após o teste do responsável (inicial)
 
 - Falha MINHA: o formulário da tarefa na tela da inicial gravava na tarefa da CONTESTAÇÃO (ClaudeTaskIfMissing sem endpoint); o cadastro de 6/12 15:02Z da contestação foi sobrescrito. Correção: registro movido para user_initial_triggers e removido de user_claude_triggers; a contestação ficou sem tarefa e o responsável recadastrou o token dela.

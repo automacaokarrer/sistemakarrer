@@ -387,7 +387,7 @@ async function restoreRow(env: AppEnv, row: ApiHubSecretRow | null, name: string
     .bind(row.integration, row.label, row.description, row.valueCiphertext, row.createdBy, row.updatedBy, row.verifiedAt, row.verifiedBy, row.createdAt, row.updatedAt, name).run();
 }
 
-async function persistApiHubSecret(env: AppEnv, user: SessionUser | null, input: {
+export async function persistApiHubSecret(env: AppEnv, user: SessionUser | null, input: {
   name: string;
   integration: string;
   label: string;

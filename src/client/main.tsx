@@ -15,6 +15,7 @@ import "./initial-agent.css";
 import "./publication-cards-v2.css";
 import "./api-hub.css";
 import "./api-hub-dark.css";
+import "./api-hub-premium.css";
 import "./task-status-colors.css";
 import "./message-task-done.css";
 import "./tasks-v2.css";

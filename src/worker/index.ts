@@ -255,6 +255,16 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "GET" && pathname === "/api/api-hub/events") return getApiHubEvents(env, url);
   if (method === "GET" && pathname === "/api/api-hub/zapi/instances") return listApiHubInstances(env);
   if (method === "POST" && pathname === "/api/api-hub/zapi/instances") return createApiHubInstance(request, env, user);
+  if (pathname === "/api/api-hub/integrations" || pathname.startsWith("/api/api-hub/integrations/")) {
+    const integrations = await import("./api-hub-integrations");
+    if (pathname === "/api/api-hub/integrations" && method === "GET") return integrations.listIntegrations(env);
+    if (pathname === "/api/api-hub/integrations" && method === "POST") return integrations.saveIntegration(request, env, user);
+    const integrationTest = routeMatch(pathname, /^\/api\/api-hub\/integrations\/([^/]+)\/test$/);
+    if (integrationTest && method === "POST") return integrations.testIntegrationById(env, user, decodeURIComponent(integrationTest[1]));
+    const integration = routeMatch(pathname, /^\/api\/api-hub\/integrations\/([^/]+)$/);
+    if (integration && method === "PUT") return integrations.saveIntegration(request, env, user, decodeURIComponent(integration[1]));
+    if (integration && method === "DELETE") return integrations.deleteIntegration(env, user, decodeURIComponent(integration[1]));
+  }
   if (method === "POST" && pathname === "/api/api-hub/secrets") return saveApiHubSecret(request, env, user);
   if (method === "POST" && pathname === "/api/api-hub/secrets/import-env") return importApiHubEnvSecrets(env, user);
   const apiHubSecretReveal = routeMatch(pathname, /^\/api\/api-hub\/secrets\/([^/]+)\/reveal$/);

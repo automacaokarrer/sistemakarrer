@@ -1,4 +1,4 @@
-import { Bot, Code2, Copy, LoaderCircle, PlugZap, ShieldCheck, Trash2, UserRound } from "lucide-react";
+import { Bot, Code2, Copy, FileText, LoaderCircle, PlugZap, Scale, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import "./mcp.css";
@@ -62,66 +62,95 @@ export function McpTab({ onCopy }: { onCopy: (value: string, label: string) => v
   }
 
   const url = info?.serverUrl ?? "";
+  const base = url.replace(/\/mcp\/?$/, "");
+  const connectors = [
+    { name: "Karrer Atendimento", tag: "Geral", url, icon: <PlugZap size={14} />, what: "Intimações, processos, prazos, equipe, números comerciais e relatórios. Para uso do dia a dia no Claude e no Codex." },
+    { name: "Karrer Contestação", tag: "Restrito", url: base ? `${base}/mcp/contestacao` : "", icon: <Scale size={14} />, what: "Só as ferramentas da contestação. É o conector da tarefa na nuvem do Claude que o botão Gerar dispara." },
+    { name: "Karrer Inicial", tag: "Restrito", url: base ? `${base}/mcp/inicial` : "", icon: <FileText size={14} />, what: "Só as ferramentas da inicial de venda casada: ler os documentos do caso e gravar os dados. Conector da tarefa do agente." },
+  ];
   const codexConfig = `[mcp_servers.karrer]\nurl = "${url}"`;
   return <div className="api-hub-content mcp-tab">
     <section className="api-hub-panel">
-      <header><div><span className="eyebrow">Extensibilidade</span><h2>MCP — conectar Claude e Codex</h2><p>O Claude e o Codex entram no CRM com a conta de quem autorizar, no navegador. Cada pessoa autoriza com o próprio usuário e o acesso segue as permissões dela.</p></div><PlugZap size={24} /></header>
-      <div className="mcp-url-row"><div><small>Endereço do servidor MCP</small><code>{url || "carregando…"}</code></div><button className="outline" type="button" disabled={!url} onClick={() => onCopy(url, "Endereço MCP")}><Copy size={14} /> Copiar</button></div>
+      <header><div><span className="eyebrow">Extensibilidade</span><h2>MCP — conectar Claude e Codex</h2><p>O Claude e o Codex entram no CRM com a conta de quem autorizar, no navegador. Cada pessoa autoriza com o próprio usuário e o acesso segue as permissões dela. Os conectores restritos servem só às tarefas dos agentes.</p></div><PlugZap size={24} /></header>
+      <div className="mcp-url-row"><div><small>Endereço do servidor MCP (conector geral)</small><code>{url || "carregando…"}</code></div><button className="outline" type="button" disabled={!url} onClick={() => onCopy(url, "Endereço MCP")}><Copy size={14} /> Copiar</button></div>
       {error && <p className="mcp-error" role="alert">{error}</p>}
+      <div className="mcp-grid" aria-label="Conectores do CRM">
+        {connectors.map((connector) => <article className="mcp-connector" key={connector.name}>
+          <span className="mcp-tag">{connector.tag}</span>
+          <h3>{connector.name}</h3>
+          <p>{connector.what}</p>
+          <code>{connector.url || "carregando…"}</code>
+          <button className="outline" type="button" disabled={!connector.url} onClick={() => onCopy(connector.url, `Endereço ${connector.name}`)}><Copy size={14} /> Copiar endereço</button>
+        </article>)}
+      </div>
     </section>
 
     <section className="api-hub-panel">
-      <header><div><span className="eyebrow">Claude</span><h2>Conectar o Claude</h2><p>Basta fazer uma vez por conta do Claude.</p></div><Bot size={24} /></header>
+      <header><div><span className="eyebrow">Claude</span><h2>Conectar o Claude</h2><p>Faça uma vez por conector e por conta do Claude.</p></div><Bot size={24} /></header>
       <ol className="mcp-steps">
         <li>No Claude (claude.ai ou aplicativo), abra <strong>Configurações → Conectores → Adicionar conector personalizado</strong>.</li>
-        <li>Dê o nome <strong>Karrer Atendimento</strong> e cole o endereço acima.</li>
+        <li>Dê o nome do conector (por exemplo, <strong>Karrer Atendimento</strong>) e cole o endereço correspondente de um dos cartões acima.</li>
         <li>Clique em <strong>Conectar</strong>. O navegador abre o login do Karrer: entre com o seu usuário e clique em <strong>Autorizar</strong>.</li>
-        <li>Pronto: o conector aparece na lista abaixo. Em planos de equipe, quem usa a mesma conta do Claude usa a conexão de quem autorizou, com as permissões dessa pessoa.</li>
+        <li>Para os conectores dos agentes (Contestação e Inicial), ligue <strong>Permitir ações</strong> na conexão abaixo: sem isso o Claude não consegue gravar o resultado no sistema.</li>
+        <li>Para o botão Gerar, crie a tarefa na nuvem do Claude só com o conector do agente, ative o gatilho <strong>API</strong> e cadastre a Fire URL e o token em <strong>Secrets → Claude · Tarefas</strong>.</li>
       </ol>
     </section>
 
     <section className="api-hub-panel">
       <header><div><span className="eyebrow">Codex</span><h2>Conectar o Codex</h2><p>Adicione o servidor ao arquivo de configuração e faça o login pelo navegador.</p></div><Code2 size={24} /></header>
-      <ol className="mcp-steps">
-        <li>No arquivo <code>~/.codex/config.toml</code>, inclua:</li>
-      </ol>
+      <ol className="mcp-steps"><li>No arquivo <code>~/.codex/config.toml</code>, inclua o trecho abaixo.</li></ol>
       <div className="mcp-code"><pre>{codexConfig}</pre><button className="outline" type="button" disabled={!url} onClick={() => onCopy(codexConfig, "Configuração do Codex")}><Copy size={14} /> Copiar</button></div>
-      <ol className="mcp-steps" start={2}>
-        <li>Rode <code>codex mcp login karrer</code>. O navegador abre o login do Karrer; autorize com o seu usuário.</li>
-      </ol>
+      <ol className="mcp-steps" style={{ counterReset: "step 1" }}><li>Rode <code>codex mcp login karrer</code>. O navegador abre o login do Karrer; autorize com o seu usuário.</li></ol>
       <p className="mcp-note">Consulte a <a href="https://developers.openai.com/codex/mcp" target="_blank" rel="noreferrer">documentação do Codex</a> se a sua versão usar outro formato.</p>
     </section>
 
     <section className="api-hub-panel">
-      <header><div><span className="eyebrow">Acessos</span><h2>Conexões ativas</h2><p>{info?.isAdmin ? "Como administrador, você vê e pode alterar as conexões de todos." : "Você vê e pode alterar as suas conexões."} «Ações» vêm desligadas: só com elas ligadas o Claude consegue sugerir prazos e distribuir tarefas.</p></div><ShieldCheck size={24} /></header>
+      <header><div><span className="eyebrow">Acessos</span><h2>Conexões ativas</h2><p>{info?.isAdmin ? "Como administrador, você vê e pode alterar as conexões de todos." : "Você vê e pode alterar as suas conexões."} «Ações» vêm desligadas: só com elas ligadas o Claude consegue sugerir prazos, distribuir tarefas e gravar o resultado dos agentes.</p></div><ShieldCheck size={24} /></header>
       {!info ? <p className="mcp-note"><LoaderCircle className="spin" size={14} /> Carregando…</p> : info.connections.length === 0 ? <p className="mcp-note">Nenhuma conexão ativa ainda.</p> :
         <ul className="mcp-connections">{info.connections.map((connection) => <li key={connection.id}>
           <UserRound size={18} />
           <span><strong>{connection.clientName}</strong><small>{connection.userName}{connection.mine ? " (você)" : ""} · conectado em {dateLabel(connection.createdAt)} · último uso: {dateLabel(connection.lastUsedAt)}</small></span>
-          <button className={`outline mcp-actions-toggle${connection.allowActions ? " on" : ""}`} type="button" aria-pressed={connection.allowActions} disabled={busyId === connection.id} onClick={() => void toggleActions(connection)} title="Permite sugerir prazos e distribuir tarefas (sempre com prévia e autorização)">{connection.allowActions ? "Ações: ligadas" : "Ações: desligadas"}</button>
+          <button className={`outline mcp-actions-toggle${connection.allowActions ? " on" : ""}`} type="button" aria-pressed={connection.allowActions} disabled={busyId === connection.id} onClick={() => void toggleActions(connection)} title="Permite sugerir prazos, distribuir tarefas e gravar o resultado dos agentes (sempre com prévia e autorização)">{connection.allowActions ? "Ações: ligadas" : "Ações: desligadas"}</button>
           <button className="outline danger" type="button" disabled={busyId === connection.id} onClick={() => void revoke(connection)}><Trash2 size={14} /> Revogar</button>
         </li>)}</ul>}
     </section>
 
     <section className="api-hub-panel">
-      <header><div><span className="eyebrow">Tarefa diária</span><h2>Leitura das intimações e relatório à Dra. Kariny</h2><p>Cole este roteiro em uma tarefa agendada do Claude (todos os dias, 18h de Manaus) com o conector Karrer ativo.</p></div><Bot size={24} /></header>
+      <header><div><span className="eyebrow">Tarefa diária</span><h2>Leitura das intimações e relatório à Dra. Kariny</h2><p>Cole este roteiro em uma tarefa agendada do Claude (todos os dias, 18h de Manaus) com o conector Karrer Atendimento ativo.</p></div><Bot size={24} /></header>
       <div className="mcp-code"><pre>{DAILY_PROMPT}</pre><button className="outline" type="button" onClick={() => onCopy(DAILY_PROMPT, "Roteiro da tarefa diária")}><Copy size={14} /> Copiar roteiro</button></div>
       <h3 className="mcp-subtitle">Análise de intimação e distribuição de tarefas</h3>
       <div className="mcp-code"><pre>{ANALYSIS_PROMPT}</pre><button className="outline" type="button" onClick={() => onCopy(ANALYSIS_PROMPT, "Roteiro de análise")}><Copy size={14} /> Copiar roteiro</button></div>
-      <h3 className="mcp-subtitle">Ferramentas disponíveis</h3>
+    </section>
+
+    <section className="api-hub-panel">
+      <header><div><span className="eyebrow">Referência</span><h2>Ferramentas disponíveis</h2><p>O que o Claude consegue fazer em cada conector.</p></div><Code2 size={24} /></header>
+      <h3 className="mcp-subtitle" style={{ marginTop: 0 }}>Karrer Atendimento (geral)</h3>
       <ul className="mcp-tools">
-        <li><code>intimacoes_do_dia</code> — intimações do dia ordenadas por urgência, com resumo, prazos e texto.</li>
-        <li><code>buscar_intimacoes</code> — busca por CNJ, trecho do texto, período, não lidas, criminais ou sem processo.</li>
-        <li><code>ler_intimacao</code> — teor completo, todos os prazos e processo vinculado.</li>
-        <li><code>consultar_processo</code> — processos cadastrados por CNJ, código ou nome.</li>
-        <li><code>calcular_prazo</code> — calcula prazo legal e metas pelas regras do sistema (feriados e dias úteis).</li>
-        <li><code>consultar_djen_processo</code> — consulta ao vivo no DJEN as comunicações de um processo (somente leitura).</li>
-        <li><code>listar_equipe</code> — pessoas ativas para escolher o responsável de cada tarefa.</li>
-        <li><code>sugerir_prazo</code> — registra o prazo lido na decisão do juiz como sugestão para validação (exige Ações ligadas).</li>
-        <li><code>propor_distribuicao_de_tarefas</code> e <code>executar_distribuicao_de_tarefas</code> — prévia e execução em 2 passos, só com autorização da Dra. Kariny; vincula ao processo e avisa no chat interno (exige Ações ligadas).</li>
-        <li><code>enviar_relatorio_whatsapp</code> — envia o relatório somente à Dra. Kariny (máx. 5 por dia por usuário, sem repetir o mesmo texto).</li>
+        <li><code>intimacoes_do_dia</code> — intimações do dia por urgência, com resumo, prazos e texto.</li>
+        <li><code>buscar_intimacoes</code> — busca por CNJ, trecho, período, não lidas, criminais ou sem processo.</li>
+        <li><code>ler_intimacao</code> e <code>ler_intimacoes</code> — teor completo, prazos e processo vinculado.</li>
+        <li><code>consultar_processo</code> e <code>consultar_djen_processo</code> — processos do sistema e consulta ao vivo no DJEN (somente leitura).</li>
+        <li><code>calcular_prazo</code> — prazo legal e metas pelas regras do sistema (feriados e dias úteis).</li>
+        <li><code>listar_equipe</code>, <code>tarefas_equipe</code>, <code>processos_parados</code>, <code>fases_clientes</code> e <code>juridico_encaminhamentos</code> — visão do escritório, somente leitura.</li>
+        <li><code>numeros_comerciais</code> — leads, tráfego, contratos fechados e funil por período.</li>
+        <li><code>sugerir_prazo</code> — registra o prazo como sugestão para validação (exige Ações).</li>
+        <li><code>propor_distribuicao_de_tarefas</code> e <code>executar_distribuicao_de_tarefas</code> — prévia e execução em 2 passos, com autorização da Dra. Kariny (exige Ações).</li>
+        <li><code>enviar_relatorio_whatsapp</code> — relatório somente à Dra. Kariny (máx. 5 por dia por usuário, sem repetir o texto).</li>
       </ul>
-      <p className="mcp-note">Sem «Ações» ligadas o MCP não altera nada. Com elas, só sugere prazos (validados por advogado) e cria tarefas após autorização. Nunca envia mensagens a clientes. Toda chamada fica registrada na auditoria.</p>
+      <h3 className="mcp-subtitle">Karrer Inicial (restrito)</h3>
+      <ul className="mcp-tools">
+        <li><code>inicial_casos</code> — casos e arquivos aguardando leitura.</li>
+        <li><code>inicial_ler_arquivo</code> — texto e imagem das páginas do caso (até 6 com imagem, até 20 só texto).</li>
+        <li><code>inicial_salvar_dados</code> — dados do cliente, banco, contratos e recortes; uma petição por banco (exige Ações).</li>
+      </ul>
+      <h3 className="mcp-subtitle">Karrer Contestação (restrito)</h3>
+      <ul className="mcp-tools">
+        <li><code>contestacao_casos</code> e <code>contestacao_ler_arquivo</code> — casos e documentos do processo.</li>
+        <li><code>contestacao_instrucoes</code> e <code>contestacao_ler_modelo</code> — regras e modelos do escritório.</li>
+        <li><code>contestacao_salvar_peca</code> — grava a peça inteira para pré-visualização e aprovação (exige Ações).</li>
+        <li><code>contestacao_salvar_dados</code>, <code>contestacao_dados_minuta</code>, <code>contestacao_salvar_minuta</code>, <code>contestacao_teses</code> e <code>contestacao_salvar_tese</code> — fluxo por dados e biblioteca de teses.</li>
+      </ul>
+      <p className="mcp-note">Sem «Ações» ligadas o MCP não altera nada. Com elas, só sugere prazos (validados por advogado), cria tarefas após autorização e grava o resultado dos agentes. Nunca envia mensagens a clientes. Toda chamada fica registrada na auditoria.</p>
     </section>
   </div>;
 }
