@@ -1301,20 +1301,45 @@ export async function markPublicationRead(request: Request, env: AppEnv, user: S
   return json({ ok: true, status: next });
 }
 
+const MEASURE_LABELS: Record<string, string> = {
+  petition: "Petição protocolada", appeal: "Recurso interposto", manifestation: "Manifestação nos autos", defense: "Contestação / defesa", compliance: "Cumprimento de determinação",
+  hearing: "Audiência / diligência", client_contact: "Contato com o cliente ou a parte", documents: "Juntada de documentos", acknowledgement: "Apenas ciência, sem providência", other: "Outra providência",
+};
+const COMPLETE_STATUSES: Record<string, PublicationOperationalStatus> = {
+  completed: "completed", action_done: "action_done", action_started: "action_started", awaiting_documents: "awaiting_documents", awaiting_guidance: "awaiting_guidance", acknowledged_no_action: "acknowledged_no_action",
+};
+const PROTOCOL_SYSTEMS = new Set(["PJe", "Projudi", "e-SAJ", "SEEU", "Outro"]);
+
+/** Registra a providência (que também cobre a antiga "ciência"): o que foi feito, situação da demanda, protocolo e retorno. */
 export async function completePublication(request: Request, env: AppEnv, user: SessionUser, publicationId: string): Promise<Response> {
   await assertAccess(env, user, publicationId);
-  const input = await readJson<{ whatWasDone?: unknown; doneAt?: unknown; protocolStatus?: unknown; protocolNumber?: unknown; protocolDate?: unknown; resolved?: unknown }>(request);
-  const whatWasDone = cleanText(input.whatWasDone, 4000, true)!;
+  const input = await readJson<{ whatWasDone?: unknown; doneAt?: unknown; protocolStatus?: unknown; protocolNumber?: unknown; protocolDate?: unknown; resolved?: unknown; situation?: unknown; measureType?: unknown; returnReceived?: unknown; nextStep?: unknown; followUpOn?: unknown; protocolSystem?: unknown; proofAttached?: unknown }>(request);
+  const requestedSituation = typeof input.situation === "string" ? input.situation : "";
+  if (requestedSituation && !COMPLETE_STATUSES[requestedSituation]) throw new HttpError("Situação da demanda inválida.", 422);
+  const next: PublicationOperationalStatus = requestedSituation ? COMPLETE_STATUSES[requestedSituation] : input.resolved === true ? "completed" : "action_done";
+  const acknowledgement = next === "acknowledged_no_action";
+  const typed = cleanText(input.whatWasDone, 4000, !acknowledgement);
+  const whatWasDone = typed ?? "Ciência registrada, sem providência necessária.";
   const doneAt = cleanText(input.doneAt, 80, true)!;
   const protocolStatus = input.protocolStatus === "yes" || input.protocolStatus === "no" || input.protocolStatus === "not_applicable" ? input.protocolStatus : null;
   if (!protocolStatus) throw new HttpError("Informe se houve protocolo.", 422);
   const protocolNumber = cleanText(input.protocolNumber, 200);
   const protocolDate = dateOnly(input.protocolDate);
   if (protocolStatus === "yes" && (!protocolNumber || !protocolDate)) throw new HttpError("Informe número e data do protocolo.", 422);
-  const resolved = input.resolved === true;
-  await env.DB.prepare("UPDATE judicial_publications SET operational_status = ?1, updated_at = ?2 WHERE id = ?3").bind(resolved ? "completed" : "action_done", now(), publicationId).run();
-  await recordAction(env, user, publicationId, "completed", { whatWasDone, doneAt, protocolStatus, protocolNumber, protocolDate, situation: resolved ? "completed" : "action_done" });
-  return json({ ok: true, status: resolved ? "completed" : "action_done" });
+  const measure = typeof input.measureType === "string" ? MEASURE_LABELS[input.measureType] : undefined;
+  const followUpOn = dateOnly(input.followUpOn);
+  const details: string[] = [];
+  if (measure) details.push(`Tipo de providência: ${measure}.`);
+  const returned = cleanText(input.returnReceived, 2000);
+  if (returned) details.push(`Retorno recebido: ${returned}`);
+  const nextStep = cleanText(input.nextStep, 2000);
+  if (nextStep) details.push(`Próximo passo: ${nextStep}`);
+  if (followUpOn) details.push(`Acompanhar em ${followUpOn.split("-").reverse().join("/")}.`);
+  if (protocolStatus === "yes" && typeof input.protocolSystem === "string" && PROTOCOL_SYSTEMS.has(input.protocolSystem)) details.push(`Sistema do protocolo: ${input.protocolSystem}.`);
+  if (protocolStatus === "yes" && input.proofAttached === true) details.push("Comprovante de protocolo anexado ao processo.");
+  await env.DB.prepare("UPDATE judicial_publications SET operational_status = ?1, last_consulted_at = ?2, updated_at = ?2 WHERE id = ?3").bind(next, now(), publicationId).run();
+  await recordAction(env, user, publicationId, "completed", { whatWasDone, doneAt, protocolStatus, protocolNumber, protocolDate, situation: next, observation: details.length ? details.join(" ") : undefined });
+  return json({ ok: true, status: next });
 }
 
 export async function validatePublicationDeadline(request: Request, env: AppEnv, user: SessionUser, publicationId: string, deadlineId: string): Promise<Response> {

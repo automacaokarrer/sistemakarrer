@@ -103,9 +103,9 @@ export function firstContentSentence(text: string, fallback = ""): string {
   return (fallback || body).slice(0, 500);
 }
 
-const STRONG_MARKER = /(dispositivo\s*[:\-–]?|ante o exposto|diante do exposto|pelo exposto|isto posto|pelas raz[oõ]es)/;
+const STRONG_MARKER = /(\bdispositivo\b(?!s)\s*[:\-–]?|ante o exposto|diante do exposto|pelo exposto|isto posto|pelas raz[oõ]es)/;
 
-const DISPOSITIVE = /(dispositivo\s*[:\-–]?|ante o exposto|diante do exposto|pelo exposto|isto posto|pelas raz[oõ]es|julgo\s|conhe[cç]o d[oe]|nego provimento|dou provimento|nego seguimento|defiro|indefiro|homologo|declaro extint[ao]|extingo|julgo extint[ao]|determino\s)/i;
+const DISPOSITIVE = /(\bdispositivo\b(?!s)\s*[:\-–]?|ante o exposto|diante do exposto|pelo exposto|isto posto|pelas raz[oõ]es|julgo\s|conhe[cç]o d[oe]|nego provimento|dou provimento|nego seguimento|defiro|indefiro|homologo|declaro extint[ao]|extingo|julgo extint[ao]|determino\s)/i;
 
 /** Trecho do dispositivo/decisão (o que foi efetivamente decidido), sem cabeçalho nem assinatura. */
 export function extractDispositivo(text: string): string | null {

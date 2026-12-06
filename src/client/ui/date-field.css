@@ -1,0 +1,44 @@
+/* Calendário e hora próprios: seguem o tema (claro e escuro) e a fonte Montserrat. */
+.df-root { position: relative; }
+.df-hidden { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.df-trigger { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 0 14px; border: 1px solid var(--theme-border-strong); border-radius: 13px; background: var(--theme-control); color: var(--theme-text-muted); font: 500 13px "Montserrat", system-ui, sans-serif; text-align: left; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.df-trigger svg { flex: none; color: var(--theme-accent); }
+.df-trigger span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.df-trigger strong { color: var(--theme-text-strong); font-weight: 700; letter-spacing: .01em; }
+.df-trigger em { color: var(--theme-text-muted); font-size: 11.5px; font-style: normal; text-transform: capitalize; }
+.df-trigger:hover, .df-trigger.open { border-color: var(--theme-accent); }
+.df-trigger.open { box-shadow: 0 0 0 3px color-mix(in srgb, var(--theme-accent) 22%, transparent); }
+.df-trigger:focus-visible { outline: 2px solid color-mix(in srgb, var(--theme-accent) 60%, transparent); outline-offset: 2px; }
+
+.df-pop { position: fixed; z-index: 2000; width: 304px; max-width: calc(100vw - 32px); padding: 14px; border: 1px solid var(--theme-border-strong); border-radius: 18px; background: var(--theme-surface-raised); box-shadow: 0 28px 60px -20px var(--theme-shadow), 0 0 0 1px color-mix(in srgb, var(--theme-accent) 14%, transparent); font-family: "Montserrat", system-ui, sans-serif; animation: df-in .16s ease; }
+@keyframes df-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+.df-pop header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.df-pop header strong { color: var(--theme-text-strong); font-size: 14px; font-weight: 700; text-transform: capitalize; }
+.df-pop header strong span { color: var(--theme-accent); font-weight: 700; }
+.df-nav { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--theme-border); border-radius: 10px; background: var(--theme-control); color: var(--theme-text); cursor: pointer; }
+.df-nav:hover { border-color: var(--theme-accent); background: var(--theme-control-hover); }
+.df-week, .df-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.df-week span { padding: 4px 0 6px; color: var(--theme-text-faint); font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-align: center; }
+.df-day { aspect-ratio: 1; display: grid; place-items: center; border: 1px solid transparent; border-radius: 11px; background: transparent; color: var(--theme-text-strong); font: 600 12.5px "Montserrat", system-ui, sans-serif; cursor: pointer; transition: background .12s, border-color .12s; }
+.df-day:hover:not(:disabled) { background: var(--theme-control-hover); border-color: var(--theme-border-strong); }
+.df-day.outside { color: var(--theme-text-faint); font-weight: 500; }
+.df-day.today { border-color: color-mix(in srgb, var(--theme-accent) 70%, transparent); }
+.df-day.selected { border-color: transparent; background: linear-gradient(135deg, #f0cf86, #c9972f); color: #2b1f08; font-weight: 800; box-shadow: 0 8px 18px -8px #c9972f; }
+.df-day:disabled { opacity: .3; cursor: not-allowed; }
+.df-pop footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--theme-border); }
+.df-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 12px; border: 1px solid var(--theme-border-strong); border-radius: 999px; background: var(--theme-control); color: var(--theme-text); font: 700 11.5px "Montserrat", system-ui, sans-serif; cursor: pointer; }
+.df-chip:hover:not(:disabled) { border-color: var(--theme-accent); }
+.df-chip.clear { color: #d64545; }
+.df-chip:disabled { opacity: .4; cursor: not-allowed; }
+
+.tf-root { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 12px; border: 1px solid var(--theme-border-strong); border-radius: 13px; background: var(--theme-control); color: var(--theme-text-muted); }
+.tf-root svg { flex: none; color: var(--theme-accent); }
+.tf-root input { width: 38px; min-height: 0; height: 34px; padding: 0; border: 1px solid var(--theme-border); border-radius: 9px; background: var(--theme-surface); color: var(--theme-text-strong); font: 700 14px "Montserrat", system-ui, sans-serif; text-align: center; }
+.tf-root input:focus { outline: 2px solid color-mix(in srgb, var(--theme-accent) 55%, transparent); outline-offset: 1px; }
+.tf-root b { color: var(--theme-text-muted); }
+.tf-root .df-chip { margin-left: auto; }
+.dtf-root { position: relative; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 10px; }
+@media (max-width: 720px) {
+  .dtf-root { grid-template-columns: 1fr; }
+  .df-pop { left: 12px !important; right: 12px; top: auto !important; bottom: 12px; width: auto; max-width: none; }
+}
