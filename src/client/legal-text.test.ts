@@ -6,12 +6,13 @@ describe("texto da intimação formatado", () => {
     expect(legalTextParagraphs("PODER JUDICI&Aacute;RIO &ordf; sess&atilde;o &ndash; Distribui&ccedil;&atilde;o")).toEqual(["PODER JUDICIÁRIO ª sessão – Distribuição"]);
   });
 
-  it("recupera letras perdidas nos casos inequívocos e marca o resto sem símbolos estranhos", () => {
-    const text = legalTextParagraphs("A Secretaria de Distribuiï¿½ï¿½o do Tribunal de Justiï¿½a informa; ï¿½nico; cï¿½digo")[0];
+  it("recupera letras perdidas (léxico geral) e marca só o que não conhece, sem símbolos estranhos", () => {
+    const text = legalTextParagraphs("A Secretaria de Distribuiï¿½ï¿½o do Tribunal de Justiï¿½a informa; ï¿½nico; cï¿½digo; xï¿½yzw")[0];
     expect(text).toContain("Distribuição");
     expect(text).toContain("Justiça");
     expect(text).toContain("único");
-    expect(text).toContain("c[?]digo");
+    expect(text).toContain("código");
+    expect(text).toContain("x[?]yzw"); // fora do léxico: não inventa letra
     expect(text).not.toMatch(/ï¿½|�/);
   });
 
