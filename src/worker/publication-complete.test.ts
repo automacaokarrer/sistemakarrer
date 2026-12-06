@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { extractDispositivo } from "./intimacao-analysis";
-import { completePublication } from "./publications";
+import { completePublication, renormalizeLegacyPublications } from "./publications";
 import type { AppEnv, SessionUser } from "./types";
 
 function setup() {
@@ -56,5 +56,22 @@ describe("dispositivo da decisão", () => {
   it("em ementa de acórdão, tira o rótulo 'E TESE' e o número e corta as listas que vêm depois", () => {
     const text = "I. CASO EM EXAME. II. RAZÕES DE DECIDIR. IV. DISPOSITIVO E TESE 7. Recurso conhecido e parcialmente provido. Tese de julgamento: A interrupção prolongada do fornecimento gera dano moral. _________ Dispositivos relevantes citados: CF/1988, art. 5º.";
     expect(extractDispositivo(text)).toBe("Recurso conhecido e parcialmente provido. Tese de julgamento: A interrupção prolongada do fornecimento gera dano moral.");
+  });
+});
+
+describe("correção em lote do que já está gravado", () => {
+  it("repara letras perdidas e o resumo gravado com o trecho errado, sem depender de trava no banco", async () => {
+    const { sqlite, env } = setup();
+    const r = String.fromCodePoint(0xfffd);
+    const stale = JSON.stringify({ subject: "Sentença / decisão", whatHappened: "s relevantes citados: Código Civil, art. 406.", determination: "s relevantes citados: Código Civil, art. 406.", responsibleLawyer: "Dra. Kariny" });
+    sqlite.prepare("UPDATE judicial_publications SET original_text = ?1, summary_json = ?2 WHERE id = 'pub-1'").run(`A Secretaria informa que foi distribu${r}do o feito. Ementa. Dispositivos relevantes citados: Código Civil, art. 406. Ante o exposto, julgo procedente o pedido.`, stale);
+    await renormalizeLegacyPublications(env);
+    const row = sqlite.prepare("SELECT original_text AS t, summary_json AS s FROM judicial_publications WHERE id = 'pub-1'").get() as { t: string; s: string };
+    expect(row.t).toContain("foi distribuído o feito");
+    expect(row.t).not.toContain(r);
+    const summary = JSON.parse(row.s) as { whatHappened: string; determination: string; responsibleLawyer: string };
+    expect(summary.determination).toMatch(/^Ante o exposto, julgo procedente/);
+    expect(summary.whatHappened).not.toMatch(/^s relevantes/);
+    expect(summary.responsibleLawyer).toBe("Dra. Kariny");
   });
 });

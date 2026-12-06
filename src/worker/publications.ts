@@ -1153,15 +1153,15 @@ export async function publicationsReport(env: AppEnv, user: SessionUser, url: UR
   });
 }
 
-async function renormalizeLegacyPublications(env: AppEnv): Promise<void> {
-  const startedAt = new Date().toISOString();
-  const staleBefore = new Date(Date.now() - 2 * 60_000).toISOString();
-  await env.DB.batch([
-    env.DB.prepare("INSERT OR IGNORE INTO publication_sync_locks (id, sync_id, started_at) VALUES (2, 'renorm', ?1)").bind(startedAt),
-    env.DB.prepare("UPDATE publication_sync_locks SET sync_id = 'renorm', started_at = ?1 WHERE id = 2 AND started_at < ?2").bind(startedAt, staleBefore),
-  ]);
-  const lock = await env.DB.prepare("SELECT started_at AS startedAt FROM publication_sync_locks WHERE id = 2 AND sync_id = 'renorm'").first<{ startedAt: string }>();
-  if (!lock || lock.startedAt !== startedAt) return;
+let renormalizing = false;
+
+/**
+ * Corrige em lotes o que já está gravado (marcação HTML, letras perdidas, resumos antigos). É idempotente, então não precisa de trava no banco:
+ * a tabela publication_sync_locks só aceita o id 1 (da sincronização), e a tentativa de usar o id 2 falhava em silêncio e nada era corrigido.
+ */
+export async function renormalizeLegacyPublications(env: AppEnv): Promise<void> {
+  if (renormalizing) return;
+  renormalizing = true;
   try {
     const rows = await env.DB.prepare("SELECT id, original_text AS originalText FROM judicial_publications WHERE original_text LIKE '%<style%' OR original_text LIKE '%</style>%' OR original_text LIKE '%<script%' OR original_text LIKE '%body{%' OR original_text LIKE '%#div%' OR instr(original_text, char(65533)) > 0 LIMIT 100").all<{ id: string; originalText: string }>();
     for (const row of rows.results ?? []) {
@@ -1180,7 +1180,7 @@ async function renormalizeLegacyPublications(env: AppEnv): Promise<void> {
       await storePublicationAnalysis(env, row.id);
     }
   } finally {
-    await env.DB.prepare("DELETE FROM publication_sync_locks WHERE id = 2 AND sync_id = 'renorm'").run();
+    renormalizing = false;
   }
 }
 
