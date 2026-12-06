@@ -59,5 +59,13 @@ export function ContestationDownloads({ caseTitle, dataReviewed, data, piece }: 
       <button type="button" className="outline" disabled={Boolean(busy)} onClick={() => void download("points")}><Download size={14} /> Pontos a conferir</button>
     </div>
     {message && <p role="status">{message}</p>}
+    {piece && <details className="ct-piece" open><summary>Peça gerada{piece.model ? ` · modelo: ${piece.model}` : ""}</summary>
+      <div className="ct-piece-sheet" tabIndex={0} aria-label="Texto da contestação gerada">{piece.sections.map((section, index) => <article key={index}>
+        {section.titulo && <h3>{section.titulo}</h3>}
+        {section.texto.split(/\n\s*\n/).map((block, position) => block.trim().startsWith(">")
+          ? <blockquote key={position}>{block.replace(/^>\s?/gm, "")}</blockquote>
+          : <p key={position}>{block.replace(/\*\*/g, "")}</p>)}
+      </article>)}</div>
+    </details>}
   </section>;
 }

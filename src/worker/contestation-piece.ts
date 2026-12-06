@@ -57,7 +57,7 @@ export async function mcpPieceInstructions(env: AppEnv): Promise<unknown> {
   return {
     regras: PIECE_RULES,
     modelos: models.map((model) => ({ modelo_id: model.id, nome: model.name, partes: Math.max(1, Math.ceil(model.size / MODEL_PART)) })),
-    aviso: models.length ? null : "Nenhum modelo cadastrado: encerre e informe que é preciso cadastrar os modelos na página Agentes.",
+    aviso: models.length ? null : "Nenhum modelo cadastrado no sistema: use os modelos da skill contestacao-karrer. Se você também não tiver a skill, encerre e avise.",
   };
 }
 

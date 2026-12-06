@@ -232,6 +232,17 @@ export function ContestationAgentPage() {
     finally { setBusy(false); }
   }
 
+  async function cancelWait() {
+    if (!detail) return;
+    setBusy(true); setError("");
+    try {
+      const data = await api<unknown>(`${BASE}/${encodeURIComponent(detail.id)}/generate`, { method: "DELETE" });
+      if (!isCaseDetail(data)) throw new Error("Resposta inesperada ao cancelar.");
+      applyDetail(data, true);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível cancelar a espera."); }
+    finally { setBusy(false); }
+  }
+
   async function copyRequest() {
     try { await navigator.clipboard.writeText(request); setCopied(true); window.setTimeout(() => setCopied(false), 2000); } catch { setError("Não consegui copiar. Selecione o texto e copie manualmente."); }
   }
@@ -249,7 +260,7 @@ export function ContestationAgentPage() {
   const hasData = Boolean(detail && (detail.status === "read" || filled > 0 || (draft?.requests.length ?? 0) > 0));
 
   return <div className="ia-agent ct-agent">
-    <div className="ia-agent-intro"><span className="ia-eyebrow">Ferramenta de defesa</span><h2>Contestação e <em>cálculo</em></h2><p>Suba os documentos do processo e clique em <b>Gerar</b>: o Claude lê tudo e redige a contestação a partir dos modelos do escritório. Você baixa o Word e revisa.</p></div>
+    <div className="ia-agent-intro"><span className="ia-eyebrow">Ferramenta de defesa</span><h2>Contestação e <em>cálculo</em></h2><p>Suba os documentos do processo e clique em <b>Gerar</b>: o Claude lê tudo e redige a contestação com a skill do escritório. Você lê aqui, baixa o Word e revisa.</p></div>
     <ol className="ia-steps" aria-label="Como funciona">
       <li><span>1</span><strong>Suba os documentos</strong><small>Petição inicial, decisões, citação, contrato, relatório financeiro e conversas, em PDF, Word, texto ou foto.</small></li>
       <li><span>2</span><strong>Clique em Gerar</strong><small>O Claude lê os documentos e os modelos e escreve a peça inteira. O cronômetro mostra o andamento.</small></li>
@@ -318,12 +329,13 @@ export function ContestationAgentPage() {
                   <p role="status">{running ? "Enviado ao Claude. Ele está lendo os documentos e redigindo a peça; o Word aparece aqui sozinho (pode levar vários minutos)."
                     : written ? "Contestação pronta. Baixe o Word abaixo para revisar."
                     : detail.generationAt ? "O Claude foi acionado, mas a peça ainda não chegou. Abra o acompanhamento ou gere de novo."
-                    : "Envie os documentos e clique em Gerar: o Claude lê tudo e redige a contestação a partir dos modelos do escritório."}</p>
+                    : "Envie os documentos e clique em Gerar: o Claude lê tudo e redige a contestação com a skill do escritório."}</p>
                   <GenerationTimer startedAt={detail.generationAt} finishedAt={detail.pieceAt} running={running} />
                   {stalled && <p role="alert" className="ct-slow">Esta geração expirou sem entregar a peça (mais de 30 minutos). Pode ter faltado cota no plano do Claude: confira no acompanhamento antes de gerar de novo.</p>}
                   {detail.generationUrl && <a href={detail.generationUrl} target="_blank" rel="noreferrer">Acompanhar no Claude</a>}</div>
                   <div className="ia-claude-actions">
                     <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written ? "Gerar de novo" : "Gerar"}</button>
+                    {running && <button type="button" className="outline" disabled={busy} onClick={() => void cancelWait()}>Cancelar espera</button>}
                   </div></>;
               })()}
             </div>

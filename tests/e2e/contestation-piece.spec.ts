@@ -26,6 +26,8 @@ test("contestação pronta: baixa o Word da peça inteira e cadastra modelos", a
   await expect(ready).toContainText("Contestação pronta");
   await expect(page.getByRole("timer")).toContainText("Gerado em 00:01");
   await expect(page.locator(".ct-details")).toHaveCount(0); // sem tela de conferência quando a peça está pronta
+  await expect(page.locator(".ct-piece-sheet")).toContainText("Narrativa de teste.");
+  await page.screenshot({ path: `test-results/peca-na-tela-${info.project.name}.png`, fullPage: true });
   const [word] = await Promise.all([page.waitForEvent("download"), ready.getByRole("button", { name: /Baixar contestação/ }).click()]);
   await word.saveAs(`tmp/peca-${info.project.name}.docx`);
   await Promise.all([page.waitForEvent("download"), ready.getByRole("button", { name: "Pontos a conferir" }).click()]);
@@ -40,5 +42,6 @@ test("contestação pronta: baixa o Word da peça inteira e cadastra modelos", a
   await page.getByRole("tab", { name: "Casos" }).click();
   await expect(page.getByRole("timer")).toContainText(/Gerando há 01:/);
   await expect(page.locator(".ct-ready")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Cancelar espera" }).first()).toBeVisible();
   await page.screenshot({ path: `test-results/gerando-${info.project.name}.png` });
 });

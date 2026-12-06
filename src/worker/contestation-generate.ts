@@ -37,14 +37,20 @@ export async function deleteMyTrigger(env: AppEnv, user: SessionUser): Promise<R
   return getMyTrigger(env, user);
 }
 
+/** Libera o botão quando a execução acabou sem entregar a peça. Não interrompe a sessão no Claude. */
+export async function cancelGeneration(env: AppEnv, user: SessionUser, caseId: string): Promise<Response> {
+  if (!await env.DB.prepare("SELECT 1 FROM contest_cases WHERE id = ?1").bind(caseId).first()) throw new HttpError("Caso não encontrado.", 404);
+  await env.DB.prepare("UPDATE contest_cases SET generation_requested_at = NULL, generation_url = NULL, status = CASE WHEN status = 'awaiting_read' THEN 'draft' ELSE status END, updated_at = datetime('now') WHERE id = ?1").bind(caseId).run();
+  await audit(env, user, "contest_case.generate_cancel", "contest_case", caseId, {});
+  return json(await getContestationCaseData(env, caseId));
+}
+
 export async function generateContestation(env: AppEnv, user: SessionUser, caseId: string, send: typeof fetch = fetch): Promise<Response> {
   const row = await env.DB.prepare("SELECT id, generation_requested_at AS requestedAt FROM contest_cases WHERE id = ?1").bind(caseId).first<{ id: string; requestedAt: string | null }>();
   if (!row) throw new HttpError("Caso não encontrado.", 404);
   const files = await env.DB.prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN (SELECT COUNT(*) FROM contest_case_pages p WHERE p.file_id = f.id) < f.pages THEN 1 ELSE 0 END) AS incomplete
     FROM contest_case_files f WHERE f.case_id = ?1`).bind(caseId).first<{ n: number; incomplete: number | null }>();
   if (!files?.n) throw new HttpError("Envie ao menos um documento antes de gerar.", 422);
-  const models = await env.DB.prepare("SELECT COUNT(*) AS n FROM contest_models").first<{ n: number }>();
-  if (!models?.n) throw new HttpError("Cadastre os modelos antes de gerar: aba \"Modelos\" → Adicionar modelos. Sem eles o Claude não redige.", 422);
   if (files.incomplete) throw new HttpError("Há documento que ainda não terminou de enviar. Aguarde ou envie de novo.", 422);
   // O disparo não tem proteção contra repetição: dois cliques criariam duas execuções.
   if (row.requestedAt && Date.now() - Date.parse(row.requestedAt) < WAIT_MINUTES * 60_000) throw new HttpError(`Este caso já foi enviado ao Claude há pouco. Aguarde ${WAIT_MINUTES} minutos antes de gerar de novo.`, 429);

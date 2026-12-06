@@ -1,3 +1,19 @@
+## 6/12/2026 (2) — Skill "contestacao-karrer" gerada e ajustes do CRM (local, aguardando publicação)
+
+Aprovado ("sim faça"); plano B se não funcionar: código das skills no git e acionamento do Claude por GitHub Actions. Pacote em Downloads/contestacao-karrer-skill.zip (SKILL.md + 5 modelos; contém dados de clientes, NÃO vai para o git). CRM: gera sem exigir modelos, peça aparece na tela, "Cancelar espera", conector manda seguir a skill. Sem migration. tsc ok; e2e contestação 14/14; unitários só falham os 2 do mcp.test após 20h.
+
+## 6/12/2026 — Novo rumo: contestação por SKILL do Claude (plano apresentado, aguardando aprovação)
+
+Pedido: em vez de construir a redação dentro do sistema, montar uma skill no Claude (como um plugin) com o método e os modelos; o botão Gerar chama a skill; a peça gerada aparece no sistema. Plano: pacote da skill (SKILL.md + 5 modelos) gerado fora do repositório; usuário envia em claude.ai/customize/skills; tarefa passa a usar a skill; CRM deixa de exigir modelos, mostra a peça na tela com download Word e ganha "Cancelar espera". Risco: documentação não confirma skill da conta em tarefa sem repositório; testar primeiro. Nada implementado.
+
+## 5/12/2026 (21) — Encerramento: continuar em 6/12
+
+Produção 305ba339, migrations até 0099, commit 43890f4 (sem push; este arquivo sem commit). Próximos: carregar os 5 modelos (estão em zero); aprovar "cancelar espera"; testar a peça inteira sem a contestação pronta nos arquivos e medir o tempo; depois botão Gerar na inicial e regra do dano moral.
+
+## 5/12/2026 (20) — Cronômetro e avisos PUBLICADOS (305ba339, commit 43890f4)
+
+Conferido no site: cronômetro e contagem. Modelos ainda 0. Falha de usabilidade vista: a geração de 15:53 (encerrada sem peça) mantém o botão travado até completar 30 min; falta um "cancelar espera" que libere o botão (aguardando aprovação). Rollback 5589fef8.
+
 ## 5/12/2026 (19) — Cronômetro e avisos de limite (local, aguardando publicação)
 
 Execução de 15:53: Claude parou por não haver modelos (comportamento correto; instruções novas já em uso). Feito: Gerar recusa sem modelos; cronômetro; contagem de gerações do dia; "LIMITE ATINGIDO" com horário de liberação quando o disparo devolve 429; aviso de geração expirada (30 min) e de demora (20 min); peça antiga escondida enquanto gera. Não há como ler a cota restante do plano. tsc ok, 615 unitários, 14 e2e.

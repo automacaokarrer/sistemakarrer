@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { encryptApiHubValue } from "./api-hub-secrets";
-import { generateContestation, getMyTrigger, saveMyTrigger } from "./contestation-generate";
+import { cancelGeneration, generateContestation, getMyTrigger, saveMyTrigger } from "./contestation-generate";
 import { CONTESTATION_TOOLS, handleMcpRoute } from "./mcp";
 import { mcpTools } from "./mcp-tools";
 import type { AppEnv, SessionUser } from "./types";
@@ -45,11 +45,13 @@ describe("botão Gerar da contestação", () => {
     expect(bad.sqlite.prepare("SELECT generation_requested_at AS at FROM contest_cases").get()).toEqual({ at: null });
   });
 
-  it("sem modelos não dispara; limite atingido diz quando libera", async () => {
+  it("limite atingido diz quando libera; cancelar a espera libera o botão", async () => {
     const { sqlite, env, user } = await setup({ url: URL_OK, token: "t" });
     await expect(generateContestation(env, user, "c1", (async () => new Response("", { status: 429, headers: { "retry-after": "3600" } })) as unknown as typeof fetch)).rejects.toThrow(/LIMITE ATINGIDO.*Libera de novo/);
-    sqlite.prepare("DELETE FROM contest_models").run();
-    await expect(generateContestation(env, user, "c1", (async () => new Response()) as unknown as typeof fetch)).rejects.toThrow(/Cadastre os modelos/);
+    sqlite.prepare("DELETE FROM contest_models").run(); // os modelos agora vivem na skill
+    expect((await generateContestation(env, user, "c1", (async () => Response.json({})) as unknown as typeof fetch)).status).toBe(202);
+    await cancelGeneration(env, user, "c1");
+    expect(sqlite.prepare("SELECT generation_requested_at AS at, status FROM contest_cases").get()).toEqual({ at: null, status: "draft" });
   });
 
   it("cada usuário dispara só a própria tarefa; o cadastro não devolve o token", async () => {
