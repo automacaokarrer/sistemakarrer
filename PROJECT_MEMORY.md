@@ -1,10 +1,10 @@
-## 6/12/2026 (12) — API Hub premium + integrações cadastráveis pela tela (LOCAL, aguardando autorização de publicação)
+## 6/12/2026 (12) — API Hub premium + integrações cadastráveis pela tela (PUBLICADO: versão 7f4a5c31, migration 0102)
 
 Pedido do responsável: Secrets, Monitor, Diagnóstico, MCP, Docs e Webhooks mais premium (Montserrat, cartões organizados, ícones, texto formatado) e poder cadastrar integração/secret novo pela interface sem depender de código.
 - Visual: src/client/api-hub-premium.css (camada sobre api-hub.css/api-hub-dark.css; tokens do tema, claro/escuro, mobile). InstanceCard com ícones no lugar de emojis. McpTab reescrita (3 conectores com endereço copiável, passos numerados, ferramentas por conector). ApiHubDocs.tsx: Docs e Webhooks novos (tabela de rotas de entrada, fluxo dos agentes, boas práticas).
 - Integrações: migration 0102 (api_hub_integrations); src/worker/api-hub-integrations.ts (https público apenas, token/extras cifrados em api_hub_secrets, teste ao salvar com status ok/auth/warn/fail, getIntegration(env, slug) para código e agentes); rotas /api/api-hub/integrations (GET/POST/PUT/DELETE/test); UI ApiHubIntegrations.tsx dentro de Secrets (categoria Integrações). Limite honesto: o sistema guarda, cifra, testa e entrega a integração pronta; usar numa funcionalidade nova ainda exige código.
 - Testes: vitest, tsc, Playwright (api-hub-premium, api-hub-integrations, categorias, MCP) ok.
-- Próximo: pergunta de publicação (migration 0102 + deploy + commit), conferir no site real.
+- Publicado com autorização do responsável; site real conferido (Diagnóstico e Secrets no visual novo, categorias Integrações e Claude · Tarefas). Rollback: versão 13c7a589. Pendente: ele testar o cadastro de uma integração real e a regra do dano moral variável da inicial.
 
 ## 6/12/2026 (11) — Correções após o teste do responsável (inicial)
 
