@@ -1,3 +1,17 @@
+## 6/12/2026 (21) — Encerramento do dia: estado, decisões e pendências
+
+**Produção:** versão e3cda366, migrations até 0105, branch juridico-protocolo (commits locais, sem push). Vitest 642 ok.
+**Entregue hoje (detalhes nas entradas 9 a 20):** inicial de venda casada por skill (agente independente: tarefa, conector /mcp/inicial, skill própria; só pré-visualizar, aprovar e imprimir; valor da causa calculado, dano moral fixo R$ 20.000); cadastro das tarefas do Claude em API Hub > Secrets; API Hub e Configurações premium; integrações cadastráveis pela tela (migration 0102) com guia de como obter/trocar a credencial em cada cartão; indicador de carregamento refeito; reparo geral do texto do DJEN (U+FFFD) e correção em lote que nunca tinha funcionado; Intimações: só "Registrar providência" (modal premium, calendário próprio); regras de prazo por tipo de ato (0103, 9 propostas INATIVAS); limite mensal de 150 gerações com crédito por Pix manual (0104; chave Pix e pacote JÁ cadastrados pelo responsável); administrador PRINCIPAL (0105): só o usuário do responsável acessa Configurações, Atividade da equipe e o API Hub completo; os demais veem só o cartão das instâncias para reconectar por QR Code.
+**Pendências para amanhã:**
+1. Dra. Karine ativar/revisar as regras em Intimações > Regras de prazo (e depois "Reprocessar prazos agora"); o responsável vai pedir a ela. Possível próximo passo: ler datas explícitas no texto ("até 15/12/2026").
+2. Teste do limite/créditos pelo responsável (baixar o limite, gerar até travar, avisar o administrador, cobrança, confirmar Pix; voltar o limite para 150). Conferir se o WhatsApp do administrador (ADMIN_WHATSAPP_PHONE, senão o do Thiago) recebe o aviso.
+3. Regra do dano moral VARIÁVEL da inicial (hoje fixo em R$ 20.000).
+4. Testar uma integração real em API Hub > Secrets > Integrações; recadastrar Fire URL/token da contestação já foi feito pelo responsável.
+5. Dra. Kariny revisar a peça de contestação gerada (tempestividade) e a amostra de 100 da Controladoria; Controladoria: criar tarefa automática a partir da intimação (hoje só 40 de 133 da semana têm tarefa) e cobrança no chat (DESLIGADA); Etapa 2 (prazos x agenda).
+6. Conferir com a sessão da Dra. Karine (não só testes) que o API Hub limitado e a falta de Configurações/Atividade estão corretos.
+7. 2 testes do mcp.test.ts falham depois das 20h de Manaus (datas UTC); push para o GitHub nunca feito.
+**Lições:** (a) após mudança de permissão, conferir no site real com a sessão do próprio responsável (o authStatus esqueceu isOwner e travou até ele); (b) erro engolido em tarefa de segundo plano esconde falha por semanas (renormalizeLegacyPublications usava trava id=2 numa tabela com CHECK id=1); (c) não pôr formulários de credenciais dentro das telas dos agentes: tudo em API Hub > Secrets; (d) prazo/regra jurídica só vale com ativação da advogada (tabela nasce vazia/inativa); (e) o responsável quer que a falha do sistema seja assumida, sem jogar para ele.
+
 ## 6/12/2026 (20) — Administrador PRINCIPAL: Configurações, Atividade e API Hub restritos (PUBLICADO: versão e3cda366, migration 0105)
 
 Pedido: só o usuário do responsável ("mestre master") acessa Configurações e Atividade da equipe; qualquer outra pessoa (inclusive a Dra. Karine, administradora) vê no API Hub SÓ o cartão das instâncias, para verificar status e reconectar por QR Code quando cair; Configurações com visual mais premium.
