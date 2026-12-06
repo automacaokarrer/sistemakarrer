@@ -52,4 +52,9 @@ describe("dispositivo da decisão", () => {
     const so = extractDispositivo("Dispositivos relevantes citados: Código Civil, art. 406; CPC, art. 85.");
     expect(so ?? "").not.toMatch(/^s relevantes/);
   });
+
+  it("em ementa de acórdão, tira o rótulo 'E TESE' e o número e corta as listas que vêm depois", () => {
+    const text = "I. CASO EM EXAME. II. RAZÕES DE DECIDIR. IV. DISPOSITIVO E TESE 7. Recurso conhecido e parcialmente provido. Tese de julgamento: A interrupção prolongada do fornecimento gera dano moral. _________ Dispositivos relevantes citados: CF/1988, art. 5º.";
+    expect(extractDispositivo(text)).toBe("Recurso conhecido e parcialmente provido. Tese de julgamento: A interrupção prolongada do fornecimento gera dano moral.");
+  });
 });

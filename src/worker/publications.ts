@@ -1170,6 +1170,15 @@ async function renormalizeLegacyPublications(env: AppEnv): Promise<void> {
       const stamp = now();
       await env.DB.prepare("UPDATE judicial_publications SET original_text = ?1, updated_at = ?2 WHERE id = ?3").bind(normalized, stamp, row.id).run();
     }
+    // Resumos gravados com o dispositivo errado ("s relevantes citados…", vindo da lista "Dispositivos relevantes citados" da ementa): recalcula uma vez.
+    const stale = await env.DB.prepare("SELECT id, original_text AS originalText, cnj_number AS cnj, summary_json AS summaryJson FROM judicial_publications WHERE summary_json LIKE '%:\"s relevantes citad%' LIMIT 50").all<{ id: string; originalText: string; cnj: string | null; summaryJson: string }>();
+    for (const row of stale.results ?? []) {
+      let previous: Record<string, unknown> = {};
+      try { previous = JSON.parse(row.summaryJson) as Record<string, unknown>; } catch { /* recomeça do zero */ }
+      const fresh = heuristicAnalysis(repairMojibake(stripMarkup(row.originalText)), typeof previous.responsibleLawyer === "string" ? previous.responsibleLawyer : "", row.cnj).summary;
+      await env.DB.prepare("UPDATE judicial_publications SET summary_json = ?1, updated_at = ?2 WHERE id = ?3").bind(JSON.stringify({ ...previous, whatHappened: fresh.whatHappened, determination: fresh.determination }), now(), row.id).run();
+      await storePublicationAnalysis(env, row.id);
+    }
   } finally {
     await env.DB.prepare("DELETE FROM publication_sync_locks WHERE id = 2 AND sync_id = 'renorm'").run();
   }

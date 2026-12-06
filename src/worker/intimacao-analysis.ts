@@ -118,7 +118,8 @@ export function extractDispositivo(text: string): string | null {
   if (!match) return null;
   let start = match.index;
   if (/^dispositivo/i.test(match[0])) start = match.index + match[0].length;
-  const excerpt = body.slice(start).replace(/^[\s:\-–]+/, "").trim();
+  // Ementa de acórdão: "IV. DISPOSITIVO E TESE 7. Recurso conhecido…" — tira o rótulo e o número e corta antes das listas que a ementa traz depois.
+  const excerpt = body.slice(start).replace(/^[\s:\-–]+/, "").replace(/^e\s+tese\b[\s:.\-–]*(?:\d+\s*[.)]\s*)?/i, "").split(/\s*_{4,}|\s*dispositivos\s+relevantes\s+citados|\s*jurisprud[êe]ncia\s+relevante\s+citada/i)[0].trim();
   return excerpt ? excerpt.slice(0, 700) : null;
 }
 
