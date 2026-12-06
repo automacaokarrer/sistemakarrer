@@ -5,7 +5,7 @@ import type { GenerationState } from "../shared/generation";
 
 interface TriggerState { configured: boolean; updatedAt: string | null }
 
-function useTrigger(endpoint = "/api/contestation-claude") {
+export function useTrigger(endpoint = "/api/contestation-claude") {
   const [state, setState] = useState<TriggerState | null>(null);
   const load = useCallback(async () => {
     try { const result = await api<TriggerState>(endpoint); if (typeof result?.configured === "boolean") setState(result); } catch { /* opcional */ }

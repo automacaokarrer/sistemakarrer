@@ -1,3 +1,10 @@
+## 6/12/2026 (11) — Correções após o teste do responsável (inicial)
+
+- Falha MINHA: o formulário da tarefa na tela da inicial gravava na tarefa da CONTESTAÇÃO (ClaudeTaskIfMissing sem endpoint); o cadastro de 6/12 15:02Z da contestação foi sobrescrito. Correção: registro movido para user_initial_triggers e removido de user_claude_triggers; a contestação ficou sem tarefa e o responsável recadastrou o token dela.
+- Decisão do responsável: cadastro das tarefas do Claude fica em API Hub → Secrets (cartões "Claude · Contestação" e "Claude · Inicial de venda casada", padrão dos secrets); aba "Claude" removida; nada de formulário dentro das páginas do agente da inicial.
+- Inicial: tela de campos/valor da causa digitado REMOVIDA. Fica a lista "Inicial pronta" (Pré-visualizar, Aprovar, Gerar PDF pela janela de impressão); valor da causa calculado (seguro em dobro + dano moral 20.000). Skill versão 2 do responsável (modelo + references/modelo-inicial.md) devolve DADOS por inicial_salvar_dados; o sistema monta o texto fixo. Erro de leitura se corrige gerando de novo.
+- Testes: vitest 620, tsc, Playwright inicial/API Hub ok.
+
 ## 6/12/2026 (10) — Inicial de venda casada por skill: PUBLICADA (versão 92bcdb12, migration 0101, commit 889fb98)
 
 Pedido: mesmo fluxo da contestação (botão Gerar → Claude lê os documentos → resultado no sistema para aprovação), mas como agente INDEPENDENTE. Reafirmado pelo responsável no meio do trabalho ("não tem nada a ver uma coisa com a outra").

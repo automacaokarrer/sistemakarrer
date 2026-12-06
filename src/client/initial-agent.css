@@ -464,3 +464,15 @@
 .ct-preview-actions small { flex: 1 1 220px; color: var(--theme-text-muted); }
 .ct-preview-actions button { display: inline-flex; gap: 7px; align-items: center; }
 .ct-approved { display: inline-flex; gap: 6px; align-items: center; margin-right: auto; color: #2f8a4a; font-size: 13px; font-weight: 800; }
+
+/* Inicial pronta: lista só de conferência (pré-visualizar, aprovar, gerar PDF). */
+.ia-ready-list { display: grid; gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
+.ia-ready-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid var(--theme-border); border-left: 4px solid var(--theme-accent); border-radius: 12px; background: var(--theme-surface-soft); }
+.ia-ready-item.approved { border-left-color: #3fa66b; }
+.ia-ready-info { display: grid; gap: 3px; flex: 1 1 280px; min-width: 0; }
+.ia-ready-info strong { color: var(--theme-text-strong); font-size: 14px; }
+.ia-ready-info small, .ia-ready-info span { color: var(--theme-text-muted); font-size: 12px; }
+.ia-ready-warn { color: #d9534f; font-size: 12px; font-style: normal; font-weight: 700; }
+.ia-ready-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ia-approved { display: inline-flex; align-items: center; gap: 6px; color: #3fa66b; font-size: 13px; font-weight: 800; }
+@media (max-width: 720px) { .ia-ready-actions { width: 100%; } .ia-ready-actions button { flex: 1 1 140px; } }

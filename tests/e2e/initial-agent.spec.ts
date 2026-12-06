@@ -78,31 +78,22 @@ async function setup(page: Page, data: unknown, patches: unknown[]) {
   await page.getByRole("button", { name: "Agentes", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Inicial de venda casada" })).toBeVisible();
   await page.locator(".ia-cases li button").first().click();
-  await expect(page.locator(".ia-editor")).toBeVisible();
+  await expect(page.locator(".ia-ready-item")).toBeVisible();
 }
 
-test("agente de inicial: valor da causa calculado, aprovação, recorte do contrato e geração do PDF", async ({ page }, testInfo) => {
+test("agente de inicial: só pré-visualização: causa calculada, aprovação e geração do PDF", async ({ page }, testInfo) => {
   const patches: Array<{ data?: unknown; causeValueCents?: number | null; reviewed?: boolean }> = [];
   await setup(page, izaura, patches);
   await expect(page.locator(".ia-files li")).toHaveCount(2);
-  await expect(page.locator(".ia-crop-preview img")).toBeVisible(); // recorte do quadro aplicado
+  // Sem campos para editar e sem valor da causa digitado: só conferir, aprovar e imprimir.
+  await expect(page.getByLabel("Valor da causa")).toHaveCount(0);
+  await expect(page.locator(".ia-grid input")).toHaveCount(0);
+  await expect(page.locator(".ia-ready-item")).toContainText("causa R$ 20.190,26");
   const generate = page.getByRole("button", { name: "Gerar PDF" });
   await expect(generate).toBeDisabled(); // falta aprovar
-  await expect(page.getByLabel("Valor da causa")).toHaveValue(""); // sem digitar: vale o cálculo
-  await expect(page.getByLabel("Valor da causa")).toHaveAttribute("placeholder", "20.190,26");
-  await expect(page.locator(".ia-cause small")).toContainText("Calculado");
-  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${testInfo.project.name}-ia-editor-${process.env.UI_THEME ?? "dark"}.png`, fullPage: true });
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${testInfo.project.name}-ia-ready-${process.env.UI_THEME ?? "dark"}.png`, fullPage: true });
 
-  await page.getByRole("button", { name: "Aprovar petição" }).click();
-  await expect(page.getByRole("button", { name: "Aprovada (desfazer)" })).toBeVisible();
-  await expect(generate).toBeEnabled();
-  await generate.click();
-  await expect.poll(() => patches.length).toBeGreaterThan(0);
-  expect(patches.at(-1)?.causeValueCents).toBe(2019026);
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
-  await expect(page.locator(".ia-message")).toContainText("Alterações salvas"); // o editor não foi recriado
-
-  await page.getByRole("button", { name: "Ver petição" }).click();
+  await page.getByRole("button", { name: "Pré-visualizar" }).click();
   const sheet = page.locator(".ia-sheet");
   await expect(sheet).toContainText("AO DOUTO JUÍZO DA __ VARA DO JUIZADO ESPECIAL CÍVEL DA COMARCA DE SANTA CECÍLIA/SC");
   await expect(sheet).toContainText("IZAURA GONÇALVES DOS SANTOS");
@@ -115,6 +106,13 @@ test("agente de inicial: valor da causa calculado, aprovação, recorte do contr
   await expect(sheet).not.toContainText("em ambas situações");
   await expect(sheet.locator(".ip-figure img")).toBeVisible();
   if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${testInfo.project.name}-ia-preview-${process.env.UI_THEME ?? "dark"}.png` });
+  await page.getByRole("button", { name: "Aprovar petição" }).click();
+  await expect(page.getByText("Aprovada", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Fechar" }).click();
+  await expect(generate).toBeEnabled();
+  await generate.click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+  expect(patches.at(-1)).toMatchObject({ causeValueCents: 2019026, reviewed: true });
 });
 
 test("agente de inicial: vários contratos do mesmo banco, autor masculino e geração do PDF paginado com timbrado repetido", async ({ page }, testInfo) => {
@@ -122,10 +120,7 @@ test("agente de inicial: vários contratos do mesmo banco, autor masculino e ger
   const patches: unknown[] = [];
   const many = { ...izaura, author: { ...izaura.author, name: "JOSÉ DE SOUZA LIMA", gender: "M", maritalStatus: "Casado", profession: "Pedreiro" }, contracts: [izaura.contracts[0], { ...izaura.contracts[0], contractNumber: "555111", proposalNumber: "999", insuranceCents: 5000 }, { ...izaura.contracts[0], contractNumber: "777222", proposalNumber: null, insuranceCents: 12345 }] };
   await setup(page, many, patches);
-  await page.getByLabel("Valor da causa").fill("22.000,00");
-  await page.getByRole("button", { name: "Aprovar petição" }).click();
-  await expect(page.getByRole("button", { name: "Aprovada (desfazer)" })).toBeVisible();
-  await page.getByRole("button", { name: "Ver petição" }).click();
+  await page.getByRole("button", { name: "Pré-visualizar" }).click();
   const sheet = page.locator(".ia-sheet");
   await expect(sheet).toContainText("3 (três) contratos de empréstimo consignado, aos quais fora vinculada");
   await expect(sheet).toContainText("Residente e Domiciliado na");
@@ -135,6 +130,9 @@ test("agente de inicial: vários contratos do mesmo banco, autor masculino e ger
   await expect(sheet).toContainText("R$ 268,58 (duzentos e sessenta e oito reais, e cinquenta e oito centavos)"); // 95,13 + 50,00 + 123,45
   await expect(sheet).toContainText("R$ 537,16 (quinhentos e trinta e sete reais, e dezesseis centavos)"); // em dobro
   await expect(sheet.locator(".ip-figure")).toHaveCount(3);
+  await expect(sheet).toContainText("R$ 20.537,16"); // valor da causa calculado: 537,16 + 20.000
+  await page.getByRole("button", { name: "Aprovar petição" }).click();
+  await expect(page.getByText("Aprovada", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Fechar" }).click();
 
   // PDF real: gera com o CSS de impressão e confere páginas e timbrado repetido em todas.

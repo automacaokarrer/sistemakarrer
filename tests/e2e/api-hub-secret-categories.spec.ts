@@ -41,7 +41,7 @@ test("API Hub: secrets por categoria, com busca e filtro de pendentes", async ({
   await page.waitForTimeout(1500);
   await page.screenshot({ path: "tmp/dbg-mobile.png" });
   const cats = page.locator(".api-hub-cat");
-  await expect(cats).toHaveCount(9); // Todas + 7 integrações + instâncias gerenciadas
+  await expect(cats).toHaveCount(10); // Todas + 7 integrações + instâncias gerenciadas + tarefas do Claude
   // Abre direto na primeira categoria com pendência (WhatsApp), só com os cartões dela.
   await expect(page.locator(".api-hub-cat.active")).toContainText("WhatsApp");
   await expect(page.locator(".api-hub-secret-card")).toHaveCount(2);

@@ -57,7 +57,7 @@ export async function generateInitial(env: AppEnv, user: SessionUser, caseId: st
   if (row.requestedAt && Date.now() - Date.parse(row.requestedAt) < WAIT_MINUTES * 60_000) throw new HttpError(`Este caso já foi enviado ao Claude há pouco. Aguarde ${WAIT_MINUTES} minutos antes de gerar de novo.`, 429);
   // Cada um dispara a PRÓPRIA tarefa: o uso vai para a assinatura de quem clicou.
   const own = await env.DB.prepare("SELECT url_ciphertext AS url, token_ciphertext AS token FROM user_initial_triggers WHERE user_id = ?1").bind(user.id).first<{ url: string; token: string }>();
-  if (!own) throw new HttpError("Cadastre a tarefa do Claude da inicial em API Hub → Claude (seção Inicial de venda casada) antes de gerar.", 422);
+  if (!own) throw new HttpError("Cadastre a tarefa do Claude da inicial em API Hub → Secrets (Claude · Inicial de venda casada) antes de gerar.", 422);
   const url = await decryptApiHubValue(env, own.url);
   const token = await decryptApiHubValue(env, own.token);
   // O token só pode ir para o endereço oficial de disparo.
@@ -80,8 +80,8 @@ export async function generateInitial(env: AppEnv, user: SessionUser, caseId: st
   } catch { return failed("Não consegui falar com o Claude. Tente de novo em instantes."); }
   if (!response.ok) {
     console.error(JSON.stringify({ event: "initial.fire_failed", status: response.status }));
-    if (response.status === 401 || response.status === 403) return failed("O Claude recusou o token. Gere um novo na tarefa e atualize em API Hub → Claude (seção Inicial de venda casada).", 422);
-    if (response.status === 404) return failed("A tarefa não foi encontrada no Claude. Confira a Fire URL em API Hub → Claude (seção Inicial de venda casada).", 422);
+    if (response.status === 401 || response.status === 403) return failed("O Claude recusou o token. Gere um novo na tarefa e atualize em API Hub → Secrets (Claude · Inicial de venda casada).", 422);
+    if (response.status === 404) return failed("A tarefa não foi encontrada no Claude. Confira a Fire URL em API Hub → Secrets (Claude · Inicial de venda casada).", 422);
     if (response.status === 429) {
       const seconds = Number(response.headers.get("retry-after"));
       const when = Number.isFinite(seconds) && seconds > 0 ? ` Libera de novo por volta das ${new Date(Date.now() + seconds * 1000).toLocaleTimeString("pt-BR", { timeZone: "America/Manaus", hour: "2-digit", minute: "2-digit" })} (Manaus).` : " Tente mais tarde.";

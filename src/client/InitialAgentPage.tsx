@@ -1,6 +1,6 @@
-import { CheckCircle2, Download, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Scissors, Trash2, UploadCloud, UserRound, X } from "lucide-react";
+import { CheckCircle2, Download, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UploadCloud, UserRound, X } from "lucide-react";
 import { printLight } from "./theme";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
 import { GenerationSteps } from "./ClaudeTask";
@@ -8,9 +8,9 @@ import { GenerationTimer } from "./GenerationTimer";
 import type { GenerationState } from "../shared/generation";
 import { InitialPetitionBody, LETTERHEAD_URL, Letterhead, LetterFooter, MORAL_DAMAGES_CENTS } from "./InitialPetitionDocument";
 import { sendPages } from "./page-upload";
-import { centsToInput, cropPageImage, openDocument, parseMoneyToCents } from "./initialPdf";
+import { cropPageImage, openDocument } from "./initialPdf";
 import { ModalShell } from "./ui";
-import { formatBRL, normalizePetitionData, sumInsuranceCents, type PetitionContract, type PetitionCrop, type PetitionData } from "../worker/initial-petition-data";
+import { formatBRL, sumInsuranceCents, type PetitionContract, type PetitionData } from "../worker/initial-petition-data";
 
 type CaseStatus = "draft" | "awaiting_read" | "read";
 interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; updatedAt: string; files: number; petitions: number }
@@ -270,7 +270,7 @@ export function InitialAgentPage() {
     <ol className="ia-steps" aria-label="Como funciona">
       <li><span>1</span><strong>Suba os documentos</strong><small>RG/CNH, comprovante de residência e o contrato do banco, em PDF ou foto. Pode ser vários de uma vez.</small></li>
       <li><span>2</span><strong>Gere</strong><small>O Claude lê os documentos, localiza o seguro em cada contrato e devolve os dados. A petição aparece aqui sozinha.</small></li>
-      <li><span>3</span><strong>Aprove e gere o PDF</strong><small>Confira a petição, ajuste o recorte se precisar, aprove e abra a janela de impressão no timbrado.</small></li>
+      <li><span>3</span><strong>Aprove e gere o PDF</strong><small>Confira na pré-visualização, aprove e abra a janela de impressão no timbrado.</small></li>
     </ol>
     {error && <p className="ia-error" role="alert">{error}</p>}
     {notice && <p className="ia-notice" role="status">{notice}</p>}
@@ -377,122 +377,52 @@ function useCropImages(caseId: string, contracts: PetitionContract[]): Array<str
   return images;
 }
 
+/** Petições prontas: o Claude lê os documentos e o sistema monta o texto do modelo. Aqui só se confere na pré-visualização, aprova e imprime. */
 function PetitionsPanel({ caseDetail, onChanged }: { caseDetail: CaseDetail; onChanged: (next: CaseDetail) => void }) {
-  const [active, setActive] = useState(caseDetail.petitions[0]?.id ?? "");
-  const current = caseDetail.petitions.find((item) => item.id === active) ?? caseDetail.petitions[0];
-  return <section className="ia-panel">
-    <header><div><h2>Petições para revisar</h2><small>{caseDetail.petitions.length} banco(s) neste caso</small></div></header>
-    {caseDetail.petitions.length > 1 && <div className="ia-tabs" role="tablist">{caseDetail.petitions.map((item) => <button key={item.id} type="button" role="tab" aria-selected={item.id === current.id} className={item.id === current.id ? "active" : ""} onClick={() => setActive(item.id)}>{item.bankName}{item.reviewed ? " ✓" : ""}</button>)}</div>}
-    <PetitionEditor key={current.id} caseDetail={caseDetail} petition={current} onChanged={onChanged} />
+  return <section className="ia-panel ia-ready" aria-label="Inicial pronta">
+    <header><div><span className="ia-step">Resultado</span><h2>{caseDetail.petitions.length > 1 ? "Iniciais prontas" : "Inicial pronta"}</h2></div></header>
+    <p className="ia-muted">Confira na pré-visualização e aprove. Um erro de leitura se corrige gerando de novo.</p>
+    <ul className="ia-ready-list">{caseDetail.petitions.map((petition) => <PetitionReady key={petition.id} caseDetail={caseDetail} petition={petition} onChanged={onChanged} />)}</ul>
   </section>;
 }
 
-function Field({ label, value, onChange, wide, placeholder }: { label: string; value: string; onChange: (value: string) => void; wide?: boolean; placeholder?: string }) {
-  return <label className={wide ? "wide" : ""}><span>{label}</span><input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} /></label>;
-}
-
-function PetitionEditor({ caseDetail, petition, onChanged }: { caseDetail: CaseDetail; petition: PetitionRow; onChanged: (next: CaseDetail) => void }) {
-  const [data, setData] = useState<PetitionData>(petition.data);
-  const [cause, setCause] = useState(centsToInput(petition.causeValueCents));
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
-  const [cropFor, setCropFor] = useState<number | null>(null);
+function PetitionReady({ caseDetail, petition, onChanged }: { caseDetail: CaseDetail; petition: PetitionRow; onChanged: (next: CaseDetail) => void }) {
+  const data = petition.data;
   const [preview, setPreview] = useState(false);
   const [printing, setPrinting] = useState(false);
-  // Os dados mudaram no servidor (salvamento ou nova leitura do Claude): atualiza o formulário SEM recriar o editor.
-  const [loadedAt, setLoadedAt] = useState(petition.updatedAt);
-  if (loadedAt !== petition.updatedAt) {
-    setLoadedAt(petition.updatedAt);
-    setData(petition.data);
-    setCause(centsToInput(petition.causeValueCents));
-  }
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   const crops = useCropImages(caseDetail.id, data.contracts);
   const total = sumInsuranceCents(data);
-  // Valor da causa calculado: seguro em dobro + dano moral. Só vale o digitado se o advogado trocar.
-  const autoCause = total * 2 + MORAL_DAMAGES_CENTS;
-  const causeCents = parseMoneyToCents(cause) || autoCause;
-  const missing = useMemo(() => {
-    const list: string[] = [];
-    data.contracts.forEach((contract, index) => { if (!crops[index]) list.push(`Defina o recorte do contrato ${contract.contractNumber || index + 1}`); });
-    return list;
-  }, [crops, data.contracts]);
-
-  const setAuthor = (key: keyof PetitionData["author"], value: string) => setData((current) => ({ ...current, author: { ...current.author, [key]: value } }));
-  const setBank = (key: keyof PetitionData["bank"], value: string) => setData((current) => ({ ...current, bank: { ...current.bank, [key]: value } }));
-  const setContract = (index: number, change: Partial<PetitionContract>) => setData((current) => ({ ...current, contracts: current.contracts.map((contract, position) => position === index ? { ...contract, ...change } : contract) }));
-
-  async function save(extra: Record<string, unknown> = {}): Promise<boolean> {
-    setSaving(true);
+  // Valor da causa calculado pelo sistema: seguro em dobro + dano moral. Sem digitação.
+  const cause = total * 2 + MORAL_DAMAGES_CENTS;
+  const missing = data.contracts.map((contract, index) => crops[index] ? null : contract.contractNumber || String(index + 1)).filter((item): item is string => item !== null);
+  async function setApproved(reviewed: boolean) {
+    setBusy(true); setMessage("");
     try {
-      normalizePetitionData(data); // valida antes de enviar, com a mensagem do campo
-      const next = await api<unknown>(`/api/initial-cases/${encodeURIComponent(caseDetail.id)}/petitions/${encodeURIComponent(petition.id)}`, { method: "PATCH", body: JSON.stringify({ data, causeValueCents: causeCents, ...extra }) });
-      if (!isCaseDetail(next)) throw new Error("Resposta inesperada ao salvar.");
-      onChanged(next); setMessage("Alterações salvas."); return true;
-    } catch (reason) { setMessage(reason instanceof Error ? reason.message : "Não foi possível salvar."); return false; }
-    finally { setSaving(false); }
+      const next = await api<unknown>(`/api/initial-cases/${encodeURIComponent(caseDetail.id)}/petitions/${encodeURIComponent(petition.id)}`, { method: "PATCH", body: JSON.stringify({ causeValueCents: cause, reviewed }) });
+      if (!isCaseDetail(next)) throw new Error("Resposta inesperada ao aprovar.");
+      onChanged(next);
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : "Não foi possível aprovar."); }
+    finally { setBusy(false); }
   }
-
-  async function printPdf() {
-    if (missing.length) return;
-    if (await save()) setPrinting(true);
-  }
-
-  const sheet = <InitialPetitionBody data={data} causeValueCents={causeCents} crops={crops} issuedOn={new Date()} />;
-  return <div className="ia-editor">
-    <div className="ia-grid">
-      <h3>Autora / autor</h3>
-      <Field label="Nome" value={data.author.name} onChange={(value) => setAuthor("name", value)} wide />
-      <Field label="CPF" value={data.author.cpf} onChange={(value) => setAuthor("cpf", value)} />
-      <Field label="RG (número e órgão)" value={data.author.rg} onChange={(value) => setAuthor("rg", value)} />
-      <label><span>Gênero do texto</span><select value={data.author.gender} onChange={(event) => setData((current) => ({ ...current, author: { ...current.author, gender: event.target.value === "M" ? "M" : "F" } }))}><option value="F">Feminino (a)</option><option value="M">Masculino (o)</option></select></label>
-      <Field label="Estado civil" value={data.author.maritalStatus} onChange={(value) => setAuthor("maritalStatus", value)} />
-      <Field label="Profissão" value={data.author.profession} onChange={(value) => setAuthor("profession", value)} />
-      <Field label="Endereço (rua e número)" value={data.author.street} onChange={(value) => setAuthor("street", value)} wide />
-      <Field label="Bairro" value={data.author.district} onChange={(value) => setAuthor("district", value)} />
-      <Field label="CEP" value={data.author.zip} onChange={(value) => setAuthor("zip", value)} />
-      <Field label="Cidade" value={data.author.city} onChange={(value) => setAuthor("city", value)} />
-      <Field label="UF" value={data.author.state} onChange={(value) => setAuthor("state", value)} />
-      <Field label="Comarca (cidade/UF)" value={data.court} onChange={(value) => setData((current) => ({ ...current, court: value }))} wide />
+  const sheet = <InitialPetitionBody data={data} causeValueCents={cause} crops={crops} issuedOn={new Date()} />;
+  return <li className={`ia-ready-item${petition.reviewed ? " approved" : ""}`}>
+    <div className="ia-ready-info"><strong>{data.author.name}</strong><small>× {data.bank.name}</small>
+      <span>{data.contracts.length} contrato(s) · seguros {formatBRL(total)} · causa {formatBRL(cause)}</span>
+      {missing.length > 0 && <em className="ia-ready-warn">Sem recorte do contrato {missing.join(", ")}: gere de novo.</em>}
+      {message && <em className="ia-ready-warn" role="status">{message}</em>}</div>
+    <div className="ia-ready-actions">
+      <button type="button" className="outline" onClick={() => setPreview(true)}><Eye size={15} /> Pré-visualizar</button>
+      <button type="button" className="outline" disabled={busy || (missing.length > 0 && !petition.reviewed)} onClick={() => void setApproved(!petition.reviewed)}><CheckCircle2 size={15} /> {petition.reviewed ? "Aprovada (desfazer)" : "Aprovar"}</button>
+      <button type="button" className="primary" title={petition.reviewed ? undefined : "Aprove para liberar o PDF"} disabled={!petition.reviewed || missing.length > 0} onClick={() => setPrinting(true)}><Download size={15} /> Gerar PDF</button>
     </div>
-    <div className="ia-grid">
-      <h3>Banco (réu)</h3>
-      <Field label="Razão social" value={data.bank.name} onChange={(value) => setBank("name", value)} wide />
-      <Field label="Tipo de sociedade" value={data.bank.companyType} onChange={(value) => setBank("companyType", value)} />
-      <Field label="CNPJ" value={data.bank.cnpj} onChange={(value) => setBank("cnpj", value)} />
-      <Field label="Endereço" value={data.bank.address} onChange={(value) => setBank("address", value)} wide />
-      <Field label="Produto cobrado" value={data.product} onChange={(value) => setData((current) => ({ ...current, product: value }))} />
-    </div>
-    <div className="ia-contracts">
-      <h3>Contratos ({data.contracts.length}) · seguros somam {formatBRL(total)}</h3>
-      {data.contracts.map((contract, index) => <article key={index} className="ia-contract">
-        <div className="ia-contract-fields">
-          <Field label="Nº do contrato" value={contract.contractNumber} onChange={(value) => setContract(index, { contractNumber: value })} />
-          <Field label="Nº da proposta" value={contract.proposalNumber ?? ""} onChange={(value) => setContract(index, { proposalNumber: value || null })} />
-          <label><span>Valor do seguro (R$)</span><input value={centsToInput(contract.insuranceCents)} onChange={(event) => { const cents = parseMoneyToCents(event.target.value); if (cents) setContract(index, { insuranceCents: cents }); }} inputMode="decimal" /></label>
-          <button type="button" className="outline" onClick={() => setCropFor(index)}><Scissors size={14} /> {crops[index] ? "Ajustar recorte" : "Definir recorte"}</button>
-          {data.contracts.length > 1 && <button type="button" className="ia-danger" onClick={() => setData((current) => ({ ...current, contracts: current.contracts.filter((_, position) => position !== index) }))}><Trash2 size={14} /></button>}
-        </div>
-        <div className="ia-crop-preview">{crops[index] ? <img src={crops[index]!} alt={`Recorte do contrato ${contract.contractNumber}`} /> : <span>Sem recorte do quadro do contrato</span>}</div>
-      </article>)}
-      <button type="button" className="outline" onClick={() => setData((current) => ({ ...current, contracts: [...current.contracts, { contractNumber: "", proposalNumber: null, insuranceCents: 100, fileId: null, page: null, crop: null, highlight: null }] }))}><Plus size={14} /> Adicionar contrato do mesmo banco</button>
-    </div>
-    <div className="ia-cause">
-      <label><span>Valor da causa</span><input value={cause} onChange={(event) => setCause(event.target.value)} placeholder={centsToInput(autoCause)} inputMode="decimal" aria-label="Valor da causa" /></label>
-      <small>{parseMoneyToCents(cause) ? "Valor definido por você." : "Calculado:"} seguro em dobro {formatBRL(total * 2)} + dano moral {formatBRL(MORAL_DAMAGES_CENTS)} = {formatBRL(autoCause)}. Digite outro valor para trocar; apague para voltar ao cálculo.</small>
-    </div>
-    {missing.length > 0 && <ul className="ia-missing">{missing.map((item) => <li key={item}>{item}</li>)}</ul>}
-    {message && <p className="ia-message" role="status">{message}</p>}
-    <div className="ia-actions">
-      {!petition.reviewed && <small className="ia-muted">Aprove a petição para liberar o PDF.</small>}
-      <button type="button" className="outline" disabled={saving} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Salvar alterações</button>
-      <button type="button" className="outline" onClick={() => setPreview(true)}><Eye size={15} /> Ver petição</button>
-      <button type="button" className="outline" disabled={saving} onClick={() => void save({ reviewed: !petition.reviewed })}><CheckCircle2 size={15} /> {petition.reviewed ? "Aprovada (desfazer)" : "Aprovar petição"}</button>
-      <button type="button" className="primary" title={petition.reviewed ? undefined : "Aprove a petição para liberar o PDF"} disabled={missing.length > 0 || saving || !petition.reviewed} onClick={() => void printPdf()}><Download size={15} /> Gerar PDF</button>
-    </div>
-    {cropFor !== null && <CropModal caseDetail={caseDetail} contract={data.contracts[cropFor]} onClose={() => setCropFor(null)} onApply={(change) => { setContract(cropFor, change); setCropFor(null); }} />}
-    {preview && <ModalShell title="Petição inicial" subtitle={`${data.author.name} × ${data.bank.name}`} className="ia-preview-modal" onClose={() => setPreview(false)}><div className="ia-sheet"><Letterhead variant="screen" />{sheet}<LetterFooter /></div></ModalShell>}
+    {preview && <ModalShell title="Petição inicial" subtitle={`${data.author.name} × ${data.bank.name}`} className="ia-preview-modal" onClose={() => setPreview(false)}>
+      <div className="ia-sheet"><Letterhead variant="screen" />{sheet}<LetterFooter /></div>
+      <div className="ia-ready-actions">{petition.reviewed ? <span className="ia-approved"><CheckCircle2 size={15} /> Aprovada</span> : <button type="button" className="primary" disabled={busy || missing.length > 0} onClick={() => void setApproved(true)}><CheckCircle2 size={15} /> Aprovar petição</button>}</div>
+    </ModalShell>}
     {printing && <PrintRoot data={data} onDone={() => setPrinting(false)}>{sheet}</PrintRoot>}
-  </div>;
+  </li>;
 }
 
 function PrintRoot({ data, onDone, children }: { data: PetitionData; onDone: () => void; children: React.ReactNode }) {
@@ -520,70 +450,3 @@ function PrintRoot({ data, onDone, children }: { data: PetitionData; onDone: () 
   </div>, document.body);
 }
 
-type Rect = { x: number; y: number; w: number; h: number };
-
-function CropModal({ caseDetail, contract, onClose, onApply }: { caseDetail: CaseDetail; contract: PetitionContract; onClose: () => void; onApply: (change: Partial<PetitionContract>) => void }) {
-  const files = caseDetail.files.filter((file) => file.readPages > 0);
-  const [fileId, setFileId] = useState(contract.fileId && files.some((file) => file.id === contract.fileId) ? contract.fileId : files[0]?.id ?? "");
-  const [page, setPage] = useState(contract.page ?? 1);
-  const [mode, setMode] = useState<"crop" | "highlight">("crop");
-  const [crop, setCrop] = useState<PetitionCrop | null>(contract.crop);
-  const [highlight, setHighlight] = useState<PetitionCrop | null>(contract.highlight);
-  const [url, setUrl] = useState("");
-  const [loadError, setLoadError] = useState("");
-  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
-  const [live, setLive] = useState<Rect | null>(null);
-  // Em qual arquivo/página o quadro e o destaque foram marcados (as marcações só aparecem nela).
-  const [anchor, setAnchor] = useState<{ fileId: string | null; page: number | null }>({ fileId: contract.fileId, page: contract.page });
-  const boxRef = useRef<HTMLDivElement>(null);
-  const file = files.find((item) => item.id === fileId);
-
-  useEffect(() => {
-    if (!fileId) return;
-    let objectUrl = "";
-    let cancelled = false;
-    setLoadError("");
-    void (async () => {
-      try {
-        const response = await fetch(`/api/initial-cases/${encodeURIComponent(caseDetail.id)}/files/${encodeURIComponent(fileId)}/content?page=${page}`, { credentials: "same-origin" });
-        if (!response.ok) throw new Error("Esta página não tem imagem.");
-        objectUrl = URL.createObjectURL(await response.blob());
-        if (!cancelled) setUrl(objectUrl);
-      } catch (reason) { if (!cancelled) { setUrl(""); setLoadError(reason instanceof Error ? reason.message : "Falha ao carregar a página."); } }
-    })();
-    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [caseDetail.id, fileId, page]);
-
-  const point = (event: React.PointerEvent) => {
-    const box = boxRef.current!.getBoundingClientRect();
-    return { x: Math.min(Math.max((event.clientX - box.left) / box.width, 0), 1), y: Math.min(Math.max((event.clientY - box.top) / box.height, 0), 1) };
-  };
-  const rectFrom = (a: { x: number; y: number }, b: { x: number; y: number }): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
-  const style = (rect: PetitionCrop | Rect) => ({ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` });
-  const samePage = anchor.fileId === fileId && anchor.page === page;
-
-  return <ModalShell title="Recorte do contrato" subtitle="Arraste sobre a página: primeiro o quadro inteiro, depois só a linha do seguro" className="ia-crop-modal" onClose={onClose}>
-    <div className="ia-crop-bar">
-      <select value={fileId} onChange={(event) => { setFileId(event.target.value); setPage(1); }} aria-label="Arquivo">{files.map((item) => <option key={item.id} value={item.id}>{item.fileName}</option>)}</select>
-      <button type="button" className="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</button>
-      <span>Página {page} de {file?.pages ?? 1}</span>
-      <button type="button" className="outline" disabled={!file || page >= file.pages} onClick={() => setPage(page + 1)}>›</button>
-      <div className="ia-seg"><button type="button" className={mode === "crop" ? "active" : ""} onClick={() => setMode("crop")}>1. Quadro do contrato</button><button type="button" className={mode === "highlight" ? "active" : ""} onClick={() => setMode("highlight")}>2. Linha do seguro (amarelo)</button></div>
-    </div>
-    {loadError && <p className="ia-error">{loadError}</p>}
-    {url && <div className="ia-crop-stage"><div className="ia-crop-box" ref={boxRef}
-      onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); const start = point(event); setDrag(start); setLive({ ...start, w: 0, h: 0 }); }}
-      onPointerMove={(event) => { if (drag) setLive(rectFrom(drag, point(event))); }}
-      onPointerUp={(event) => { if (!drag) return; const rect = rectFrom(drag, point(event)); setDrag(null); setLive(null); if (rect.w > 0.01 && rect.h > 0.005) { (mode === "crop" ? setCrop : setHighlight)(rect); setAnchor({ fileId, page }); } }}>
-      <img src={url} alt={`Página ${page}`} draggable={false} />
-      {crop && samePage && <div className="ia-rect crop" style={style(crop)} />}
-      {highlight && samePage && <div className="ia-rect highlight" style={style(highlight)} />}
-      {live && <div className={`ia-rect ${mode}`} style={style(live)} />}
-    </div></div>}
-    <div className="ia-crop-foot">
-      <small>{crop ? "Quadro definido." : "Falta definir o quadro."} {highlight ? "Linha destacada definida." : "A linha do seguro é opcional, mas recomendada."}</small>
-      <button type="button" className="outline" onClick={() => { setCrop(null); setHighlight(null); }}>Limpar marcações</button>
-      <button type="button" className="primary" disabled={!crop || !fileId} onClick={() => onApply({ fileId: anchor.fileId ?? fileId, page: anchor.page ?? page, crop, highlight })}>Aplicar recorte</button>
-    </div>
-  </ModalShell>;
-}

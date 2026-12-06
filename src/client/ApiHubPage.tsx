@@ -1,4 +1,4 @@
-import { ClaudeTaskForm } from "./ClaudeTask";
+import { ClaudeTaskCard } from "./ClaudeTaskCard";
 import {
   AlertTriangle,
   BookOpen,
@@ -39,7 +39,7 @@ import { ModalActions, ModalShell } from "./ui";
 import { McpTab } from "./McpTab";
 import type { ApiHubEvent, ApiHubInstance, ApiHubSecretStatus, ApiHubSummary, User } from "./types";
 
-type ApiHubTab = "diagnostic" | "monitor" | "secrets" | "mcp" | "claude" | "webhooks" | "docs";
+type ApiHubTab = "diagnostic" | "monitor" | "secrets" | "mcp" | "webhooks" | "docs";
 
 const emptySummary: ApiHubSummary = {
   instances: [],
@@ -470,7 +470,6 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
     <nav className="api-hub-tabs" aria-label="Seções do API Hub">
       {([["diagnostic", "Diagnóstico", ShieldCheck], ["monitor", "Monitor", MonitorCog], ["secrets", "Secrets", KeyRound], ["webhooks", "Webhooks", Webhook], ["docs", "Docs", BookOpen]] as const).map(([key, label, Icon]) => <button key={key} type="button" className={tab === key ? "active" : ""} onClick={() => setTab(key)}><Icon size={16} />{label}</button>)}
       <button type="button" className={tab === "mcp" ? "active" : ""} onClick={() => setTab("mcp")}><Code2 size={16} />MCP</button>
-      <button type="button" className={tab === "claude" ? "active" : ""} onClick={() => setTab("claude")}><Code2 size={16} />Claude</button>
     </nav>
 
     {error && <div className="api-hub-alert error"><AlertTriangle size={17} /><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="Fechar aviso">×</button></div>}
@@ -481,20 +480,6 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
       {tab === "monitor" && <MonitorTab summary={summary} events={eventData.events} eventSource={eventSource} onEventSource={(value) => { setEventSource(value); setEventPage(1); }} page={eventData.page} pageSize={eventData.pageSize} total={eventData.total} totalPages={eventData.totalPages} eventsLoading={eventsLoading} onPage={setEventPage} onPageSize={(value) => { setEventPageSize(value); setEventPage(1); }} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
       {tab === "secrets" && <SecretsTab summary={summary} onNew={() => setSecretFormOpen(true)} onImport={importEnvSecrets} importBusy={importBusy} onSave={saveSecret} onDelete={deleteSecret} busyName={secretBusy} onGoToDiagnostic={() => setTab("diagnostic")} onEditInstance={setEditInstance} />}
       {tab === "mcp" && <McpTab onCopy={copyText} />}
-      {tab === "claude" && <section className="card claude-hub" aria-label="Claude · Contestação">
-        <h2>Claude · Contestação</h2>
-        <ClaudeTaskForm />
-        <h3>Gerar pelo chat do Claude (sem o botão)</h3>
-        <p>Com o conector <b>Karrer Contestação</b> ligado e <b>Permitir ações</b> ativo, peça no Claude:</p>
-        <code>Use a skill contestacao-karrer para redigir a contestação do caso (nome do caso) e gravar a peça no sistema.</code>
-      </section>}
-      {tab === "claude" && <section className="card claude-hub" aria-label="Claude · Inicial de venda casada">
-        <h2>Claude · Inicial de venda casada</h2>
-        <ClaudeTaskForm endpoint="/api/initial-claude" />
-        <h3>Gerar pelo chat do Claude (sem o botão)</h3>
-        <p>Com o conector <b>Karrer Inicial</b> ligado e <b>Permitir ações</b> ativo, peça no Claude:</p>
-        <code>Use a skill inicial-venda-casada-karrer para ler os documentos do caso (nome do cliente) e gravar os dados da inicial no sistema.</code>
-      </section>}
       {tab === "webhooks" && <WebhooksTab instances={summary.instances} onCopy={copyText} />}
       {tab === "docs" && <DocsTab />}
     </>}
@@ -673,7 +658,9 @@ function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, bu
   const visibleKeys = orderedKeys.filter((key) => (searching || onlyPending || active === "all" || active === key) && (groups.get(key) ?? []).some(matches));
   const visibleManaged = managedInstances.filter((instance) => !onlyPending && (searching ? `${instance.name} ${instance.instanceId} z-api instância`.toLowerCase().includes(needle) : active === "all" || active === managedKey));
   const pendingTotal = summary.secrets.filter((secret) => !secret.configured).length;
-  const nothingFound = !visibleKeys.length && !visibleManaged.length;
+  const claudeKey = "Claude · Tarefas";
+  const showClaude = !onlyPending && (searching ? "claude tarefa fire url token contestação inicial".includes(needle) || needle.includes("claude") : active === "all" || active === claudeKey);
+  const nothingFound = !visibleKeys.length && !visibleManaged.length && !showClaude;
   return <div className="api-hub-content"><section className="api-hub-panel"><header><div><span className="eyebrow">Proteção</span><h2>Secrets por integração</h2><p>Escolha uma categoria abaixo ou busque pelo nome. Os valores são cifrados no banco e aplicados em tempo real.</p></div><div style={{ display: "flex", gap: 8 }}><button className="outline" type="button" onClick={onImport} disabled={importBusy}>{importBusy ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />} Importar do Worker</button><button className="primary" type="button" onClick={onNew}><Plus size={15} /> Novo secret</button></div></header>
     <div className="api-hub-cats" role="tablist" aria-label="Categorias de secrets">
       <button type="button" role="tab" aria-selected={!searching && !onlyPending && active === "all"} className={`api-hub-cat${!searching && !onlyPending && active === "all" ? " active" : ""}`} onClick={() => { setSelected("all"); setQuery(""); setOnlyPending(false); }}>
@@ -696,6 +683,10 @@ function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, bu
         <span className="api-hub-cat-icon"><Wifi size={18} /></span>
         <span className="api-hub-cat-text"><strong>{managedKey}</strong><small>{managedInstances.length} cadastrada(s)</small></span>
       </button>}
+      <button type="button" role="tab" aria-selected={!searching && !onlyPending && active === claudeKey} className={`api-hub-cat${!searching && !onlyPending && active === claudeKey ? " active" : ""}`} onClick={() => { setSelected(claudeKey); setQuery(""); setOnlyPending(false); }}>
+        <span className="api-hub-cat-icon"><Sparkles size={18} /></span>
+        <span className="api-hub-cat-text"><strong>{claudeKey}</strong><small>Contestação e Inicial</small></span>
+      </button>
     </div>
     <div className="api-hub-secret-toolbar">
       <label className="api-hub-search"><Search size={15} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar secret, integração ou nome técnico…" aria-label="Buscar secret" /></label>
@@ -719,6 +710,15 @@ function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, bu
         <div className="api-hub-secret-grid">{bucket.map((secret) => <SecretCard key={secret.name} secret={secret} onSave={onSave} onDelete={onDelete} busy={busyName === secret.name} />)}</div>
       </div>;
     })}
+    {showClaude && <div className="api-hub-secret-section">
+      <div className="api-hub-secret-section-heading">
+        <div><h3>{claudeKey}</h3><small>Cada agente dispara a própria tarefa do Claude, na sua assinatura</small></div>
+      </div>
+      <div className="api-hub-secret-grid">
+        <ClaudeTaskCard endpoint="/api/contestation-claude" label="Claude · Contestação" usedFor="Tarefa que o botão Gerar da Contestação dispara. Usa o conector Karrer Contestação e a skill contestacao-karrer." />
+        <ClaudeTaskCard endpoint="/api/initial-claude" label="Claude · Inicial de venda casada" usedFor="Tarefa que o botão Gerar da Inicial de venda casada dispara. Usa o conector Karrer Inicial e a skill inicial-venda-casada-karrer." />
+      </div>
+    </div>}
     {!summary.secrets.length && <div className="api-hub-empty"><KeyRound size={28} /><span>Nenhum secret foi reportado pelo backend.</span></div>}
 
     {visibleManaged.length > 0 && <div className="api-hub-secret-section">
