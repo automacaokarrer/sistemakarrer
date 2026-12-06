@@ -1,4 +1,5 @@
 import { ClaudeTaskCard } from "./ClaudeTaskCard";
+import { SecretGuide } from "./ApiHubGuide";
 import { IntegrationsSection } from "./ApiHubIntegrations";
 import { DocsTab, WebhooksTab } from "./ApiHubDocs";
 import {
@@ -512,11 +513,12 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
 
     {secretFormOpen && <ModalShell eyebrow="API Hub" title="Cadastrar novo secret" subtitle="O valor será cifrado no banco e não será exibido novamente em texto aberto." icon={<KeyRound size={20} />} onClose={() => setSecretFormOpen(false)}>
       <form className="api-hub-form" onSubmit={saveNewSecret}>
-        <label>Integracao<input name="secretIntegration" placeholder="Ex.: Stripe, Google, Resend" maxLength={80} /></label>
-        <label>Nome técnico<input name="secretName" placeholder="Ex.: RESEND_API_KEY" required pattern="[A-Za-z][A-Za-z0-9_]{1,79}" maxLength={80} /></label>
-        <label>Nome exibido<input name="secretLabel" placeholder="Ex.: Instance 2 ID" maxLength={120} /></label>
-        <label>Descrição<textarea name="secretDescription" placeholder="Para que este secret será usado?" maxLength={500} rows={3} /></label>
-        <label>Valor<input name="secretValue" type="password" placeholder="Cole o valor do secret" required maxLength={32000} autoComplete="new-password" /></label>
+        <p className="api-hub-form-note"><Sparkles size={16} /> Use “Novo secret” para guardar um valor avulso (uma chave, um token, um telefone). Para conectar um serviço inteiro, com URL e teste de conexão, use a categoria <strong>Integrações</strong>.</p>
+        <label>Integração <small>Grupo em que o cartão aparece. Ex.: Stripe, Google, Resend.</small><input name="secretIntegration" placeholder="Ex.: Stripe, Google, Resend" maxLength={80} /></label>
+        <label>Nome técnico <small>Como o sistema chama o valor: letras maiúsculas, números e _ (sem espaços).</small><input name="secretName" placeholder="Ex.: RESEND_API_KEY" required pattern="[A-Za-z][A-Za-z0-9_]{1,79}" maxLength={80} /></label>
+        <label>Nome exibido <small>O título que aparece no cartão.</small><input name="secretLabel" placeholder="Ex.: Instance 2 ID" maxLength={120} /></label>
+        <label>Descrição <small>Explique para que serve e onde foi conseguido: ajuda quem for trocar depois.</small><textarea name="secretDescription" placeholder="Para que este secret será usado?" maxLength={500} rows={3} /></label>
+        <label>Valor <small>Cole exatamente como o serviço mostrou, sem espaços no começo ou no fim.</small><input name="secretValue" type="password" placeholder="Cole o valor do secret" required maxLength={32000} autoComplete="new-password" /></label>
         <p className="api-hub-form-note"><ShieldCheck size={16} /> O valor permanece cifrado no D1, não aparece no monitor e pode ser removido para voltar ao binding do Worker, quando existir.</p>
         <ModalActions><button className="outline" type="button" onClick={() => setSecretFormOpen(false)}>Cancelar</button><button className="primary" type="submit" disabled={Boolean(secretBusy)}>{secretBusy ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} {secretBusy ? "Salvando..." : "Salvar secret"}</button></ModalActions>
       </form>
@@ -849,6 +851,8 @@ function SecretCard({ secret, onSave, onDelete, busy }: {
 
     {secret.usedFor && <p className="api-hub-secret-what">{secret.usedFor}</p>}
     {secret.whereToGet && <p className="api-hub-secret-where-line"><ShieldCheck size={13} /> <span>{secret.whereToGet}</span></p>}
+
+    {secret.guide && <SecretGuide guide={secret.guide} editable={secret.editable} />}
 
     {secret.configured && <div className="api-hub-secret-current">
       <div className="api-hub-secret-current-value">

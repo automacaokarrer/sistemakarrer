@@ -10,7 +10,7 @@ const events = [
   { id: "e2", source: "api-hub", eventType: "api-hub.instance.status", instanceRef: "i2", status: "error", detail: "Smartphone desconectado da internet.", createdAt: now },
   { id: "e3", source: "api-hub", eventType: "api-hub.secret.save", instanceRef: null, status: "info", detail: null, createdAt: now },
 ];
-const secret = (name: string, label: string, integration: string, configured = true) => ({ name, integration, label, description: "", configured, critical: false, editable: true, source: configured ? "database" : "missing", maskedValue: configured ? "•••••••••••1234" : null, databaseVerified: true, verifiedAt: null, whereToGet: "Painel do serviço → Chaves de API.", usedFor: `Usado pelo sistema para ${label.toLowerCase()}.` });
+const secret = (name: string, label: string, integration: string, configured = true) => ({ name, integration, label, description: "", configured, critical: false, editable: true, source: configured ? "database" : "missing", maskedValue: configured ? "•••••••••••1234" : null, databaseVerified: true, verifiedAt: null, whereToGet: "Painel do serviço → Chaves de API.", usedFor: `Usado pelo sistema para ${label.toLowerCase()}.`, guide: { link: { label: "Abrir o Resend", url: "https://resend.com/api-keys" }, format: "Começa com re_ seguido de letras e números.", steps: ["Entre em resend.com.", "Abra API Keys e crie uma chave."], verify: "Convide um usuário de teste.", risk: "Sem a chave o sistema não envia e-mails." } });
 const secrets = [secret("OPENAI_API_KEY", "Chave da API", "OpenAI"), secret("RESEND_API_KEY", "Chave do Resend", "Resend", false), secret("GOOGLE_CLIENT_ID", "Client ID", "Google")];
 
 async function open(page: Page, tab: string) {
@@ -48,3 +48,23 @@ for (const tab of ["Diagnóstico", "Monitor", "Secrets", "Webhooks", "Docs", "MC
     if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/ah-${tab}-${testInfo.project.name}-${process.env.UI_THEME ?? "dark"}.png`, fullPage: true });
   });
 }
+
+test("API Hub: cada cartão de secret traz o guia de como obter e como trocar", async ({ page }) => {
+  await open(page, "Secrets");
+  const card = page.locator(".api-hub-secret-card", { hasText: "Chave do Resend" });
+  const guide = card.locator("details.api-hub-guide");
+  await expect(guide).not.toHaveAttribute("open", "");
+  await guide.locator("summary").click();
+  await expect(guide).toContainText("Onde conseguir");
+  await expect(guide).toContainText("Entre em resend.com.");
+  await expect(guide).toContainText("Como trocar");
+  await expect(guide).toContainText("Alterar valor");
+  await expect(guide).toContainText("Se ficar errado");
+  await expect(guide.getByRole("link", { name: "Abrir o Resend" })).toHaveAttribute("href", "https://resend.com/api-keys");
+  // Cartões das tarefas do Claude também explicam onde pegar a Fire URL e o token.
+  await page.getByRole("tab", { name: /Claude · Tarefas/ }).click();
+  const task = page.getByRole("form", { name: "Claude · Contestação" });
+  await task.locator("summary").click();
+  await expect(task).toContainText("gatilho API");
+  await expect(task).toContainText("ele só aparece uma vez");
+});

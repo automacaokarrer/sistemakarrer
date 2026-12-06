@@ -1,3 +1,10 @@
+## 6/12/2026 (13) — Guia dentro de cada cartão do API Hub (LOCAL, aguardando autorização de publicação)
+
+Pedido: explicar em cada cartão para que serve o token, onde conseguir e como trocar, para o cliente ou quem for contratado trocar sem depender de ninguém.
+- src/worker/api-hub-secret-guides.ts: guia por secret (formato, passos para conseguir, como conferir, risco); genérico para secret avulso; específico para INTEGRACAO_*. Entra em listApiHubSecretStatuses (campo guide). Teste garante que todo secret conhecido tem guia próprio.
+- UI: ApiHubGuide.tsx (bloco recolhível "Como obter e como trocar") nos cartões de secret, nas tarefas do Claude (Fire URL e token) e nas integrações; ajuda por tipo de autenticação e textos de apoio no modal "Novo secret". Sem migration.
+- Testes: vitest, tsc, Playwright (api-hub-premium com guia, integrações, categorias) ok.
+
 ## 6/12/2026 (12) — API Hub premium + integrações cadastráveis pela tela (PUBLICADO: versão 7f4a5c31, migration 0102)
 
 Pedido do responsável: Secrets, Monitor, Diagnóstico, MCP, Docs e Webhooks mais premium (Montserrat, cartões organizados, ícones, texto formatado) e poder cadastrar integração/secret novo pela interface sem depender de código.

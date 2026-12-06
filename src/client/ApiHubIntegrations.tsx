@@ -1,6 +1,7 @@
 import { AlertTriangle, CheckCircle2, Clock3, Copy, Eye, EyeOff, Globe, LoaderCircle, Pencil, Plus, PlugZap, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
+import { GuideBox } from "./ApiHubGuide";
 import { ModalShell } from "./ui";
 
 type AuthType = "bearer" | "header" | "query" | "basic" | "none";
@@ -9,6 +10,13 @@ interface Integration {
   lastTest: { status: string | null; code: number | null; ms: number | null; at: string; detail: string | null } | null;
 }
 const AUTH_LABEL: Record<AuthType, string> = { bearer: "Bearer (Authorization)", header: "Chave em cabeçalho", query: "Chave na URL (parâmetro)", basic: "Usuário e senha (Basic)", none: "Sem autenticação" };
+const AUTH_HELP: Record<AuthType, string> = {
+  bearer: "O serviço pede o token no cabeçalho Authorization (“Bearer seu_token”). É o formato mais comum em APIs modernas.",
+  header: "O serviço pede a chave em um cabeçalho próprio (ex.: X-API-Key). Informe o nome do cabeçalho que a documentação indica.",
+  query: "O serviço pede a chave na própria URL (ex.: ?api_key=…). Informe o nome do parâmetro que a documentação indica.",
+  basic: "O serviço pede usuário e senha. Informe no formato usuario:senha.",
+  none: "O serviço é público e não pede credencial.",
+};
 const isList = (value: unknown): value is { integrations: Integration[] } => Boolean(value && typeof value === "object" && Array.isArray((value as { integrations?: unknown }).integrations));
 
 function when(value: string): string {
@@ -66,6 +74,12 @@ export function IntegrationsSection({ onCopy }: { onCopy: (value: string, label:
           </dl>
           {item.lastTest?.detail && <p className="api-hub-secret-where-line">{state.key === "ok" ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}<span>{item.lastTest.detail}</span></p>}
           {item.notes && <p className="api-hub-secret-what">{item.notes}</p>}
+          <GuideBox summary="Como trocar a credencial e usar" sections={[
+            { icon: <Globe size={13} />, heading: "Como esta integração se conecta", text: AUTH_HELP[item.authType] },
+            { icon: <Pencil size={13} />, heading: "Como trocar o token", steps: ["Gere ou copie o novo token no painel do serviço (procure “API Keys”, “Credenciais” ou “Tokens”).", "Clique em Editar neste cartão e cole o novo token. Deixe em branco para manter o atual.", "Clique em Salvar e testar. O valor antigo é substituído na hora."] },
+            { icon: <CheckCircle2 size={13} />, heading: "Como conferir", text: "O cartão mostra “Conectada” quando o serviço aceita a credencial. “Credencial recusada” indica token errado ou vencido; “conferir caminho” indica que a URL existe, mas o caminho de teste não." },
+            { icon: <PlugZap size={13} />, heading: "Como usar no código", text: `Quem for programar usa getIntegration(env, "${item.slug}"): o sistema entrega a URL e a credencial já aplicadas, sem copiar token para o código.` },
+          ]} />
           <div className="api-hub-secret-editor-collapsed">
             <div className="api-hub-int-actions">
               <button className="outline" type="button" disabled={busyId === item.id} onClick={() => void run(item.id, () => api(`/api/api-hub/integrations/${encodeURIComponent(item.id)}/test`, { method: "POST", body: "{}" }), "Teste concluído.")}>{busyId === item.id ? <LoaderCircle className="spin" size={13} /> : <RefreshCw size={13} />} Testar</button>
@@ -110,6 +124,7 @@ function IntegrationForm({ item, onClose, onSaved }: { item: Integration | null;
       <label>Nome da integração<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex.: Infinite Pay" required maxLength={80} disabled={Boolean(item)} /></label>
       <label>URL base da API<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.servico.com.br/v1" required inputMode="url" autoComplete="off" /></label>
       <label>Tipo de autenticação<select value={authType} onChange={(event) => setAuthType(event.target.value as AuthType)}>{(Object.keys(AUTH_LABEL) as AuthType[]).map((key) => <option key={key} value={key}>{AUTH_LABEL[key]}</option>)}</select></label>
+      <p className="api-hub-form-note api-hub-int-help">{AUTH_HELP[authType]} A credencial é guardada cifrada e nunca aparece de novo em texto aberto.</p>
       {(authType === "header" || authType === "query" || authType === "bearer") && <label>{authType === "query" ? "Nome do parâmetro" : "Nome do cabeçalho"} <small>(opcional)</small><input value={authName} onChange={(event) => setAuthName(event.target.value)} placeholder={authType === "query" ? "api_key" : authType === "header" ? "X-API-Key" : "Authorization"} /></label>}
       {authType !== "none" && <label>{authType === "basic" ? "Usuário:senha" : "Token ou chave da API"}{item?.tokenConfigured && <small> (deixe em branco para manter o atual)</small>}
         <span className="api-hub-secret-input"><input type={show ? "text" : "password"} value={token} onChange={(event) => setToken(event.target.value)} placeholder={item?.tokenConfigured ? "•••••••• (guardado)" : "Cole aqui"} autoComplete="new-password" /><button type="button" onClick={() => setShow((current) => !current)} aria-label={show ? "Ocultar" : "Mostrar"}>{show ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></label>}

@@ -1,4 +1,5 @@
 import { HttpError, cleanText, json, readJson } from "./http";
+import { guideFor, type ApiHubSecretGuide } from "./api-hub-secret-guides";
 import { audit } from "./repository";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -29,6 +30,7 @@ type ApiHubSecretDefinition = {
 
 export type ApiHubSecretStatus = ApiHubSecretDefinition & {
   name: string;
+  guide: ApiHubSecretGuide;
   configured: boolean;
   source: "env" | "database" | "missing";
   maskedValue: string | null;
@@ -36,7 +38,7 @@ export type ApiHubSecretStatus = ApiHubSecretDefinition & {
   verifiedAt: string | null;
 };
 
-const SECRET_DEFINITIONS: Record<string, ApiHubSecretDefinition> = {
+export const SECRET_DEFINITIONS: Record<string, ApiHubSecretDefinition> = {
   ZAPI_INSTANCE_ID: {
     integration: "Z-API · Instância Tráfego",
     label: "Instance ID (Tráfego)",
@@ -366,6 +368,7 @@ export async function listApiHubSecretStatuses(env: AppEnv): Promise<ApiHubSecre
     const value = row ? await decryptStoredRow(env, row) : envValue(env, name);
     statuses.push({
       name,
+      guide: guideFor(name),
       ...definition,
       configured: Boolean(value),
       source: row ? "database" : value ? "env" : "missing",

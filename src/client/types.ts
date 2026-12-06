@@ -143,8 +143,11 @@ export interface ApiHubEvent {
   createdAt: string;
 }
 
+export interface ApiHubSecretGuide { link: { label: string; url: string } | null; format: string; steps: string[]; verify: string; risk: string }
+
 export interface ApiHubSecretStatus {
   name: string;
+  guide?: ApiHubSecretGuide;
   integration: string;
   label: string;
   description: string;
