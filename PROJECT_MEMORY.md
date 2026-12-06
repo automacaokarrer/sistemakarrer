@@ -1,3 +1,15 @@
+## 6/12/2026 (5) — PRIMEIRA PEÇA INTEIRA pela skill; etapas na tela (local, aguardando publicação)
+
+Teste real: disparo 00:55:57Z, leitura de 148 páginas em ~1 min, peça gravada 01:02:12Z (6 min 15 s, ~46 mil caracteres). Qualidade ainda não conferida por advogado. Implementado (pedido por texto colado da própria proposta): etapas Na fila/Lendo/Redigindo/Pronta a partir das leituras do conector (migration 0100); "Minha tarefa do Claude" e modo manual em API Hub → Claude (na contestação só para quem não cadastrou). tsc ok; e2e ok; unitários só os 2 do mcp.test por horário.
+
+## 6/12/2026 (4) — Teste com a skill disparado; pedido de design (plano, aguardando aprovação)
+
+Contestação pronta removida dos arquivos; geração disparada. Pedido: "Minha tarefa do Claude" e o modo manual vão para o API Hub; mostrar o estado real (na fila, lendo, redigindo, pronta). Plano: estado derivado das chamadas do Claude ao conector (não há consulta de status documentada no disparo), com coluna nova de progresso; API Hub é só para administrador.
+
+## 6/12/2026 (3) — Ajustes da skill PUBLICADOS (667d3589, commit 6a2a344); skill enviada e instruções da tarefa trocadas
+
+A skill contestacao-karrer aparece na conta (visível nesta sessão). Botão "Gerar" liberado no caso de teste. Falta o teste real. Rollback 305ba339.
+
 ## 6/12/2026 (2) — Skill "contestacao-karrer" gerada e ajustes do CRM (local, aguardando publicação)
 
 Aprovado ("sim faça"); plano B se não funcionar: código das skills no git e acionamento do Claude por GitHub Actions. Pacote em Downloads/contestacao-karrer-skill.zip (SKILL.md + 5 modelos; contém dados de clientes, NÃO vai para o git). CRM: gera sem exigir modelos, peça aparece na tela, "Cancelar espera", conector manda seguir a skill. Sem migration. tsc ok; e2e contestação 14/14; unitários só falham os 2 do mcp.test após 20h.

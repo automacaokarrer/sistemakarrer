@@ -63,7 +63,7 @@ export async function generateContestation(env: AppEnv, user: SessionUser, caseI
   if (!FIRE_URL.test(url)) throw new HttpError("O endereço cadastrado não é um endereço de disparo do Claude.", 422);
 
   const stamp = new Date().toISOString();
-  await env.DB.prepare("UPDATE contest_cases SET status = 'awaiting_read', generation_requested_at = ?1, generation_url = NULL, updated_at = datetime('now') WHERE id = ?2").bind(stamp, caseId).run();
+  await env.DB.prepare("UPDATE contest_cases SET status = 'awaiting_read', generation_requested_at = ?1, generation_url = NULL, progress_json = NULL, updated_at = datetime('now') WHERE id = ?2").bind(stamp, caseId).run();
   const failed = async (message: string, status = 502): Promise<never> => {
     await env.DB.prepare("UPDATE contest_cases SET generation_requested_at = NULL WHERE id = ?1").bind(caseId).run();
     throw new HttpError(message, status);

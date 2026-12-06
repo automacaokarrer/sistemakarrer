@@ -1,3 +1,4 @@
+import { ClaudeTaskForm } from "./ClaudeTask";
 import {
   AlertTriangle,
   BookOpen,
@@ -38,7 +39,7 @@ import { ModalActions, ModalShell } from "./ui";
 import { McpTab } from "./McpTab";
 import type { ApiHubEvent, ApiHubInstance, ApiHubSecretStatus, ApiHubSummary, User } from "./types";
 
-type ApiHubTab = "diagnostic" | "monitor" | "secrets" | "mcp" | "webhooks" | "docs";
+type ApiHubTab = "diagnostic" | "monitor" | "secrets" | "mcp" | "claude" | "webhooks" | "docs";
 
 const emptySummary: ApiHubSummary = {
   instances: [],
@@ -469,6 +470,7 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
     <nav className="api-hub-tabs" aria-label="Seções do API Hub">
       {([["diagnostic", "Diagnóstico", ShieldCheck], ["monitor", "Monitor", MonitorCog], ["secrets", "Secrets", KeyRound], ["webhooks", "Webhooks", Webhook], ["docs", "Docs", BookOpen]] as const).map(([key, label, Icon]) => <button key={key} type="button" className={tab === key ? "active" : ""} onClick={() => setTab(key)}><Icon size={16} />{label}</button>)}
       <button type="button" className={tab === "mcp" ? "active" : ""} onClick={() => setTab("mcp")}><Code2 size={16} />MCP</button>
+      <button type="button" className={tab === "claude" ? "active" : ""} onClick={() => setTab("claude")}><Code2 size={16} />Claude</button>
     </nav>
 
     {error && <div className="api-hub-alert error"><AlertTriangle size={17} /><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="Fechar aviso">×</button></div>}
@@ -479,6 +481,13 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
       {tab === "monitor" && <MonitorTab summary={summary} events={eventData.events} eventSource={eventSource} onEventSource={(value) => { setEventSource(value); setEventPage(1); }} page={eventData.page} pageSize={eventData.pageSize} total={eventData.total} totalPages={eventData.totalPages} eventsLoading={eventsLoading} onPage={setEventPage} onPageSize={(value) => { setEventPageSize(value); setEventPage(1); }} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
       {tab === "secrets" && <SecretsTab summary={summary} onNew={() => setSecretFormOpen(true)} onImport={importEnvSecrets} importBusy={importBusy} onSave={saveSecret} onDelete={deleteSecret} busyName={secretBusy} onGoToDiagnostic={() => setTab("diagnostic")} onEditInstance={setEditInstance} />}
       {tab === "mcp" && <McpTab onCopy={copyText} />}
+      {tab === "claude" && <section className="card claude-hub" aria-label="Claude · Contestação">
+        <h2>Claude · Contestação</h2>
+        <ClaudeTaskForm />
+        <h3>Gerar pelo chat do Claude (sem o botão)</h3>
+        <p>Com o conector <b>Karrer Contestação</b> ligado e <b>Permitir ações</b> ativo, peça no Claude:</p>
+        <code>Use a skill contestacao-karrer para redigir a contestação do caso (nome do caso) e gravar a peça no sistema.</code>
+      </section>}
       {tab === "webhooks" && <WebhooksTab instances={summary.instances} onCopy={copyText} />}
       {tab === "docs" && <DocsTab />}
     </>}

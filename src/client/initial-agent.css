@@ -433,3 +433,21 @@
 .ct-piece-sheet h3 { margin: 18px 0 10px; font: 700 14px/1.5 "Cambria", "Georgia", serif; letter-spacing: normal; text-transform: none; text-align: left; }
 .ct-piece-sheet p { margin: 0 0 12px; white-space: pre-line; }
 .ct-piece-sheet blockquote { margin: 0 0 12px 18%; font-style: italic; font-size: 12.5px; white-space: pre-line; }
+
+/* Linha de etapas da geração. */
+.gen-steps-box { display: grid; gap: 8px; margin: 8px 0; min-width: 0; }
+.gen-steps { display: flex; flex-wrap: wrap; gap: 6px 4px; margin: 0; padding: 0; list-style: none; }
+.gen-steps li { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 6px; border: 1px solid var(--theme-border-strong); border-radius: 999px; color: var(--theme-text-muted); font-size: 12px; font-weight: 700; }
+.gen-steps li > span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 999px; background: rgb(128 120 108 / 20%); font-size: 11px; }
+.gen-steps li.done { border-color: #2f8a4a; color: var(--theme-text-strong); }
+.gen-steps li.done > span { background: #2f8a4a; color: #fff; }
+.gen-steps li.current { border-color: var(--theme-accent); color: var(--theme-text-strong); box-shadow: 0 0 0 3px rgb(214 168 60 / 18%); }
+.gen-steps li.current > span { background: var(--theme-accent); color: #241d10; }
+.gen-steps.failed li.current { border-color: #c0392f; box-shadow: none; }
+.gen-steps.failed li.current > span { background: #c0392f; color: #fff; }
+.gen-detail { margin: 0; color: var(--theme-text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.gen-detail em { font-style: normal; opacity: .8; }
+.claude-task p, .claude-hub p { margin: 0 0 10px; color: var(--theme-text-muted); font-size: 13px; }
+.claude-hub { display: grid; gap: 12px; padding: 18px; }
+.claude-hub h2, .claude-hub h3 { margin: 0; color: var(--theme-text-strong); }
+.claude-hub code { display: block; padding: 10px 12px; border-radius: 9px; background: rgb(128 120 108 / 12%); white-space: pre-wrap; overflow-wrap: anywhere; }

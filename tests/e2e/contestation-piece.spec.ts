@@ -39,9 +39,15 @@ test("contestação pronta: baixa o Word da peça inteira e cadastra modelos", a
   // Gerando: cronômetro correndo e a peça antiga não aparece como pronta.
   detail.generationAt = new Date(Date.now() - 65_000).toISOString();
   detail.pieceAt = new Date(Date.now() - 600_000).toISOString();
+  (detail as Record<string, unknown>).generation = { stage: "reading", pagesRead: 60, pagesTotal: 148, current: "inicial.pdf", lastAt: new Date(Date.now() - 4_000).toISOString() };
   await page.getByRole("tab", { name: "Casos" }).click();
   await expect(page.getByRole("timer")).toContainText(/Gerando há 01:/);
   await expect(page.locator(".ct-ready")).toHaveCount(0);
+  await expect(page.locator(".gen-steps li.current")).toContainText("Lendo documentos");
+  await expect(page.locator(".gen-detail")).toContainText("Página 60 de 148 · inicial.pdf");
+  await expect(page.getByText("Fazer pelo chat do Claude", { exact: false })).toHaveCount(0);
+  await expect(page.getByText("Minha tarefa do Claude", { exact: false })).toHaveCount(0); // já cadastrada: não aparece aqui
+  await page.locator(".ia-claude").screenshot({ path: `test-results/etapas-${info.project.name}.png` });
   await expect(page.getByRole("button", { name: "Cancelar espera" }).first()).toBeVisible();
   await page.screenshot({ path: `test-results/gerando-${info.project.name}.png` });
 });

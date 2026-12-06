@@ -1,3 +1,4 @@
+import { generationState, type GenerationProgress } from "../shared/generation";
 // Agente de contestação e cálculo (Fase 2): casos com os documentos do processo, páginas lidas e os dados extraídos para conferência.
 // A tela envia os arquivos; o Claude (pelo conector MCP) lê as páginas e devolve DADOS com a origem de cada um; o advogado confere na tela.
 
@@ -83,7 +84,9 @@ export async function getContestationCaseData(env: AppEnv, caseId: string) {
   const pageRows = await env.DB.prepare(`SELECT p.file_id AS fileId, p.page_number AS pageNumber, CASE WHEN p.image_key IS NULL THEN 0 ELSE 1 END AS hasImage
     FROM contest_case_pages p JOIN contest_case_files f ON f.id = p.file_id WHERE f.case_id = ?1 ORDER BY p.file_id, p.page_number`).bind(caseId).all<{ fileId: string; pageNumber: number; hasImage: number }>();
   const data = await loadData(env, caseId);
-  const stored = await env.DB.prepare("SELECT piece_json AS pieceJson, piece_at AS pieceAt FROM contest_cases WHERE id = ?1").bind(caseId).first<{ pieceJson: string | null; pieceAt: string | null }>();
+  const stored = await env.DB.prepare("SELECT piece_json AS pieceJson, piece_at AS pieceAt, progress_json AS progressJson FROM contest_cases WHERE id = ?1").bind(caseId).first<{ pieceJson: string | null; pieceAt: string | null; progressJson: string | null }>();
+  let progress: GenerationProgress | null = null;
+  try { progress = stored?.progressJson ? JSON.parse(stored.progressJson) as GenerationProgress : null; } catch { /* sem andamento */ }
   let piece: import("../shared/piece").Piece | null = null;
   try { piece = stored?.pieceJson ? JSON.parse(stored.pieceJson) : null; } catch { /* peça corrompida: gera de novo */ }
   const fileList = (files.results ?? []).map((file) => ({ ...file, readPages: (pageRows.results ?? []).filter((page) => page.fileId === file.id).length }));
@@ -91,6 +94,7 @@ export async function getContestationCaseData(env: AppEnv, caseId: string) {
     ...base,
     piece,
     pieceAt: stored?.pieceAt ?? null,
+    generation: generationState({ requestedAt: base.generationAt ?? null, pieceAt: stored?.pieceAt ?? null, progress, pagesTotal: fileList.reduce((sum, file) => sum + file.pages, 0) }),
     files: fileList,
     data,
     missingFields: missingFields(data),
@@ -268,6 +272,18 @@ export async function mcpContestCases(env: AppEnv, args: Record<string, unknown>
 
 const TEXT_BATCH = 20, IMAGE_BATCH = 6, ENOUGH_TEXT = 600, MAX_BATCH_CHARS = 60_000;
 
+/** Andamento para a tela: a maior página entregue de cada arquivo durante a geração em curso. */
+async function recordProgress(env: AppEnv, caseId: string, fileId: string, fileName: string, lastPage: number): Promise<void> {
+  const row = await env.DB.prepare("SELECT generation_requested_at AS requestedAt, progress_json AS progress FROM contest_cases WHERE id = ?1").bind(caseId).first<{ requestedAt: string | null; progress: string | null }>();
+  if (!row?.requestedAt) return;
+  let progress: GenerationProgress = { files: {}, current: null, lastAt: null };
+  try { if (row.progress) progress = JSON.parse(row.progress) as GenerationProgress; } catch { /* recomeça */ }
+  progress.files[fileId] = Math.max(progress.files[fileId] ?? 0, lastPage);
+  progress.current = fileName;
+  progress.lastAt = new Date().toISOString();
+  await env.DB.prepare("UPDATE contest_cases SET progress_json = ?1 WHERE id = ?2").bind(JSON.stringify(progress), caseId).run();
+}
+
 export async function mcpReadContestFile(env: AppEnv, args: Record<string, unknown>): Promise<{ summary: Record<string, unknown>; blocks: McpContentBlock[] }> {
   const caseId = typeof args.caso_id === "string" ? args.caso_id : "";
   const fileId = typeof args.arquivo_id === "string" ? args.arquivo_id : "";
@@ -296,6 +312,7 @@ export async function mcpReadContestFile(env: AppEnv, args: Record<string, unkno
       if (object) { blocks.push({ type: "image", data: base64(await object.arrayBuffer()), mimeType: "image/jpeg" }); images += 1; }
     }
   }
+  if (delivered.length) await recordProgress(env, caseId, file.id, file.nome, delivered[delivered.length - 1]).catch(() => undefined);
   const following = stoppedAt ?? start + limit;
   const next = following <= file.pages ? following : null;
   return {
