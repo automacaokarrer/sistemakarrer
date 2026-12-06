@@ -57,7 +57,12 @@ async function setup(page: Page, data: unknown, patches: unknown[]) {
       current.petitions[0].updatedAt = new Date(Date.now() + patches.length * 1000).toISOString();
       body = current;
     }
-    else if (url.pathname === "/api/initial-claude") body = { configured: true, updatedAt: now, today: 1 };
+    else if (url.pathname === "/api/initial-claude") {
+      const method = route.request().method();
+      (globalThis as { __claudeCalls?: string[] }).__claudeCalls?.push(method + " " + url.pathname);
+      body = { configured: method === "PUT" || !(globalThis as { __missingTask?: boolean }).__missingTask, updatedAt: now, today: 1 };
+    }
+    else if (url.pathname === "/api/contestation-claude") (globalThis as { __claudeCalls?: string[] }).__claudeCalls?.push(route.request().method() + " " + url.pathname);
     else if (url.pathname === "/api/initial-cases/c1/generate" && route.request().method() === "POST") {
       current = { ...current, status: "awaiting_read", readAt: null, generationAt: new Date().toISOString(), generationUrl: "https://claude.ai/code/session_1", generation: { stage: "reading", pagesRead: 3, pagesTotal: 10, current: "contrato-facta.pdf", lastAt: new Date().toISOString() } } as typeof current;
       body = current;
@@ -286,4 +291,10 @@ test("agente de inicial: botão Gerar dispara o Claude e mostra as etapas", asyn
   await expect(page.getByRole("button", { name: "Gerando..." })).toBeDisabled();
   await expect(page.getByRole("link", { name: "Acompanhar no Claude" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Cancelar espera" })).toBeVisible();
+});
+
+test("agente de inicial: a tela da inicial não tem campos de cadastro da tarefa (ficam no API Hub)", async ({ page }) => {
+  await setup(page, izaura, []);
+  await expect(page.getByLabel("Fire URL")).toHaveCount(0);
+  await expect(page.getByLabel("Token da tarefa")).toHaveCount(0);
 });

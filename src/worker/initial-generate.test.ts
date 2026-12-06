@@ -40,7 +40,7 @@ describe("botão Gerar da inicial (agente independente)", () => {
   it("a tarefa da contestação NÃO serve para a inicial (tabelas separadas) e o cadastro não devolve o token", async () => {
     const { sqlite, env, user } = await setup(null);
     sqlite.prepare("INSERT INTO user_claude_triggers (user_id, url_ciphertext, token_ciphertext, updated_at) VALUES ('u', 'a', 'b', 'x')").run();
-    await expect(generateInitial(env, user, "c1", (async () => new Response()) as unknown as typeof fetch)).rejects.toThrow(/Cadastre a sua tarefa/);
+    await expect(generateInitial(env, user, "c1", (async () => new Response()) as unknown as typeof fetch)).rejects.toThrow(/Cadastre a tarefa do Claude da inicial em API Hub/);
     const request = new Request("https://crm.test", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: URL_OK, token: "segredo-segredo-segredo-123" }) });
     expect(await (await saveMyTrigger(request, env, user)).text()).not.toContain("segredo");
     expect((await (await getMyTrigger(env, user)).json() as { configured: boolean }).configured).toBe(true);

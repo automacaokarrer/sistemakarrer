@@ -3,7 +3,7 @@ import { printLight } from "./theme";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
-import { ClaudeTaskIfMissing, GenerationSteps } from "./ClaudeTask";
+import { GenerationSteps } from "./ClaudeTask";
 import { GenerationTimer } from "./GenerationTimer";
 import type { GenerationState } from "../shared/generation";
 import { InitialPetitionBody, LETTERHEAD_URL, Letterhead, LetterFooter, MORAL_DAMAGES_CENTS } from "./InitialPetitionDocument";
@@ -338,7 +338,6 @@ export function InitialAgentPage() {
               })()}
             </div>
           </section>
-          <ClaudeTaskIfMissing error={error} endpoint="/api/initial-claude" />
           {detail.petitions.length > 0 && <PetitionsPanel caseDetail={detail} onChanged={(next) => { setDetail(next); void loadCases(); }} />}
         </>}
       </div>

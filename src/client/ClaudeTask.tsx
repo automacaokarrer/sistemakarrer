@@ -16,6 +16,7 @@ function useTrigger(endpoint = "/api/contestation-claude") {
 
 /** Fire URL e token da tarefa na nuvem de QUEM está logado. O token é só de escrita. */
 export function ClaudeTaskForm({ onSaved, endpoint = "/api/contestation-claude" }: { onSaved?: () => void; endpoint?: string }) {
+  const agent = endpoint.includes("initial") ? "Inicial de venda casada" : "Contestação";
   const { state, load } = useTrigger(endpoint);
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
@@ -29,7 +30,7 @@ export function ClaudeTaskForm({ onSaved, endpoint = "/api/contestation-claude" 
   }
   if (!state) return null;
   return <div className="claude-task">
-    <p><b>Minha tarefa do Claude: {state.configured ? "cadastrada" : "falta cadastrar"}.</b> Cole a Fire URL e o Token da tarefa criada na SUA conta em claude.ai/code/routines. O uso é cobrado na sua assinatura; o token é guardado cifrado e não aparece de novo.</p>
+    <p><b>Minha tarefa do Claude · {agent}: {state.configured ? "cadastrada" : "falta cadastrar"}.</b> Cole a Fire URL e o Token da tarefa criada na SUA conta em claude.ai/code/routines. O uso é cobrado na sua assinatura; o token é guardado cifrado e não aparece de novo.</p>
     <div className="ct-my-claude-fields">
       <input aria-label="Fire URL" placeholder="https://api.anthropic.com/v1/claude_code/routines/trig_.../fire" value={url} onChange={(event) => setUrl(event.target.value)} autoComplete="off" />
       <input aria-label="Token da tarefa" type="password" placeholder="Token" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="new-password" />
@@ -45,7 +46,7 @@ export function ClaudeTaskIfMissing({ error, endpoint = "/api/contestation-claud
   const { state, load } = useTrigger(endpoint);
   const complained = /Minha tarefa do Claude|recusou o token/i.test(error);
   if (!state || (state.configured && !complained)) return null;
-  return <section className="ia-panel"><ClaudeTaskForm onSaved={() => void load()} /><small className="ia-muted">Administradores também alteram isso em API Hub → Claude.</small></section>;
+  return <section className="ia-panel"><ClaudeTaskForm endpoint={endpoint} onSaved={() => void load()} /><small className="ia-muted">Administradores também alteram isso em API Hub → Claude.</small></section>;
 }
 
 const STEPS = [["queued", "Na fila"], ["reading", "Lendo documentos"], ["writing", "Redigindo a peça"], ["done", "Pronta"]] as const;
