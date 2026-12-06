@@ -110,3 +110,46 @@ test("Direcionar prazo usa o calendário próprio e envia a data escolhida", asy
   expect(String(sent!.dueAt ?? sent!.dueOn)).toMatch(/^\d{4}-\d{2}-\d{2}/);
   expect(String(sent!.dueAt ?? sent!.dueOn)).not.toContain("2026-12-14");
 });
+
+test("Regras de prazo: propostas nascem inativas, a advogada ativa e reprocessa", async ({ page }, info) => {
+  await page.addInitScript(() => { try { localStorage.setItem("karrer.theme", "dark"); } catch { /* ignore */ } });
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  page.on("dialog", (dialog) => void dialog.accept());
+  const user = { id: "a", name: "Ana", email: "a@k.t", role: "admin", avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, publications: true, processes: true } };
+  const rules = [
+    { id: "prop-sentenca-juizado", actType: "sentenca", classLike: null, courtLike: "%juizado%", days: 10, method: "business", active: false, validated: false, notes: "PROPOSTA: recurso inominado (Lei 9.099/95, arts. 42 e 12-A)", proposal: true },
+    { id: "prop-acordao-civel", actType: "acordao", classLike: null, courtLike: "%cível%", days: 15, method: "business", active: false, validated: false, notes: "PROPOSTA: recurso especial/extraordinário (CPC, art. 1.003, §5º)", proposal: true },
+  ];
+  const patches: Array<Record<string, unknown>> = []; let backfilled = 0;
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url()); const p = url.pathname; const method = route.request().method(); let body: unknown = { ok: true };
+    if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (p === "/api/publications/summary") body = { stats: { receivedToday: 0, pendingReading: 0, awaitingReading: 0, read: 0, pendingAction: 0, upcomingDeadlines: 0, critical: 0, completed: 0, unlinked: 0 }, source: { name: "DJEN / CNJ", active: true, intervalMinutes: 60, lookbackDays: 7, lastSync: null }, lawyers: [] };
+    else if (p === "/api/publications") body = { publications: [], pagination: { page: 1, limit: 20, total: 0, pages: 1 } };
+    else if (p === "/api/publications/deadline-rules" && method === "GET") body = { rules };
+    else if (p.startsWith("/api/publications/deadline-rules/") && method === "PATCH") { const sent = route.request().postDataJSON() as Record<string, unknown>; patches.push(sent); const rule = rules.find((item) => p.endsWith(item.id))!; rule.active = sent.active === true; rule.validated = rule.active || rule.validated; body = { rules }; }
+    else if (p === "/api/publications/backfill-deadlines") { backfilled += 1; body = { scanned: 40, updated: 6 }; }
+    else if (p === "/api/settings/users") body = { users: [] };
+    else if (p === "/api/publications/lawyers") body = { lawyers: [] };
+    else if (p === "/api/conversations") body = { conversations: [] };
+    else if (p === "/api/contacts") body = { contacts: [] };
+    else if (p === "/api/processes") body = { processes: [] };
+    else if (p === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=publications");
+  await page.getByRole("button", { name: "Regras de prazo" }).click();
+  const modal = page.locator(".deadline-rules-modal");
+  await expect(modal).toContainText("Você define, o sistema aplica");
+  await expect(modal.locator(".dr-rule")).toHaveCount(2);
+  await expect(modal.locator(".dr-chip").first()).toContainText("Proposta · não validada");
+  await expect(modal).toContainText("0 regra(s) ativa(s) · 2 proposta(s) para revisar");
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/dr-modal-${info.project.name}.png` });
+  await modal.locator(".dr-rule").first().getByRole("button", { name: "Ativar" }).click();
+  await expect(modal.locator(".dr-rule").first()).toContainText("Ativa");
+  await expect(modal).toContainText("1 regra(s) ativa(s) · 1 proposta(s) para revisar");
+  expect(patches[0]).toEqual({ active: true });
+  await expect(modal.locator(".dr-apply")).toBeVisible();
+  await modal.getByRole("button", { name: "Reprocessar prazos agora" }).click();
+  await expect.poll(() => backfilled).toBe(1);
+});

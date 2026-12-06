@@ -686,6 +686,15 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAnyPermission(user, ["publications", "settings"]);
     return requestRedistribution(request, env, user);
   }
+  if (pathname === "/api/publications/deadline-rules" || pathname.startsWith("/api/publications/deadline-rules/")) {
+    requireAdmin(user);
+    const rules = await import("./deadline-rules");
+    if (pathname === "/api/publications/deadline-rules" && method === "GET") return rules.listDeadlineRules(env);
+    if (pathname === "/api/publications/deadline-rules" && method === "POST") return rules.createDeadlineRule(request, env, user);
+    const ruleMatch = routeMatch(pathname, /^\/api\/publications\/deadline-rules\/([^/]+)$/);
+    if (ruleMatch && method === "PATCH") return rules.updateDeadlineRule(request, env, user, decodeURIComponent(ruleMatch[1]));
+    if (ruleMatch && method === "DELETE") return rules.deleteDeadlineRule(env, user, decodeURIComponent(ruleMatch[1]));
+  }
   if (method === "GET" && pathname === "/api/publications") {
     requireAnyPermission(user, ["publications", "settings"]);
     return listPublications(env, user, url, ctx);

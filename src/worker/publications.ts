@@ -66,6 +66,7 @@ export interface PublicationRow {
   criticalOn: string | null;
   legalOn: string | null;
   legalStatus: DeadlineStatus | null;
+  legalRule?: string | null;
   lastConsultedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -637,22 +638,25 @@ async function storeDeadlines(env: AppEnv, publicationId: string, availableOn: s
   if (publishedOn) {
     const publicationNotes = analysis.deadline
       ? "Data derivada para conferência jurídica conforme a certidão da comunicação."
-      : "PRAZO NÃO INFORMADO NA PUBLICAÇÃO. O advogado deve conferir o teor oficial e agir rapidamente; nenhuma data foi inventada.";
+      : "PRAZO NÃO INFORMADO NA PUBLICAÇÃO. O advogado deve conferir o teor oficial e agir rapidamente; quando o tipo de ato permite, o sistema sugere o prazo legal presumido, sempre marcado para validação.";
     const id = await upsertDeadline(env, publicationId, { kind: "publication", dueOn: publishedOn, ruleKey: "djen_publication_business_day", status: "suggested", notes: publicationNotes });
     await ensureCalendarSuggestion(env, publicationId, id, "publication", publishedOn, null, publicationNotes);
   }
-  if (!analysis.deadline || !publishedOn) return;
+  if (!publishedOn) return;
   const holidays = holidaysFromDate(publishedOn);
   const start = nextBusinessDay(publishedOn, holidays);
-  const dates = calculateInternalDeadlines(start, analysis.deadline.days, analysis.deadline.method, holidays);
-  const startId = await upsertDeadline(env, publicationId, { kind: "start", dueOn: start, daysCount: analysis.deadline.days, countingMethod: analysis.deadline.method, ruleKey: "djen_suggested_start", sourceText: analysis.deadline.sourceText, notes: "Sugestão automática (considera feriados nacionais e do Amazonas); validar modalidade e suspensão de prazo aplicáveis." });
-  await ensureCalendarSuggestion(env, publicationId, startId, "start", start, analysis.deadline.sourceText, "Sugestão automática; validar modalidade, feriados e suspensão aplicáveis.");
-  const idealId = await upsertDeadline(env, publicationId, { kind: "ideal", dueOn: dates.ideal, daysCount: null, countingMethod: analysis.deadline.method, ruleKey: "internal_five_business_day_margin", sourceText: analysis.deadline.sourceText, notes: "Meta ideal operacional: pelo menos 5 dias úteis antes do prazo fatal; não é prazo legal." });
-  await ensureCalendarSuggestion(env, publicationId, idealId, "ideal", dates.ideal, analysis.deadline.sourceText, "Meta ideal operacional: pelo menos 5 dias úteis antes do prazo fatal; não é prazo legal.");
-  const criticalId = await upsertDeadline(env, publicationId, { kind: "critical", dueOn: dates.critical, daysCount: Math.max(1, analysis.deadline.days - 2), countingMethod: analysis.deadline.method, ruleKey: "internal_two_day_margin", sourceText: analysis.deadline.sourceText, notes: "Meta operacional, não prazo legal." });
-  await ensureCalendarSuggestion(env, publicationId, criticalId, "critical", dates.critical, analysis.deadline.sourceText, "Meta operacional, não prazo legal.");
-  const legalId = await upsertDeadline(env, publicationId, { kind: "legal", dueOn: dates.legal, daysCount: analysis.deadline.days, countingMethod: analysis.deadline.method, ruleKey: "suggested_from_explicit_text", sourceText: analysis.deadline.sourceText, notes: "Prazo sugerido — aguardando validação jurídica." });
-  await ensureCalendarSuggestion(env, publicationId, legalId, "legal", dates.legal, analysis.deadline.sourceText, "Prazo sugerido — aguardando validação jurídica.");
+  const rule = analysis.deadline;
+  const presumedNotes: string | null = rule?.sourceText.startsWith("Regra de prazo") ? "Prazo sugerido por REGRA CONFIGURADA do escritório (ainda não validada neste caso) — conferir a contagem, a modalidade e eventual suspensão antes de confirmar." : null;
+  if (!rule) return;
+  const dates = calculateInternalDeadlines(start, rule.days, rule.method, holidays);
+  const startId = await upsertDeadline(env, publicationId, { kind: "start", dueOn: start, daysCount: rule.days, countingMethod: rule.method, ruleKey: "djen_suggested_start", sourceText: rule.sourceText, notes: "Sugestão automática (considera feriados nacionais e do Amazonas); validar modalidade e suspensão de prazo aplicáveis." });
+  await ensureCalendarSuggestion(env, publicationId, startId, "start", start, rule.sourceText, "Sugestão automática; validar modalidade, feriados e suspensão aplicáveis.");
+  const idealId = await upsertDeadline(env, publicationId, { kind: "ideal", dueOn: dates.ideal, daysCount: null, countingMethod: rule.method, ruleKey: "internal_five_business_day_margin", sourceText: rule.sourceText, notes: "Meta ideal operacional: pelo menos 5 dias úteis antes do prazo fatal; não é prazo legal." });
+  await ensureCalendarSuggestion(env, publicationId, idealId, "ideal", dates.ideal, rule.sourceText, "Meta ideal operacional: pelo menos 5 dias úteis antes do prazo fatal; não é prazo legal.");
+  const criticalId = await upsertDeadline(env, publicationId, { kind: "critical", dueOn: dates.critical, daysCount: Math.max(1, rule.days - 2), countingMethod: rule.method, ruleKey: "internal_two_day_margin", sourceText: rule.sourceText, notes: "Meta operacional, não prazo legal." });
+  await ensureCalendarSuggestion(env, publicationId, criticalId, "critical", dates.critical, rule.sourceText, "Meta operacional, não prazo legal.");
+  const legalId = await upsertDeadline(env, publicationId, { kind: "legal", dueOn: dates.legal, daysCount: rule.days, countingMethod: rule.method, ruleKey: presumedNotes ? "configured_rule" : "suggested_from_explicit_text", sourceText: rule.sourceText, notes: presumedNotes ?? "Prazo sugerido — aguardando validação jurídica." });
+  await ensureCalendarSuggestion(env, publicationId, legalId, "legal", dates.legal, rule.sourceText, presumedNotes ?? "Prazo sugerido — aguardando validação jurídica.");
 }
 
 /**
@@ -698,17 +702,21 @@ export async function backfillHearingDeadlines(env: AppEnv, limit = 100): Promis
 }
 
 export async function backfillPublicationDeadlines(env: AppEnv, user: SessionUser): Promise<Response> {
-  const rows = await env.DB.prepare(`SELECT id, available_on AS availableOn, published_on AS publishedOn, original_text AS originalText
+  const rows = await env.DB.prepare(`SELECT id, available_on AS availableOn, published_on AS publishedOn, original_text AS originalText, procedural_class AS proceduralClass, court_body AS courtBody
     FROM judicial_publications
     WHERE source = 'djen' AND cancelled_at IS NULL AND original_text IS NOT NULL
       AND id NOT IN (SELECT publication_id FROM publication_deadlines WHERE kind = 'legal')`)
-    .all<{ id: string; availableOn: string | null; publishedOn: string | null; originalText: string }>();
+    .all<{ id: string; availableOn: string | null; publishedOn: string | null; originalText: string; proceduralClass: string | null; courtBody: string | null }>();
   let updated = 0;
   for (const row of rows.results) {
-    const deadline = extractDeadline(row.originalText);
-    if (!deadline) continue;
+    // Prazo do texto, ou (sem ele) o prazo legal presumido pelo tipo de ato: storeDeadlines decide.
+    let deadline = extractDeadline(row.originalText);
+    if (!deadline) {
+      const rule = await findDeadlineRule(env, detectActType(row.originalText), row.proceduralClass, row.courtBody);
+      if (rule) deadline = { days: rule.days, method: rule.method, sourceText: `Regra de prazo ${rule.id}${rule.notes ? ` (${rule.notes})` : ""} — NÃO validada pela advogada` };
+    }
     await storeDeadlines(env, row.id, row.availableOn, row.publishedOn, { deadline });
-    updated += 1;
+    if (await env.DB.prepare("SELECT 1 AS ok FROM publication_deadlines WHERE publication_id = ?1 AND kind = 'legal'").bind(row.id).first()) updated += 1;
   }
   await audit(env, user, "publications.backfill_deadlines", "judicial_publication", null, { scanned: rows.results.length, updated });
   return json({ scanned: rows.results.length, updated });
@@ -758,7 +766,7 @@ export async function findDeadlineRule(env: AppEnv, actType: string, proceduralC
       return parts[parts.length - 1] === "" || target.endsWith(parts[parts.length - 1]);
     };
     const matches = (rows.results ?? []).filter((row) => likeMatch(row.classLike, proceduralClass) && likeMatch(row.courtLike, courtBody));
-    matches.sort((a, b) => Number(Boolean(b.classLike)) + Number(Boolean(b.courtLike)) - Number(Boolean(a.classLike)) - Number(Boolean(a.courtLike)));
+    matches.sort((a, b) => (Number(Boolean(b.classLike)) + Number(Boolean(b.courtLike)) - Number(Boolean(a.classLike)) - Number(Boolean(a.courtLike))) || ((b.courtLike?.length ?? 0) + (b.classLike?.length ?? 0) - (a.courtLike?.length ?? 0) - (a.classLike?.length ?? 0)));
     return matches[0] ? { id: matches[0].id, days: matches[0].days, method: matches[0].method, notes: matches[0].notes } : null;
   } catch {
     return null;
@@ -989,7 +997,7 @@ export function mapPublication(row: PublicationRow): Record<string, unknown> {
     needsReview: row.processingStatus === "needs_review" || row.legalStatus !== "confirmed",
     isCriminal: isCriminalPublication(row.courtBody, row.proceduralClass),
     urgencyLevel: row.operationalStatus === "completed" ? null : publicationUrgencyLevel(effectiveDueOn(row)),
-    deadlines: { ideal: row.idealOn, critical: row.criticalOn, legal: row.legalOn, legalStatus: row.legalStatus },
+    deadlines: { ideal: row.idealOn, critical: row.criticalOn, legal: row.legalOn, legalStatus: row.legalStatus, legalPresumed: row.legalRule === "configured_rule" },
   };
 }
 
@@ -1018,7 +1026,7 @@ async function withInsights(env: AppEnv, rows: PublicationRow[], full: boolean):
   });
 }
 
-export const publicationColumns = "p.id, p.source, p.source_publication_id AS sourcePublicationId, p.content_hash AS contentHash, p.process_id AS processId, p.cnj_number AS cnjNumber, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass, p.communication_type AS communicationType, p.document_type AS documentType, p.available_on AS availableOn, p.published_on AS publishedOn, p.official_url AS officialUrl, p.certificate_url AS certificateUrl, p.parties_json AS partiesJson, p.original_text AS originalText, p.processing_status AS processingStatus, p.operational_status AS operationalStatus, p.classification, p.classification_confidence AS classificationConfidence, p.classification_reason AS classificationReason, p.summary_json AS summaryJson, p.suggested_action AS suggestedAction, p.assigned_user_id AS assignedUserId, assigned.name AS assignedUserName, GROUP_CONCAT(DISTINCT ml.full_name) AS lawyerNames, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'ideal') AS idealOn, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'critical') AS criticalOn, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalOn, (SELECT status FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalStatus, p.last_consulted_at AS lastConsultedAt, p.created_at AS createdAt, p.updated_at AS updatedAt";
+export const publicationColumns = "p.id, p.source, p.source_publication_id AS sourcePublicationId, p.content_hash AS contentHash, p.process_id AS processId, p.cnj_number AS cnjNumber, p.tribunal, p.court_body AS courtBody, p.procedural_class AS proceduralClass, p.communication_type AS communicationType, p.document_type AS documentType, p.available_on AS availableOn, p.published_on AS publishedOn, p.official_url AS officialUrl, p.certificate_url AS certificateUrl, p.parties_json AS partiesJson, p.original_text AS originalText, p.processing_status AS processingStatus, p.operational_status AS operationalStatus, p.classification, p.classification_confidence AS classificationConfidence, p.classification_reason AS classificationReason, p.summary_json AS summaryJson, p.suggested_action AS suggestedAction, p.assigned_user_id AS assignedUserId, assigned.name AS assignedUserName, GROUP_CONCAT(DISTINCT ml.full_name) AS lawyerNames, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'ideal') AS idealOn, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'critical') AS criticalOn, (SELECT due_on FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalOn, (SELECT status FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalStatus, (SELECT rule_key FROM publication_deadlines WHERE publication_id = p.id AND kind = 'legal') AS legalRule, p.last_consulted_at AS lastConsultedAt, p.created_at AS createdAt, p.updated_at AS updatedAt";
 
 async function assertAccess(env: AppEnv, user: SessionUser, publicationId: string): Promise<PublicationRow> {
   const row = await env.DB.prepare("SELECT " + publicationColumns + " FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE p.id = ?1 GROUP BY p.id").bind(publicationId).first<PublicationRow>();

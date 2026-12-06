@@ -628,7 +628,7 @@ export interface JudicialPublication {
   lawyers: string[];
   needsReview: boolean;
   isCriminal: boolean;
-  deadlines: { ideal: string | null; critical: string | null; legal: string | null; legalStatus: PublicationDeadlineStatus | null };
+  deadlines: { ideal: string | null; critical: string | null; legal: string | null; legalStatus: PublicationDeadlineStatus | null; legalPresumed?: boolean };
   createdAt: string;
   updatedAt: string;
   actions?: PublicationAction[];

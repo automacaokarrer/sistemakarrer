@@ -1,0 +1,44 @@
+/* Regras de prazo: premium, claro/escuro, Montserrat. */
+.deadline-rules-modal { width: min(860px, calc(100vw - 24px)); font-family: "Montserrat", system-ui, sans-serif; }
+.dr-intro { display: flex; gap: 14px; padding: 16px 18px; border: 1px solid var(--theme-border); border-left: 4px solid var(--theme-accent); border-radius: 16px; background: var(--theme-surface-soft); }
+.dr-intro > svg { flex: none; margin-top: 2px; color: var(--theme-accent); }
+.dr-intro strong { display: block; margin-bottom: 4px; color: var(--theme-text-strong); font-size: 15px; }
+.dr-intro p { margin: 0; color: var(--theme-text); font-size: 13px; line-height: 1.65; }
+.dr-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 10px; color: var(--theme-text-muted); font-size: 12.5px; }
+.dr-toolbar b { color: var(--theme-text-strong); }
+.dr-toolbar > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.dr-message { margin: 0 0 10px; padding: 10px 14px; border-radius: 12px; background: var(--theme-surface-soft); color: var(--theme-text-muted); font-size: 12.5px; }
+.dr-apply { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; padding: 12px 14px; border: 1px dashed var(--theme-accent); border-radius: 14px; background: color-mix(in srgb, var(--theme-accent) 8%, transparent); color: var(--theme-text); font-size: 12.5px; }
+.dr-apply > svg { color: var(--theme-accent); }
+.dr-apply span { flex: 1 1 240px; }
+.dr-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.dr-rule { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 18px; border: 1px solid var(--theme-border); border-left: 4px solid var(--theme-text-faint); border-radius: 16px; background: var(--theme-surface-soft); }
+.dr-rule.on { border-left-color: #2f9e5b; }
+.dr-rule-main { display: grid; gap: 5px; flex: 1 1 320px; min-width: 0; }
+.dr-rule-head { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.dr-rule-head svg { color: var(--theme-accent); }
+.dr-rule-head strong { color: var(--theme-text-strong); font-size: 14px; }
+.dr-chip { padding: 3px 10px; border: 1px solid var(--theme-border-strong); border-radius: 999px; font-size: 10.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+.dr-chip.ok { border-color: #2f9e5b; color: #2f9e5b; } .dr-chip.warn { border-color: #d49a2a; color: #d49a2a; } .dr-chip.idle { color: var(--theme-text-muted); }
+.dr-rule-days { margin: 0; color: var(--theme-text-strong); font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
+.dr-rule-where { margin: 0; color: var(--theme-text-muted); font-size: 12px; }
+.dr-rule-where code { padding: 1px 7px; border-radius: 7px; background: var(--theme-surface); color: var(--theme-text-strong); font-size: 11.5px; }
+.dr-rule-notes { display: flex; gap: 7px; margin: 0; color: var(--theme-text-muted); font-size: 12px; line-height: 1.5; }
+.dr-rule-notes svg { flex: none; margin-top: 2px; color: var(--theme-accent); }
+.dr-rule-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.deadline-rules-modal button.primary, .deadline-rules-modal button.outline { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; padding: 0 14px; border-radius: 11px; font: 700 12.5px "Montserrat", system-ui, sans-serif; cursor: pointer; }
+.deadline-rules-modal button.primary { border: 0; background: linear-gradient(135deg, #f0cf86, #c9972f); color: #2b1f08; }
+.deadline-rules-modal button.outline { border: 1px solid var(--theme-border-strong); background: var(--theme-control); color: var(--theme-text); }
+.deadline-rules-modal button.outline.danger { color: #d64545; }
+.dr-form { display: grid; gap: 12px; margin-top: 16px; padding: 18px; border: 1px solid var(--theme-accent); border-radius: 18px; background: var(--theme-surface-raised); }
+.dr-form header { display: flex; align-items: center; justify-content: space-between; }
+.dr-form header strong { color: var(--theme-text-strong); font-size: 15px; }
+.dr-x { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--theme-border); border-radius: 10px; background: var(--theme-control); color: var(--theme-text); cursor: pointer; }
+.dr-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.dr-form label { display: grid; gap: 6px; min-width: 0; }
+.dr-form label > span { color: var(--theme-text-muted); font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.dr-form label small { color: var(--theme-text-faint); font-size: 10px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.dr-form input, .dr-form select { min-height: 44px; padding: 0 12px; border: 1px solid var(--theme-border-strong); border-radius: 12px; background: var(--theme-control); color: var(--theme-text); font: 500 13px "Montserrat", system-ui, sans-serif; }
+.dr-form-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.dr-error { margin: 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, #d64545 14%, transparent); color: #d64545; font-size: 12.5px; font-weight: 600; }
+@media (max-width: 720px) { .dr-grid { grid-template-columns: 1fr; } .dr-rule-actions { width: 100%; } .dr-rule-actions button { flex: 1 1 120px; } }
