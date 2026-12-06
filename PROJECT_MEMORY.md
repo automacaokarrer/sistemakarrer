@@ -1,3 +1,7 @@
+## 6/12/2026 (14) — Indicador "Carregando atendimento…" refeito (LOCAL, aguardando publicação)
+
+Queixa: cartão branco grande no canto superior direito a cada recarga, ilegível no tema escuro e cobrindo botões do cabeçalho. Causa: .page-loader tinha fundo #fff fixo (styles.css) e texto herdando a cor clara do tema. Correção em theme.css: pílula discreta no canto inferior direito (acima do menu no celular), cores pelos tokens do tema, ícone dourado, só aparece se a espera passar de ~0,4 s, role=status; o cartão de falha de página (page-failed) ficou centralizado e clicável. Teste tests/e2e/page-loader.spec.ts (claro/escuro, desktop/celular).
+
 ## 6/12/2026 (13) — Guia dentro de cada cartão do API Hub (PUBLICADO: versão 55c9d4a1, sem migration)
 
 Pedido: explicar em cada cartão para que serve o token, onde conseguir e como trocar, para o cliente ou quem for contratado trocar sem depender de ninguém.

@@ -1925,3 +1925,23 @@ body {
   .attachment-preview .audio-preview-mic { display: none; }
   .attachment-preview .audio-preview-player { grid-template-columns: 44px minmax(0, 1fr); }
 }
+
+/* Indicador de carregamento: segue o tema, não cobre os botões do topo e só aparece se a espera passar de ~0,4 s (sem piscar). */
+html body .page-loader {
+  position: fixed; z-index: 50; top: auto; right: 22px; bottom: 22px;
+  display: inline-flex; align-items: center; gap: 9px;
+  padding: 9px 16px 9px 12px;
+  border: 1px solid var(--theme-border-strong); border-radius: 999px;
+  background: color-mix(in srgb, var(--theme-surface-raised) 94%, transparent);
+  color: var(--theme-text-strong);
+  font: 600 12px/1.2 "Montserrat", system-ui, sans-serif; letter-spacing: .01em;
+  box-shadow: 0 16px 36px -14px var(--theme-shadow), 0 0 0 1px color-mix(in srgb, var(--theme-accent) 16%, transparent);
+  backdrop-filter: blur(10px);
+  animation: page-loader-in .22s ease .4s both;
+  pointer-events: none;
+}
+html body .page-loader svg { width: 16px; height: 16px; color: var(--theme-accent); }
+@keyframes page-loader-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+@media (max-width: 720px) { html body .page-loader { right: 14px; bottom: 86px; } }
+@media (prefers-reduced-motion: reduce) { html body .page-loader { animation-duration: .01s; } }
+html body .page-loader.page-failed { top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); flex-direction: column; gap: 14px; max-width: min(380px, calc(100vw - 32px)); padding: 24px 26px; border-radius: 20px; text-align: center; line-height: 1.5; pointer-events: auto; animation: none; background: var(--theme-surface-raised); }

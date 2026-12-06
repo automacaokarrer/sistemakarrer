@@ -550,8 +550,8 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
       <Sidebar view={view} user={user} unread={conversations.filter((item) => !item.lostAt).reduce((sum, item) => sum + item.unreadCount, 0)} teamUnread={teamUnread} teamMentions={teamMentions} teamChatOpen={teamChatOpen} onTeamChat={() => setTeamChatOpen((current) => !current)} onNavigate={navigate} onLogout={logout} />
       <main className="workspace">
         <PageBoundary key={view}>
-        <Suspense fallback={<div className="page-loader"><LoaderCircle className="spin" /> Carregando...</div>}>
-        {loading ? <div className="page-loader"><LoaderCircle className="spin" /> Carregando atendimento...</div> : null}
+        <Suspense fallback={<div className="page-loader" role="status" aria-live="polite"><LoaderCircle className="spin" /> Carregando...</div>}>
+        {loading ? <div className="page-loader" role="status" aria-live="polite"><LoaderCircle className="spin" /> Carregando atendimento...</div> : null}
         {view === "welcome" && <WelcomePage user={user} onNavigate={navigate} />}
         {view === "chat" && user.permissions.chat && <ChatPage currentUser={user} conversations={conversations} selected={selected} onSelect={setSelectedId} onOpenLead={() => selected ? navigate("lead", selected.id) : navigate("lead")} onRefresh={reloadConversations} />}
         {view === "leads" && user.permissions.leads && <LeadsPage currentUserId={user.id} conversations={conversations} contacts={contacts} onOpen={(id) => { setSelectedId(id); navigate("lead", id); }} onRefresh={reloadConversations} googleDrive={googleDrive} canManageDrive={Boolean(user.permissions.clients)} canEditContacts={Boolean(user.permissions.clients)} refreshClients={refreshClients} editRequestId={clientEditId} onEditRequestHandled={() => setClientEditId(null)} />}
