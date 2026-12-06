@@ -1,8 +1,11 @@
-import { CheckCircle2, ClipboardCopy, Download, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Scissors, Trash2, UploadCloud, UserRound, X } from "lucide-react";
+import { CheckCircle2, Download, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Scissors, Trash2, UploadCloud, UserRound, X } from "lucide-react";
 import { printLight } from "./theme";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
+import { ClaudeTaskIfMissing, GenerationSteps } from "./ClaudeTask";
+import { GenerationTimer } from "./GenerationTimer";
+import type { GenerationState } from "../shared/generation";
 import { InitialPetitionBody, LETTERHEAD_URL, Letterhead, LetterFooter, MORAL_DAMAGES_CENTS } from "./InitialPetitionDocument";
 import { sendPages } from "./page-upload";
 import { centsToInput, cropPageImage, openDocument, parseMoneyToCents } from "./initialPdf";
@@ -13,9 +16,9 @@ type CaseStatus = "draft" | "awaiting_read" | "read";
 interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; updatedAt: string; files: number; petitions: number }
 interface CaseFile { id: string; fileName: string; mime: string; size: number; pages: number; readPages: number }
 interface PetitionRow { id: string; bankName: string; data: PetitionData; causeValueCents: number | null; reviewed: boolean; updatedAt: string }
-interface CaseDetail extends Omit<CaseSummary, "files" | "petitions"> { files: CaseFile[]; petitions: PetitionRow[] }
+interface CaseDetail extends Omit<CaseSummary, "files" | "petitions"> { files: CaseFile[]; petitions: PetitionRow[]; readAt?: string | null; generationAt?: string | null; generationUrl?: string | null; generation?: GenerationState | null }
 
-const STATUS_LABEL: Record<CaseStatus, string> = { draft: "Reunindo documentos", awaiting_read: "Aguardando o Claude", read: "Lido pelo Claude" };
+const STATUS_LABEL: Record<CaseStatus, string> = { draft: "Reunindo documentos", awaiting_read: "Claude trabalhando", read: "Lido pelo Claude" };
 const POLL_MS = 6000;
 
 export function valid<T>(value: unknown, check: (item: Record<string, unknown>) => boolean): value is T {
@@ -119,8 +122,7 @@ export function InitialAgentPage() {
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [renaming, setRenaming] = useState<string | null>(null);
+    const [renaming, setRenaming] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const uploadingRef = useRef(false);
   const serverIds = useRef(new Map<string, string>());
@@ -244,9 +246,15 @@ export function InitialAgentPage() {
     catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível apagar o caso."); }
   }
 
-  const request = detail ? `Gere a petição inicial de venda casada do cliente "${detail.title}" (caso_id ${detail.id}) no sistema Karrer: use inicial_casos, leia todos os documentos com inicial_ler_arquivo e devolva os dados com inicial_salvar_dados.` : "";
-  async function copyRequest() {
-    try { await navigator.clipboard.writeText(request); setCopied(true); window.setTimeout(() => setCopied(false), 2000); } catch { setError("Não consegui copiar. Selecione o texto e copie manualmente."); }
+  async function generate(cancel = false) {
+    if (!detail) return;
+    setBusy(true); setError("");
+    try {
+      const data = await api<unknown>(`/api/initial-cases/${encodeURIComponent(detail.id)}/generate`, { method: cancel ? "DELETE" : "POST", body: cancel ? undefined : "{}" });
+      if (!isCaseDetail(data)) throw new Error("Resposta inesperada ao gerar.");
+      setDetail(data); void loadCases();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível enviar ao Claude."); }
+    finally { setBusy(false); }
   }
 
   const pendingUpload = uploads.some((item) => !item.error && item.stage !== "Pronto");
@@ -258,11 +266,11 @@ export function InitialAgentPage() {
   </li>)}</ul>;
 
   return <div className="ia-agent">
-    <div className="ia-agent-intro"><span className="ia-eyebrow">Ferramenta de petição</span><h2>Inicial de <em>venda casada</em></h2><p>Suba os documentos do cliente, peça ao Claude para ler e revise a petição pronta no papel timbrado. <b>Uma petição por banco</b>, com quantos contratos houver.</p></div>
+    <div className="ia-agent-intro"><span className="ia-eyebrow">Ferramenta de petição</span><h2>Inicial de <em>venda casada</em></h2><p>Suba os documentos do cliente e clique em Gerar: o Claude lê tudo e a petição aparece aqui, com o recorte do seguro de cada contrato e o valor da causa calculado. <b>Uma petição por banco</b>, com quantos contratos houver.</p></div>
     <ol className="ia-steps" aria-label="Como funciona">
       <li><span>1</span><strong>Suba os documentos</strong><small>RG/CNH, comprovante de residência e o contrato do banco, em PDF ou foto. Pode ser vários de uma vez.</small></li>
-      <li><span>2</span><strong>Peça ao Claude</strong><small>Cole o pedido no Claude. Ele lê os documentos e devolve os dados; a petição aparece aqui sozinha.</small></li>
-      <li><span>3</span><strong>Revise e baixe o PDF</strong><small>Confira os dados, ajuste o print do seguro, digite o valor da causa e gere o PDF no timbrado.</small></li>
+      <li><span>2</span><strong>Gere</strong><small>O Claude lê os documentos, localiza o seguro em cada contrato e devolve os dados. A petição aparece aqui sozinha.</small></li>
+      <li><span>3</span><strong>Aprove e gere o PDF</strong><small>Confira a petição, ajuste o recorte se precisar, aprove e abra a janela de impressão no timbrado.</small></li>
     </ol>
     {error && <p className="ia-error" role="alert">{error}</p>}
     {notice && <p className="ia-notice" role="status">{notice}</p>}
@@ -313,15 +321,24 @@ export function InitialAgentPage() {
               <button type="button" onClick={() => void removeFile(file.id)} aria-label={`Remover ${file.fileName}`}><X size={14} /></button>
             </li>)}</ul>}
             <div className="ia-claude">
-              <div><strong>Peça ao Claude</strong><p>No Claude (com o conector Karrer ligado e <b>Permitir ações</b> ativo), cole o pedido abaixo. Ele lê os documentos e devolve os dados; a petição aparece aqui sozinha.</p>
-                <code>{request}</code></div>
-              <div className="ia-claude-actions">
-                <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || detail.status === "awaiting_read"} onClick={() => void patchCase({ status: "awaiting_read" })}><CheckCircle2 size={15} /> {detail.status === "awaiting_read" ? "Aguardando o Claude…" : "Marcar como pronto para o Claude"}</button>
-                <button type="button" className="outline" onClick={() => void copyRequest()}><ClipboardCopy size={15} /> {copied ? "Copiado!" : "Copiar pedido"}</button>
-                {detail.status === "awaiting_read" && <button type="button" className="outline" onClick={() => void patchCase({ status: "draft" })}>Cancelar espera</button>}
-              </div>
+              {(() => {
+                const written = Boolean(detail.generationAt) && (detail.readAt ?? "") >= detail.generationAt!;
+                const recent = Boolean(detail.generationAt) && Date.now() - Date.parse(detail.generationAt!) < 30 * 60_000;
+                const running = recent && !written;
+                const stalled = Boolean(detail.generationAt) && !written && !recent;
+                return <><div><strong>Gerar a inicial</strong>
+                  {detail.generation && (running || stalled) ? <GenerationSteps state={detail.generation} expired={stalled} initial />
+                    : <p role="status">{written || detail.petitions.length ? "Dados lidos. Revise a petição abaixo, aprove e gere o PDF." : "Envie os documentos e clique em Gerar: o Claude lê tudo, acha o seguro em cada contrato e separa uma petição por banco."}</p>}
+                  <GenerationTimer startedAt={detail.generationAt} finishedAt={detail.readAt} running={running} endpoint="/api/initial-claude" />
+                  {detail.generationUrl && <a href={detail.generationUrl} target="_blank" rel="noreferrer">Acompanhar no Claude</a>}</div>
+                  <div className="ia-claude-actions">
+                    <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written || detail.petitions.length ? "Gerar de novo" : "Gerar"}</button>
+                    {running && <button type="button" className="outline" disabled={busy} onClick={() => void generate(true)}>Cancelar espera</button>}
+                  </div></>;
+              })()}
             </div>
           </section>
+          <ClaudeTaskIfMissing error={error} endpoint="/api/initial-claude" />
           {detail.petitions.length > 0 && <PetitionsPanel caseDetail={detail} onChanged={(next) => { setDetail(next); void loadCases(); }} />}
         </>}
       </div>
@@ -391,14 +408,15 @@ function PetitionEditor({ caseDetail, petition, onChanged }: { caseDetail: CaseD
     setCause(centsToInput(petition.causeValueCents));
   }
   const crops = useCropImages(caseDetail.id, data.contracts);
-  const causeCents = parseMoneyToCents(cause);
   const total = sumInsuranceCents(data);
+  // Valor da causa calculado: seguro em dobro + dano moral. Só vale o digitado se o advogado trocar.
+  const autoCause = total * 2 + MORAL_DAMAGES_CENTS;
+  const causeCents = parseMoneyToCents(cause) || autoCause;
   const missing = useMemo(() => {
     const list: string[] = [];
-    if (!causeCents) list.push("Informe o valor da causa");
     data.contracts.forEach((contract, index) => { if (!crops[index]) list.push(`Defina o recorte do contrato ${contract.contractNumber || index + 1}`); });
     return list;
-  }, [causeCents, crops, data.contracts]);
+  }, [crops, data.contracts]);
 
   const setAuthor = (key: keyof PetitionData["author"], value: string) => setData((current) => ({ ...current, author: { ...current.author, [key]: value } }));
   const setBank = (key: keyof PetitionData["bank"], value: string) => setData((current) => ({ ...current, bank: { ...current.bank, [key]: value } }));
@@ -460,16 +478,17 @@ function PetitionEditor({ caseDetail, petition, onChanged }: { caseDetail: CaseD
       <button type="button" className="outline" onClick={() => setData((current) => ({ ...current, contracts: [...current.contracts, { contractNumber: "", proposalNumber: null, insuranceCents: 100, fileId: null, page: null, crop: null, highlight: null }] }))}><Plus size={14} /> Adicionar contrato do mesmo banco</button>
     </div>
     <div className="ia-cause">
-      <label><span>Valor da causa (você define)</span><input value={cause} onChange={(event) => setCause(event.target.value)} placeholder="0,00" inputMode="decimal" aria-label="Valor da causa" /></label>
-      <small>Referência: danos materiais em dobro {formatBRL(total * 2)} + dano moral {formatBRL(MORAL_DAMAGES_CENTS)} = {formatBRL(total * 2 + MORAL_DAMAGES_CENTS)}. Não é preenchido automaticamente.</small>
+      <label><span>Valor da causa</span><input value={cause} onChange={(event) => setCause(event.target.value)} placeholder={centsToInput(autoCause)} inputMode="decimal" aria-label="Valor da causa" /></label>
+      <small>{parseMoneyToCents(cause) ? "Valor definido por você." : "Calculado:"} seguro em dobro {formatBRL(total * 2)} + dano moral {formatBRL(MORAL_DAMAGES_CENTS)} = {formatBRL(autoCause)}. Digite outro valor para trocar; apague para voltar ao cálculo.</small>
     </div>
     {missing.length > 0 && <ul className="ia-missing">{missing.map((item) => <li key={item}>{item}</li>)}</ul>}
     {message && <p className="ia-message" role="status">{message}</p>}
     <div className="ia-actions">
+      {!petition.reviewed && <small className="ia-muted">Aprove a petição para liberar o PDF.</small>}
       <button type="button" className="outline" disabled={saving} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Salvar alterações</button>
       <button type="button" className="outline" onClick={() => setPreview(true)}><Eye size={15} /> Ver petição</button>
-      <button type="button" className="outline" disabled={saving} onClick={() => void save({ reviewed: !petition.reviewed })}><CheckCircle2 size={15} /> {petition.reviewed ? "Revisada (desmarcar)" : "Marcar como revisada"}</button>
-      <button type="button" className="primary" disabled={missing.length > 0 || saving} onClick={() => void printPdf()}><Download size={15} /> Gerar PDF</button>
+      <button type="button" className="outline" disabled={saving} onClick={() => void save({ reviewed: !petition.reviewed })}><CheckCircle2 size={15} /> {petition.reviewed ? "Aprovada (desfazer)" : "Aprovar petição"}</button>
+      <button type="button" className="primary" title={petition.reviewed ? undefined : "Aprove a petição para liberar o PDF"} disabled={missing.length > 0 || saving || !petition.reviewed} onClick={() => void printPdf()}><Download size={15} /> Gerar PDF</button>
     </div>
     {cropFor !== null && <CropModal caseDetail={caseDetail} contract={data.contracts[cropFor]} onClose={() => setCropFor(null)} onApply={(change) => { setContract(cropFor, change); setCropFor(null); }} />}
     {preview && <ModalShell title="Petição inicial" subtitle={`${data.author.name} × ${data.bank.name}`} className="ia-preview-modal" onClose={() => setPreview(false)}><div className="ia-sheet"><Letterhead variant="screen" />{sheet}<LetterFooter /></div></ModalShell>}

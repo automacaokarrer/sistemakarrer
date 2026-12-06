@@ -50,11 +50,19 @@ async function setup(page: Page, data: unknown, patches: unknown[]) {
     else if (/\/api\/initial-cases\/c1\/petitions\/p1$/.test(url.pathname) && route.request().method() === "PATCH") {
       const sent = route.request().postDataJSON() as { data?: unknown; causeValueCents?: number | null };
       patches.push(sent);
+      const wasReviewed = current.petitions[0].reviewed;
       current = detail(sent.data ?? data, sent.causeValueCents ?? null);
+      current.petitions[0].reviewed = (sent as { reviewed?: boolean }).reviewed ?? wasReviewed;
       // Como o servidor real: cada gravação muda a data de atualização (era o que escondia o erro da impressão).
       current.petitions[0].updatedAt = new Date(Date.now() + patches.length * 1000).toISOString();
       body = current;
-    } else if (url.pathname === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    }
+    else if (url.pathname === "/api/initial-claude") body = { configured: true, updatedAt: now, today: 1 };
+    else if (url.pathname === "/api/initial-cases/c1/generate" && route.request().method() === "POST") {
+      current = { ...current, status: "awaiting_read", readAt: null, generationAt: new Date().toISOString(), generationUrl: "https://claude.ai/code/session_1", generation: { stage: "reading", pagesRead: 3, pagesTotal: 10, current: "contrato-facta.pdf", lastAt: new Date().toISOString() } } as typeof current;
+      body = current;
+    }
+    else if (url.pathname === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
     else if (url.pathname === "/api/contacts") body = { contacts: [] };
     else if (url.pathname === "/api/tasks") body = { tasks: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } };
     else if (url.pathname === "/api/processes/alerts") body = { alerts: [] };
@@ -68,26 +76,26 @@ async function setup(page: Page, data: unknown, patches: unknown[]) {
   await expect(page.locator(".ia-editor")).toBeVisible();
 }
 
-test("agente de inicial: revisão, valor da causa manual, recorte do contrato e geração do PDF", async ({ page }, testInfo) => {
+test("agente de inicial: valor da causa calculado, aprovação, recorte do contrato e geração do PDF", async ({ page }, testInfo) => {
   const patches: Array<{ data?: unknown; causeValueCents?: number | null; reviewed?: boolean }> = [];
   await setup(page, izaura, patches);
   await expect(page.locator(".ia-files li")).toHaveCount(2);
   await expect(page.locator(".ia-crop-preview img")).toBeVisible(); // recorte do quadro aplicado
   const generate = page.getByRole("button", { name: "Gerar PDF" });
-  await expect(generate).toBeDisabled(); // falta o valor da causa
-  await expect(page.locator(".ia-missing")).toContainText("Informe o valor da causa");
-  await expect(page.getByLabel("Valor da causa")).toHaveValue(""); // nunca vem preenchido
-  await expect(page.locator(".ia-cause small")).toContainText("R$ 190,26");
+  await expect(generate).toBeDisabled(); // falta aprovar
+  await expect(page.getByLabel("Valor da causa")).toHaveValue(""); // sem digitar: vale o cálculo
+  await expect(page.getByLabel("Valor da causa")).toHaveAttribute("placeholder", "20.190,26");
+  await expect(page.locator(".ia-cause small")).toContainText("Calculado");
   if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/${testInfo.project.name}-ia-editor-${process.env.UI_THEME ?? "dark"}.png`, fullPage: true });
 
-  await page.getByLabel("Valor da causa").fill("20.190,26");
+  await page.getByRole("button", { name: "Aprovar petição" }).click();
+  await expect(page.getByRole("button", { name: "Aprovada (desfazer)" })).toBeVisible();
   await expect(generate).toBeEnabled();
   await generate.click();
   await expect.poll(() => patches.length).toBeGreaterThan(0);
   expect(patches.at(-1)?.causeValueCents).toBe(2019026);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
   await expect(page.locator(".ia-message")).toContainText("Alterações salvas"); // o editor não foi recriado
-  await expect(page.getByLabel("Valor da causa")).toHaveValue("20.190,26");
 
   await page.getByRole("button", { name: "Ver petição" }).click();
   const sheet = page.locator(".ia-sheet");
@@ -110,6 +118,8 @@ test("agente de inicial: vários contratos do mesmo banco, autor masculino e ger
   const many = { ...izaura, author: { ...izaura.author, name: "JOSÉ DE SOUZA LIMA", gender: "M", maritalStatus: "Casado", profession: "Pedreiro" }, contracts: [izaura.contracts[0], { ...izaura.contracts[0], contractNumber: "555111", proposalNumber: "999", insuranceCents: 5000 }, { ...izaura.contracts[0], contractNumber: "777222", proposalNumber: null, insuranceCents: 12345 }] };
   await setup(page, many, patches);
   await page.getByLabel("Valor da causa").fill("22.000,00");
+  await page.getByRole("button", { name: "Aprovar petição" }).click();
+  await expect(page.getByRole("button", { name: "Aprovada (desfazer)" })).toBeVisible();
   await page.getByRole("button", { name: "Ver petição" }).click();
   const sheet = page.locator(".ia-sheet");
   await expect(sheet).toContainText("3 (três) contratos de empréstimo consignado, aos quais fora vinculada");
@@ -264,4 +274,16 @@ test("agente de inicial: envio robusto (repete sozinho, ignora desktop.ini e ofe
   await failedRow.getByRole("button", { name: "Tentar de novo" }).click();
   await expect(page.locator(".ia-uploads li.bad")).toHaveCount(0, { timeout: 10_000 });
   expect(fileCalls.at(-1)?.id).toBe(idsBefore.at(-1)); // reaproveitou o mesmo arquivo no servidor
+});
+
+test("agente de inicial: botão Gerar dispara o Claude e mostra as etapas", async ({ page }) => {
+  await setup(page, izaura, []);
+  const button = page.getByRole("button", { name: /^Gerar( de novo)?$/ });
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect(page.getByRole("list", { name: "Andamento da geração" })).toContainText("Lendo documentos");
+  await expect(page.getByRole("status").filter({ hasText: "Página 3 de 10" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Gerando..." })).toBeDisabled();
+  await expect(page.getByRole("link", { name: "Acompanhar no Claude" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancelar espera" })).toBeVisible();
 });

@@ -1,6 +1,7 @@
 // Agente de petição inicial (venda casada): casos com os documentos do cliente, páginas lidas (texto + imagem) e as petições por banco.
 // A tela envia os arquivos; o Claude (pelo conector MCP) lê as páginas e devolve os DADOS; a tela monta o PDF no papel timbrado.
 
+import { generationState, type GenerationProgress } from "../shared/generation";
 import { requireAnyPermission } from "./auth";
 import { HttpError, json, readJson } from "./http";
 import { normalizePetitionData as normalizeData, PetitionDataError, type PetitionData } from "./initial-petition-data";
@@ -47,9 +48,9 @@ function cleanTitle(value: unknown): string {
   return title;
 }
 
-interface CaseRow { id: string; title: string; status: string; createdBy: string; createdByName: string | null; createdAt: string; updatedAt: string; readAt: string | null; files: number; petitions: number }
+interface CaseRow { id: string; title: string; status: string; createdBy: string; createdByName: string | null; createdAt: string; updatedAt: string; readAt: string | null; generationAt: string | null; generationUrl: string | null; progressJson: string | null; files: number; petitions: number }
 
-const CASE_SELECT = `SELECT c.id, c.title, c.status, c.created_by AS createdBy, u.name AS createdByName, c.created_at AS createdAt, c.updated_at AS updatedAt, c.read_at AS readAt,
+const CASE_SELECT = `SELECT c.id, c.title, c.status, c.created_by AS createdBy, u.name AS createdByName, c.created_at AS createdAt, c.updated_at AS updatedAt, c.read_at AS readAt, c.generation_requested_at AS generationAt, c.generation_url AS generationUrl, c.progress_json AS progressJson,
   (SELECT COUNT(*) FROM initial_case_files f WHERE f.case_id = c.id) AS files,
   (SELECT COUNT(*) FROM initial_petitions p WHERE p.case_id = c.id) AS petitions
   FROM initial_cases c LEFT JOIN users u ON u.id = c.created_by`;
@@ -80,8 +81,12 @@ export async function getInitialCaseData(env: AppEnv, caseId: string) {
     FROM initial_case_pages p JOIN initial_case_files f ON f.id = p.file_id WHERE f.case_id = ?1 ORDER BY p.file_id, p.page_number`).bind(caseId).all<{ fileId: string; pageNumber: number; hasImage: number; textLength: number }>();
   const petitions = await env.DB.prepare("SELECT id, position, bank_name AS bankName, bank_cnpj AS bankCnpj, data_json AS dataJson, cause_value_cents AS causeValueCents, reviewed, updated_at AS updatedAt FROM initial_petitions WHERE case_id = ?1 ORDER BY position, created_at")
     .bind(caseId).all<{ id: string; position: number; bankName: string; bankCnpj: string | null; dataJson: string; causeValueCents: number | null; reviewed: number; updatedAt: string }>();
+  const { progressJson, ...visible } = base;
+  let progress: GenerationProgress | null = null;
+  try { if (progressJson) progress = JSON.parse(progressJson) as GenerationProgress; } catch { /* sem andamento */ }
   return {
-    ...base,
+    ...visible,
+    generation: generationState({ requestedAt: base.generationAt, pieceAt: base.readAt, progress, pagesTotal: (files.results ?? []).reduce((sum, file) => sum + file.pages, 0) }),
     files: (files.results ?? []).map((file) => ({ ...file, readPages: (pageRows.results ?? []).filter((page) => page.fileId === file.id).length, pageList: (pageRows.results ?? []).filter((page) => page.fileId === file.id) })),
     petitions: (petitions.results ?? []).map((row) => ({ id: row.id, position: row.position, bankName: row.bankName, bankCnpj: row.bankCnpj, data: JSON.parse(row.dataJson) as PetitionData, causeValueCents: row.causeValueCents, reviewed: Boolean(row.reviewed), updatedAt: row.updatedAt })),
   };
@@ -246,6 +251,18 @@ export function base64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+/** Andamento para a tela: a maior página entregue de cada arquivo durante a geração em curso. */
+async function recordProgress(env: AppEnv, caseId: string, fileId: string, fileName: string, lastPage: number): Promise<void> {
+  const row = await env.DB.prepare("SELECT generation_requested_at AS requestedAt, progress_json AS progress FROM initial_cases WHERE id = ?1").bind(caseId).first<{ requestedAt: string | null; progress: string | null }>();
+  if (!row?.requestedAt) return;
+  let progress: GenerationProgress = { files: {}, current: null, lastAt: null };
+  try { if (row.progress) progress = JSON.parse(row.progress) as GenerationProgress; } catch { /* recomeça */ }
+  progress.files[fileId] = Math.max(progress.files[fileId] ?? 0, lastPage);
+  progress.current = fileName;
+  progress.lastAt = new Date().toISOString();
+  await env.DB.prepare("UPDATE initial_cases SET progress_json = ?1 WHERE id = ?2").bind(JSON.stringify(progress), caseId).run();
+}
+
 /** Devolve o texto e a imagem das páginas pedidas. A imagem vem como bloco "image" do MCP (o Claude enxerga). */
 export async function mcpReadInitialFile(env: AppEnv, args: Record<string, unknown>): Promise<{ summary: Record<string, unknown>; blocks: McpContentBlock[] }> {
   const caseId = typeof args.caso_id === "string" ? args.caso_id : "";
@@ -253,8 +270,9 @@ export async function mcpReadInitialFile(env: AppEnv, args: Record<string, unkno
   const file = await env.DB.prepare("SELECT id, file_name AS nome, mime, pages FROM initial_case_files WHERE id = ?1 AND case_id = ?2").bind(fileId, caseId).first<{ id: string; nome: string; mime: string; pages: number }>();
   if (!file) throw new HttpError("Arquivo não encontrado neste caso. Use inicial_casos para ver os ids.", 404);
   const start = Math.max(1, Math.trunc(Number(args.pagina_inicial ?? 1)) || 1);
-  const quantity = Math.min(Math.max(Math.trunc(Number(args.quantidade ?? 3)) || 3, 1), 6);
   const withImage = args.incluir_imagem !== false;
+  // Com imagem: até 6 por chamada (pesa). Só texto: até 20, para ler rápido o que não é o contrato.
+  const quantity = Math.min(Math.max(Math.trunc(Number(args.quantidade ?? 3)) || 3, 1), withImage ? 6 : 20);
   const pages = await env.DB.prepare("SELECT page_number AS n, text, image_key AS imageKey FROM initial_case_pages WHERE file_id = ?1 AND page_number >= ?2 AND page_number < ?3 ORDER BY page_number")
     .bind(fileId, start, start + quantity).all<{ n: number; text: string; imageKey: string | null }>();
   const blocks: McpContentBlock[] = [];
@@ -267,6 +285,7 @@ export async function mcpReadInitialFile(env: AppEnv, args: Record<string, unkno
       if (object) blocks.push({ type: "image", data: base64(await object.arrayBuffer()), mimeType: "image/jpeg" });
     }
   }
+  if (delivered.length) await recordProgress(env, caseId, file.id, file.nome, delivered[delivered.length - 1]).catch(() => undefined);
   const next = start + quantity <= file.pages ? start + quantity : null;
   return {
     summary: { caso_id: caseId, arquivo_id: file.id, arquivo: file.nome, total_de_paginas: file.pages, paginas_entregues: delivered, proxima_pagina: next, aviso: delivered.length ? undefined : "Nenhuma página lida disponível neste intervalo (o envio da tela pode não ter terminado)." },
@@ -332,10 +351,10 @@ export async function mcpSaveInitialPetitions(env: AppEnv, user: SessionUser, ar
     await env.DB.prepare("INSERT INTO initial_petitions (id, case_id, position, bank_name, bank_cnpj, data_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(crypto.randomUUID(), caseId, index + 1, data.bank.name, data.bank.cnpj, JSON.stringify(data)).run();
     saved += 1;
   }
-  await env.DB.prepare("UPDATE initial_cases SET status = 'read', read_at = datetime('now'), updated_at = datetime('now') WHERE id = ?1").bind(caseId).run();
+  await env.DB.prepare("UPDATE initial_cases SET status = 'read', read_at = ?1, updated_at = datetime('now') WHERE id = ?2").bind(new Date().toISOString(), caseId).run();
   await audit(env, user, "initial_petition.mcp_save", "initial_case", caseId, { saved, skipped: skipped.length });
   return {
     ok: true, caso: base.title, peticoes_salvas: saved, ignoradas_por_ja_revisadas: skipped,
-    proximo_passo: "As petições aparecem na página Agentes → Inicial de venda casada para revisão. O valor da causa é preenchido manualmente pelo advogado: não o informe.",
+    proximo_passo: "As petições aparecem na página Agentes → Inicial de venda casada para revisão. O valor da causa o sistema calcula (seguro em dobro + dano moral) e o advogado ajusta e aprova na tela: não o informe.",
   };
 }

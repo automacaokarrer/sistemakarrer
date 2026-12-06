@@ -1,3 +1,25 @@
+## 6/12/2026 (10) — Inicial de venda casada por skill: implementado LOCALMENTE (ainda não publicado)
+
+Pedido: mesmo fluxo da contestação (botão Gerar → Claude lê os documentos → resultado no sistema para aprovação), mas como agente INDEPENDENTE. Reafirmado pelo responsável no meio do trabalho ("não tem nada a ver uma coisa com a outra").
+- Independência: migration 0101 (initial_cases.generation_requested_at/generation_url/progress_json + tabela user_initial_triggers, separada de user_claude_triggers); src/worker/initial-generate.ts; rotas /api/initial-claude e /api/initial-cases/:id/generate; conector restrito /mcp/inicial (só inicial_casos, inicial_ler_arquivo, inicial_salvar_dados; metadados OAuth próprios); skill própria inicial-venda-casada-karrer (pacote fora do git em Downloads/inicial-venda-casada-karrer-skill.zip, sem dados de cliente). Contestação não foi alterada (só ClaudeTask/GenerationTimer ganharam parâmetro de endpoint com o padrão antigo).
+- Tela: botão Gerar (com cronômetro, etapas, Acompanhar no Claude, Cancelar espera) no lugar de "Peça ao Claude"; valor da causa calculado (seguro em dobro + dano moral R$ 20.000), editável; "Aprovar petição" libera Gerar PDF (janela de impressão preservada). API Hub → Claude ganhou o formulário da tarefa da inicial.
+- Leitura mais rápida: sem imagem até 20 páginas por chamada; com imagem 6. Andamento gravado a partir das leituras.
+- Testes: vitest 620 ok, tsc app/worker ok, Playwright da inicial (9) e contestação (4) ok.
+- Em aberto: regra do dano moral variável (hoje fixo 20.000, editável pelo valor da causa); petições já aprovadas não são substituídas por nova geração; criar tarefa na nuvem + conector "Karrer Inicial" + subir a skill na conta do usuário depois da publicação.
+- Próximo: pergunta explícita de publicação (migration 0101 + deploy + commit), verificar o site, teste real no Claude.
+
+## 6/12/2026 (9) — Regra: inicial de venda casada é um agente SEPARADO da contestação
+
+Palavras do responsável: "a inicial de venda casada não tem nada a ver com o que a gente fez aí". Do que foi feito só se repete o jeito (skill no Claude acionada pelo botão, com aprovação). Não misturar skill, instruções, tarefa, conector, modelos nem regras com a contestação.
+
+## 6/12/2026 (8) — Encerramento; próximo: inicial de venda casada por skill
+
+Produção aca97293, migrations até 0100, commit e8b21ac (sem push; este arquivo sem commit). Contestação por skill funcionando (~6 min, aprovação antes do download). Amanhã, pedido do responsável: inicial de venda casada do mesmo jeito: skill lê a documentação, recorta e anexa os quadros de todos os contratos, uma inicial por banco, cálculos conforme a inicial modelo, e vai para aprovação. Esclarecer a regra do dano moral (modelo: R$ 20.000 fixos).
+
+## 6/12/2026 (7) — Pré-visualização PUBLICADA (aca97293, commit e8b21ac)
+
+Conferido no site: sem abas de biblioteca/modelos; modal com 19 partes, 21 pontos, Fechar e Aprovar (não aprovei: é decisão do responsável). Rollback 36cb085a.
+
 ## 6/12/2026 (6) — Pré-visualização com aprovação; abas de biblioteca e modelos removidas (local, aguardando publicação)
 
 Antes publicado 36cb085a/c8905e0 (etapas; Claude no API Hub). Pedido: tirar biblioteca/modelos; botão Pré-visualizar abre modal; aprovar libera downloads. Feito: ContestationModelsPanel e ThesesPanel removidos (dados e rotas ficam); rota /approve grava quem/quando em piece_json (nova geração zera). Sem migration. tsc ok; e2e contestação 14/14; unitários só os 2 do mcp.test por horário.

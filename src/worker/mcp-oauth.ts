@@ -69,7 +69,7 @@ function oauthError(error: string, description: string, status = 400): Response 
 export function protectedResourceMetadata(env: AppEnv, request: Request): Response {
   const origin = appOrigin(env, request);
   return jsonResponse({
-    resource: `${origin}/mcp${new URL(request.url).pathname.endsWith("/contestacao") ? "/contestacao" : ""}`,
+    resource: `${origin}/mcp${(() => { const path = new URL(request.url).pathname; return path.endsWith("/contestacao") ? "/contestacao" : path.endsWith("/inicial") ? "/inicial" : ""; })()}`,
     authorization_servers: [origin],
     scopes_supported: [MCP_SCOPE],
     bearer_methods_supported: ["header"],
@@ -323,7 +323,7 @@ export function unauthorizedResponse(env: AppEnv, request: Request, description 
   const origin = appOrigin(env, request);
   return new Response(JSON.stringify({ error: "unauthorized", error_description: description }), { status: 401, headers: {
     "Content-Type": "application/json; charset=utf-8",
-    "WWW-Authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource${new URL(request.url).pathname === "/mcp/contestacao" ? "/mcp/contestacao" : "/mcp"}", error="invalid_token", error_description="${description}"`,
+    "WWW-Authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource${(() => { const path = new URL(request.url).pathname; return path === "/mcp/contestacao" || path === "/mcp/inicial" ? path : "/mcp"; })()}", error="invalid_token", error_description="${description}"`,
   } });
 }
 

@@ -5,25 +5,25 @@ import type { GenerationState } from "../shared/generation";
 
 interface TriggerState { configured: boolean; updatedAt: string | null }
 
-function useTrigger() {
+function useTrigger(endpoint = "/api/contestation-claude") {
   const [state, setState] = useState<TriggerState | null>(null);
   const load = useCallback(async () => {
-    try { const result = await api<TriggerState>("/api/contestation-claude"); if (typeof result?.configured === "boolean") setState(result); } catch { /* opcional */ }
-  }, []);
+    try { const result = await api<TriggerState>(endpoint); if (typeof result?.configured === "boolean") setState(result); } catch { /* opcional */ }
+  }, [endpoint]);
   useEffect(() => { void load(); }, [load]);
   return { state, load };
 }
 
 /** Fire URL e token da tarefa na nuvem de QUEM está logado. O token é só de escrita. */
-export function ClaudeTaskForm({ onSaved }: { onSaved?: () => void }) {
-  const { state, load } = useTrigger();
+export function ClaudeTaskForm({ onSaved, endpoint = "/api/contestation-claude" }: { onSaved?: () => void; endpoint?: string }) {
+  const { state, load } = useTrigger(endpoint);
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
   const [message, setMessage] = useState("");
   async function send(method: "PUT" | "DELETE") {
     setMessage("");
     try {
-      await api("/api/contestation-claude", { method, body: method === "PUT" ? JSON.stringify({ url, token }) : undefined });
+      await api(endpoint, { method, body: method === "PUT" ? JSON.stringify({ url, token }) : undefined });
       setUrl(""); setToken(""); setMessage(method === "PUT" ? "Tarefa salva." : "Tarefa removida."); await load(); onSaved?.();
     } catch (reason) { setMessage(reason instanceof Error ? reason.message : "Não foi possível salvar."); }
   }
@@ -41,25 +41,27 @@ export function ClaudeTaskForm({ onSaved }: { onSaved?: () => void }) {
 }
 
 /** Na contestação, o cadastro só aparece para quem ainda não tem (ou quando o disparo reclamou dele). */
-export function ClaudeTaskIfMissing({ error }: { error: string }) {
-  const { state, load } = useTrigger();
+export function ClaudeTaskIfMissing({ error, endpoint = "/api/contestation-claude" }: { error: string; endpoint?: string }) {
+  const { state, load } = useTrigger(endpoint);
   const complained = /Minha tarefa do Claude|recusou o token/i.test(error);
   if (!state || (state.configured && !complained)) return null;
   return <section className="ia-panel"><ClaudeTaskForm onSaved={() => void load()} /><small className="ia-muted">Administradores também alteram isso em API Hub → Claude.</small></section>;
 }
 
 const STEPS = [["queued", "Na fila"], ["reading", "Lendo documentos"], ["writing", "Redigindo a peça"], ["done", "Pronta"]] as const;
+const INITIAL_STEPS = [["queued", "Na fila"], ["reading", "Lendo documentos"], ["writing", "Conferindo contratos e recortes"], ["done", "Pronta"]] as const;
 
 /** Linha de etapas com o que o sistema viu o Claude fazer. */
-export function GenerationSteps({ state, expired }: { state: GenerationState; expired: boolean }) {
+export function GenerationSteps({ state, expired, initial }: { state: GenerationState; expired: boolean; initial?: boolean }) {
+  const STEPS_USED = initial ? INITIAL_STEPS : STEPS;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
   const failed = state.stage === "silent" || (expired && state.stage !== "done");
-  const active = STEPS.findIndex(([key]) => key === (state.stage === "silent" ? "queued" : state.stage));
+  const active = STEPS_USED.findIndex(([key]) => key === (state.stage === "silent" ? "queued" : state.stage));
   const seconds = state.lastAt ? Math.max(0, Math.round((now - Date.parse(state.lastAt)) / 1000)) : null;
   return <div className="gen-steps-box">
     <ol className={`gen-steps${failed ? " failed" : ""}`} aria-label="Andamento da geração">
-      {STEPS.map(([key, label], index) => {
+      {STEPS_USED.map(([key, label], index) => {
         const done = state.stage === "done" || index < active;
         const current = !done && index === active;
         return <li key={key} className={done ? "done" : current ? "current" : ""} aria-current={current ? "step" : undefined}>
@@ -70,8 +72,8 @@ export function GenerationSteps({ state, expired }: { state: GenerationState; ex
       {failed ? "O Claude não deu sinal. Abra o acompanhamento: pode ter faltado cota ou a execução pode ter parado."
         : state.stage === "queued" ? "Enviado. Aguardando o Claude começar."
         : state.stage === "reading" ? `Página ${state.pagesRead} de ${state.pagesTotal}${state.current ? ` · ${state.current}` : ""}`
-        : state.stage === "writing" ? "Leitura concluída. Escrever a peça leva alguns minutos."
-        : "Peça recebida."}
+        : state.stage === "writing" ? initial ? "Leitura concluída. Falta o Claude gravar os dados e os recortes." : "Leitura concluída. Escrever a peça leva alguns minutos."
+        : initial ? "Dados recebidos." : "Peça recebida."}
       {!failed && state.stage !== "done" && seconds !== null && <em> · última atividade há {seconds < 90 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`}</em>}
     </p>
   </div>;

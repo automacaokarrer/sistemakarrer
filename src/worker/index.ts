@@ -155,8 +155,18 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     await revokeMcpConnection(env, user, decodeURIComponent(mcpRevoke[1]));
     return json({ ok: true });
   }
+  if (pathname === "/api/initial-claude") {
+    requireAnyPermission(user, ["legal", "settings"]);
+    const claude = await import("./initial-generate");
+    if (method === "GET") return claude.getMyTrigger(env, user);
+    if (method === "PUT") return claude.saveMyTrigger(request, env, user);
+    if (method === "DELETE") return claude.deleteMyTrigger(env, user);
+  }
   if (pathname.startsWith("/api/initial-cases")) {
     requireInitialAccess(user);
+    const initialGenerate = routeMatch(pathname, /^\/api\/initial-cases\/([^/]+)\/generate$/);
+    if (initialGenerate && method === "POST") return (await import("./initial-generate")).generateInitial(env, user, decodeURIComponent(initialGenerate[1]));
+    if (initialGenerate && method === "DELETE") return (await import("./initial-generate")).cancelGeneration(env, user, decodeURIComponent(initialGenerate[1]));
     if (method === "GET" && pathname === "/api/initial-cases") return listInitialCases(env);
     if (method === "POST" && pathname === "/api/initial-cases") return createInitialCase(request, env, user);
     const initialCase = routeMatch(pathname, /^\/api\/initial-cases\/([^/]+)$/);

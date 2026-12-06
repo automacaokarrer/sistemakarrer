@@ -226,14 +226,14 @@ export const mcpTools: McpToolDefinition[] = [
   {
     name: "inicial_ler_arquivo",
     title: "Ler documento de um caso",
-    description: "Lê as páginas de um documento do caso (RG/CNH, comprovante de residência, contrato do banco, extrato). Cada página vem com o TEXTO extraído e a IMAGEM da página. Leia até 6 páginas por chamada e siga 'proxima_pagina' até acabar. Em fotos de documentos (RG/CNH) leia pela imagem. No contrato, localize o quadro 'Custo Efetivo Total' / resumo da operação com a linha do produto cobrado (ex.: Seguro Prestamista) e anote arquivo_id, a página e a posição do quadro.",
+    description: "Lê as páginas de um documento do caso (RG/CNH, comprovante de residência, contrato do banco, extrato). Cada página vem com o TEXTO extraído e a IMAGEM da página. Com imagem leia até 6 páginas por chamada; só texto (incluir_imagem=false), até 20. Siga 'proxima_pagina' até acabar. Em fotos de documentos (RG/CNH) leia pela imagem. No contrato, localize o quadro 'Custo Efetivo Total' / resumo da operação com a linha do produto cobrado (ex.: Seguro Prestamista) e anote arquivo_id, a página e a posição do quadro.",
     inputSchema: {
       type: "object",
       properties: {
         caso_id: { type: "string" },
         arquivo_id: { type: "string" },
         pagina_inicial: { type: "integer", minimum: 1, description: "Primeira página a ler (padrão 1)." },
-        quantidade: { type: "integer", minimum: 1, maximum: 6, description: "Quantas páginas (padrão 3, máximo 6)." },
+        quantidade: { type: "integer", minimum: 1, maximum: 20, description: "Quantas páginas (padrão 3). Com imagem, máximo 6; com incluir_imagem=false, até 20." },
         incluir_imagem: { type: "boolean", description: "false = só texto (mais leve), quando o texto já basta." },
       },
       required: ["caso_id", "arquivo_id"],
@@ -244,7 +244,7 @@ export const mcpTools: McpToolDefinition[] = [
   {
     name: "inicial_salvar_dados",
     title: "Salvar dados da petição inicial",
-    description: "Grava os dados extraídos dos documentos para a petição inicial de venda casada. O sistema monta o PDF no papel timbrado do escritório: você NÃO redige a petição, só devolve dados. Regras: (1) UMA petição por banco (CNPJ); contratos do mesmo banco vão juntos em 'contratos' (pode haver 1, 2, 3 ou mais); contratos de outro banco viram outra petição; (2) 'comarca' é a cidade/UF do domicílio da autora, no formato 'SANTA CECÍLIA/SC'; (3) valor_do_seguro em reais (número, ex.: 95.13), exatamente como aparece no contrato na linha do produto; (4) recorte_do_quadro e destaque_da_linha em frações de 0 a 1 da página (x, y = canto superior esquerdo; largura, altura): o recorte cobre o quadro inteiro do resumo do contrato e o destaque só a linha do produto cobrado; informe arquivo_id e pagina do contrato; (5) NUNCA invente dado ausente nos documentos: use texto vazio e avise o usuário; (6) NÃO informe o valor da causa: o advogado digita na tela. Exige 'Permitir ações' ligado na conexão.",
+    description: "Grava os dados extraídos dos documentos para a petição inicial de venda casada. O sistema monta o PDF no papel timbrado do escritório: você NÃO redige a petição, só devolve dados. Regras: (1) UMA petição por banco (CNPJ); contratos do mesmo banco vão juntos em 'contratos' (pode haver 1, 2, 3 ou mais); contratos de outro banco viram outra petição; (2) 'comarca' é a cidade/UF do domicílio da autora, no formato 'SANTA CECÍLIA/SC'; (3) valor_do_seguro em reais (número, ex.: 95.13), exatamente como aparece no contrato na linha do produto; (4) recorte_do_quadro e destaque_da_linha em frações de 0 a 1 da página (x, y = canto superior esquerdo; largura, altura): o recorte cobre o quadro inteiro do resumo do contrato e o destaque só a linha do produto cobrado; informe arquivo_id e pagina do contrato; (5) NUNCA invente dado ausente nos documentos: use texto vazio e avise o usuário; (6) NÃO informe o valor da causa: o sistema calcula (seguro em dobro + dano moral) e o advogado ajusta na tela. Exige 'Permitir ações' ligado na conexão.",
     inputSchema: {
       type: "object",
       properties: {

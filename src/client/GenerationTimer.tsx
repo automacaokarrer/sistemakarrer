@@ -9,7 +9,7 @@ export function elapsedText(ms: number): string {
 }
 
 /** Cronômetro da geração e quantas gerações já saíram hoje. */
-export function GenerationTimer({ startedAt, finishedAt, running }: { startedAt: string | null | undefined; finishedAt?: string | null; running: boolean }) {
+export function GenerationTimer({ startedAt, finishedAt, running, endpoint = "/api/contestation-claude" }: { endpoint?: string; startedAt: string | null | undefined; finishedAt?: string | null; running: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   const [today, setToday] = useState<number | null>(null);
   useEffect(() => {
@@ -18,8 +18,8 @@ export function GenerationTimer({ startedAt, finishedAt, running }: { startedAt:
     return () => window.clearInterval(timer);
   }, [running]);
   useEffect(() => {
-    api<{ today?: number }>("/api/contestation-claude").then((result) => setToday(typeof result?.today === "number" ? result.today : null)).catch(() => setToday(null));
-  }, [startedAt]);
+    api<{ today?: number }>(endpoint).then((result) => setToday(typeof result?.today === "number" ? result.today : null)).catch(() => setToday(null));
+  }, [startedAt, endpoint]);
   const start = startedAt ? Date.parse(startedAt) : NaN;
   const end = running ? now : finishedAt ? Date.parse(finishedAt) : NaN;
   const elapsed = Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;

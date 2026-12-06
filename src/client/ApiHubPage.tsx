@@ -488,6 +488,13 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
         <p>Com o conector <b>Karrer Contestação</b> ligado e <b>Permitir ações</b> ativo, peça no Claude:</p>
         <code>Use a skill contestacao-karrer para redigir a contestação do caso (nome do caso) e gravar a peça no sistema.</code>
       </section>}
+      {tab === "claude" && <section className="card claude-hub" aria-label="Claude · Inicial de venda casada">
+        <h2>Claude · Inicial de venda casada</h2>
+        <ClaudeTaskForm endpoint="/api/initial-claude" />
+        <h3>Gerar pelo chat do Claude (sem o botão)</h3>
+        <p>Com o conector <b>Karrer Inicial</b> ligado e <b>Permitir ações</b> ativo, peça no Claude:</p>
+        <code>Use a skill inicial-venda-casada-karrer para ler os documentos do caso (nome do cliente) e gravar os dados da inicial no sistema.</code>
+      </section>}
       {tab === "webhooks" && <WebhooksTab instances={summary.instances} onCopy={copyText} />}
       {tab === "docs" && <DocsTab />}
     </>}
