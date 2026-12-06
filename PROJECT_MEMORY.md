@@ -1,4 +1,4 @@
-## 6/12/2026 (19) — Limite mensal de gerações e créditos por Pix (LOCAL, aguardando publicação)
+## 6/12/2026 (19) — Limite mensal de gerações e créditos por Pix (PUBLICADO: versão 50c781b2, migrations 0103 e 0104)
 
 Pedido: limite de 150 gerações por mês (Inicial + Contestação somadas); passou, o Gerar trava; o cliente pede crédito (aviso no WhatsApp do administrador), o administrador gera a cobrança, e após o pagamento libera +N gerações. Decisões do responsável (AskUserQuestion): vale para o escritório Karrer neste sistema; pagamento por Pix MANUAL (chave e conferência, sem integração); conta cada Gerar aceito pelo Claude.
 - Migration 0104: generation_usage (uma linha por geração aceita, source monthly|credit), generation_credit_orders (requested → awaiting_payment → paid|cancelled), generation_billing (id=1: limite, chave Pix, recebedor, pacote padrão).
@@ -8,7 +8,7 @@ Pedido: limite de 150 gerações por mês (Inicial + Contestação somadas); pas
 - Testes: generation-quota.test.ts (4), e2e generation-quota (claro/escuro, bloqueio, Pix, aba do admin), suíte 639.
 - Pendente: publicar (migration 0104); cadastrar a chave Pix e o valor do pacote na aba Créditos; conferir o número do administrador (ADMIN_WHATSAPP_PHONE vazio usa o do Thiago).
 
-## 6/12/2026 (18) — Prazos das intimações: regras por tipo de ato validadas pela advogada (LOCAL, aguardando publicação)
+## 6/12/2026 (18) — Prazos das intimações: regras por tipo de ato validadas pela advogada (PUBLICADO: versão 50c781b2, migration 0103; as 9 propostas seguem INATIVAS até a advogada ativar)
 
 Pedido: extrair as datas (Ideal/Crítico/Legal "Não informado") das intimações. Diagnóstico (D1): as datas só nascem quando o TEXTO traz "N dias úteis/corridos" ou uma audiência; sentença/acórdão/decisão não trazem o prazo (vem da lei), então só ficam "disponibilização" e "publicação".
 Descoberta: já existia a tabela publication_deadline_rules ("nasce VAZIA: quem define e valida é a advogada"; só vale com active=1) e a captura já a usa (findDeadlineRule), mas não havia tela nem regras. Minha primeira ideia (prazo presumido embutido no código) foi DESCARTADA por contrariar essa governança.
