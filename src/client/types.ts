@@ -601,6 +601,8 @@ export interface PublicationInsights {
 
 export interface JudicialPublication {
   id: string;
+  /** Quem está com a tarefa aberta da providência (só na lista). */
+  openTaskAssignee?: string | null;
   /** Textos do card montados no servidor a partir da análise estruturada (ausente em respostas antigas). */
   insights?: PublicationInsights | null;
   source: string;

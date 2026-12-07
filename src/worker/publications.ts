@@ -1259,7 +1259,7 @@ export async function listPublications(env: AppEnv, user: SessionUser, url: URL,
   const offset = (page - 1) * limit;
   const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM judicial_publications p WHERE " + conditions.join(" AND ")).bind(...values).first<{ total: number }>();
   const listValues = values.concat([limit, offset]);
-  const result = await env.DB.prepare("SELECT " + publicationColumns + " FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE " + conditions.join(" AND ") + " GROUP BY p.id ORDER BY CASE WHEN p.operational_status = 'completed' THEN 2 ELSE 1 END, CASE WHEN " + criminalConditionSql("p") + " THEN 0 ELSE 1 END, COALESCE(p.published_on, p.created_at) DESC LIMIT ?" + (listValues.length - 1) + " OFFSET ?" + listValues.length).bind(...listValues).all<PublicationRow>();
+  const result = await env.DB.prepare("SELECT " + publicationColumns + ", (SELECT tu.name FROM publication_tasks opt JOIN tasks ot ON ot.id = opt.task_id LEFT JOIN users tu ON tu.id = ot.assignee_id WHERE opt.publication_id = p.id AND ot.status NOT IN ('done', 'cancelled') ORDER BY opt.created_at DESC LIMIT 1) AS openTaskAssignee FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE " + conditions.join(" AND ") + " GROUP BY p.id ORDER BY CASE WHEN p.operational_status = 'new' THEN 0 WHEN p.operational_status = 'completed' THEN 2 ELSE 1 END, CASE WHEN " + criminalConditionSql("p") + " THEN 0 ELSE 1 END, COALESCE(p.published_on, p.created_at) DESC LIMIT ?" + (listValues.length - 1) + " OFFSET ?" + listValues.length).bind(...listValues).all<PublicationRow>();
   const total = Number(count?.total ?? 0);
   if (ctx) ctx.waitUntil(renormalizeLegacyPublications(env).catch(() => undefined));
   return json({ publications: await withInsights(env, result.results, false), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
@@ -1330,7 +1330,15 @@ const PROTOCOL_SYSTEMS = new Set(["PJe", "Projudi", "e-SAJ", "SEEU", "Outro"]);
 /** Registra a providência (que também cobre a antiga "ciência"): o que foi feito, situação da demanda, protocolo e retorno. */
 export async function completePublication(request: Request, env: AppEnv, user: SessionUser, publicationId: string): Promise<Response> {
   await assertAccess(env, user, publicationId);
-  const input = await readJson<{ whatWasDone?: unknown; doneAt?: unknown; protocolStatus?: unknown; protocolNumber?: unknown; protocolDate?: unknown; resolved?: unknown; situation?: unknown; measureType?: unknown; returnReceived?: unknown; nextStep?: unknown; followUpOn?: unknown; protocolSystem?: unknown; proofAttached?: unknown }>(request);
+  const input = await readJson<ProvidenceCompletionInput>(request);
+  const next = await applyProvidenceCompletion(env, user, publicationId, input);
+  return json({ ok: true, status: next });
+}
+
+export type ProvidenceCompletionInput = { whatWasDone?: unknown; doneAt?: unknown; protocolStatus?: unknown; protocolNumber?: unknown; protocolDate?: unknown; resolved?: unknown; situation?: unknown; measureType?: unknown; returnReceived?: unknown; nextStep?: unknown; followUpOn?: unknown; protocolSystem?: unknown; proofAttached?: unknown };
+
+/** Grava o relatório da providência (o que foi feito, quando, situação, protocolo, retorno) e muda a situação da intimação. Quem chama confere o acesso. */
+export async function applyProvidenceCompletion(env: AppEnv, user: SessionUser, publicationId: string, input: ProvidenceCompletionInput, extraNote?: string): Promise<PublicationOperationalStatus> {
   const requestedSituation = typeof input.situation === "string" ? input.situation : "";
   if (requestedSituation && !COMPLETE_STATUSES[requestedSituation]) throw new HttpError("Situação da demanda inválida.", 422);
   const next: PublicationOperationalStatus = requestedSituation ? COMPLETE_STATUSES[requestedSituation] : input.resolved === true ? "completed" : "action_done";
@@ -1354,9 +1362,74 @@ export async function completePublication(request: Request, env: AppEnv, user: S
   if (followUpOn) details.push(`Acompanhar em ${followUpOn.split("-").reverse().join("/")}.`);
   if (protocolStatus === "yes" && typeof input.protocolSystem === "string" && PROTOCOL_SYSTEMS.has(input.protocolSystem)) details.push(`Sistema do protocolo: ${input.protocolSystem}.`);
   if (protocolStatus === "yes" && input.proofAttached === true) details.push("Comprovante de protocolo anexado ao processo.");
+  if (extraNote) details.push(extraNote);
   await env.DB.prepare("UPDATE judicial_publications SET operational_status = ?1, last_consulted_at = ?2, updated_at = ?2 WHERE id = ?3").bind(next, now(), publicationId).run();
   await recordAction(env, user, publicationId, "completed", { whatWasDone, doneAt, protocolStatus, protocolNumber, protocolDate, situation: next, observation: details.length ? details.join(" ") : undefined });
-  return json({ ok: true, status: next });
+  return next;
+}
+
+function formatDayBr(value: string): string { return value.split("-").reverse().join("/"); }
+
+/**
+ * Ciência com encaminhamento (Dra. Karine): só o básico — prazo (quando a intimação não trouxe), tipo de providência e para quem é a tarefa.
+ * Cria a tarefa ligada à intimação e marca a intimação como lida/em andamento. O relatório do que foi feito fica para quem conclui a tarefa.
+ * "Apenas ciência" não gera tarefa: a intimação é concluída na hora.
+ */
+export async function registerPublicationProvidence(request: Request, env: AppEnv, user: SessionUser, publicationId: string): Promise<Response> {
+  const publication = await assertAccess(env, user, publicationId);
+  const input = await readJson<{ measureType?: unknown; assigneeId?: unknown; dueOn?: unknown; note?: unknown; idempotencyKey?: unknown }>(request);
+  const measureType = typeof input.measureType === "string" && MEASURE_LABELS[input.measureType] ? input.measureType : null;
+  if (!measureType) throw new HttpError("Escolha o tipo de providência.", 422);
+  const note = cleanText(input.note, 2000);
+  const stamp = now();
+  if (measureType === "acknowledgement") {
+    await env.DB.prepare("UPDATE judicial_publications SET operational_status = 'completed', last_consulted_at = ?1, updated_at = ?1 WHERE id = ?2").bind(stamp, publicationId).run();
+    await recordAction(env, user, publicationId, "completed", { whatWasDone: note ?? "Ciência registrada, sem providência necessária.", doneAt: stamp, protocolStatus: "not_applicable", situation: "completed", observation: `Tipo de providência: ${MEASURE_LABELS.acknowledgement}.` });
+    return json({ ok: true, status: "completed", taskId: null });
+  }
+  const assigneeId = cleanText(input.assigneeId, 160);
+  if (!assigneeId) throw new HttpError("Escolha para quem é a tarefa.", 422);
+  const assignee = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?1 AND active = 1").bind(assigneeId).first<{ id: string; name: string }>();
+  if (!assignee) throw new HttpError("Responsável da tarefa não encontrado ou está inativo.", 422);
+  const idempotencyKey = cleanText(input.idempotencyKey, 160);
+  if (idempotencyKey) {
+    const existing = await env.DB.prepare("SELECT task_id AS taskId FROM publication_tasks WHERE publication_id = ?1 AND idempotency_key = ?2").bind(publicationId, idempotencyKey).first<{ taskId: string }>();
+    if (existing) return json({ ok: true, status: "action_started", taskId: existing.taskId, alreadyExists: true });
+  }
+  const legal = await env.DB.prepare("SELECT id, due_on AS dueOn FROM publication_deadlines WHERE publication_id = ?1 AND kind = 'legal' AND status != 'invalidated' AND due_on IS NOT NULL").bind(publicationId).first<{ id: string; dueOn: string }>();
+  const informed = input.dueOn === undefined || input.dueOn === null || input.dueOn === "" ? null : dateOnly(input.dueOn);
+  if (input.dueOn && !informed) throw new HttpError("Data do prazo inválida.", 422);
+  const dueOn = informed ?? legal?.dueOn ?? null;
+  if (!dueOn) throw new HttpError("Esta intimação não tem prazo identificado: informe o prazo.", 422);
+  const label = MEASURE_LABELS[measureType];
+  const cnj = publication.cnjNumber ? formatCnj(normalizeCnj(publication.cnjNumber) ?? publication.cnjNumber) : null;
+  const title = `${label}${cnj ? ` — ${cnj}` : ""}`.slice(0, 240);
+  const description = [note ? `Orientação: ${note}` : null, `Encaminhada por ${user.name} a partir da intimação${cnj ? ` do processo ${cnj}` : ""}. Prazo: ${formatDayBr(dueOn)}.`, "Ao concluir, registre o que foi feito, quando, a situação da demanda e o protocolo."].filter(Boolean).join("\n\n");
+  const taskId = crypto.randomUUID();
+  // Vencimento às 18h de Manaus (22h UTC) do dia do prazo.
+  const dueAt = `${dueOn}T22:00:00.000Z`;
+  const statements = [
+    env.DB.prepare("INSERT INTO tasks (id, process_id, title, description, status, priority, assignee_id, due_at, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'todo', 'high', ?5, ?6, ?7, ?8, ?8)").bind(taskId, publication.processId, title, description, assignee.id, dueAt, user.id, stamp),
+    env.DB.prepare("INSERT INTO publication_tasks (publication_id, task_id, idempotency_key) VALUES (?1, ?2, ?3)").bind(publicationId, taskId, idempotencyKey),
+    env.DB.prepare("UPDATE judicial_publications SET operational_status = CASE WHEN operational_status = 'completed' THEN operational_status ELSE 'action_started' END, last_consulted_at = ?1, updated_at = ?1 WHERE id = ?2").bind(stamp, publicationId),
+  ];
+  if (informed) {
+    // Prazo informado pela advogada: conta como confirmado.
+    statements.push(env.DB.prepare(`INSERT INTO publication_deadlines (id, publication_id, kind, due_on, status, notes, validated_by, validated_at, updated_at) VALUES (?1, ?2, 'legal', ?3, 'confirmed', ?4, ?5, ?6, ?6)
+      ON CONFLICT(publication_id, kind) DO UPDATE SET due_on = excluded.due_on, status = 'confirmed', notes = excluded.notes, validated_by = excluded.validated_by, validated_at = excluded.validated_at, updated_at = excluded.updated_at`)
+      .bind(crypto.randomUUID(), publicationId, informed, `Prazo informado por ${user.name} ao registrar a providência.`, user.id, stamp));
+  }
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (idempotencyKey) {
+      const existing = await env.DB.prepare("SELECT task_id AS taskId FROM publication_tasks WHERE publication_id = ?1 AND idempotency_key = ?2").bind(publicationId, idempotencyKey).first<{ taskId: string }>();
+      if (existing) return json({ ok: true, status: "action_started", taskId: existing.taskId, alreadyExists: true });
+    }
+    throw error;
+  }
+  await recordAction(env, user, publicationId, "read", { situation: "action_started", observation: `Providência encaminhada: ${label}, tarefa para ${assignee.name}, prazo ${formatDayBr(dueOn)}${informed ? " (informado na ciência)" : ""}.${note ? ` Orientação: ${note}` : ""}` });
+  return json({ ok: true, status: "action_started", taskId, assigneeName: assignee.name }, { status: 201 });
 }
 
 export async function validatePublicationDeadline(request: Request, env: AppEnv, user: SessionUser, publicationId: string, deadlineId: string): Promise<Response> {

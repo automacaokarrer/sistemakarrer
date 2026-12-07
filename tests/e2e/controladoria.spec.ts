@@ -198,7 +198,9 @@ for (const theme of ["dark", "light"] as const) {
     // Baixa como cumprido.
     await rows.nth(1).getByRole("button", { name: /Cumprido/ }).click();
     const doneModal = page.getByRole("dialog");
-    await doneModal.getByLabel("O que foi feito").fill("Manifestação protocolada.");
+    await doneModal.locator("textarea[name=whatWasDone]").fill("Manifestação protocolada.");
+    await doneModal.locator(".dtf-root .df-trigger").click();
+    await page.locator(".df-pop").getByRole("button", { name: "Ontem" }).click();
     await doneModal.getByRole("button", { name: "Marcar como cumprido" }).click();
     await expect.poll(() => done.length).toBe(1);
     expect(done[0]).toMatchObject({ whatWasDone: "Manifestação protocolada.", protocolStatus: "not_applicable", resolved: true });

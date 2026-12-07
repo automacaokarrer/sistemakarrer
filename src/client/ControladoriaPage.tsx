@@ -7,6 +7,7 @@ import { StalledTab } from "./ControladoriaStalled";
 import { BoxesTab, ChargeTab } from "./ControladoriaBoxes";
 import { legalTextParagraphs } from "./legal-text";
 import { ModalActions, ModalShell } from "./ui/ModalShell";
+import { ConcludeProvidenceModal, type ProvidencePayload } from "./ProvidenceModal";
 import "./controladoria.css";
 
 interface Item {
@@ -727,31 +728,17 @@ function CreateTaskModal({ item, onClose, onCreated }: { item: { id: string; tit
 function DoneModal({ item, onClose, onDone }: { item: Item; onClose: () => void; onDone: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [protocol, setProtocol] = useState("not_applicable");
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
+  async function submit(payload: ProvidencePayload) {
     setBusy(true); setError("");
     try {
-      const payload = JSON.stringify({
-        whatWasDone: String(form.get("whatWasDone") ?? "").trim(), doneAt: new Date().toISOString(), protocolStatus: protocol, resolved: true,
-        ...(protocol === "yes" ? { protocolNumber: String(form.get("protocolNumber") ?? "").trim(), protocolDate: String(form.get("protocolDate") ?? "") } : {}),
-      });
+      const body = JSON.stringify({ ...payload, resolved: payload.situation === "completed" });
       // Intimações iguais reunidas neste prazo: a baixa vale para todas (senão as cópias continuariam aparecendo como perdidas).
-      for (const publicationId of item.ids && item.ids.length ? item.ids : [item.id]) await api(`/api/publications/${encodeURIComponent(publicationId)}/complete`, { method: "POST", body: payload });
+      for (const publicationId of item.ids && item.ids.length ? item.ids : [item.id]) await api(`/api/publications/${encodeURIComponent(publicationId)}/complete`, { method: "POST", body });
       await onDone();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível baixar o prazo."); } finally { setBusy(false); }
   }
-  return <ModalShell eyebrow="Baixa de prazo" title="Marcar como cumprido" subtitle={`${item.titulo} · ${formatCnj(item.cnj)}`} icon={<CheckCircle2 size={20} />} onClose={() => !busy && onClose()}>
-    <form className="modal-form" onSubmit={(event) => void submit(event)}>
-      {item.copias > 1 && <p className="controladoria-empty">Este prazo reúne <b>{item.copias} intimações iguais</b> do mesmo processo (uma por parte/advogado). A baixa vale para todas.</p>}
-      <label>O que foi feito<textarea name="whatWasDone" required rows={4} placeholder="Ex.: Embargos de declaração protocolados no PJe." disabled={busy} /></label>
-      <label>Houve protocolo?<select value={protocol} onChange={(event) => setProtocol(event.target.value)} disabled={busy}><option value="not_applicable">Não se aplica</option><option value="yes">Sim</option><option value="no">Não</option></select></label>
-      {protocol === "yes" && <div className="controladoria-form-grid"><label>Número do protocolo<input name="protocolNumber" required disabled={busy} /></label><label>Data do protocolo<input name="protocolDate" type="date" required disabled={busy} /></label></div>}
-      {error && <p className="form-error" role="alert">{error}</p>}
-      <ModalActions><button type="button" className="outline" onClick={onClose} disabled={busy}>Cancelar</button><button type="submit" className="primary" disabled={busy}>{busy ? "Salvando..." : "Marcar como cumprido"}</button></ModalActions>
-    </form>
-  </ModalShell>;
+  const copies = item.copias > 1 ? ` · reúne ${item.copias} intimações iguais, a baixa vale para todas` : "";
+  return <ConcludeProvidenceModal title="Marcar como cumprido" submitLabel="Marcar como cumprido" subtitle={`${item.titulo} · ${formatCnj(item.cnj)}${copies}`} cnj={formatCnj(item.cnj)} busy={busy} error={error} onClose={onClose} onSubmit={(payload) => void submit(payload)} />;
 }
 
 function RedistributionModal({ item, onClose, onSent }: { item: Item; onClose: () => void; onSent: () => void }) {

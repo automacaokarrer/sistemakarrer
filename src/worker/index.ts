@@ -48,9 +48,9 @@ import { getTeamAudio, getTeamImage, listTeamMessages, markTeamRead, postTeamMes
 import { listActivity } from "./activity";
 import { getZApiHealth } from "./zapi";
 import { calendarReport, confirmCalendarSuggestion, createCalendarEvent, deleteCalendarEvent, listCalendarEvents, rejectCalendarSuggestion, updateCalendarEvent, updateCalendarSuggestion } from "./calendar";
-import { createTask, deleteTask, forwardContractToLegal, listTasks, sendMissedAlyssonNotices, updateTask } from "./tasks";
+import { createTask, deleteTask, forwardContractToLegal, listTasks, sendMissedAlyssonNotices, updateTask, completeTaskProvidence } from "./tasks";
 import { handleCalendarWebhook } from "./calendar";
-import { backfillCriminalAlerts, backfillPublicationDeadlines, backfillPublicationParties, scheduledPublicationMaintenance, completePublication, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationsReportItems, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
+import { backfillCriminalAlerts, backfillPublicationDeadlines, backfillPublicationParties, scheduledPublicationMaintenance, completePublication, registerPublicationProvidence, createManualPublication, createPublicationCalendarEvent, createPublicationTask, getPublication, linkPublicationProcess, publicationProcessSuggestions, listMonitoredLawyers, listPublications, markPublicationRead, publicationsReport, publicationsReportItems, publicationSummary, publicationSyncHistory, scheduledPublicationSync, syncPublications, updateMonitoredLawyer, updatePublication, validatePublicationDeadline } from "./publications";
 import { backfillImportedProcesses, createProcess, deleteProcess, getProcess, importProcesses, listProcessOptions, listProcesses, listTaskProcessOptions, processAlerts, processesReport, processesReportDetails, updateProcess } from "./processes";
 import { deleteProcessDraft, getProcessDraft, saveProcessDraft } from "./process-drafts";
 import { legalReferralHistory, listLegalReferrals, listLegalTeam, resendProtocolNotice, updateLegalReferral } from "./legal-referrals";
@@ -493,6 +493,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAnyPermission(user, ["tasks", "processes", "settings"]);
     return createTask(request, env, user, decodeURIComponent(processTask[1]));
   }
+  const taskProvidence = routeMatch(pathname, /^\/api\/tasks\/([^/]+)\/providence$/);
+  if (method === "POST" && taskProvidence) {
+    requireAnyPermission(user, ["tasks", "publications", "settings"]);
+    return completeTaskProvidence(request, env, user, decodeURIComponent(taskProvidence[1]));
+  }
   const task = routeMatch(pathname, /^\/api\/tasks\/([^/]+)$/);
   if (method === "PATCH" && task) {
     requireAnyPermission(user, ["tasks", "settings"]);
@@ -748,6 +753,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && publicationComplete) {
     requireAnyPermission(user, ["publications", "settings"]);
     return completePublication(request, env, user, decodeURIComponent(publicationComplete[1]));
+  }
+  const publicationProvidence = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/providence$/);
+  if (method === "POST" && publicationProvidence) {
+    requireAnyPermission(user, ["publications", "settings"]);
+    return registerPublicationProvidence(request, env, user, decodeURIComponent(publicationProvidence[1]));
   }
   const publicationTask = routeMatch(pathname, /^\/api\/publications\/([^/]+)\/tasks$/);
   if (method === "POST" && publicationTask) {

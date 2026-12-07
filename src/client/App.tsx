@@ -87,6 +87,7 @@ import { playNotificationSound, primeNotificationSound } from "./notification-so
 import { ModalShell } from "./ui";
 import { printLight, ThemeToggle } from "./theme";
 import { maskBrazilianPhone, maskCpf } from "./masks";
+import { gateTaskCompletion, hasChanges, ProvidenceGateHost } from "./providenceGate";
 import "./accessory-processes.css";
 
 type View = "welcome" | "chat" | "leads" | "contracts" | "clients" | "processes" | "accessory" | "drive" | "calendar" | "tasks" | "publications" | "controladoria" | "legal" | "agents" | "lead" | "settings" | "activity" | "api-hub";
@@ -220,7 +221,7 @@ function App() {
     }
     return <><ThemeToggle className="theme-toggle-auth" /><AuthScreen setupRequired={auth.setupRequired} maintenance={auth.maintenance?.active === true} onAuthenticated={loadAuth} /></>;
   }
-  return <Dashboard user={auth.user} googleDrive={auth.features.googleDrive} onLogout={() => setAuth({ setupRequired: false, user: null, maintenance: auth.maintenance ?? { active: false }, features: auth.features })} />;
+  return <><Dashboard user={auth.user} googleDrive={auth.features.googleDrive} onLogout={() => setAuth({ setupRequired: false, user: null, maintenance: auth.maintenance ?? { active: false }, features: auth.features })} /><ProvidenceGateHost /></>;
 }
 
 function ActivateAccountScreen({ email, requiresPassword }: { email: string; requiresPassword: boolean }) {
@@ -2836,10 +2837,12 @@ function CalendarPage({ contacts, conversations, currentUser }: { contacts: Cont
     setSelectedEvent((current) => current && current.id === item.id ? { ...current, responsibleId: assigneeId || null, responsibleName: attendant?.name ?? null } : current);
     setNotice({ message: "Responsavel do compromisso atualizado.", tone: "success" });
   }
-  async function saveTask(task: Task, changes: Record<string, string | null>) {
+  async function saveTask(task: Task, requested: Record<string, string | null>) {
+    const changes = await gateTaskCompletion(task, requested);
+    if (!changes) return;
     setTaskBusy(true);
     try {
-      await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "PATCH", body: JSON.stringify(changes) });
+      if (hasChanges(changes)) await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "PATCH", body: JSON.stringify(changes) });
       setEditingTask(null);
       await load();
       setNotice({ message: "Tarefa atualizada.", tone: "success" });
@@ -3090,11 +3093,13 @@ function ProcessTaskEditor({ currentUser, taskId, processId, onClose, onChanged 
     }).catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : "Não foi possível abrir a tarefa."); });
     return () => { active = false; };
   }, [taskId, processId, currentUser.permissions.chat]);
-  async function save(changes: Record<string, string | null>) {
+  async function save(requested: Record<string, string | null>) {
     if (!task) return;
+    const changes = await gateTaskCompletion(task, requested);
+    if (!changes) return;
     setBusy(true); setError("");
     try {
-      await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "PATCH", body: JSON.stringify(changes) });
+      if (hasChanges(changes)) await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "PATCH", body: JSON.stringify(changes) });
       window.dispatchEvent(new Event("karrer:tasks-updated"));
       onChanged(); onClose();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível atualizar a tarefa."); setBusy(false); }
@@ -3681,11 +3686,13 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
     } finally { setLoading(false); }
   }, [columnPages, assigneeFilter, appliedTaskSearch, processFilter, dateField, dateFrom, dateTo, currentUser.permissions.chat]);
   useEffect(() => { void load().catch((reason) => setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível carregar as tarefas.", tone: "error" })); }, [load]);
-  async function saveTaskEdit(changes: Record<string, string | null>) {
+  async function saveTaskEdit(requested: Record<string, string | null>) {
     if (!editingTask) return;
+    const changes = await gateTaskCompletion(editingTask, requested);
+    if (!changes) return;
     setTaskEditBusy(true);
     try {
-      await api(`/api/tasks/${encodeURIComponent(editingTask.id)}`, { method: "PATCH", body: JSON.stringify(changes) });
+      if (hasChanges(changes)) await api(`/api/tasks/${encodeURIComponent(editingTask.id)}`, { method: "PATCH", body: JSON.stringify(changes) });
       setEditingTask(null);
       window.dispatchEvent(new Event("karrer:tasks-updated"));
       await load();
@@ -3710,7 +3717,9 @@ function TasksPage({ contacts, conversations, currentUser }: { contacts: Contact
   }
   async function updateStatus(task: Task, status: TaskStatus) {
     try {
-      await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      const changes = await gateTaskCompletion(task, { status });
+      if (!changes) return;
+      if (hasChanges(changes)) await api(`/api/tasks/${encodeURIComponent(task.id)}`, { method: "PATCH", body: JSON.stringify(changes) });
       const sourcePage = columnPages[task.status];
       const sourceColumn = columns[task.status];
       const nextPages = { ...columnPages, [task.status]: sourcePage > 1 && sourceColumn.tasks.length === 1 ? sourcePage - 1 : sourcePage, [status]: 1 };

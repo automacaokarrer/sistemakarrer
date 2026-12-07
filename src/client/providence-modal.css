@@ -91,3 +91,23 @@
   .pv-summary { position: static; }
 }
 .publication-presumed { margin-left: 6px; padding: 2px 8px; border: 1px dashed color-mix(in srgb, var(--theme-accent) 70%, transparent); border-radius: 999px; color: var(--theme-accent); font-size: 10px; font-style: normal; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+
+/* Ciência com encaminhamento: prazo em destaque, pessoas da equipe e avisos curtos */
+.pv-step-deadline { border-color: color-mix(in srgb, #d49a2a 55%, var(--theme-border)); background: linear-gradient(135deg, color-mix(in srgb, #d49a2a 12%, transparent), transparent 70%), var(--theme-surface-soft); }
+.pv-step-deadline > header b { background: color-mix(in srgb, #d49a2a 20%, transparent); color: #d49a2a; }
+.pv-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.pv-people button { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 7px 12px 7px 7px; border: 1px solid var(--theme-border-strong); border-radius: 14px; background: var(--theme-control); color: var(--theme-text); font: 600 12.5px "Montserrat", system-ui, sans-serif; text-align: left; cursor: pointer; transition: border-color .12s, background .12s, box-shadow .12s; }
+.pv-people button:hover { border-color: var(--theme-accent); }
+.pv-people button i { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; background: color-mix(in srgb, var(--theme-accent) 16%, transparent); color: var(--theme-accent); font-size: 11.5px; font-style: normal; font-weight: 800; letter-spacing: .02em; }
+.pv-people button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-people button small { flex: none; padding: 2px 7px; border-radius: 999px; background: var(--theme-surface); color: var(--theme-text-muted); font-size: 9.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.pv-people button.on { border-color: var(--theme-accent); background: linear-gradient(135deg, color-mix(in srgb, var(--theme-accent) 20%, transparent), transparent), var(--theme-surface-raised); color: var(--theme-text-strong); font-weight: 800; box-shadow: 0 8px 18px -12px var(--theme-accent); }
+.pv-people button.on i { background: var(--theme-accent); color: #1b1408; }
+.pv-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, #2f9e5b 12%, transparent); color: var(--theme-text); font-size: 12px; font-weight: 600; }
+.pv-note svg { flex: none; color: #2f9e5b; }
+.pv-note.warn { background: color-mix(in srgb, #d49a2a 14%, transparent); } .pv-note.warn svg { color: #d49a2a; }
+@media (max-width: 720px) { .pv-people { grid-template-columns: 1fr; } }
+
+/* Selo do card: tarefa em andamento com alguém */
+.publication-task-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid color-mix(in srgb, var(--theme-accent) 45%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--theme-accent) 12%, transparent); color: var(--theme-text-strong); font-size: 11px; font-weight: 700; }
+.publication-task-badge svg { color: var(--theme-accent); }

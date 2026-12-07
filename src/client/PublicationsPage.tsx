@@ -25,10 +25,11 @@ import {
   User as UserIcon,
   Users,
   X,
+  ListChecks,
 } from "lucide-react";
 import { FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReportPdfItem } from "./publication-report-pdf";
-import { ProvidenceModal, type ProvidenceContext, type ProvidencePayload } from "./ProvidenceModal";
+import { ProvidenceModal, type ProvidenceContext, type ProvidenceRequest } from "./ProvidenceModal";
 import { DateField } from "./ui/DateField";
 import { DeadlineRulesModal } from "./DeadlineRulesModal";
 import { ApiError, api } from "./api";
@@ -174,7 +175,7 @@ function deadlineTone(kind: PublicationDeadline["kind"], dueOn: string | null | 
 
 /** Tudo o que o modal de providência mostra sobre a intimação: assunto, decisão, partes, prazo e responsável. */
 function providenceContext(publication: DetailPublication): ProvidenceContext {
-  const legal = publication.deadlines?.find((deadline) => deadline.kind === "legal");
+  const legal = publication.deadlines?.find((deadline) => deadline.kind === "legal" && deadline.status !== "invalidated");
   const insights = publication.insights;
   const parties = insights?.parties ? [insights.parties.cliente ?? insights.parties.ativo[0], insights.parties.contraparte ?? insights.parties.passivo[0]].filter(Boolean).join(" × ") : "";
   let deadline: ProvidenceContext["deadline"] = null;
@@ -214,6 +215,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
   const [loading, setLoading] = useState(() => !cachedPage);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const providenceKey = useRef<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [selected, setSelected] = useState<DetailPublication | null>(null);
@@ -328,18 +330,21 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
     }
   }
 
-  async function submitComplete(payload: ProvidencePayload) {
+  async function submitComplete(payload: ProvidenceRequest) {
     if (!selected) return;
     setBusy(true);
+    providenceKey.current = providenceKey.current ?? crypto.randomUUID();
+    let result: { status?: string; assigneeName?: string } | null = null;
     try {
-      await api("/api/publications/" + encodeURIComponent(selected.id) + "/complete", { method: "POST", body: JSON.stringify({ ...payload, resolved: payload.situation === "completed" }) });
+      result = await api<{ status?: string; assigneeName?: string }>("/api/publications/" + encodeURIComponent(selected.id) + "/providence", { method: "POST", body: JSON.stringify({ ...payload, idempotencyKey: providenceKey.current }) });
     } catch (reason) {
-      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível concluir a providência.", tone: "error" });
+      setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível registrar a providência.", tone: "error" });
       setBusy(false);
       return;
     }
+    providenceKey.current = null;
     setAction(null);
-    setNotice({ message: "Providência registrada no histórico.", tone: "success" });
+    setNotice({ message: result && typeof result.assigneeName === "string" ? `Ciência registrada e tarefa encaminhada a ${result.assigneeName}.` : "Ciência registrada. Intimação concluída.", tone: "success" });
     await load().catch(() => undefined);
     setSelected(null);
     setBusy(false);
@@ -537,7 +542,7 @@ export function PublicationsPage({ currentUser }: { currentUser: User }) {
         {!loading && pagination.total > 0 && <nav className="publication-pagination" aria-label="Paginação das intimações"><span>Mostrando {(pagination.page - 1) * pagination.limit + 1}–{Math.min(pagination.page * pagination.limit, pagination.total)} de {pagination.total} intimações</span><div><button type="button" className="outline" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Anterior</button><strong>Página {pagination.page} de {Math.max(1, pagination.pages)}</strong><button type="button" className="outline" disabled={page >= pagination.pages} onClick={() => setPage((value) => Math.min(pagination.pages, value + 1))}>Próxima</button></div></nav>}
       </>}
       {selected && <PublicationModal publication={selected} tab={detailTab} onTab={setDetailTab} onClose={() => setSelected(null)} onComplete={() => setAction("complete")} onTask={() => setAction("task")} onProcess={() => setAction("process")} onCalendar={(deadlineId) => void createCalendar(deadlineId)} onConfirmDeadline={(deadlineId, dueOn, notes, createEvent) => void confirmDeadline(deadlineId, dueOn, notes, createEvent)} busy={busy} />}
-      {action === "complete" && selected && <ProvidenceModal context={providenceContext(selected)} busy={busy} onClose={() => setAction(null)} onSubmit={(payload) => void submitComplete(payload)} />}
+      {action === "complete" && selected && <ProvidenceModal context={providenceContext(selected)} team={teamUsers.some((member) => member.id === currentUser.id) ? teamUsers : [{ id: currentUser.id, name: currentUser.name }, ...teamUsers]} defaultAssigneeId={selected.assignedUserId ?? null} busy={busy} onClose={() => { providenceKey.current = null; setAction(null); }} onSubmit={(payload) => void submitComplete(payload)} />}
       {action === "task" && selected && <DirectTaskModal publication={selected} teamUsers={teamUsers} busy={busy} onClose={() => setAction(null)} onSubmit={submitTask} />}
       {action === "process" && selected && <ActionModal className="process-link-modal" title="Vincular processo à intimação" subtitle="Associe esta intimação a um processo existente ou crie o vínculo usando o número CNJ." context={<div className="action-modal-context process-link-context"><div><span>Intimação</span><strong>{publicationSubject(selected)}</strong></div><div><span>Responsável</span><strong>{selected.assignedUserName ?? (selected.lawyers.join(", ") || "A definir")}</strong></div></div>} onClose={() => setAction(null)}><form className="modal-form process-link-form" onSubmit={(event) => void submitProcess(event)}>{processSuggestions.length > 0 && <section className="process-link-section process-link-suggestions"><header><div><strong>Sugestões do sistema</strong><small>Encontradas pelo nome das partes. Confirme antes de vincular.</small></div><Link2 size={18} /></header><ul>{processSuggestions.map((item) => <li key={item.id}><span><strong>{item.cnj ?? "CNJ não informado"}</strong><small>{item.title} · {item.reason}</small></span><button type="button" disabled={busy} onClick={() => void linkSuggestedProcess(item.id)}>Vincular</button></li>)}</ul></section>}<section className="process-link-section process-link-existing"><header><div><strong>Processo já cadastrado</strong><small>Use o ID interno quando o processo já estiver no CRM.</small></div><Link2 size={18} /></header><label><span>Buscar processo</span><small>Opcional — busque por código interno, CNJ ou título, ou preencha os dados abaixo para criar um novo vínculo.</small><ProcessLinkSearchField processes={processes} /></label></section><div className="process-link-divider"><span>ou informe os dados do processo</span></div><section className="process-link-section"><header><div><strong>Novo vínculo pelo CNJ</strong><small>Preencha o número CNJ e complemente os dados para facilitar a identificação.</small></div><FileText size={18} /></header><div className="form-grid process-link-fields"><label className="process-link-cnj"><span>Número CNJ</span><input name="cnjNumber" defaultValue={selected.cnjNumber ?? ""} placeholder="0000000-00.0000.0.00.0000" /></label><label><span>Título do processo</span><input name="title" placeholder="Ex.: Ação penal — Cliente" /></label><label><span>Tribunal</span><input name="court" defaultValue={selected.tribunal ?? ""} placeholder="Ex.: TJAM" /></label></div></section><div className="modal-actions"><button type="button" className="outline" onClick={() => setAction(null)}>Cancelar</button><button className="primary" disabled={busy}>Vincular processo</button></div></form></ActionModal>}
       {action === "manual" && <ManualPublicationModal busy={busy} lawyers={lawyers} onClose={() => setAction(null)} onSaved={async () => { setAction(null); setNotice({ message: "Intimação manual registrada para revisão.", tone: "success" }); await load(); }} />}
@@ -558,7 +563,7 @@ function PublicationCard({ publication, onOpen, onComplete, onTask, onProcess }:
     [enriched?.attention?.length && enriched.attention.length > 1 ? "Pontos de atenção" : "Ponto de atenção", enriched?.attention?.length ? enriched.attention : publication.summary?.risk, Info],
   ] as Array<[string, string | string[] | null | undefined, typeof Gavel]>).filter((item): item is [string, string | string[], typeof Gavel] => Array.isArray(item[1]) ? item[1].length > 0 : Boolean(item[1]?.trim()));
   return <article className={"publication-card publication-card-v2 card " + (publication.needsReview ? "needs-review " : "") + (publication.isCriminal ? "criminal" : "")}><button className="publication-card-main" onClick={onOpen}>
-    <div className="publication-card-heading"><div className="publication-card-heading-left"><span className={statusClass(publication)}>{statusLabel(publication)}</span><span className={`publication-read-badge ${isRead ? "read" : "unread"}`}>{isRead ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />} {isRead ? "Lida" : "Não lida"}</span>{publication.isCriminal && <span className="publication-criminal-badge"><AlertTriangle size={11} /> Criminal</span>}{needsProcessLink && <span className="publication-unlinked-badge"><Link2 size={11} /> Sem processo</span>}<span className="publication-source-label">{publication.source === "manual" ? "Registro manual" : "DJEN / CNJ"}</span></div><time className="publication-received"><Clock3 size={13} /> Recebida no CRM <b>{receivedAtLabel(publication.createdAt)}</b></time></div>
+    <div className="publication-card-heading"><div className="publication-card-heading-left"><span className={statusClass(publication)}>{statusLabel(publication)}</span><span className={`publication-read-badge ${isRead ? "read" : "unread"}`}>{isRead ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />} {isRead ? "Lida" : "Não lida"}</span>{publication.isCriminal && <span className="publication-criminal-badge"><AlertTriangle size={11} /> Criminal</span>}{publication.openTaskAssignee && publication.operationalStatus !== "completed" && <span className="publication-task-badge" title="Tarefa da providência em andamento"><ListChecks size={11} /> Tarefa com {publication.openTaskAssignee}</span>}{needsProcessLink && <span className="publication-unlinked-badge"><Link2 size={11} /> Sem processo</span>}<span className="publication-source-label">{publication.source === "manual" ? "Registro manual" : "DJEN / CNJ"}</span></div><time className="publication-received"><Clock3 size={13} /> Recebida no CRM <b>{receivedAtLabel(publication.createdAt)}</b></time></div>
     <div className="publication-card-title-row"><div><span className="publication-card-title-label">Sobre o quê?</span><h2>{subject}</h2></div><div className="publication-card-process"><small>Processo</small><strong>{publication.cnjNumber ?? "Não identificado"}</strong></div></div>
     <div className="publication-card-grid"><div><UserIcon size={19} /><span><small>Advogado responsável</small><strong>{publication.lawyers.join(", ") || publication.assignedUserName || "A definir"}</strong></span></div><div><Landmark size={19} /><span><small>Tribunal / órgão</small><strong>{[publication.tribunal, publication.courtBody].filter(Boolean).join(" · ") || "Não informado"}</strong></span></div><div><Layers size={19} /><span><small>Classe processual</small><strong>{publication.proceduralClass ?? "Não informada"}</strong></span></div><div><MessageSquare size={19} /><span><small>Tipo de comunicação</small><strong>{publication.communicationType ?? publication.documentType ?? "Não informado"}</strong></span></div></div>
     {enriched?.parties && <p className="publication-card-parties"><Users size={15} /><span><b>{enriched.parties.cliente ?? enriched.parties.ativo[0] ?? "Parte não identificada"}</b>{enriched.parties.contraparte ? <> × {enriched.parties.contraparte}</> : enriched.parties.passivo.length ? <> × {enriched.parties.passivo.join(" e ")}</> : <em> × parte contrária não informada no DJEN</em>}{enriched.outcomeLabel && <i className="publication-outcome-tag">{enriched.outcomeLabel}</i>}</span></p>}

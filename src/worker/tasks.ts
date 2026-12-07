@@ -2,7 +2,7 @@ import { HttpError, cleanText, json, readJson } from "./http";
 import { audit, messageSelect, presentMessage, type StoredMessageRow } from "./repository";
 import { INBOX_ROOM } from "./realtime";
 import { normalizeZApiRecipient } from "./recipient-safety";
-import { isCriminalPublication } from "./publications";
+import { applyProvidenceCompletion, isCriminalPublication, type ProvidenceCompletionInput } from "./publications";
 import { sendTextDetailed } from "./zapi";
 import type { AppEnv, SessionUser } from "./types";
 import { getApiHubSecret } from "./api-hub-secrets";
@@ -257,6 +257,26 @@ export async function updateTask(request: Request, env: AppEnv, user: SessionUse
   if (status === "done") await syncPublicationStatusFromTask(env, user, taskId);
   else if (row.status === "done" && status !== "cancelled") await reopenPublicationsFromTask(env, user, taskId);
   return json({ ok: true });
+}
+
+/**
+ * Conclui a tarefa que veio de uma intimação junto com o relatório da providência (o que foi feito, quando, situação, protocolo, retorno).
+ * A situação escolhida vale para a intimação: só "Demanda resolvida" a leva para Concluídas.
+ */
+export async function completeTaskProvidence(request: Request, env: AppEnv, user: SessionUser, taskId: string): Promise<Response> {
+  const row = await env.DB.prepare("SELECT id, title, status FROM tasks WHERE id = ?1").bind(taskId).first<{ id: string; title: string; status: string }>();
+  if (!row) throw new HttpError("Tarefa não encontrada.", 404);
+  const links = await env.DB.prepare("SELECT publication_id AS publicationId FROM publication_tasks WHERE task_id = ?1").bind(taskId).all<{ publicationId: string }>();
+  if (!links.results.length) throw new HttpError("Esta tarefa não está ligada a uma intimação.", 422);
+  const input = await readJson<ProvidenceCompletionInput>(request);
+  const statuses: string[] = [];
+  for (const { publicationId } of links.results) {
+    statuses.push(await applyProvidenceCompletion(env, user, publicationId, input, `Registrado por ${user.name} ao concluir a tarefa "${row.title}".`));
+  }
+  const stamp = new Date().toISOString();
+  await env.DB.prepare("UPDATE tasks SET status = 'done', completed_at = COALESCE(completed_at, ?1), updated_at = ?1 WHERE id = ?2").bind(stamp, taskId).run();
+  await audit(env, user, "task.update", "task", taskId, { status: "done", providence: true });
+  return json({ ok: true, publicationStatus: statuses[0] ?? null });
 }
 
 export async function deleteTask(env: AppEnv, user: SessionUser, taskId: string): Promise<Response> {

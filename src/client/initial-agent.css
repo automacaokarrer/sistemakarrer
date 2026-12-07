@@ -479,3 +479,25 @@
 
 .gen-by { margin: 6px 0 0 !important; color: var(--theme-text-muted) !important; font-size: 12px !important; font-weight: 600; }
 .ia-word-source { position: fixed; left: -10000px; top: 0; width: 800px; pointer-events: none; }
+
+/* Card do caso na lista: cliente, situação, quem criou, quem gerou e números (claro/escuro, Montserrat). */
+.ia-layout { grid-template-columns: minmax(0, 1fr) 330px; }
+.ia-cases li button.ia-case-card { position: relative; display: grid; gap: 10px; padding: 14px 14px 13px 16px; border: 1px solid var(--theme-border); border-radius: 16px; background: linear-gradient(160deg, color-mix(in srgb, var(--theme-accent) 5%, transparent), transparent 60%), var(--theme-surface-soft); font-family: "Montserrat", system-ui, sans-serif; overflow: hidden; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.ia-case-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--theme-border-strong); }
+.ia-case-card.read::before { background: #2f9e5b; } .ia-case-card.awaiting_read::before { background: #d49a2a; } .ia-case-card.draft::before { background: color-mix(in srgb, var(--theme-accent) 60%, transparent); }
+.ia-cases li button.ia-case-card:hover { border-color: color-mix(in srgb, var(--theme-accent) 70%, transparent); box-shadow: 0 10px 24px -18px var(--theme-accent); transform: translateY(-1px); }
+.ia-cases li button.ia-case-card.active { border-color: var(--theme-accent); background: linear-gradient(150deg, color-mix(in srgb, var(--theme-accent) 16%, transparent), transparent 75%), var(--theme-surface-raised); box-shadow: 0 14px 30px -20px var(--theme-accent); }
+.ia-case-top { display: flex; align-items: flex-start; gap: 11px; min-width: 0; }
+.ia-case-avatar { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, #f0cf86, #c9972f); color: #2b1f08; font-size: 13px; font-style: normal; font-weight: 800; letter-spacing: .02em; box-shadow: 0 6px 14px -8px #c9972f; }
+.ia-case-head { display: grid; gap: 5px; min-width: 0; justify-items: start; }
+.ia-cases li .ia-case-head strong { display: -webkit-box; overflow: hidden; color: var(--theme-text-strong); font-size: 13px; font-weight: 800; line-height: 1.3; letter-spacing: .01em; white-space: normal; text-overflow: clip; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ia-case-owner, .ia-case-gen { display: flex; align-items: flex-start; gap: 7px; padding: 7px 9px; border-radius: 10px; background: var(--theme-surface); color: var(--theme-text-muted); font-size: 11.5px; line-height: 1.4; }
+.ia-case-owner svg, .ia-case-gen svg { flex: none; margin-top: 1px; color: var(--theme-accent); }
+.ia-case-owner b { color: var(--theme-text-strong); font-weight: 800; }
+.ia-case-gen { background: color-mix(in srgb, #2f9e5b 10%, var(--theme-surface)); color: var(--theme-text); }
+.ia-case-gen svg { color: #2f9e5b; }
+.ia-case-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.ia-case-pills > span { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--theme-border); border-radius: 999px; background: var(--theme-surface); color: var(--theme-text-muted); font-size: 10.5px; font-weight: 700; }
+.ia-case-pills svg { color: var(--theme-accent); }
+.ia-case-pills .ia-case-date { margin-left: auto; }
+@media (max-width: 960px) { .ia-layout { grid-template-columns: 1fr; } }

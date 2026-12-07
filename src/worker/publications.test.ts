@@ -118,7 +118,7 @@ describe("relatório de intimações", () => {
       db.exec(readFileSync(join(process.cwd(), "migrations", name), "utf8"));
     }
     db.exec(`
-      CREATE TABLE tasks (id TEXT PRIMARY KEY, process_id TEXT, updated_at TEXT);
+      CREATE TABLE tasks (id TEXT PRIMARY KEY, process_id TEXT, status TEXT, assignee_id TEXT, updated_at TEXT);
       CREATE TABLE process_timeline (
         id TEXT PRIMARY KEY,
         process_id TEXT NOT NULL,

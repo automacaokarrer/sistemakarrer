@@ -22,8 +22,8 @@ for (const theme of ["dark", "light"] as const) {
       if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
       else if (p === "/api/publications/summary") body = { stats: { receivedToday: 1, pendingReading: 1, awaitingReading: 1, read: 0, pendingAction: 0, upcomingDeadlines: 1, critical: 0, completed: 0, unlinked: 0 }, source: { name: "DJEN / CNJ", active: true, intervalMinutes: 60, lookbackDays: 7, lastSync: null }, lawyers: [] };
       else if (p === "/api/publications") body = { publications: [publication], pagination: { page: 1, limit: 20, total: 1, pages: 1 } };
-      else if (p === "/api/publications/p1" && route.request().method() === "GET") body = { publication: { ...publication, originalText: "Texto integral.", tasks: [], actions: [], lawyerDetails: [], deadlines: [{ id: "d1", kind: "legal", dueOn: "2026-12-14", daysCount: 10, countingMethod: "business", ruleKey: null, status: "suggested", sourceText: null, notes: null, validatedBy: null, validatedAt: null, createdAt: "2026-12-03T10:00:00Z" }] } };
-      else if (p === "/api/publications/p1/complete") { sent = route.request().postDataJSON() as Record<string, unknown>; body = { ok: true, status: "awaiting_documents" }; }
+      else if (p === "/api/publications/p1" && route.request().method() === "GET") body = { publication: { ...publication, originalText: "Texto integral.", tasks: [], actions: [], lawyerDetails: [], deadlines: [] } };
+      else if (p === "/api/publications/p1/providence") { sent = route.request().postDataJSON() as Record<string, unknown>; body = { ok: true, status: "action_started", taskId: "t9", assigneeName: "Dra. Kariny" }; }
       else if (p === "/api/processes") body = { processes: [] };
       else if (p === "/api/conversations") body = { conversations: [] };
       else if (p === "/api/contacts") body = { contacts: [] };
@@ -49,33 +49,78 @@ for (const theme of ["dark", "light"] as const) {
     await expect(modal.locator(".pv-context")).toContainText("0600111-67.2025.8.04.3300");
     await expect(modal.locator(".pv-context")).toContainText("O que a decisão determina");
     await expect(modal.locator(".pv-context")).toContainText("Pedido julgado procedente");
+    // Só o básico: nada de "o que foi feito", "quando", situação ou protocolo na ciência.
+    await expect(modal.locator("textarea[name=whatWasDone]")).toHaveCount(0);
+    await expect(modal.getByRole("radio", { name: /Demanda resolvida/ })).toHaveCount(0);
+    await expect(modal.getByRole("radio", { name: "Sim, houve protocolo" })).toHaveCount(0);
+    // A intimação não trouxe prazo: o campo aparece e é obrigatório.
     await modal.getByRole("radio", { name: "Recurso interposto" }).click();
-    await expect(modal.locator("textarea[name=whatWasDone]")).toHaveValue(/Recurso interposto no processo 0600111-67/);
-    // calendário próprio (não o seletor nativo): abre, mostra o mês e aceita atalho
-    await modal.locator(".dtf-root .df-trigger").click();
+    await modal.getByRole("radio", { name: /Dra\. Kariny/ }).click();
+    await modal.getByRole("button", { name: "Salvar e encaminhar" }).click();
+    await expect(modal.getByRole("alert")).toContainText("informe a data do prazo");
+    expect(sent).toBeNull();
+    await modal.locator("button.df-trigger[aria-label='Data do prazo']").click();
     await expect(page.locator(".df-pop")).toBeVisible();
     if (process.env.CAPTURE_UI) await page.waitForTimeout(400), await page.screenshot({ path: `tmp/pv-calendar-${theme}-${info.project.name}.png` });
-    await page.locator(".df-pop").getByRole("button", { name: "Ontem" }).click();
+    await page.locator(".df-pop").getByRole("button", { name: "Em 10 dias" }).click();
     await expect(page.locator(".df-pop")).toHaveCount(0);
-    await modal.getByRole("radio", { name: /Aguardando documentos/ }).click();
-    await modal.getByRole("radio", { name: "Sim, houve protocolo" }).click();
-    await modal.getByRole("radio", { name: "e-SAJ" }).click();
-    await modal.getByPlaceholder("Ex.: 1234567").fill("9988776");
-    await modal.getByLabel("Comprovante anexado ao processo").check();
-    await modal.getByPlaceholder("Ex.: Aguardar a réplica").fill("Aguardar a réplica");
-    await modal.locator("button.df-trigger[aria-label='Acompanhar em']").click();
-    await page.locator(".df-pop").getByRole("button", { name: "Em 7 dias" }).click();
-    if (process.env.CAPTURE_UI) await modal.evaluate((node) => node.querySelector(".pv-form")?.scrollIntoView({ block: "start" })), await page.screenshot({ path: `tmp/pv-form-${theme}-${info.project.name}.png` });
-    await modal.getByRole("button", { name: "Salvar providência" }).click();
+    await expect(modal.getByRole("alert")).toHaveCount(0);
+    await modal.getByPlaceholder("Ex.: Juntar o comprovante de pagamento enviado pelo cliente.").fill("Usar o modelo de recurso inominado.");
+    if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/pv-form-${theme}-${info.project.name}.png`, fullPage: true });
+    await modal.getByRole("button", { name: "Salvar e encaminhar" }).click();
     await expect.poll(() => sent).not.toBeNull();
-    expect(sent).toMatchObject({ measureType: "appeal", situation: "awaiting_documents", protocolStatus: "yes", protocolNumber: "9988776", protocolSystem: "e-SAJ", proofAttached: true, nextStep: "Aguardar a réplica", resolved: false });
-    expect(String(sent!.doneAt)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
-    expect(String(sent!.followUpOn)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(sent).toMatchObject({ measureType: "appeal", assigneeId: "k", note: "Usar o modelo de recurso inominado." });
+    expect(String(sent!.dueOn)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(String(sent!.idempotencyKey)).toMatch(/.{8,}/);
     await expect(page.locator(".providence-modal")).toHaveCount(0);
+    await expect(page.getByText("tarefa encaminhada a Dra. Kariny")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
   });
 }
+
+test("Concluir tarefa que veio de intimação pede o relatório e não faz o PATCH genérico", async ({ page }, info) => {
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "u2", name: "Andrezza", email: "a@k.t", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true, tasks: true, processes: true, publications: true } };
+  const due = new Date(Date.now() + 5 * 86_400_000).toISOString();
+  const task = { id: "t1", processId: null, contactId: null, title: "Petição protocolada — 0600111-67.2025.8.04.3300", description: "Orientação: juntar comprovante.", status: "todo", priority: "high", dueAt: due, assigneeId: "u2", assigneeName: "Andrezza", createdByName: "Dra. Kariny", creationSource: null, linkUrl: null, processInternalCode: null, processTitle: null, publicationId: "p1", publicationCnj: "0600111-67.2025.8.04.3300" };
+  let report: Record<string, unknown> | null = null; let patched = false;
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url()); const p = url.pathname; let body: unknown = { ok: true };
+    if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (p === "/api/tasks") { const status = url.searchParams.get("status"); body = { tasks: [task].filter((t) => !status || t.status === status), pagination: { page: 1, limit: 50, total: 1, pages: 1 } }; }
+    else if (p === "/api/tasks/t1/providence") { report = route.request().postDataJSON() as Record<string, unknown>; body = { ok: true, publicationStatus: "completed" }; }
+    else if (p === "/api/tasks/t1" && route.request().method() === "PATCH") patched = true;
+    else if (p === "/api/tasks/process-options") body = { processes: [] };
+    else if (p === "/api/chat/attendants" || p === "/api/leads/attendants") body = { attendants: [{ id: "u2", name: "Andrezza" }] };
+    else if (p === "/api/conversations") body = { conversations: [] };
+    else if (p === "/api/contacts") body = { contacts: [] };
+    else if (p === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=tasks");
+  const card = page.locator(".task-card").first();
+  await expect(card).toBeVisible();
+  await card.getByRole("button", { name: "Concluir" }).click();
+  const modal = page.locator(".providence-modal");
+  await expect(modal).toBeVisible();
+  await expect(modal.locator("textarea[name=whatWasDone]")).toHaveValue(/Petição protocolada no processo 0600111-67/);
+  // Cancelar não conclui nada.
+  await modal.getByRole("button", { name: "Cancelar" }).click();
+  await expect(modal).toHaveCount(0);
+  expect(report).toBeNull(); expect(patched).toBe(false);
+  await card.getByRole("button", { name: "Concluir" }).click();
+  await modal.getByPlaceholder("Ex.: 1234567").fill("554433");
+  await modal.locator(".dtf-root .df-trigger").click();
+  await page.locator(".df-pop").getByRole("button", { name: "Ontem" }).click();
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/pv-conclude-${info.project.name}.png`, fullPage: true });
+  await modal.getByRole("button", { name: "Concluir tarefa" }).click();
+  await expect.poll(() => report).not.toBeNull();
+  expect(report).toMatchObject({ situation: "completed", protocolStatus: "yes", protocolNumber: "554433", protocolSystem: "PJe", resolved: true });
+  expect(String(report!.doneAt)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  expect(patched).toBe(false);
+  await expect(modal).toHaveCount(0);
+});
 
 test("Direcionar prazo usa o calendário próprio e envia a data escolhida", async ({ page }) => {
   await page.addInitScript(() => { try { localStorage.setItem("karrer.theme", "dark"); } catch { /* ignore */ } });

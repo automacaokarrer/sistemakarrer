@@ -44,7 +44,7 @@ async function setup(page: Page, data: unknown, patches: unknown[]) {
     const url = new URL(route.request().url());
     let body: unknown = { ok: true };
     if (url.pathname === "/api/auth/status") body = { setupRequired: false, user, features: {} };
-    else if (url.pathname === "/api/initial-cases") body = { cases: [{ id: "c1", title: "Izaura Gonçalves", status: "read", createdByName: "Ana Karrer", updatedAt: now, files: 2, petitions: 1 }] };
+    else if (url.pathname === "/api/initial-cases") body = { cases: [{ id: "c1", title: "Izaura Gonçalves", status: "read", createdByName: "Ana Karrer", createdAt: now, updatedAt: now, files: 2, petitions: 1, generationByName: "Andrezza Bezerra", generationAt: now }] };
     else if (url.pathname === "/api/initial-cases/c1" && route.request().method() === "GET") body = current;
     else if (/\/api\/initial-cases\/c1\/files\/f1\/content$/.test(url.pathname)) return route.fulfill({ contentType: "image/svg+xml", body: contractSvg() });
     else if (/\/api\/initial-cases\/c1\/petitions\/p1$/.test(url.pathname) && route.request().method() === "PATCH") {
@@ -77,7 +77,15 @@ async function setup(page: Page, data: unknown, patches: unknown[]) {
   await page.goto("/");
   await page.getByRole("button", { name: "Agentes", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Inicial de venda casada" })).toBeVisible();
-  await page.locator(".ia-cases li button").first().click();
+  const card = page.locator(".ia-cases li button").first();
+  // O card mostra quem criou o caso e quem gerou a inicial, além dos números.
+  await expect(card.locator(".ia-case-avatar")).toHaveText("IG");
+  await expect(card.locator(".ia-case-owner")).toContainText("Criado por Ana Karrer");
+  await expect(card.locator(".ia-case-gen")).toContainText("Gerada por Andrezza Bezerra");
+  await expect(card.locator(".ia-case-pills")).toContainText("2 arquivos");
+  await expect(card.locator(".ia-case-pills")).toContainText("1 petição");
+  if (process.env.CAPTURE_UI) await page.locator(".ia-cases").screenshot({ path: `tmp/ia-cards-${process.env.UI_THEME ?? "dark"}-${test.info().project.name}.png` });
+  await card.click();
   await expect(page.locator(".ia-ready-item")).toBeVisible();
 }
 

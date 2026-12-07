@@ -1,4 +1,4 @@
-import { CheckCircle2, Download, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UploadCloud, UserRound, X } from "lucide-react";
+import { CheckCircle2, Clock3, Download, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Scale, Sparkles, Trash2, UploadCloud, UserRound, X } from "lucide-react";
 import { printLight } from "./theme";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -15,7 +15,7 @@ import { formatBRL, sumInsuranceCents, type PetitionContract, type PetitionData 
 import { QuotaPanel, isQuotaError, useGenerationQuota } from "./GenerationQuota";
 
 type CaseStatus = "draft" | "awaiting_read" | "read";
-interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; updatedAt: string; files: number; petitions: number }
+interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; createdAt?: string | null; updatedAt: string; files: number; petitions: number; generationAt?: string | null; generationByName?: string | null }
 interface CaseFile { id: string; fileName: string; mime: string; size: number; pages: number; readPages: number }
 interface PetitionRow { id: string; bankName: string; data: PetitionData; causeValueCents: number | null; reviewed: boolean; updatedAt: string }
 interface CaseDetail extends Omit<CaseSummary, "files" | "petitions"> { files: CaseFile[]; petitions: PetitionRow[]; readAt?: string | null; generationAt?: string | null; generationByName?: string | null; generationUrl?: string | null; generation?: GenerationState | null }
@@ -82,6 +82,8 @@ const DOCUMENT_GUIDE: Array<{ title: string; hint: string }> = [
   { title: "Contrato do banco (CCB)", hint: "todas as páginas, de todos os contratos" },
   { title: "Extrato / histórico de descontos", hint: "se houver" },
 ];
+
+function caseInitials(name: string): string { return name.split(/\s+/).filter((part) => part.length > 2).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || (name[0]?.toUpperCase() ?? "?"); }
 
 export function shortDate(value: string): string {
   const date = new Date(value.includes("T") ? value : `${value.replace(" ", "T")}Z`);
@@ -282,10 +284,18 @@ export function InitialAgentPage() {
         <button type="button" className={`ia-new-btn${selectedId === "new" ? " active" : ""}`} onClick={() => setSelectedId("new")}><Plus size={16} /> Novo caso</button>
         <h3>Casos</h3>
         {loading ? <p className="ia-muted"><LoaderCircle className="spin" size={14} /> Carregando…</p> : !cases.length ? <p className="ia-muted">Nenhum caso ainda. Os clientes que você cadastrar aparecem aqui.</p> : <ul>
-          {cases.map((item) => <li key={item.id}><button type="button" className={item.id === selectedId ? "active" : ""} onClick={() => setSelectedId(item.id)}>
-            <span className="ia-case-name"><UserRound size={14} /><strong>{item.title}</strong></span>
-            <span className={`ia-chip ${item.status}`}>{STATUS_LABEL[item.status]}</span>
-            <small>{item.files} arquivo(s) · {item.petitions} petição(ões){shortDate(item.updatedAt) ? ` · ${shortDate(item.updatedAt)}` : ""}</small>
+          {cases.map((item) => <li key={item.id}><button type="button" className={`ia-case-card ${item.status}${item.id === selectedId ? " active" : ""}`} onClick={() => setSelectedId(item.id)} aria-label={`Caso de ${item.title}`}>
+            <span className="ia-case-top">
+              <i className="ia-case-avatar" aria-hidden="true">{caseInitials(item.title)}</i>
+              <span className="ia-case-head"><strong title={item.title}>{item.title}</strong><span className={`ia-chip ${item.status}`}>{STATUS_LABEL[item.status]}</span></span>
+            </span>
+            <span className="ia-case-owner"><UserRound size={13} /><span>Criado por <b>{item.createdByName ?? "usuário removido"}</b>{item.createdAt && shortDate(item.createdAt) ? <> · {shortDate(item.createdAt)}</> : null}</span></span>
+            {item.generationByName && item.generationAt && <span className="ia-case-gen"><Sparkles size={13} /><span>{generatedByText(item.generationByName, item.generationAt)}</span></span>}
+            <span className="ia-case-pills">
+              <span><FileText size={12} /> {item.files} {item.files === 1 ? "arquivo" : "arquivos"}</span>
+              <span><Scale size={12} /> {item.petitions} {item.petitions === 1 ? "petição" : "petições"}</span>
+              {shortDate(item.updatedAt) && <span className="ia-case-date"><Clock3 size={12} /> {shortDate(item.updatedAt)}</span>}
+            </span>
           </button></li>)}
         </ul>}
       </aside>
