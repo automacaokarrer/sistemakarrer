@@ -54,10 +54,10 @@ describe("botão Gerar da contestação", () => {
     expect(sqlite.prepare("SELECT generation_requested_at AS at, status FROM contest_cases").get()).toEqual({ at: null, status: "draft" });
   });
 
-  it("cada usuário dispara só a própria tarefa; o cadastro não devolve o token", async () => {
+  it("sem tarefa do escritório nem própria, quem não cadastrou é orientado a avisar o principal; o cadastro não devolve o token", async () => {
     const { sqlite, env, user } = await setup({ url: URL_OK, token: "t" });
     const other = { id: "outra", role: "admin", permissions: {} } as unknown as SessionUser;
-    await expect(generateContestation(env, other, "c1", (async () => new Response()) as unknown as typeof fetch)).rejects.toThrow(/Cadastre a sua tarefa/);
+    await expect(generateContestation(env, other, "c1", (async () => new Response()) as unknown as typeof fetch)).rejects.toThrow(/tarefa do Claude do escritório ainda não foi cadastrada/);
     const request = (body: unknown) => new Request("https://crm.test", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     await expect(saveMyTrigger(request({ url: "https://exemplo.test", token: "x".repeat(30) }), env, other)).rejects.toThrow(/endereço de disparo/);
     const saved = await (await saveMyTrigger(request({ url: URL_OK, token: "segredo-segredo-segredo-123" }), env, other)).text();
@@ -74,5 +74,17 @@ describe("botão Gerar da contestação", () => {
     expect(denied?.headers.get("WWW-Authenticate")).toContain("oauth-protected-resource/mcp/contestacao");
     const metadata = await handleMcpRoute(new Request("https://crm.test/.well-known/oauth-protected-resource/mcp/contestacao"), env);
     expect(((await metadata!.json()) as { resource: string }).resource).toBe("https://crm.test/mcp/contestacao");
+  });
+
+  it("conta do escritório: qualquer pessoa dispara a tarefa do administrador principal", async () => {
+    const { sqlite, env } = await setup({ url: URL_OK, token: "t" }); // tarefa gravada no usuário 'u'
+    sqlite.prepare("INSERT OR IGNORE INTO users (id, name, email, password_hash, password_salt, role) VALUES ('u', 'Principal', 'p@k.test', 'h', 's', 'admin')").run();
+    sqlite.prepare("UPDATE users SET is_owner = 1 WHERE id = 'u'").run();
+    const colleague = { id: "colega", role: "attendant", permissions: {} } as unknown as SessionUser;
+    const calls: string[] = [];
+    const send = (async (url: string) => { calls.push(url); return Response.json({}); }) as unknown as typeof fetch;
+    expect((await generateContestation(env, colleague, "c1", send)).status).toBe(202);
+    expect(calls).toEqual([URL_OK]);
+    expect((await (await getMyTrigger(env, colleague)).json() as { configured: boolean }).configured).toBe(true);
   });
 });

@@ -2,7 +2,6 @@
 // A tela envia os arquivos; o Claude (pelo conector MCP) lê as páginas e devolve os DADOS; a tela monta o PDF no papel timbrado.
 
 import { generationState, type GenerationProgress } from "../shared/generation";
-import { requireAnyPermission } from "./auth";
 import { HttpError, json, readJson } from "./http";
 import { normalizePetitionData as normalizeData, PetitionDataError, type PetitionData } from "./initial-petition-data";
 import { audit } from "./repository";
@@ -14,9 +13,9 @@ const MAX_PAGES_PER_FILE = 80;
 const MAX_PAGE_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_PAGE_TEXT = 40_000;
 
+/** Agentes (Inicial e Contestação) liberados para todos os usuários do escritório: a conta do Claude é a do escritório e o limite mensal é o mesmo para todos. */
 export function requireInitialAccess(user: SessionUser): void {
-  if (user.role === "admin") return;
-  requireAnyPermission(user, ["legal"]);
+  if (!user?.id) throw new HttpError("Faça login para usar os agentes.", 401);
 }
 
 function normalizePetitionData(input: unknown): PetitionData {

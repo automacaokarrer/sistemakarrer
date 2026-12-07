@@ -88,3 +88,14 @@ for (const theme of ["dark", "light"] as const) {
     expect(overflow).toBeLessThanOrEqual(1);
   });
 }
+
+test("agentes liberados para todo o escritório: atendente sem permissão jurídica abre a Inicial e vê o limite, sem campos de tarefa do Claude", async ({ page }) => {
+  await boot(page, attendant);
+  await page.route("**/api/initial-cases", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ cases: [] }) }));
+  await page.route("**/api/generation-quota", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ period: "2026-12", limit: 150, used: 12, usedMonthly: 12, usedCreditMonth: 0, monthlyRemaining: 138, creditBalance: 0, remaining: 138, blocked: false, low: false, order: null, pix: null }) }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Agentes", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Inicial de venda casada" })).toBeVisible();
+  await expect(page.getByLabel("Fire URL")).toHaveCount(0);
+  await expect(page.getByLabel("Token da tarefa")).toHaveCount(0);
+});

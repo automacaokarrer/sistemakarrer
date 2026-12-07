@@ -1,3 +1,12 @@
+## 7/12/2026 (1) — Agentes liberados para todo o escritório com a conta do Claude do responsável (LOCAL, aguardando publicação)
+
+Pedido: liberar Inicial e Contestação para todos os usuários do escritório usando a conta do Claude do responsável (compartilhada); ao bater 150 gerações no mês, trava.
+- Disparo: initial-generate.ts e contestation-generate.ts usam a tarefa do ADMINISTRADOR PRINCIPAL (is_owner) para todos (officeTrigger); a da própria pessoa só se o principal não tiver. Sem nenhuma: "A tarefa do Claude do escritório ainda não foi cadastrada. Avise o administrador principal".
+- Acesso: requireInitialAccess (e a contestação, que reusa) libera qualquer usuário logado; menu e página Agentes para todos; GET /api/generation-quota e o pedido de crédito para todos; GET /api/initial-claude e /api/contestation-claude para todos, PUT/DELETE só o principal. Formulário de tarefa removido da tela da Contestação.
+- Limite: o mesmo de antes (150/mês, Inicial + Contestação somadas, todos juntos), com pedido de crédito por Pix.
+- Testes: contestation-generate (conta compartilhada), initial-generate, e2e owner-access (atendente sem permissão jurídica abre a Inicial), vitest 643.
+- Deploy negado pelo classificador sem pergunta explícita de publicação: aguardando o "pode publicar".
+
 ## 6/12/2026 (21) — Encerramento do dia: estado, decisões e pendências
 
 **Produção:** versão e3cda366, migrations até 0105, branch juridico-protocolo (commits locais, sem push). Vitest 642 ok.

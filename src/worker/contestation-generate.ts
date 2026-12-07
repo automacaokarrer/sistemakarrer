@@ -12,9 +12,17 @@ import type { AppEnv, SessionUser } from "./types";
 const FIRE_URL = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9_-]+\/fire$/;
 const WAIT_MINUTES = 5;
 
-/** O próprio usuário vê se já cadastrou (nunca o endereço nem o token). */
+/** Tarefa do escritório: a do administrador principal vale para todos (conta compartilhada); a da própria pessoa só se não houver a do escritório. */
+async function officeTrigger(env: AppEnv, user: SessionUser): Promise<{ url: string; token: string; shared: boolean } | null> {
+  const shared = await env.DB.prepare("SELECT t.url_ciphertext AS url, t.token_ciphertext AS token FROM user_claude_triggers t JOIN users u ON u.id = t.user_id WHERE u.is_owner = 1 AND u.active = 1 LIMIT 1").first<{ url: string; token: string }>();
+  if (shared) return { ...shared, shared: true };
+  const own = await env.DB.prepare("SELECT url_ciphertext AS url, token_ciphertext AS token FROM user_claude_triggers WHERE user_id = ?1").bind(user.id).first<{ url: string; token: string }>();
+  return own ? { ...own, shared: false } : null;
+}
+
+/** Mostra se há tarefa cadastrada para quem vai gerar (nunca o endereço nem o token). */
 export async function getMyTrigger(env: AppEnv, user: SessionUser): Promise<Response> {
-  const row = await env.DB.prepare("SELECT updated_at AS updatedAt FROM user_claude_triggers WHERE user_id = ?1").bind(user.id).first<{ updatedAt: string }>();
+  const row = await env.DB.prepare("SELECT t.updated_at AS updatedAt FROM user_claude_triggers t JOIN users u ON u.id = t.user_id WHERE u.is_owner = 1 AND u.active = 1 UNION ALL SELECT updated_at FROM user_claude_triggers WHERE user_id = ?1 LIMIT 1").bind(user.id).first<{ updatedAt: string }>();
   const today = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'contest_case.generate' AND actor_id = ?1 AND date(created_at, '-4 hours') = date('now', '-4 hours')").bind(user.id).first<{ n: number }>().catch(() => null);
   return json({ configured: Boolean(row), updatedAt: row?.updatedAt ?? null, today: Number(today?.n ?? 0) });
 }
@@ -55,9 +63,9 @@ export async function generateContestation(env: AppEnv, user: SessionUser, caseI
   if (files.incomplete) throw new HttpError("Há documento que ainda não terminou de enviar. Aguarde ou envie de novo.", 422);
   // O disparo não tem proteção contra repetição: dois cliques criariam duas execuções.
   if (row.requestedAt && Date.now() - Date.parse(row.requestedAt) < WAIT_MINUTES * 60_000) throw new HttpError(`Este caso já foi enviado ao Claude há pouco. Aguarde ${WAIT_MINUTES} minutos antes de gerar de novo.`, 429);
-  // Cada um dispara a PRÓPRIA tarefa: o uso vai para a assinatura de quem clicou.
-  const own = await env.DB.prepare("SELECT url_ciphertext AS url, token_ciphertext AS token FROM user_claude_triggers WHERE user_id = ?1").bind(user.id).first<{ url: string; token: string }>();
-  if (!own) throw new HttpError("Cadastre a sua tarefa do Claude (em \"Minha tarefa do Claude\", nesta página) antes de gerar.", 422);
+  // Conta do escritório compartilhada: todos disparam a tarefa do administrador principal; o limite mensal vale para todos juntos.
+  const own = await officeTrigger(env, user);
+  if (!own) throw new HttpError("A tarefa do Claude do escritório ainda não foi cadastrada. Avise o administrador principal (API Hub → Secrets → Claude · Tarefas).", 422);
   const url = await decryptApiHubValue(env, own.url);
   const token = await decryptApiHubValue(env, own.token);
   // O token só pode ir para o endereço oficial de disparo.

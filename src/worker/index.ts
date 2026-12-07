@@ -156,7 +156,6 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return json({ ok: true });
   }
   if (pathname === "/api/generation-quota" || pathname === "/api/generation-quota/request") {
-    requireAnyPermission(user, ["legal", "settings"]);
     const quota = await import("./generation-quota");
     if (pathname === "/api/generation-quota" && method === "GET") return quota.getQuota(env);
     if (pathname === "/api/generation-quota/request" && method === "POST") return quota.requestCredit(env, user, ctx);
@@ -176,7 +175,7 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     }
   }
   if (pathname === "/api/initial-claude") {
-    requireAnyPermission(user, ["legal", "settings"]);
+    if (method !== "GET") requireOwner(user);
     const claude = await import("./initial-generate");
     if (method === "GET") return claude.getMyTrigger(env, user);
     if (method === "PUT") return claude.saveMyTrigger(request, env, user);
@@ -219,7 +218,7 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     if (model && method === "DELETE") return models.deleteContestModel(env, user, decodeURIComponent(model[1]));
   }
   if (pathname === "/api/contestation-claude") {
-    requireAnyPermission(user, ["legal", "settings"]);
+    if (method !== "GET") requireOwner(user);
     const claude = await import("./contestation-generate");
     if (method === "GET") return claude.getMyTrigger(env, user);
     if (method === "PUT") return claude.saveMyTrigger(request, env, user);

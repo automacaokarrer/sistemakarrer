@@ -122,7 +122,8 @@ function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "welcome") return true;
   if (view === "chat") return user.permissions.chat;
   if (view === "leads" || view === "contracts") return user.permissions.leads;
-  if (view === "agents") return user.permissions.legal || user.role === "admin";
+  // Agentes liberados para todo o escritório: a conta do Claude é compartilhada e o limite mensal vale para todos.
+  if (view === "agents") return true;
   if (view === "clients") return user.permissions.clients;
   if (view === "processes") return user.permissions.processes || user.role === "admin";
   if (view === "accessory") return user.permissions.accessory || user.role === "admin";
@@ -563,7 +564,7 @@ function Dashboard({ user, googleDrive, onLogout }: { user: User; googleDrive: b
         {view === "drive" && (user.permissions.drive || user.role === "admin") && <DrivePanel contacts={contacts} googleDrive={googleDrive} onBack={() => navigate(user.permissions.leads ? "leads" : "clients")} />}
         {view === "calendar" && (user.permissions.agenda || user.role === "admin") && <CalendarPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "contracts" && user.permissions.leads && <ContractsPage />}
-        {view === "agents" && (user.permissions.legal || user.role === "admin") && <AgentsPage />}
+        {view === "agents" && <AgentsPage />}
         {view === "tasks" && (user.permissions.tasks || user.role === "admin") && <TasksPage contacts={contacts} conversations={conversations} currentUser={user} />}
         {view === "publications" && (user.permissions.publications || user.role === "admin") && <PublicationsPage currentUser={user} />}
         {view === "controladoria" && (user.permissions.publications || user.role === "admin") && <ControladoriaPage renderProcessModal={user.permissions.processes || user.role === "admin" ? (processId, onClose) => <ProcessesPage modalOnly currentUser={user} contacts={contacts} initialProcessId={processId} onInitialProcessOpened={() => undefined} onModalClosed={onClose} taskEditor={user.permissions.tasks || user.role === "admin" ? (editor) => <ProcessTaskEditor currentUser={user} {...editor} /> : undefined} /> : undefined} canRunHistory={user.role === "admin"} onOpenPublications={() => navigate("publications")} onOpenProcess={user.permissions.processes || user.role === "admin" ? (processId) => { setProcessOpenId(processId); navigate("processes"); } : undefined} />}
@@ -852,7 +853,7 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
     { id: "publications", label: "Intimações", icon: Gavel, allowed: user.permissions.publications || user.role === "admin" },
     { id: "controladoria", label: "Controladoria", icon: ClipboardCheck, allowed: user.permissions.publications || user.role === "admin" },
     { id: "legal", label: "Jurídico", icon: Scale, allowed: user.permissions.legal || user.role === "admin" },
-    { id: "agents", label: "Agentes", icon: Bot, allowed: user.permissions.legal || user.role === "admin" },
+    { id: "agents", label: "Agentes", icon: Bot, allowed: true },
   ];
   const items = allItems.filter((item) => item.allowed);
   return (

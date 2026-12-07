@@ -1,4 +1,4 @@
-import { ClaudeTaskIfMissing, GenerationSteps } from "./ClaudeTask";
+import { GenerationSteps } from "./ClaudeTask";
 import { GenerationTimer } from "./GenerationTimer";
 import { ContestationDownloads } from "./ContestationDownloads";
 import { CheckCircle2, FileSearch, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
@@ -298,7 +298,6 @@ export function ContestationAgentPage() {
               })()}
             </div>
           </section>
-          <ClaudeTaskIfMissing error={error} />
           {(() => {
             const written = Boolean(detail.piece) || Object.keys(detail.data.draft?.claude ?? {}).length > 0;
             return <>
