@@ -1,3 +1,7 @@
+## 7/12/2026 (2) — Inicial: "Baixar Word" no timbrado (LOCAL, aguardando publicação)
+
+Pedido: além do PDF, baixar a inicial em Word (.docx) no timbrado, para o advogado editar (Word/Google Docs). Feito: src/client/initialDocx.ts monta o .docx a partir do MESMO DOM da pré-visualização (InitialPetitionBody): negrito/itálico/sublinhado, títulos com faixa cinza e linha preta, citações recuadas, recortes dos contratos como imagem, timbrado da página inteira atrás (mesma técnica do Word da contestação), numeração de página. Botão "Baixar Word" no cartão e na pré-visualização, liberado após aprovar (igual ao PDF). E2E baixa o arquivo e confere texto, valor da causa e imagens. Sem LibreOffice na máquina: o visual no Word não foi conferido por mim.
+
 ## 7/12/2026 (1) — Agentes liberados para todo o escritório com a conta do Claude do responsável
 
 Pedido: liberar Inicial e Contestação para todos os usuários do escritório usando a conta do Claude do responsável (compartilhada); ao bater 150 gerações no mês, trava.

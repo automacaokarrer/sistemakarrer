@@ -397,6 +397,8 @@ function PetitionReady({ caseDetail, petition, onChanged }: { caseDetail: CaseDe
   const [printing, setPrinting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [wordBusy, setWordBusy] = useState(false);
+  const wordSource = useRef<HTMLDivElement>(null);
   const crops = useCropImages(caseDetail.id, data.contracts);
   const total = sumInsuranceCents(data);
   // Valor da causa calculado pelo sistema: seguro em dobro + dano moral. Sem digitação.
@@ -412,6 +414,24 @@ function PetitionReady({ caseDetail, petition, onChanged }: { caseDetail: CaseDe
     finally { setBusy(false); }
   }
   const sheet = <InitialPetitionBody data={data} causeValueCents={cause} crops={crops} issuedOn={new Date()} />;
+  // Word no timbrado a partir do MESMO texto da pré-visualização: o advogado edita no Word ou no Google Docs.
+  useEffect(() => {
+    if (!wordBusy) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const body = wordSource.current?.querySelector(".ip-body") as HTMLElement | null;
+        if (!body) throw new Error("Texto da petição indisponível.");
+        const [{ buildInitialDocx }, { loadLetterhead, downloadBlob }] = await Promise.all([import("./initialDocx"), import("./contestation-export")]);
+        const blob = await buildInitialDocx(body, `Inicial - ${data.author.name} - ${data.bank.name}`, await loadLetterhead());
+        if (!cancelled) downloadBlob(blob, `inicial-${data.author.name}-${data.bank.name}`.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80).toLowerCase() + ".docx");
+        if (!cancelled) setMessage("Word baixado. Procure na pasta Downloads.");
+      } catch (reason) { if (!cancelled) setMessage(reason instanceof Error ? `Não foi possível gerar o Word: ${reason.message}` : "Não foi possível gerar o Word."); }
+      finally { if (!cancelled) setWordBusy(false); }
+    })();
+    return () => { cancelled = true; };
+  }, [wordBusy, data.author.name, data.bank.name]);
+  const wordButton = <button type="button" className="outline" title={petition.reviewed ? "Baixar em Word (.docx) no timbrado, para editar" : "Aprove para liberar o Word"} disabled={!petition.reviewed || missing.length > 0 || wordBusy} onClick={() => setWordBusy(true)}>{wordBusy ? <LoaderCircle className="spin" size={15} /> : <FileText size={15} />} Baixar Word</button>;
   return <li className={`ia-ready-item${petition.reviewed ? " approved" : ""}`}>
     <div className="ia-ready-info"><strong>{data.author.name}</strong><small>× {data.bank.name}</small>
       <span>{data.contracts.length} contrato(s) · seguros {formatBRL(total)} · causa {formatBRL(cause)}</span>
@@ -421,12 +441,14 @@ function PetitionReady({ caseDetail, petition, onChanged }: { caseDetail: CaseDe
       <button type="button" className="outline" onClick={() => setPreview(true)}><Eye size={15} /> Pré-visualizar</button>
       <button type="button" className="outline" disabled={busy || (missing.length > 0 && !petition.reviewed)} onClick={() => void setApproved(!petition.reviewed)}><CheckCircle2 size={15} /> {petition.reviewed ? "Aprovada (desfazer)" : "Aprovar"}</button>
       <button type="button" className="primary" title={petition.reviewed ? undefined : "Aprove para liberar o PDF"} disabled={!petition.reviewed || missing.length > 0} onClick={() => setPrinting(true)}><Download size={15} /> Gerar PDF</button>
+      {wordButton}
     </div>
     {preview && <ModalShell title="Petição inicial" subtitle={`${data.author.name} × ${data.bank.name}`} className="ia-preview-modal" onClose={() => setPreview(false)}>
       <div className="ia-sheet"><Letterhead variant="screen" />{sheet}<LetterFooter /></div>
-      <div className="ia-ready-actions">{petition.reviewed ? <span className="ia-approved"><CheckCircle2 size={15} /> Aprovada</span> : <button type="button" className="primary" disabled={busy || missing.length > 0} onClick={() => void setApproved(true)}><CheckCircle2 size={15} /> Aprovar petição</button>}</div>
+      <div className="ia-ready-actions">{petition.reviewed ? <><span className="ia-approved"><CheckCircle2 size={15} /> Aprovada</span><button type="button" className="primary" disabled={missing.length > 0} onClick={() => setPrinting(true)}><Download size={15} /> Gerar PDF</button>{wordButton}</> : <button type="button" className="primary" disabled={busy || missing.length > 0} onClick={() => void setApproved(true)}><CheckCircle2 size={15} /> Aprovar petição</button>}</div>
     </ModalShell>}
     {printing && <PrintRoot data={data} onDone={() => setPrinting(false)}>{sheet}</PrintRoot>}
+    {wordBusy && <div ref={wordSource} className="ia-word-source" aria-hidden="true">{sheet}</div>}
   </li>;
 }
 

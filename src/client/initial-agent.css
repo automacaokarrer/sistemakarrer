@@ -478,3 +478,4 @@
 @media (max-width: 720px) { .ia-ready-actions { width: 100%; } .ia-ready-actions button { flex: 1 1 140px; } }
 
 .gen-by { margin: 6px 0 0 !important; color: var(--theme-text-muted) !important; font-size: 12px !important; font-weight: 600; }
+.ia-word-source { position: fixed; left: -10000px; top: 0; width: 800px; pointer-events: none; }

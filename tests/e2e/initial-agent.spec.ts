@@ -113,6 +113,18 @@ test("agente de inicial: só pré-visualização: causa calculada, aprovação e
   await generate.click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
   expect(patches.at(-1)).toMatchObject({ causeValueCents: 2019026, reviewed: true });
+  // Word no timbrado, com o mesmo texto e o recorte do contrato, para o advogado editar
+  const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".ia-ready-item").getByRole("button", { name: "Baixar Word" }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^inicial-izaura.*.docx$/);
+  const file = await download.path();
+  const JSZip = (await import("jszip")).default;
+  const zip = await JSZip.loadAsync(fs.readFileSync(file!));
+  const xml = await zip.file("word/document.xml")!.async("string");
+  expect(xml).toContain("IZAURA GONÇALVES DOS SANTOS");
+  expect(xml).toContain("AÇÃO DECLARATÓRIA DE NULIDADE DE CLÁUSULA ABUSIVA");
+  expect(xml).toContain("20.190,26");
+  expect(Object.keys(zip.files).filter((name) => name.startsWith("word/media/")).length).toBeGreaterThanOrEqual(2); // recorte do contrato + timbrado
+  await expect(page.locator(".ia-ready-item")).toContainText("Word baixado");
 });
 
 test("agente de inicial: vários contratos do mesmo banco, autor masculino e geração do PDF paginado com timbrado repetido", async ({ page }, testInfo) => {
