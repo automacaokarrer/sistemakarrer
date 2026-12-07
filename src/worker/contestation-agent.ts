@@ -45,12 +45,12 @@ function cleanTitle(value: unknown): string {
   return title;
 }
 
-interface CaseRow { id: string; title: string; status: string; createdBy: string; createdByName: string | null; createdAt: string; updatedAt: string; readAt: string | null; reviewedAt: string | null; reviewedByName: string | null; generationAt?: string | null; generationUrl?: string | null; pieceJson?: string | null; pieceAt?: string | null; files: number }
+interface CaseRow { id: string; title: string; status: string; createdBy: string; createdByName: string | null; createdAt: string; updatedAt: string; readAt: string | null; reviewedAt: string | null; reviewedByName: string | null; generationAt?: string | null; generationByName?: string | null; generationUrl?: string | null; pieceJson?: string | null; pieceAt?: string | null; files: number }
 
 const CASE_SELECT = `SELECT c.id, c.title, c.status, c.created_by AS createdBy, u.name AS createdByName, c.created_at AS createdAt, c.updated_at AS updatedAt, c.read_at AS readAt,
-  c.reviewed_at AS reviewedAt, r.name AS reviewedByName, c.generation_requested_at AS generationAt, c.generation_url AS generationUrl,
+  c.reviewed_at AS reviewedAt, r.name AS reviewedByName, c.generation_requested_at AS generationAt, c.generation_url AS generationUrl, g.name AS generationByName,
   (SELECT COUNT(*) FROM contest_case_files f WHERE f.case_id = c.id) AS files
-  FROM contest_cases c LEFT JOIN users u ON u.id = c.created_by LEFT JOIN users r ON r.id = c.reviewed_by`;
+  FROM contest_cases c LEFT JOIN users u ON u.id = c.created_by LEFT JOIN users r ON r.id = c.reviewed_by LEFT JOIN users g ON g.id = c.generation_requested_by`;
 
 async function loadCase(env: AppEnv, caseId: string): Promise<CaseRow> {
   const row = await env.DB.prepare(`${CASE_SELECT} WHERE c.id = ?1`).bind(caseId).first<CaseRow>();

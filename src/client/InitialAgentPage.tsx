@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { api } from "./api";
 import { GenerationSteps } from "./ClaudeTask";
 import { GenerationTimer } from "./GenerationTimer";
+import { generatedByText } from "./generatedBy";
 import type { GenerationState } from "../shared/generation";
 import { InitialPetitionBody, LETTERHEAD_URL, Letterhead, LetterFooter, MORAL_DAMAGES_CENTS } from "./InitialPetitionDocument";
 import { sendPages } from "./page-upload";
@@ -17,7 +18,7 @@ type CaseStatus = "draft" | "awaiting_read" | "read";
 interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; updatedAt: string; files: number; petitions: number }
 interface CaseFile { id: string; fileName: string; mime: string; size: number; pages: number; readPages: number }
 interface PetitionRow { id: string; bankName: string; data: PetitionData; causeValueCents: number | null; reviewed: boolean; updatedAt: string }
-interface CaseDetail extends Omit<CaseSummary, "files" | "petitions"> { files: CaseFile[]; petitions: PetitionRow[]; readAt?: string | null; generationAt?: string | null; generationUrl?: string | null; generation?: GenerationState | null }
+interface CaseDetail extends Omit<CaseSummary, "files" | "petitions"> { files: CaseFile[]; petitions: PetitionRow[]; readAt?: string | null; generationAt?: string | null; generationByName?: string | null; generationUrl?: string | null; generation?: GenerationState | null }
 
 const STATUS_LABEL: Record<CaseStatus, string> = { draft: "Reunindo documentos", awaiting_read: "Claude trabalhando", read: "Lido pelo Claude" };
 const POLL_MS = 6000;
@@ -333,6 +334,7 @@ export function InitialAgentPage() {
                   {detail.generation && (running || stalled) ? <GenerationSteps state={detail.generation} expired={stalled} initial />
                     : <p role="status">{written || detail.petitions.length ? "Dados lidos. Revise a petição abaixo, aprove e gere o PDF." : "Envie os documentos e clique em Gerar: o Claude lê tudo, acha o seguro em cada contrato e separa uma petição por banco."}</p>}
                   <GenerationTimer startedAt={detail.generationAt} finishedAt={detail.readAt} running={running} endpoint="/api/initial-claude" />
+                  {generatedByText(detail.generationByName, detail.generationAt) && <p className="gen-by">{generatedByText(detail.generationByName, detail.generationAt)}</p>}
                   {detail.generationUrl && <a href={detail.generationUrl} target="_blank" rel="noreferrer">Acompanhar no Claude</a>}</div>
                   <div className="ia-claude-actions">
                     <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running || Boolean(quota?.blocked)} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written || detail.petitions.length ? "Gerar de novo" : "Gerar"}</button>
@@ -384,7 +386,7 @@ function useCropImages(caseId: string, contracts: PetitionContract[]): Array<str
 function PetitionsPanel({ caseDetail, onChanged }: { caseDetail: CaseDetail; onChanged: (next: CaseDetail) => void }) {
   return <section className="ia-panel ia-ready" aria-label="Inicial pronta">
     <header><div><span className="ia-step">Resultado</span><h2>{caseDetail.petitions.length > 1 ? "Iniciais prontas" : "Inicial pronta"}</h2></div></header>
-    <p className="ia-muted">Confira na pré-visualização e aprove. Um erro de leitura se corrige gerando de novo.</p>
+    <p className="ia-muted">{generatedByText(caseDetail.generationByName, caseDetail.generationAt) ? `${generatedByText(caseDetail.generationByName, caseDetail.generationAt)}. ` : ""}Confira na pré-visualização e aprove. Um erro de leitura se corrige gerando de novo.</p>
     <ul className="ia-ready-list">{caseDetail.petitions.map((petition) => <PetitionReady key={petition.id} caseDetail={caseDetail} petition={petition} onChanged={onChanged} />)}</ul>
   </section>;
 }

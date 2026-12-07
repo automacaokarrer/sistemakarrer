@@ -64,7 +64,7 @@ async function setup(page: Page, data: unknown, patches: unknown[]) {
     }
     else if (url.pathname === "/api/contestation-claude") (globalThis as { __claudeCalls?: string[] }).__claudeCalls?.push(route.request().method() + " " + url.pathname);
     else if (url.pathname === "/api/initial-cases/c1/generate" && route.request().method() === "POST") {
-      current = { ...current, status: "awaiting_read", readAt: null, generationAt: new Date().toISOString(), generationUrl: "https://claude.ai/code/session_1", generation: { stage: "reading", pagesRead: 3, pagesTotal: 10, current: "contrato-facta.pdf", lastAt: new Date().toISOString() } } as typeof current;
+      current = { ...current, status: "awaiting_read", readAt: null, generationByName: "Andrezza Bezerra", generationAt: new Date().toISOString(), generationUrl: "https://claude.ai/code/session_1", generation: { stage: "reading", pagesRead: 3, pagesTotal: 10, current: "contrato-facta.pdf", lastAt: new Date().toISOString() } } as typeof current;
       body = current;
     }
     else if (url.pathname === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
@@ -288,6 +288,7 @@ test("agente de inicial: botão Gerar dispara o Claude e mostra as etapas", asyn
   await expect(page.getByRole("status").filter({ hasText: "Página 3 de 10" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Gerando..." })).toBeDisabled();
   await expect(page.getByRole("link", { name: "Acompanhar no Claude" })).toBeVisible();
+  await expect(page.locator(".gen-by")).toContainText("Gerada por Andrezza Bezerra em");
   await expect(page.getByRole("button", { name: "Cancelar espera" })).toBeVisible();
 });
 

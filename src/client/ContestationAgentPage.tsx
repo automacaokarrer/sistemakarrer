@@ -1,5 +1,6 @@
 import { GenerationSteps } from "./ClaudeTask";
 import { GenerationTimer } from "./GenerationTimer";
+import { generatedByText } from "./generatedBy";
 import { ContestationDownloads } from "./ContestationDownloads";
 import { CheckCircle2, FileSearch, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -17,7 +18,7 @@ import { QuotaPanel, isQuotaError, useGenerationQuota } from "./GenerationQuota"
 type CaseStatus = "draft" | "awaiting_read" | "read";
 interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; updatedAt: string; files: number; reviewedAt: string | null }
 interface CaseFile { id: string; fileName: string; mime: string; size: number; pages: number; readPages: number; docType: string | null }
-interface CaseDetail extends Omit<CaseSummary, "files"> { reviewedByName: string | null; generationAt?: string | null; generationUrl?: string | null; piece?: import("../shared/piece").Piece | null; generation?: import("../shared/generation").GenerationState | null; pieceAt?: string | null; files: CaseFile[]; data: ContestationData; missingFields: string[]; missingDocuments: string[] }
+interface CaseDetail extends Omit<CaseSummary, "files"> { reviewedByName: string | null; generationAt?: string | null; generationByName?: string | null; generationUrl?: string | null; piece?: import("../shared/piece").Piece | null; generation?: import("../shared/generation").GenerationState | null; pieceAt?: string | null; files: CaseFile[]; data: ContestationData; missingFields: string[]; missingDocuments: string[] }
 
 const BASE = "/api/contestation-cases";
 const STATUS_LABEL: Record<CaseStatus, string> = { draft: "Reunindo documentos", awaiting_read: "Aguardando o Claude", read: "Dados extraídos" };
@@ -290,6 +291,7 @@ export function ContestationAgentPage() {
                   {detail.generation && (running || stalled) ? <GenerationSteps state={detail.generation} expired={stalled} />
                     : <p role="status">{written ? "Contestação pronta. Leia abaixo ou baixe o Word." : "Envie os documentos e clique em Gerar: o Claude lê tudo e redige a contestação com a skill do escritório."}</p>}
                   <GenerationTimer startedAt={detail.generationAt} finishedAt={detail.pieceAt} running={running} />
+                  {generatedByText(detail.generationByName, detail.generationAt) && <p className="gen-by">{generatedByText(detail.generationByName, detail.generationAt)}</p>}
                   {detail.generationUrl && <a href={detail.generationUrl} target="_blank" rel="noreferrer">Acompanhar no Claude</a>}</div>
                   <div className="ia-claude-actions">
                     <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running || Boolean(quota?.blocked)} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written ? "Gerar de novo" : "Gerar"}</button>

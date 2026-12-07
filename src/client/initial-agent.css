@@ -476,3 +476,5 @@
 .ia-ready-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ia-approved { display: inline-flex; align-items: center; gap: 6px; color: #3fa66b; font-size: 13px; font-weight: 800; }
 @media (max-width: 720px) { .ia-ready-actions { width: 100%; } .ia-ready-actions button { flex: 1 1 140px; } }
+
+.gen-by { margin: 6px 0 0 !important; color: var(--theme-text-muted) !important; font-size: 12px !important; font-weight: 600; }

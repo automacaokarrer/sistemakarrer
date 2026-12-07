@@ -66,4 +66,16 @@ describe("botão Gerar da inicial (agente independente)", () => {
     const metadata = await handleMcpRoute(new Request("https://crm.test/.well-known/oauth-protected-resource/mcp/inicial"), env);
     expect(((await metadata!.json()) as { resource: string }).resource).toBe("https://crm.test/mcp/inicial");
   });
+
+  it("conta compartilhada: a tarefa é a do principal, mas a inicial mostra quem clicou e quando", async () => {
+    const { sqlite, env } = await setup({ url: URL_OK, token: "t" }); // tarefa gravada no usuário 'u'
+    sqlite.prepare("INSERT OR IGNORE INTO users (id, name, email, password_hash, password_salt, role) VALUES ('u', 'Principal', 'p@k.test', 'h', 's', 'admin')").run();
+    sqlite.prepare("UPDATE users SET is_owner = 1 WHERE id = 'u'").run();
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES ('colega', 'Andrezza Bezerra', 'a@k.test', 'h', 's', 'attendant')").run();
+    const colleague = { id: "colega", name: "Andrezza Bezerra", role: "attendant", permissions: {} } as unknown as SessionUser;
+    expect((await generateInitial(env, colleague, "c1", (async () => Response.json({})) as unknown as typeof fetch)).status).toBe(202);
+    const data = await getInitialCaseData(env, "c1");
+    expect(data.generationByName).toBe("Andrezza Bezerra");
+    expect(data.generationAt).toBeTruthy();
+  });
 });
