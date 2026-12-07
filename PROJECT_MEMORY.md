@@ -1,4 +1,4 @@
-## 7/12/2026 (3) — Intimações: ciência só com o básico + tarefa; conclusão com relatório; cards da Inicial (NÃO PUBLICADO, aguardando aprovação)
+## 7/12/2026 (3) — Intimações: ciência só com o básico + tarefa; conclusão com relatório; cards da Inicial (PUBLICADO: versão c4405ee8)
 
 Reclamações da Dra. Karine e pedidos do responsável:
 1. Lidas não desciam mais. Causa: a lista (listPublications) só mandava "completed" para o fim; lida/em andamento ficava misturada por data. Agora ORDER BY: 'new' (0) → demais (1) → 'completed' (2), criminais primeiro dentro do bloco, depois data desc. A lista traz também `openTaskAssignee` (quem está com a tarefa aberta), mostrado no card como "Tarefa com X".
@@ -9,7 +9,7 @@ Reclamações da Dra. Karine e pedidos do responsável:
 5. Relatório para replicar o agente de inicial em outro sistema: docs/agente-inicial-venda-casada.md (~976 linhas, sem segredos; escrito por subagente a partir do código). Divergências apontadas nele para decidir depois: skill manda deixar vazio dado ausente mas o servidor recusa vazio em campos obrigatórios; falha no disparo devolve a cota mas o caso fica "Claude trabalhando"; "Cancelar espera" não devolve a cota; /api/generation-credits aceita qualquer admin (tela só mostra ao principal); qualquer logado vê os casos de todos.
 Testes: vitest 650 (novo publication-providence-flow.test.ts: ordem da lista, ciência com/sem prazo, idempotência, apenas ciência, conclusão resolvida/não resolvida, caminho antigo); e2e publication-providence (ciência só básico + prazo obrigatório + conclusão via Tarefas), initial-agent (card), controladoria. Capturas claro/escuro, desktop/celular conferidas.
 Rollback: voltar para a versão 0d9e2cde. Sem migration; nenhum dado apagado.
-Próximo: aprovação para publicar; conferir no site real com a Dra. Karine.
+Publicado com aprovação do responsável (versão c4405ee8). Conferido no site real logado como o responsável: API da lista com página 1 só não lidas, fronteira lidas→concluídas na página 20 e última página só concluídas (742 no total); selo de tarefa aparece; modal Registrar providência com contexto, prazo identificado e equipe; card da Marcelle com "Criado por CELLYNE..." e "Gerada por..."; Controladoria e Tarefas abrindo; rotas principais 200; console sem erro. Não salvei nenhuma providência real. e2e: 29 falhas na bateria paralela passaram todas rodando um por vez (lentidão, não defeito). Próximo: Dra. Karine validar no uso real; nomes longos da equipe ficam cortados nos botões do modal (avaliar mostrar nome completo).
 
 ## 7/12/2026 (2) — Inicial: "Baixar Word" no timbrado (PUBLICADO: versão 0d9e2cde)
 
