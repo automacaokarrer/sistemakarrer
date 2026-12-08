@@ -132,7 +132,12 @@ for (const theme of ["dark", "light"] as const) {
     expect(img).toBe("cover");
     await expect(card.locator(".um-pages-head")).toContainText("de 13");
     await expect(page.locator(".um-card", { hasText: "Thiago (principal)" }).locator(".um-photo > span")).toHaveText("TP");
-    await expect(page.locator(".um-card", { hasText: "Dra. Kariny" }).locator(".um-pages-head")).toContainText("Acesso total");
+    // Master tem tudo; a Mestre mostra o que está liberado e pode ser editada.
+    await expect(page.locator(".um-card", { hasText: "Thiago (principal)" }).locator(".um-pages-head")).toContainText("Acesso total");
+    await expect(page.locator(".um-card", { hasText: "Thiago (principal)" }).locator(".um-role")).toHaveText("Master");
+    await expect(page.locator(".um-card", { hasText: "Dra. Kariny" }).locator(".um-role")).toHaveText("Mestre");
+    await expect(page.locator(".um-card", { hasText: "Dra. Kariny" }).locator(".um-pages-head")).toContainText("13 de 13");
+    await expect(page.locator(".um-card", { hasText: "Dra. Kariny" }).getByRole("button", { name: "Gerenciar acesso" })).toBeVisible();
     if (process.env.CAPTURE_UI) await page.locator(".um-central").screenshot({ path: `tmp/um-central-${theme}-${info.project.name}.png` });
     // central do usuário: interruptores das páginas novas e gravação no banco
     await card.getByRole("button", { name: "Gerenciar acesso" }).click();
@@ -203,4 +208,29 @@ test("central: cobertura das intimações e módulos do API Hub gravam juntos; f
   await expect.poll(() => sent.length).toBeGreaterThan(0);
   expect(sent.at(-1)).toMatchObject({ publicationsAll: true, apiHubModules: ["conexoes", "monitor"] });
   expect(calls.filter((call) => call.startsWith("PATCH")).length).toBeGreaterThan(0);
+});
+
+test("Master desliga páginas da Mestre pela central e ninguém mexe no Master", async ({ page }) => {
+  const calls = await boot(page, owner);
+  const sent: Array<Record<string, unknown>> = [];
+  page.on("request", (request) => { if (request.url().includes("/api/settings/users/kar-1/access")) sent.push(request.postDataJSON() as Record<string, unknown>); });
+  await page.route("**/api/settings/users/kar-1/access", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true }) }));
+  await page.goto("/?view=settings");
+  await page.locator(".um-card", { hasText: "Dra. Kariny" }).getByRole("button", { name: "Gerenciar acesso" }).click();
+  const modal = page.locator(".user-permissions-modal");
+  await expect(modal.locator(".um-modal-fixed")).toContainText("Mestre");
+  const toggle = modal.getByLabel("Permissão Intimações de Dra. Kariny");
+  await expect(toggle).toBeEnabled();
+  await toggle.evaluate((element) => element.closest(".user-permission-item")?.scrollIntoView({ block: "center" }));
+  await toggle.click({ force: true });
+  await modal.getByRole("button", { name: "Salvar permissões" }).click();
+  await expect.poll(() => sent.length).toBeGreaterThan(0);
+  expect((sent.at(-1)!.permissions as Record<string, boolean>).publications).toBe(false);
+  await expect(page.locator(".cp-toast")).toContainText("Configurações salvas");
+  await page.keyboard.press("Escape");
+  // Master: só "Ver acesso", tudo travado, sem faixa de administração.
+  await page.locator(".um-card", { hasText: "Thiago (principal)" }).getByRole("button", { name: "Ver acesso" }).click();
+  await expect(page.locator(".user-permissions-modal .um-modal-admin")).toHaveCount(0);
+  await expect(page.locator(".user-permissions-modal").getByLabel("Permissão Intimações de Thiago (principal)")).toBeDisabled();
+  expect(calls.some((call) => call.includes("/owner-1/access"))).toBe(false);
 });

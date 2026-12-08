@@ -14,7 +14,7 @@ function setup() {
   return { sqlite, env };
 }
 
-const admin = { id: "u1", name: "Adm", role: "admin", permissions: {} } as unknown as SessionUser;
+const admin = { id: "u1", name: "Adm", role: "admin", isOwner: true, permissions: {} } as unknown as SessionUser;
 const nobody = { id: "u2", name: "Sem acesso", role: "attendant", permissions: {} } as unknown as SessionUser;
 
 describe("consultas do escritório para o Claude", () => {

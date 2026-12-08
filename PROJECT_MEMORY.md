@@ -1,3 +1,10 @@
+## 9/12/2026 (2) — Master acima do Mestre (aguardando testes para publicar)
+
+Regra do responsável: ele é o **Master** (users.is_owner = 1, "Administrador master"): acesso a tudo, ninguém altera os acessos dele. A Dra. Kariny é **Mestre** (role admin sem is_owner, "Administrador mestre"): acessa SOMENTE o que o Master liberar; o Master pode desligar qualquer página dela, "Ver todas as intimações", módulos do API Hub e desativar a conta. O Mestre não altera nada do Master. Ele NÃO quer desligar nada da Kariny agora — só ter o sistema funcionando assim.
+Feito: elevated = is_owner (auth.ts sessionUser e settings.ts managedUser, que agora devolve isOwner); publicationsAll = is_owner || can_publications_all; seesAllPublications = isOwner || publicationsAll; updateUserAccess recusa só o Master e mantém o Mestre como role admin (só os acessos mudam); exclusão do Mestre continua bloqueada; ferramentas do MCP e fases dos clientes trocaram o passe livre de "admin" por isOwner; cliente: menu/páginas usam isOwner, central mostra selos "Master"/"Mestre", Mestre editável no modal (função fixa "Mestre · acessos que você liberar"), Master travado.
+Migration 0110: para role admin sem is_owner liga todos os can_* e can_publications_all (preserva o que a Kariny via; no D1 ela já tinha todas as páginas = 1 e publications_all = 0). Ações específicas de administrador (requireAdmin: cadastrar intimação manual, redistribuir etc.) seguem liberadas ao Mestre — só páginas/escopo/API Hub são por interruptor.
+Testes: vitest (page-permissions: Mestre segue interruptores, Master intocável, 0110) e e2e owner-access (Master desliga Intimações da Mestre, aviso verde, Master travado).
+
 ## 9/12/2026 (1) — GitHub no API Hub e envio do código pelo token do API Hub (PUBLICADO: versão 4f06118e)
 
 Pedido do responsável: guardar o token do GitHub em API Hub > Secrets e usar ESSE token em todo envio do código, sem login do Windows (vários projetos na máquina; já houve confusão de contas). Ideia futura dele: uma chave por secret e uma chave que chama as demais.

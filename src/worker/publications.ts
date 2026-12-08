@@ -926,7 +926,8 @@ function foldedSearchSql(field: string): string {
 
 /** Vê todas as intimações: administrador ou quem tem "Ver todas as intimações" ligado (cobertura). */
 export function seesAllPublications(user: SessionUser): boolean {
-  return user.role === "admin" || user.publicationsAll === true;
+  // Sessão real sempre traz publicationsAll (Master = sempre). Sem o campo (chamadas internas antigas), administrador vê tudo.
+  return Boolean(user.isOwner) || user.publicationsAll === true || (user.publicationsAll === undefined && user.role === "admin");
 }
 
 /**

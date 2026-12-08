@@ -28,9 +28,9 @@ describe("um interruptor por página", () => {
     expect(sqlite.prepare("SELECT id, can_contracts AS c, can_controladoria AS k, can_agents AS g FROM users ORDER BY id").all()).toEqual([{ id: "a", c: 1, k: 0, g: 1 }, { id: "b", c: 0, k: 1, g: 1 }]);
   });
 
-  it("grava e devolve Contratos, Controladoria e Agentes separados; o administrador mestre segue com tudo", async () => {
+  it("grava e devolve Contratos, Controladoria e Agentes separados; o Master segue com tudo", async () => {
     const { sqlite, env } = setup();
-    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, can_leads, can_publications, can_agents, email_verified) VALUES ('ana', 'Ana', 'a@t', 'h', 's', 'attendant', 1, 1, 1, 1), ('owner', 'Principal', 'o@t', 'h', 's', 'admin', 0, 0, 0, 1)").run();
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, can_leads, can_publications, can_agents, email_verified, is_owner) VALUES ('ana', 'Ana', 'a@t', 'h', 's', 'attendant', 1, 1, 1, 1, 0), ('owner', 'Principal', 'o@t', 'h', 's', 'admin', 0, 0, 0, 1, 1)").run();
     await updateUserAccess(patch({ active: true, role: "attendant", permissions: { leads: true, publications: true, contracts: false, controladoria: true, agents: false } }), env, owner, "ana");
     expect(sqlite.prepare("SELECT can_leads AS l, can_publications AS p, can_contracts AS c, can_controladoria AS k, can_agents AS g FROM users WHERE id = 'ana'").get()).toEqual({ l: 1, p: 1, c: 0, k: 1, g: 0 });
     const users = (await (await listUsers(env)).json() as { users: Listed[] }).users;
@@ -96,5 +96,32 @@ describe("ver todas as intimações (cobertura) e API Hub por módulo", () => {
     expect(() => requireApiHubModule(person(["conexoes"]), "conexoes", "instancias")).not.toThrow();
     expect(() => requireApiHubModule(person(["conexoes"]), "secrets")).toThrow(/API Hub/);
     expect(() => requireApiHubModule(person([]), "monitor")).toThrow(/API Hub/);
+  });
+});
+
+describe("Master acima do Mestre", () => {
+  it("o Mestre segue os interruptores; o Master liga e desliga os dele; ninguém altera o Master; a 0110 preserva o acesso do Mestre", { timeout: 30_000 }, async () => {
+    const { sqlite: before } = setup("0110");
+    before.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, is_owner) VALUES ('kar', 'Kariny', 'k@t', 'h', 's', 'admin', 0), ('own', 'Master', 'o@t', 'h', 's', 'admin', 1)").run();
+    before.exec(readFileSync(join(process.cwd(), "migrations", "0110_master_controls_mestre.sql"), "utf8"));
+    expect(before.prepare("SELECT can_leads AS l, can_publications AS p, can_agents AS g, can_publications_all AS a FROM users WHERE id = 'kar'").get()).toEqual({ l: 1, p: 1, g: 1, a: 1 });
+
+    const { sqlite, env } = setup();
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, is_owner, email_verified, can_publications, can_leads, can_publications_all) VALUES ('kar', 'Kariny', 'k@t', 'h', 's', 'admin', 0, 1, 1, 1, 1), ('own', 'Master', 'o@t', 'h', 's', 'admin', 1, 1, 0, 0, 0)").run();
+    const { loadSessionUserById } = await import("./auth");
+    // Master desliga Intimações e "Ver todas" da Mestre; ela continua Mestre (role admin).
+    await updateUserAccess(patch({ active: true, role: "attendant", permissions: { leads: true, publications: false }, publicationsAll: false }), env, owner, "kar");
+    expect(sqlite.prepare("SELECT role, can_publications AS p, can_leads AS l, can_publications_all AS a FROM users WHERE id = 'kar'").get()).toEqual({ role: "admin", p: 0, l: 1, a: 0 });
+    const kariny = await loadSessionUserById(env, "kar");
+    expect(kariny?.permissions).toMatchObject({ publications: false, leads: true, settings: false });
+    expect(kariny?.publicationsAll).toBe(false);
+    const master = await loadSessionUserById(env, "own");
+    expect(master?.permissions).toMatchObject({ publications: true, leads: true, settings: true, agents: true });
+    expect(master?.publicationsAll).toBe(true);
+    // Ninguém altera o Master.
+    await expect(updateUserAccess(patch({ active: false, permissions: {} }), env, owner, "own")).rejects.toThrow(/Master/);
+    const listed = (await (await listUsers(env)).json() as { users: Array<{ id: string; isOwner: boolean; permissions: Record<string, boolean> }> }).users;
+    expect(listed.find((user) => user.id === "own")).toMatchObject({ isOwner: true });
+    expect(listed.find((user) => user.id === "kar")).toMatchObject({ isOwner: false, permissions: { publications: false } });
   });
 });

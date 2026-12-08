@@ -44,7 +44,7 @@ export const officeTools = [
 ];
 
 async function tasksTool(env: AppEnv, user: SessionUser, args: Args) {
-  need(user.role === "admin" || user.permissions.tasks, "Seu usuário não tem acesso às tarefas.");
+  need(user.isOwner || user.permissions.tasks, "Seu usuário não tem acesso às tarefas.");
   const wanted = args.situacao === "concluidas" ? "concluidas" : args.situacao === "atrasadas" ? "atrasadas" : "abertas";
   const url = new URL("https://internal/api/tasks");
   url.searchParams.set("limit", "100");
@@ -72,7 +72,7 @@ async function tasksTool(env: AppEnv, user: SessionUser, args: Args) {
 }
 
 async function stalledTool(env: AppEnv, user: SessionUser, args: Args) {
-  need(user.role === "admin" || user.permissions.processes || user.permissions.publications, "Seu usuário não tem acesso aos processos.");
+  need(user.isOwner || user.permissions.processes || user.permissions.publications, "Seu usuário não tem acesso aos processos.");
   const days = int(args.dias, 30, 720);
   const owner = text(args.responsavel);
   const query = text(args.busca);
@@ -90,7 +90,7 @@ async function stalledTool(env: AppEnv, user: SessionUser, args: Args) {
 }
 
 async function phasesTool(env: AppEnv, user: SessionUser, args: Args) {
-  need(user.role === "admin" || user.permissions.leads, "Seu usuário não tem acesso aos leads.");
+  need(user.isOwner || user.permissions.leads, "Seu usuário não tem acesso aos leads.");
   const origin = args.origem === "trafego" ? "traffic" : args.origem === "karrer" ? "karrer" : null;
   const clients = (await loadClientPhases(env)).filter((client) => !origin || client.origin === origin);
   const query = text(args.busca);
@@ -114,7 +114,7 @@ async function phasesTool(env: AppEnv, user: SessionUser, args: Args) {
 }
 
 async function legalTool(env: AppEnv, user: SessionUser, args: Args) {
-  need(user.role === "admin" || user.permissions.legal, "Seu usuário não tem acesso ao Jurídico.");
+  need(user.isOwner || user.permissions.legal, "Seu usuário não tem acesso ao Jurídico.");
   const wanted = args.situacao === "protocolados" ? "filed" : args.situacao === "todos" ? null : "pending";
   const query = text(args.busca);
   const body = await (await listLegalReferrals(env)).json() as { referrals: Array<Record<string, unknown>> };

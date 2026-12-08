@@ -203,3 +203,7 @@
 :root[data-theme] .settings-page .um-apihub { display: flex; justify-content: space-between; gap: 10px; padding-top: 2px; }
 :root[data-theme] .settings-page .um-apihub span { color: var(--theme-text-muted); font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 :root[data-theme] .settings-page .um-apihub b { color: var(--theme-text-strong); font-size: 12px; font-weight: 800; }
+
+/* Master x Mestre */
+:root[data-theme] .settings-page .um-role.owner { border-color: transparent !important; background: linear-gradient(135deg, #ffe7a8, #d4a03a) !important; color: #2b1f08 !important; box-shadow: 0 0 0 2px color-mix(in srgb, #d4a03a 35%, transparent); }
+:root[data-theme] .um-modal-fixed { display: flex; align-items: center; height: 44px; padding: 0 12px; border: 1px dashed var(--theme-border-strong); border-radius: 12px; color: var(--theme-text-strong); font-size: 12.5px; font-weight: 700; }

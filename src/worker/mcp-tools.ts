@@ -736,7 +736,7 @@ async function readManyTool(env: AppEnv, user: SessionUser, args: Args): Promise
 async function processTool(env: AppEnv, user: SessionUser, args: Args): Promise<Record<string, unknown>> {
   const term = str(args.busca, 160);
   if (!term || term.length < 3) throw new HttpError("Informe ao menos 3 caracteres em 'busca'.", 422);
-  if (!(user.role === "admin" || user.permissions.processes)) throw new HttpError("Seu usuário não tem acesso à consulta de processos.", 403);
+  if (!(user.isOwner || user.permissions.processes)) throw new HttpError("Seu usuário não tem acesso à consulta de processos.", 403);
   const digits = term.replace(/\D/g, "");
   const like = `%${term.toLowerCase().replace(/[%_]/g, "")}%`;
   const rows = await env.DB.prepare(`SELECT DISTINCT lp.id, lp.internal_code AS codigo, lp.cnj_number AS cnj, lp.title AS titulo, lp.status, lp.court AS tribunal, lp.legal_area AS area, lp.situation AS situacao
@@ -764,7 +764,7 @@ function splitReport(text: string): string[] {
 
 async function sendReportTool(env: AppEnv, principal: McpPrincipal, args: Args): Promise<Record<string, unknown>> {
   const { user } = principal;
-  if (!(user.role === "admin" || user.permissions.publications)) throw new HttpError("Seu usuário não pode enviar o relatório de intimações.", 403);
+  if (!(user.isOwner || user.permissions.publications)) throw new HttpError("Seu usuário não pode enviar o relatório de intimações.", 403);
   const text = typeof args.texto === "string" ? args.texto.trim() : "";
   if (text.length < 20) throw new HttpError("O relatório está vazio ou curto demais.", 422);
   if (text.length > MAX_REPORT_CHARS) throw new HttpError(`O relatório passa de ${MAX_REPORT_CHARS} caracteres. Resuma ou envie em partes.`, 422);
@@ -826,7 +826,7 @@ async function calculateTool(args: Args): Promise<Record<string, unknown>> {
 }
 
 async function djenTool(env: AppEnv, user: SessionUser, args: Args): Promise<Record<string, unknown>> {
-  if (!(user.role === "admin" || user.permissions.publications)) throw new HttpError("Seu usuário não tem acesso à consulta no DJEN.", 403);
+  if (!(user.isOwner || user.permissions.publications)) throw new HttpError("Seu usuário não tem acesso à consulta no DJEN.", 403);
   const items = await djenQueryByCnj(env, String(args.cnj ?? ""), intArg(args.limite, 10, 1, 30));
   return { total: items.length, comunicacoes: items, observacao: "Consulta ao vivo; nada foi gravado no CRM. Comunicações novas entram no CRM pela sincronização automática." };
 }
@@ -839,7 +839,7 @@ async function teamTool(env: AppEnv): Promise<Record<string, unknown>> {
 async function suggestDeadlineTool(env: AppEnv, principal: McpPrincipal, args: Args): Promise<Record<string, unknown>> {
   requireActions(principal);
   const { user } = principal;
-  if (!(user.role === "admin" || user.permissions.publications)) throw new HttpError("Seu usuário não pode registrar prazos de intimações.", 403);
+  if (!(user.isOwner || user.permissions.publications)) throw new HttpError("Seu usuário não pode registrar prazos de intimações.", 403);
   const id = str(args.id, 100);
   const days = intArg(args.dias, 0, 0, 365);
   const justification = str(args.justificativa, 1_200);
@@ -869,7 +869,7 @@ async function resolveAssignee(env: AppEnv, reference: string): Promise<{ id: st
 async function proposePlanTool(env: AppEnv, principal: McpPrincipal, args: Args): Promise<Record<string, unknown>> {
   requireActions(principal);
   const { user } = principal;
-  if (!(user.role === "admin" || (user.permissions.publications && user.permissions.tasks))) throw new HttpError("Seu usuário não pode distribuir tarefas de intimações.", 403);
+  if (!(user.isOwner || (user.permissions.publications && user.permissions.tasks))) throw new HttpError("Seu usuário não pode distribuir tarefas de intimações.", 403);
   const id = str(args.id, 100);
   if (!id) throw new HttpError("Informe o id da intimação.", 422);
   const values: Array<string | number> = [];
@@ -909,7 +909,7 @@ async function proposePlanTool(env: AppEnv, principal: McpPrincipal, args: Args)
 async function executePlanTool(env: AppEnv, principal: McpPrincipal, args: Args): Promise<Record<string, unknown>> {
   requireActions(principal);
   const { user } = principal;
-  if (!(user.role === "admin" || (user.permissions.publications && user.permissions.tasks))) throw new HttpError("Seu usuário não pode distribuir tarefas de intimações.", 403);
+  if (!(user.isOwner || (user.permissions.publications && user.permissions.tasks))) throw new HttpError("Seu usuário não pode distribuir tarefas de intimações.", 403);
   if (args.autorizado_pela_dra_kariny !== true) throw new HttpError("Sem autorização expressa da Dra. Kariny não é possível distribuir. Mostre a prévia e pergunte a ela.", 403);
   const planId = str(args.plano_id, 100);
   if (!planId) throw new HttpError("Informe o plano_id.", 422);

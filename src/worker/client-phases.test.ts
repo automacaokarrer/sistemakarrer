@@ -20,7 +20,7 @@ function setup() {
   return { sqlite, env, lead };
 }
 
-const admin = { id: "u1", role: "admin", permissions: {} } as unknown as SessionUser;
+const admin = { id: "u1", role: "admin", isOwner: true, permissions: {} } as unknown as SessionUser;
 
 describe("fases dos clientes e números comerciais", () => {
   it("separa tráfego e Karrer, soma a quantidade de contratos e marca perdidos", async () => {

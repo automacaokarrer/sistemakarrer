@@ -76,7 +76,8 @@ type UserRow = Omit<SessionUser, "permissions" | "avatarUrl" | "isOwner"> & {
 };
 
 function sessionUser(row: UserRow): SessionUser {
-  const elevated = row.role === "admin";
+  // Master (administrador principal) tem tudo; o Mestre (role admin) segue os interruptores que o Master liberar.
+  const elevated = Boolean(row.isOwner);
   return {
     id: row.id,
     name: row.name,
@@ -85,7 +86,7 @@ function sessionUser(row: UserRow): SessionUser {
     avatarUrl: row.avatarKey ? "/api/account/avatar" : null,
     professionalRole: row.professionalRole,
     isOwner: Boolean(row.isOwner),
-    publicationsAll: row.role === "admin" || Boolean(row.canPublicationsAll),
+    publicationsAll: Boolean(row.isOwner) || Boolean(row.canPublicationsAll),
     apiHubModules: parseApiHubModules(row.apiHubModules),
     permissions: {
       chat: elevated || Boolean(row.canChat),

@@ -94,7 +94,7 @@ function day(value: unknown, fallback: string): string {
 
 /** Leads, contratos e funil por origem num período (dias de Manaus). Somente leitura. */
 export async function commercialNumbers(env: AppEnv, user: SessionUser, args: { de?: unknown; ate?: unknown; origem?: unknown }): Promise<Record<string, unknown>> {
-  if (!(user.role === "admin" || user.permissions.leads)) throw new HttpError("Seu usuário não tem acesso aos leads.", 403);
+  if (!(user.isOwner || user.permissions.leads)) throw new HttpError("Seu usuário não tem acesso aos leads.", 403);
   const to = day(args.ate, manausDate());
   const from = day(args.de, `${to.slice(0, 7)}-01`);
   if (from > to) throw new HttpError("A data inicial é maior que a final.", 422);

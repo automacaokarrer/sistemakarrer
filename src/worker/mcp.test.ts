@@ -28,7 +28,7 @@ function environment() {
     ZAPI_INSTANCE_ID: "instance", ZAPI_INSTANCE_TOKEN: "token", ZAPI_CLIENT_TOKEN: "client", KARINY_WHATSAPP_PHONE: "5592999990001",
     DB: { prepare: (sql: string) => ({ ...wrap(sql, []), bind: (...values: unknown[]) => wrap(sql, values) }), batch: async (list: Array<{ run: () => Promise<unknown> }>) => Promise.all(list.map((item) => item.run())) },
   } as unknown as AppEnv;
-  const addUser = (id: string, role: string, publications: number) => sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified, active, can_publications) VALUES (?, ?, ?, 'h', 's', ?, 1, 1, ?)").run(id, `Usuário ${id}`, `${id}@k.test`, role, publications);
+  const addUser = (id: string, role: string, publications: number) => sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified, active, can_publications, is_owner) VALUES (?, ?, ?, 'h', 's', ?, 1, 1, ?, CASE WHEN ?4 = 'admin' THEN 1 ELSE 0 END)").run(id, `Usuário ${id}`, `${id}@k.test`, role, publications);
   return { sqlite, env, addUser };
 }
 

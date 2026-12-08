@@ -25,6 +25,7 @@ interface ManagedUserRow {
   canContracts?: number;
   canControladoria?: number;
   canAgents?: number;
+  isOwner?: number | null;
   canPublicationsAll?: number;
   apiHubModules?: string | null;
   emailVerified: number;
@@ -38,12 +39,13 @@ interface ManagedUserRow {
 
 const userSelect = `SELECT id, name, email, role, active, can_chat AS canChat, can_leads AS canLeads,
   can_clients AS canClients, can_publications AS canPublications, can_settings AS canSettings,
-  can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive, can_contracts AS canContracts, can_controladoria AS canControladoria, can_agents AS canAgents, can_publications_all AS canPublicationsAll, api_hub_modules AS apiHubModules,
+  can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive, can_contracts AS canContracts, can_controladoria AS canControladoria, can_agents AS canAgents, can_publications_all AS canPublicationsAll, api_hub_modules AS apiHubModules, is_owner AS isOwner,
   email_verified AS emailVerified, avatar_key AS avatarKey,
   instagram, professional_role AS professionalRole, created_at AS createdAt FROM users`;
 
 function managedUser(row: ManagedUserRow) {
-  const elevated = row.role === "admin";
+  // Master tem tudo; o Mestre (role admin) mostra exatamente o que está gravado.
+  const elevated = Boolean(row.isOwner);
   return {
     id: row.id,
     name: row.name,
@@ -57,6 +59,7 @@ function managedUser(row: ManagedUserRow) {
     online: Boolean(row.online),
     lastSeenAt: row.lastSeenAt ?? null,
     createdAt: row.createdAt,
+    isOwner: Boolean(row.isOwner),
     publicationsAll: elevated || Boolean(row.canPublicationsAll),
     apiHubModules: parseApiHubModules(row.apiHubModules),
     permissions: {
@@ -114,7 +117,7 @@ export async function listUsers(env: AppEnv): Promise<Response> {
   const onlineSince = new Date(Date.now() - 6 * 60 * 1000).toISOString();
   const result = await env.DB.prepare(`SELECT u.id, u.name, u.email, u.role, u.active, u.can_chat AS canChat,
     u.can_leads AS canLeads, u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
-    u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.can_contracts AS canContracts, u.can_controladoria AS canControladoria, u.can_agents AS canAgents, u.can_publications_all AS canPublicationsAll, u.api_hub_modules AS apiHubModules,
+    u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.can_contracts AS canContracts, u.can_controladoria AS canControladoria, u.can_agents AS canAgents, u.can_publications_all AS canPublicationsAll, u.api_hub_modules AS apiHubModules, u.is_owner AS isOwner,
     u.email_verified AS emailVerified, u.avatar_key AS avatarKey, u.instagram, u.professional_role AS professionalRole, u.created_at AS createdAt,
     MAX(s.last_seen_at) AS lastSeenAt,
     MAX(CASE WHEN s.last_seen_at > ?1 AND s.expires_at > ?2 THEN 1 ELSE 0 END) AS online
@@ -256,11 +259,12 @@ export async function createUser(request: Request, env: AppEnv, actor: SessionUs
 }
 
 export async function updateUserAccess(request: Request, env: AppEnv, actor: SessionUser, userId: string): Promise<Response> {
-  const target = await env.DB.prepare("SELECT role, active, can_chat AS canChat, can_leads AS canLeads, can_clients AS canClients, can_publications AS canPublications, can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive, can_contracts AS canContracts, can_controladoria AS canControladoria, can_agents AS canAgents, can_publications_all AS canPublicationsAll, api_hub_modules AS apiHubModules FROM users WHERE id = ?1").bind(userId).first<{ role: SessionUser["role"]; active: number; canChat: number; canLeads: number; canClients: number; canPublications: number; canAgenda: number; canTasks: number; canProcesses: number; canLegal: number; canAccessory: number; canDrive: number; canContracts: number; canControladoria: number; canAgents: number; canPublicationsAll: number; apiHubModules: string | null }>();
+  const target = await env.DB.prepare("SELECT role, active, can_chat AS canChat, can_leads AS canLeads, can_clients AS canClients, can_publications AS canPublications, can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive, can_contracts AS canContracts, can_controladoria AS canControladoria, can_agents AS canAgents, can_publications_all AS canPublicationsAll, api_hub_modules AS apiHubModules, is_owner AS isOwner FROM users WHERE id = ?1").bind(userId).first<{ role: SessionUser["role"]; active: number; canChat: number; canLeads: number; canClients: number; canPublications: number; canAgenda: number; canTasks: number; canProcesses: number; canLegal: number; canAccessory: number; canDrive: number; canContracts: number; canControladoria: number; canAgents: number; canPublicationsAll: number; apiHubModules: string | null; isOwner: number | null }>();
   if (!target) throw new HttpError("Usuário não encontrado.", 404);
-  if (target.role === "admin") throw new HttpError("O administrador mestre sempre possui acesso total.", 422);
+  if (target.isOwner) throw new HttpError("O administrador Master tem acesso total e não pode ser alterado.", 422);
   const input = await readJson<{ active?: unknown; permissions?: unknown; role?: unknown; publicationsAll?: unknown; apiHubModules?: unknown }>(request);
-  const role = managedRole(input.role, target.role);
+  // O Mestre continua Mestre (role admin); só os acessos dele mudam. Equipe/Subadministrador seguem como antes.
+  const role: SessionUser["role"] = target.role === "admin" ? "admin" : managedRole(input.role, target.role);
   const access = permissions(input.permissions);
   const active = input.active === true;
   const anyAccess = access.chat || access.leads || access.clients || access.publications || access.agenda || access.tasks || access.processes || access.legal || access.accessory || access.drive || access.contracts || access.controladoria || access.agents;

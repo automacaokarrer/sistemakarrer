@@ -377,7 +377,7 @@ test("painel principal abre todos os módulos autorizados", async ({ page }, tes
   const userDialog = page.getByRole("dialog", { name: "Informações do usuário" });
   await expect(userDialog).toBeVisible();
   await expect(userDialog.getByText("@joaolima", { exact: true })).toBeVisible();
-  await expect(page.getByText("As permissões só podem ser alteradas por você, administrador mestre.")).toBeVisible();
+  await expect(page.getByText("As permissões só podem ser alteradas pelo administrador master.")).toBeVisible();
   const chatPermission = userDialog.getByRole("checkbox", { name: "Permissão Chat de atendimento de João Lima" });
   const clientsPermission = userDialog.getByRole("checkbox", { name: "Permissão Cadastro de clientes de João Lima" });
   await expect(chatPermission).toBeChecked();
