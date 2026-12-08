@@ -41,11 +41,14 @@ import {
   Wifi,
   Webhook,
   XCircle,
+  GitBranch,
+  Activity,
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useRef, useState, createContext, useContext } from "react";
 import { api, ApiError } from "./api";
 import { ModalActions, ModalShell } from "./ui";
 import { McpTab } from "./McpTab";
+import "./api-hub-cards.css";
 import type { ApiHubEvent, ApiHubInstance, ApiHubSecretStatus, ApiHubSummary, User } from "./types";
 
 type ApiHubTab = "diagnostic" | "connections" | "monitor" | "secrets" | "mcp" | "credits" | "webhooks" | "docs";
@@ -489,7 +492,13 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
 
   return <InstanceManageContext.Provider value={canModule("instancias")}><section className={`page api-hub-page${onlyConnections ? " api-hub-limited" : ""}`}>
     <div className="page-heading api-hub-heading">
-      <div><span className="eyebrow">{!onlyConnections ? "Administração" : "Conexão dos números"}</span><h1>API Hub</h1><p>{!onlyConnections ? "Central de integrações, webhooks e eventos externos." : "Se um número cair, verifique o status e reconecte por QR Code."}</p></div>
+      <div className="api-hub-hero-main"><span className="api-hub-hero-icon" aria-hidden="true"><Cable size={26} /></span><div><span className="eyebrow">{!onlyConnections ? "Administração" : "Conexão dos números"}</span><h1>API Hub</h1><p>{!onlyConnections ? "Central de integrações: números do WhatsApp, chaves, webhooks, eventos e conexões do Claude." : "Se um número cair, verifique o status e reconecte por QR Code."}</p>
+        {!loading && <div className="api-hub-hero-stats">
+          <span className={summary.instances.every((item) => item.connected && item.smartphoneConnected) ? "ok" : "warn"}><Wifi size={14} /><b>{summary.instances.filter((item) => item.connected && item.smartphoneConnected).length}/{summary.instances.length}</b> números conectados</span>
+          {!onlyConnections && summary.secrets.length > 0 && <span className={summary.secrets.every((item) => item.configured) ? "ok" : "warn"}><KeyRound size={14} /><b>{summary.secrets.filter((item) => item.configured).length}/{summary.secrets.length}</b> secrets prontos</span>}
+          {!onlyConnections && typeof summary.metrics?.total === "number" && summary.metrics.total > 0 && <span className={summary.metrics.errors ? "warn" : "ok"}><Activity size={14} /><b>{summary.metrics.total.toLocaleString("pt-BR")}</b> eventos · {summary.metrics.errors ?? 0} com erro</span>}
+        </div>}
+      </div></div>
       <div className="heading-actions"><button className="outline" type="button" onClick={() => void loadSummary(true)} disabled={refreshing}><RefreshCw size={15} className={refreshing ? "spin" : undefined} /> Atualizar</button>{canModule("instancias") && <button className="primary" type="button" onClick={() => setFormOpen(true)}><Plus size={16} /> Nova instância</button>}</div>
     </div>
 
@@ -661,7 +670,7 @@ function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, bu
   onGoToDiagnostic: () => void;
   onEditInstance: (instance: ApiHubInstance) => void;
 }) {
-  const integrationOrder = ["Z-API · Instância Tráfego", "Z-API · Conta", "Z-API", "Google", "OpenAI", "Resend", "WhatsApp", "Webshare", "Sistema"];
+  const integrationOrder = ["Z-API · Instância Tráfego", "Z-API · Conta", "Z-API", "Google", "OpenAI", "Resend", "GitHub", "WhatsApp", "Webshare", "Sistema"];
   const groups = new Map<string, ApiHubSecretStatus[]>();
   summary.secrets.forEach((secret) => {
     const key = secret.integration || "Outras integrações";
@@ -800,7 +809,53 @@ function integrationIcon(name: string) {
   if (key.startsWith("whatsapp")) return MessageCircle;
   if (key.startsWith("webshare")) return Network;
   if (key.startsWith("sistema")) return Settings;
+  if (key.startsWith("github")) return GitBranch;
   return KeyRound;
+}
+
+/** Testa o token do GitHub salvo: dono do token, repositório e permissão de escrita. */
+function GitHubTest() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; login?: string | null; repository?: string; private?: boolean; defaultBranch?: string | null; canPush?: boolean; reason?: string | null } | null>(null);
+  const [error, setError] = useState("");
+  async function run() {
+    setBusy(true); setError("");
+    try { setResult(await api("/api/api-hub/secrets/GITHUB_TOKEN/test", { method: "POST" })); }
+    catch (reason) { setResult(null); setError(reason instanceof Error ? reason.message : "Não foi possível testar o token."); }
+    finally { setBusy(false); }
+  }
+  return <div className={`api-hub-github-test${result ? (result.ok ? " ok" : " bad") : ""}`}>
+    <button type="button" className="outline" onClick={() => void run()} disabled={busy}>{busy ? <LoaderCircle className="spin" size={14} /> : <GitBranch size={14} />} Testar acesso ao repositório</button>
+    {result && <div role="status">{result.ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}<span>{result.ok ? <>Acesso de escrita a <b>{result.repository}</b>{result.login ? <> · token de <b>{result.login}</b></> : null}{result.defaultBranch ? <> · branch principal <b>{result.defaultBranch}</b></> : null}</> : result.reason}</span></div>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </div>;
+}
+
+/** Envio automático ao GitHub (npm run push:github): máquinas com chave ativa, último uso e revogação. Nenhum valor de chave aparece. */
+function GitHubAutomation() {
+  const [keys, setKeys] = useState<Array<{ id: string; label: string; createdAt: string; lastUsedAt: string | null; useCount: number }> | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try { const data = await api<{ keys?: unknown }>("/api/api-hub/secrets/GITHUB_TOKEN/automation"); setKeys(Array.isArray(data.keys) ? data.keys as never : []); }
+    catch { setKeys([]); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  async function revoke(id: string) {
+    setBusy(id); setError("");
+    try { await api(`/api/api-hub/secrets/GITHUB_TOKEN/automation/${encodeURIComponent(id)}/revoke`, { method: "POST" }); await load(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível revogar."); }
+    finally { setBusy(null); }
+  }
+  const when = (value: string | null) => value ? new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "nunca";
+  return <div className="api-hub-github-auto">
+    <strong><Cable size={14} /> Envio automático do código</strong>
+    {keys === null ? <small>Carregando…</small> : keys.length ? keys.map((item) => <div key={item.id} className="api-hub-github-auto-row">
+      <span><b>{item.label}</b><small>Ativa desde {when(item.createdAt)} · último envio {when(item.lastUsedAt)} · {item.useCount} uso(s)</small></span>
+      <button type="button" className="api-hub-icon-button danger" disabled={busy === item.id} onClick={() => void revoke(item.id)} aria-label={`Revogar a chave de ${item.label}`} title="Revogar: o próximo envio desta máquina é recusado">{busy === item.id ? <LoaderCircle className="spin" size={14} /> : <XCircle size={14} />}</button>
+    </div>) : <small>Nenhuma máquina autorizada. O comando npm run push:github fica recusado até uma chave ser criada.</small>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </div>;
 }
 
 function SecretCard({ secret, onSave, onDelete, busy }: {
@@ -860,7 +915,7 @@ function SecretCard({ secret, onSave, onDelete, busy }: {
   return <form className={`api-hub-secret-card tone-${statusTone} ${secret.critical ? "critical" : ""}`} onSubmit={submit}>
     <header className="api-hub-secret-top">
       <div className="api-hub-secret-top-main">
-        <div className="api-hub-secret-top-icon"><KeyRound size={18} /></div>
+        <div className="api-hub-secret-top-icon">{(() => { const Icon = integrationIcon(secret.integration ?? ""); return <Icon size={20} />; })()}</div>
         <div className="api-hub-secret-top-text">
           <strong>{secret.label}</strong>
           <code title={secret.name}>{secret.name}</code>
@@ -876,6 +931,8 @@ function SecretCard({ secret, onSave, onDelete, busy }: {
     {secret.whereToGet && <p className="api-hub-secret-where-line"><ShieldCheck size={13} /> <span>{secret.whereToGet}</span></p>}
 
     {secret.guide && <SecretGuide guide={secret.guide} editable={secret.editable} />}
+    {secret.name === "GITHUB_TOKEN" && secret.configured && <GitHubTest />}
+    {secret.name === "GITHUB_TOKEN" && <GitHubAutomation />}
 
     {secret.configured && <div className="api-hub-secret-current">
       <div className="api-hub-secret-current-value">

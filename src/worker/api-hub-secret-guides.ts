@@ -47,6 +47,13 @@ const GUIDES: Record<string, ApiHubSecretGuide> = {
     verify: "Dispare um e-mail de teste (redefinição de senha) e veja o remetente.",
     risk: "Domínio não verificado faz o Resend recusar o envio.",
   },
+  GITHUB_TOKEN: {
+    link: { label: "Criar token no GitHub", url: "https://github.com/settings/personal-access-tokens/new" },
+    format: "Começa com github_pat_ (fine-grained). Sem espaços.",
+    steps: ["Entre no GitHub com a conta dona do repositório do sistema.", "Abra Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.", "Em Repository access escolha Only select repositories e marque o repositório do sistema.", "Em Permissions → Repository permissions marque Contents: Read and write (Metadata fica em Read-only).", "Defina a validade, gere, copie o token (ele só aparece uma vez) e cole aqui."],
+    verify: "Depois de salvar, clique em Testar acesso no cartão: deve aparecer o repositório com permissão de escrita.",
+    risk: "Token vencido ou sem permissão de escrita no repositório não serve para enviar o código.",
+  },
   OPENAI_API_KEY: {
     link: { label: "Abrir as chaves da OpenAI", url: "https://platform.openai.com/api-keys" }, format: "Começa com sk- seguido de letras e números.",
     steps: ["Entre em platform.openai.com com a conta do escritório.", "Abra API keys e clique em Create new secret key.", "Copie a chave (só aparece uma vez) e cole aqui. A cobrança vem do crédito da conta OpenAI."],

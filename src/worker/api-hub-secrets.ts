@@ -79,6 +79,16 @@ export const SECRET_DEFINITIONS: Record<string, ApiHubSecretDefinition> = {
     whereToGet: "Você define — é uma senha longa aleatória. Coloque o mesmo valor em app.z-api.io → Webhooks → campo de verificação.",
     usedFor: "Validar que os eventos recebidos em /api/webhooks/zapi vieram mesmo da Z-API. Instâncias adicionais já usam chave individual gerada no cadastro.",
   },
+  GITHUB_TOKEN: {
+    integration: "GitHub",
+    label: "Token de acesso (repositório do sistema)",
+    description: "Token pessoal fine-grained do GitHub com acesso ao repositório do sistema.",
+    critical: false,
+    editable: true,
+    showWhenMissing: true,
+    whereToGet: "github.com → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token",
+    usedFor: "Conferir pelo API Hub se o token abre o repositório do sistema com permissão de escrita (botão Testar acesso).",
+  },
   RESEND_API_KEY: {
     integration: "Resend",
     label: "API Key",

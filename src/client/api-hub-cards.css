@@ -1,0 +1,93 @@
+/* API Hub — topo, categorias e cartões no mesmo padrão dos cards de usuários (claro/escuro, Montserrat). Vem por último e vence as regras antigas. */
+:root[data-theme] .api-hub-page { --ah-gold: var(--theme-accent); --ah-ok: #2f9e5b; --ah-warn: #d49a2a; --ah-bad: #d64545; --ah-line: var(--theme-border); }
+
+/* Topo (hero) */
+:root[data-theme] .api-hub-page .api-hub-heading { position: relative; display: flex !important; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; padding: 28px 30px !important; overflow: hidden; border: 1px solid var(--ah-line) !important; border-radius: 24px !important; background: radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--ah-gold) 22%, transparent), transparent 45%), linear-gradient(135deg, color-mix(in srgb, var(--ah-gold) 10%, transparent), transparent 60%), var(--theme-surface) !important; box-shadow: 0 22px 46px -34px #000 !important; }
+:root[data-theme] .api-hub-page .api-hub-hero-main { display: flex; align-items: flex-start; gap: 18px; min-width: 0; flex: 1 1 520px; }
+:root[data-theme] .api-hub-page .api-hub-hero-icon { display: grid; place-items: center; flex: none; width: 62px; height: 62px; border-radius: 18px; background: linear-gradient(135deg, #f0cf86, #c9972f); color: #2b1f08; box-shadow: 0 14px 28px -16px #c9972f; }
+:root[data-theme] .api-hub-page .api-hub-hero-main h1 { margin: 4px 0 6px !important; color: var(--theme-text-strong) !important; font-size: 34px !important; font-weight: 700 !important; letter-spacing: -.025em; }
+:root[data-theme] .api-hub-page .api-hub-hero-main p { max-width: 64ch; margin: 0 !important; color: var(--theme-text-muted) !important; font-size: 13.5px; line-height: 1.6; }
+:root[data-theme] .api-hub-page .api-hub-hero-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+:root[data-theme] .api-hub-page .api-hub-hero-stats span { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid var(--ah-line); border-radius: 999px; background: var(--theme-surface-soft); color: var(--theme-text-muted); font-size: 12px; font-weight: 600; }
+:root[data-theme] .api-hub-page .api-hub-hero-stats b { color: var(--theme-text-strong); font-weight: 800; }
+:root[data-theme] .api-hub-page .api-hub-hero-stats span.ok svg { color: var(--ah-ok); } :root[data-theme] .api-hub-page .api-hub-hero-stats span.warn svg { color: var(--ah-warn); }
+:root[data-theme] .api-hub-page .api-hub-hero-stats span.warn { border-color: color-mix(in srgb, var(--ah-warn) 45%, transparent); }
+:root[data-theme] .api-hub-page .api-hub-heading .heading-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* Categorias de secrets */
+:root[data-theme] .api-hub-page .api-hub-cats { display: grid !important; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)) !important; gap: 10px !important; }
+:root[data-theme] .api-hub-page .api-hub-cat { position: relative; display: flex !important; align-items: center; gap: 12px; min-height: 72px; padding: 12px 14px !important; overflow: hidden; border: 1px solid var(--ah-line) !important; border-radius: 16px !important; background: linear-gradient(150deg, color-mix(in srgb, var(--ah-gold) 6%, transparent), transparent 60%), var(--theme-surface-soft) !important; color: var(--theme-text) !important; text-align: left; transition: transform .15s, box-shadow .15s, border-color .15s; }
+:root[data-theme] .api-hub-page .api-hub-cat:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--ah-gold) 60%, transparent) !important; box-shadow: 0 14px 30px -24px var(--ah-gold); }
+:root[data-theme] .api-hub-page .api-hub-cat.active { border-color: var(--ah-gold) !important; background: linear-gradient(150deg, color-mix(in srgb, var(--ah-gold) 20%, transparent), transparent 75%), var(--theme-surface-raised, var(--theme-surface)) !important; box-shadow: 0 0 0 2px color-mix(in srgb, var(--ah-gold) 35%, transparent); }
+:root[data-theme] .api-hub-page .api-hub-cat-icon { display: grid !important; place-items: center; flex: none; width: 42px !important; height: 42px !important; border-radius: 13px !important; background: linear-gradient(135deg, #f0cf86, #c9972f) !important; color: #2b1f08 !important; box-shadow: 0 8px 18px -12px #c9972f; }
+:root[data-theme] .api-hub-page .api-hub-cat-text { display: grid; gap: 2px; min-width: 0; }
+:root[data-theme] .api-hub-page .api-hub-cat-text strong { overflow: hidden; color: var(--theme-text-strong) !important; font-size: 13px !important; font-weight: 800 !important; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-theme] .api-hub-page .api-hub-cat-text small { color: var(--theme-text-muted) !important; font-size: 11px !important; }
+:root[data-theme] .api-hub-page .api-hub-cat-count { margin-left: auto; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--ah-warn) 22%, transparent) !important; color: var(--ah-warn) !important; font-size: 11px; font-style: normal; font-weight: 800; }
+:root[data-theme] .api-hub-page .api-hub-cat-ok { margin-left: auto; color: var(--ah-ok) !important; }
+
+/* Cabeçalho de cada integração */
+:root[data-theme] .api-hub-page .api-hub-secret-section { display: grid; gap: 14px; }
+:root[data-theme] .api-hub-page .api-hub-secret-section-heading { display: flex !important; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px !important; border: 1px solid var(--ah-line) !important; border-left: 4px solid var(--ah-gold) !important; border-radius: 16px !important; background: linear-gradient(135deg, color-mix(in srgb, var(--ah-gold) 10%, transparent), transparent 60%), var(--theme-surface-soft) !important; }
+:root[data-theme] .api-hub-page .api-hub-secret-section-heading h3 { margin: 0 0 3px !important; color: var(--theme-text-strong) !important; font-size: 16px !important; font-weight: 800 !important; }
+:root[data-theme] .api-hub-page .api-hub-secret-section-heading small { color: var(--theme-text-muted) !important; font-size: 12px !important; }
+
+/* Cartões (secrets, integrações, Claude, instâncias) — padrão dos cards de usuários */
+:root[data-theme] .api-hub-page .api-hub-secret-grid { display: grid !important; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)) !important; gap: 14px !important; }
+:root[data-theme] .api-hub-page .api-hub-secret-card { position: relative; display: grid !important; align-content: start; gap: 12px !important; padding: 18px !important; border: 1px solid var(--ah-line) !important; border-left: 4px solid var(--ah-tone, var(--ah-gold)) !important; border-radius: 18px !important; background: linear-gradient(150deg, color-mix(in srgb, var(--ah-tone, var(--ah-gold)) 8%, transparent), transparent 55%), var(--theme-surface-soft) !important; color: var(--theme-text) !important; box-shadow: none !important; transition: transform .15s, box-shadow .15s, border-color .15s; }
+:root[data-theme] .api-hub-page .api-hub-secret-card:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--ah-tone, var(--ah-gold)) 55%, var(--ah-line)) !important; box-shadow: 0 16px 34px -24px var(--ah-tone, var(--ah-gold)) !important; }
+:root[data-theme] .api-hub-page .api-hub-secret-card.tone-ok { --ah-tone: var(--ah-ok); }
+:root[data-theme] .api-hub-page .api-hub-secret-card.tone-fallback { --ah-tone: var(--ah-gold); }
+:root[data-theme] .api-hub-page .api-hub-secret-card.tone-missing { --ah-tone: var(--ah-warn); }
+:root[data-theme] .api-hub-page .api-hub-secret-top { display: flex !important; align-items: flex-start; justify-content: space-between; gap: 12px; }
+:root[data-theme] .api-hub-page .api-hub-secret-top-main { display: flex !important; align-items: center; gap: 14px; min-width: 0; }
+:root[data-theme] .api-hub-page .api-hub-secret-top-icon { display: grid !important; place-items: center; flex: none; width: 52px !important; height: 52px !important; border-radius: 15px !important; background: linear-gradient(135deg, #f0cf86, #c9972f) !important; color: #2b1f08 !important; box-shadow: 0 10px 22px -14px #c9972f; }
+:root[data-theme] .api-hub-page .api-hub-secret-top-text { display: grid; gap: 4px; min-width: 0; }
+:root[data-theme] .api-hub-page .api-hub-secret-top-text strong { color: var(--theme-text-strong) !important; font-size: 15px !important; font-weight: 800 !important; line-height: 1.3; }
+:root[data-theme] .api-hub-page .api-hub-secret-top-text code { width: fit-content; max-width: 100%; overflow: hidden; padding: 2px 8px; border: 1px solid var(--ah-line); border-radius: 8px; background: var(--theme-surface); color: var(--theme-text-muted) !important; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-theme] .api-hub-page .api-hub-secret-top-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+:root[data-theme] .api-hub-page .api-hub-secret-status-pill { display: inline-flex !important; align-items: center; gap: 5px; padding: 4px 10px !important; border: 1px solid color-mix(in srgb, var(--ah-tone, var(--ah-gold)) 45%, transparent) !important; border-radius: 999px !important; background: color-mix(in srgb, var(--ah-tone, var(--ah-gold)) 14%, transparent) !important; color: var(--ah-tone, var(--ah-gold)) !important; font-size: 11px !important; font-weight: 800 !important; white-space: nowrap; }
+:root[data-theme] .api-hub-page .api-hub-secret-status-pill.ok { --ah-tone: var(--ah-ok); } :root[data-theme] .api-hub-page .api-hub-secret-status-pill.missing { --ah-tone: var(--ah-warn); } :root[data-theme] .api-hub-page .api-hub-secret-status-pill.fallback { --ah-tone: var(--ah-gold); }
+:root[data-theme] .api-hub-page .api-hub-tag.critical { padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--ah-bad) 14%, transparent) !important; color: var(--ah-bad) !important; font-size: 10.5px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+:root[data-theme] .api-hub-page .api-hub-secret-what { margin: 0 !important; padding: 12px 14px !important; border: 1px solid var(--ah-line) !important; border-radius: 14px !important; background: var(--theme-surface) !important; color: var(--theme-text) !important; font-size: 12.5px !important; line-height: 1.55; }
+:root[data-theme] .api-hub-page .api-hub-secret-where-line { display: flex !important; align-items: flex-start; gap: 8px; margin: 0 !important; color: var(--theme-text-muted) !important; font-size: 12px !important; line-height: 1.5; }
+:root[data-theme] .api-hub-page .api-hub-secret-where-line svg { flex: none; margin-top: 2px; color: var(--ah-gold); }
+:root[data-theme] .api-hub-page .api-hub-secret-current { display: flex !important; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px !important; border: 1px dashed var(--theme-border-strong) !important; border-radius: 13px !important; background: var(--theme-surface) !important; }
+:root[data-theme] .api-hub-page .api-hub-secret-current-value { display: grid; gap: 2px; min-width: 0; }
+:root[data-theme] .api-hub-page .api-hub-secret-current-value small { color: var(--theme-text-muted) !important; font-size: 10px !important; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+:root[data-theme] .api-hub-page .api-hub-secret-current-value code { overflow: hidden; color: var(--theme-text-strong) !important; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-theme] .api-hub-page .api-hub-icon-button { display: grid !important; place-items: center; width: 38px !important; height: 38px !important; border: 1px solid var(--ah-line) !important; border-radius: 11px !important; background: var(--theme-control) !important; color: var(--theme-text) !important; }
+:root[data-theme] .api-hub-page .api-hub-icon-button:hover:not(:disabled) { border-color: var(--ah-gold) !important; color: var(--ah-gold) !important; }
+:root[data-theme] .api-hub-page .api-hub-icon-button.danger:hover:not(:disabled) { border-color: var(--ah-bad) !important; color: var(--ah-bad) !important; }
+:root[data-theme] .api-hub-page .api-hub-secret-editor-collapsed, :root[data-theme] .api-hub-page .api-hub-secret-editor-actions { display: flex !important; align-items: center; gap: 8px; }
+:root[data-theme] .api-hub-page .api-hub-secret-editor-collapsed .outline, :root[data-theme] .api-hub-page .api-hub-secret-editor .outline { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 7px; min-height: 40px; border: 1px solid color-mix(in srgb, var(--ah-gold) 55%, transparent) !important; border-radius: 12px !important; background: color-mix(in srgb, var(--ah-gold) 12%, transparent) !important; color: var(--theme-text-strong) !important; font-weight: 800 !important; }
+:root[data-theme] .api-hub-page .api-hub-secret-editor-collapsed .outline:hover { background: linear-gradient(135deg, #f0cf86, #c9972f) !important; color: #2b1f08 !important; }
+:root[data-theme] .api-hub-page .api-hub-secret-editor .primary { min-height: 40px; border-radius: 12px !important; }
+:root[data-theme] .api-hub-page .api-hub-secret-input { display: flex !important; align-items: center; border: 1px solid var(--theme-border-strong) !important; border-radius: 12px !important; background: var(--theme-control) !important; overflow: hidden; }
+:root[data-theme] .api-hub-page .api-hub-secret-input input { flex: 1; min-height: 42px; border: 0 !important; background: transparent !important; color: var(--theme-text) !important; }
+
+/* Teste do GitHub */
+:root[data-theme] .api-hub-page .api-hub-github-test { display: grid; gap: 8px; }
+:root[data-theme] .api-hub-page .api-hub-github-test > button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; border-radius: 12px !important; }
+:root[data-theme] .api-hub-page .api-hub-github-test > div { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--theme-surface); color: var(--theme-text); font-size: 12.5px; line-height: 1.5; }
+:root[data-theme] .api-hub-page .api-hub-github-test.ok > div { border: 1px solid color-mix(in srgb, var(--ah-ok) 45%, transparent); } :root[data-theme] .api-hub-page .api-hub-github-test.ok > div svg { flex: none; margin-top: 2px; color: var(--ah-ok); }
+:root[data-theme] .api-hub-page .api-hub-github-test.bad > div { border: 1px solid color-mix(in srgb, var(--ah-bad) 45%, transparent); } :root[data-theme] .api-hub-page .api-hub-github-test.bad > div svg { flex: none; margin-top: 2px; color: var(--ah-bad); }
+:root[data-theme] .api-hub-page .api-hub-github-test b { color: var(--theme-text-strong); }
+
+@media (max-width: 560px) {
+  :root[data-theme] .api-hub-page .api-hub-heading { padding: 20px 18px !important; }
+  :root[data-theme] .api-hub-page .api-hub-hero-main { flex-direction: column; }
+  :root[data-theme] .api-hub-page .api-hub-hero-main h1 { font-size: 28px !important; }
+  :root[data-theme] .api-hub-page .api-hub-secret-top { flex-direction: column; }
+  :root[data-theme] .api-hub-page .api-hub-secret-top-tags { justify-content: flex-start; }
+}
+
+/* Envio automático ao GitHub */
+:root[data-theme] .api-hub-page .api-hub-github-auto { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--ah-line); border-radius: 14px; background: var(--theme-surface); }
+:root[data-theme] .api-hub-page .api-hub-github-auto > strong { display: flex; align-items: center; gap: 7px; color: var(--theme-text-strong); font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+:root[data-theme] .api-hub-page .api-hub-github-auto > strong svg { color: var(--ah-gold); }
+:root[data-theme] .api-hub-page .api-hub-github-auto > small { color: var(--theme-text-muted); font-size: 12px; line-height: 1.5; }
+:root[data-theme] .api-hub-page .api-hub-github-auto-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--ah-ok) 8%, transparent); }
+:root[data-theme] .api-hub-page .api-hub-github-auto-row span { display: grid; gap: 2px; min-width: 0; }
+:root[data-theme] .api-hub-page .api-hub-github-auto-row b { color: var(--theme-text-strong); font-size: 12.5px; }
+:root[data-theme] .api-hub-page .api-hub-github-auto-row small { color: var(--theme-text-muted); font-size: 11.5px; }

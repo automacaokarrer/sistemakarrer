@@ -52,3 +52,33 @@ test("API Hub: cards de secrets alinhados (botões na mesma linha, rodapé na me
     await page.locator(".api-hub-secret-grid").first().screenshot({ path: `tmp/api-hub-cards-${process.env.UI_THEME ?? "dark"}.png` });
   }
 });
+
+test("API Hub: cartão do GitHub testa o acesso ao repositório e o topo mostra os números", async ({ page }, info) => {
+  await page.addInitScript((value) => { try { localStorage.setItem("karrer.theme", value); } catch { /* ignore */ } }, process.env.UI_THEME ?? "dark");
+  await page.routeWebSocket(/\/api\/team-chat\/ws$/, () => undefined);
+  const user = { id: "admin-1", name: "Ana Karrer", email: "ana@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Adm", permissions: { chat: true, leads: true, clients: true, settings: true } };
+  const github = { ...secret("GITHUB_TOKEN", "Token de acesso (repositório do sistema)"), integration: "GitHub", maskedValue: "github_pat_•••••••1a2b", usedFor: "Conferir pelo API Hub se o token abre o repositório." };
+  let tested = 0;
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    let body: unknown = { ok: true };
+    if (url.pathname === "/api/auth/status") body = { setupRequired: false, user, features: {} };
+    else if (url.pathname === "/api/api-hub/summary") body = { instances: [], metrics: { total: 120, success: 118, errors: 2 }, events: [], secrets: [...secrets, github] };
+    else if (url.pathname === "/api/api-hub/secrets/GITHUB_TOKEN/test") { tested += 1; body = { ok: true, login: "automacaokarrer", repository: "automacaokarrer/sistemakarrer", private: true, defaultBranch: "main", canPush: true, reason: null }; }
+    else if (url.pathname === "/api/team-chat/summary") body = { members: [], unreadCount: 0, mentionCount: 0 };
+    else if (url.pathname === "/api/conversations") body = { conversations: [], hasMore: false, nextCursor: null };
+    else if (url.pathname === "/api/contacts") body = { contacts: [] };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.goto("/?view=api-hub");
+  await expect(page.locator(".api-hub-hero-stats")).toContainText("4/5 secrets prontos");
+  await expect(page.locator(".api-hub-hero-stats")).toContainText("120 eventos");
+  await page.locator(".api-hub-tabs").getByRole("button", { name: "Secrets" }).click();
+  await page.locator(".api-hub-cat", { hasText: "GitHub" }).click();
+  const card = page.locator(".api-hub-secret-card", { hasText: "GITHUB_TOKEN" });
+  await expect(card).toBeVisible();
+  await card.getByRole("button", { name: "Testar acesso ao repositório" }).click();
+  await expect(card.locator(".api-hub-github-test")).toContainText("Acesso de escrita a automacaokarrer/sistemakarrer");
+  expect(tested).toBe(1);
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/ah-github-${info.project.name}-${process.env.UI_THEME ?? "dark"}.png`, fullPage: true });
+});

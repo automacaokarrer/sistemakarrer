@@ -18,7 +18,9 @@
     "db:migrate:remote": "wrangler d1 migrations apply karrer-atendimento-db --remote",
     "test": "vitest run",
     "check": "tsc -b --pretty false && vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "push:github": "node scripts/git-push.mjs",
+    "automation:key": "node scripts/automation-key.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",

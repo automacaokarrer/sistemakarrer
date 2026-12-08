@@ -139,6 +139,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && accessorySubmission) return createAccessorySubmission(request, env, accessorySubmission[1] ? decodeURIComponent(accessorySubmission[1]) : "");
   if (method === "POST" && accessoryFileUpload) return uploadAccessoryFile(request, env, accessoryFileUpload[1] ? decodeURIComponent(accessoryFileUpload[1]) : "", ctx);
 
+  // Comando npm run push:github deste computador: autentica com a chave da máquina (não com sessão) e recebe só o GITHUB_TOKEN.
+  if (method === "POST" && pathname === "/api/automation/github-token") return (await import("./automation-keys")).automationGitHubToken(request, env);
   const user = await requireUser(request, env);
   if (method === "GET" && pathname === "/api/mcp/connections") {
     const origin = appOrigin(env, request);
@@ -300,6 +302,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   }
   if (method === "POST" && pathname === "/api/api-hub/secrets") return saveApiHubSecret(request, env, user);
   if (method === "POST" && pathname === "/api/api-hub/secrets/import-env") return importApiHubEnvSecrets(env, user);
+  if (method === "POST" && pathname === "/api/api-hub/secrets/GITHUB_TOKEN/test") return (await import("./api-hub-github")).testGitHubToken(env);
+  if (method === "GET" && pathname === "/api/api-hub/secrets/GITHUB_TOKEN/automation") return (await import("./automation-keys")).automationGitHubStatus(env);
+  const automationRevoke = routeMatch(pathname, /^\/api\/api-hub\/secrets\/GITHUB_TOKEN\/automation\/([^/]+)\/revoke$/);
+  if (method === "POST" && automationRevoke) { requireOwner(user); return (await import("./automation-keys")).revokeAutomationKey(env, user, decodeURIComponent(automationRevoke[1])); }
   const apiHubSecretReveal = routeMatch(pathname, /^\/api\/api-hub\/secrets\/([^/]+)\/reveal$/);
   if (method === "POST" && apiHubSecretReveal) return revealApiHubSecret(env, user, decodeURIComponent(apiHubSecretReveal[1]));
   const apiHubSecret = routeMatch(pathname, /^\/api\/api-hub\/secrets\/([^/]+)$/);
