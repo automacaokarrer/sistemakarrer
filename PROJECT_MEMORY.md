@@ -1,3 +1,9 @@
+## 8/12/2026 (encerramento) — Estado ao fim do dia
+
+Produção: versão 7602b973; D1 com migrations até 0108 (nenhuma pendente); árvore limpa; commits só locais no branch juridico-protocolo (push ao GitHub segue pendente).
+Entregue no dia: (1) interruptor por página (Contratos, Controladoria, Agentes; 0107) e central do administrador premium só para o principal (convidar, reenviar convite, ativar, função, excluir); (2) "Ver todas as intimações" por usuário (0108) — desligado = só intimações com tarefa; Alyssonn ligado; Andrezza, Cellyne, Kathllen e Rodrigo desligados; (3) API Hub por módulo (todos com "conexoes"; revelar secret só o principal); (4) Saúde da Z-API em português com últimas chamadas; (5) página Clientes premium com números/gráficos que filtram, funil por etapa e origem; (6) aviso flutuante "Configurações salvas".
+Pendências para retomar: ligar "Ver todas" de Rodrigo e Andrezza durante a viagem da Dra. Karine (e desligar na volta); push ao GitHub; Dra. Karine ativar regras de prazo; dano moral variável na inicial; responsável conferir um Word gerado; observar o teste e2e "central: cobertura" (falhou uma vez por rolagem, passa sozinho). O responsável vai indicar a próxima melhoria.
+
 ## 8/12/2026 (3) — Página Clientes premium + aviso "Configurações salvas" (PUBLICADO: versão 7602b973)
 
 Pedido: página Clientes mais premium e funcional; cards da equipe sem contraste (brancos no escuro, nome invisível); números e gráficos devem filtrar a lista e atualizar sozinhos; aviso verde ao salvar na central de usuários.
