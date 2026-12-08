@@ -379,15 +379,15 @@ test("painel principal abre todos os módulos autorizados", async ({ page }, tes
   await expect(userDialog.getByText("@joaolima", { exact: true })).toBeVisible();
   await expect(page.getByText("As permissões só podem ser alteradas por você, administrador mestre.")).toBeVisible();
   const chatPermission = userDialog.getByRole("checkbox", { name: "Permissão Chat de atendimento de João Lima" });
-  const clientsPermission = userDialog.getByRole("checkbox", { name: "Permissão Clientes de João Lima" });
+  const clientsPermission = userDialog.getByRole("checkbox", { name: "Permissão Cadastro de clientes de João Lima" });
   await expect(chatPermission).toBeChecked();
   await expect(clientsPermission).toBeChecked();
   await clientsPermission.locator("..").click();
   await userDialog.getByRole("button", { name: "Salvar permissões" }).click();
   await expect(page.getByText("Permissões de João Lima atualizadas no banco.")).toBeVisible();
   await expect(clientsPermission).not.toBeChecked();
-  await page.getByRole("button", { name: "Fechar" }).click();
-  const roleSelect = page.getByRole("combobox", { name: "Função de João Lima" });
+  // A função agora se troca na central do usuário (modal), junto com ativar, convite e excluir.
+  const roleSelect = userDialog.getByRole("combobox", { name: "Função de João Lima" });
   await expect(roleSelect).toHaveValue("attendant");
   await roleSelect.selectOption("manager");
   await expect(roleSelect).toHaveValue("manager");
@@ -409,7 +409,7 @@ test("configurações mantêm contraste e navegação nos dois temas", async ({ 
   await page.getByRole("button", { name: "Fechar" }).click();
   await page.getByRole("button", { name: "Ver informações de João Lima" }).click();
   const permissionsDialog = page.getByRole("dialog", { name: "Informações do usuário" });
-  const clientsPermission = permissionsDialog.getByRole("checkbox", { name: "Permissão Clientes de João Lima" });
+  const clientsPermission = permissionsDialog.getByRole("checkbox", { name: "Permissão Cadastro de clientes de João Lima" });
   await expect(clientsPermission).toBeChecked();
   await clientsPermission.locator("..").click();
   await permissionsDialog.getByRole("button", { name: "Salvar permissões" }).click();

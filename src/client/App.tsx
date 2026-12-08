@@ -38,7 +38,6 @@ import {
   ListTodo,
   List,
   LayoutGrid,
-  Mail,
   MapPin,
   MessageCircle,
   MessageSquare,
@@ -70,6 +69,7 @@ import {
 } from "lucide-react";
 import React, { ClipboardEvent, DragEvent, FocusEvent, FormEvent, forwardRef, Fragment, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { lazyPage, PageBoundary } from "./lazy-page";
+import { KeyRound as UmKey, Send as UmSend, ShieldCheck as UmShield, UserPlus as UmUserPlus } from "lucide-react";
 import { createPortal } from "react-dom";
 import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, initials, NETWORK_ERROR } from "./api";
 import { dayLabel, withinLoaded } from "./chat-timeline";
@@ -122,16 +122,18 @@ const dashboardViews = new Set<View>(["welcome", "chat", "leads", "contracts", "
 function canAccessDashboardView(view: View, user: User): boolean {
   if (view === "welcome") return true;
   if (view === "chat") return user.permissions.chat;
-  if (view === "leads" || view === "contracts") return user.permissions.leads;
-  // Agentes liberados para todo o escritório: a conta do Claude é compartilhada e o limite mensal vale para todos.
-  if (view === "agents") return true;
+  if (view === "leads") return user.permissions.leads;
+  if (view === "contracts") return user.permissions.contracts || user.role === "admin";
+  // Agentes: interruptor próprio; a conta do Claude é compartilhada e o limite mensal vale para todos.
+  if (view === "agents") return user.permissions.agents || user.role === "admin";
   if (view === "clients") return user.permissions.clients;
   if (view === "processes") return user.permissions.processes || user.role === "admin";
   if (view === "accessory") return user.permissions.accessory || user.role === "admin";
   if (view === "drive") return user.permissions.drive || user.role === "admin";
   if (view === "calendar") return user.permissions.agenda || user.role === "admin";
   if (view === "tasks") return user.permissions.tasks || user.role === "admin";
-  if (view === "publications" || view === "controladoria") return user.permissions.publications || user.role === "admin";
+  if (view === "publications") return user.permissions.publications || user.role === "admin";
+  if (view === "controladoria") return user.permissions.controladoria || user.role === "admin";
   if (view === "legal") return user.permissions.legal || user.role === "admin";
   // API Hub: o principal vê tudo; a equipe do atendimento vê só os números para reconectar. Configurações e Atividade: só o principal.
   if (view === "api-hub") return Boolean(user.isOwner) || user.role === "admin" || user.role === "manager" || user.permissions.chat || user.permissions.leads;
@@ -844,7 +846,7 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
     { id: "welcome", label: "Bem-vindo", icon: Sparkles, allowed: true },
     { id: "chat", label: "Chat de atendimento", icon: MessageCircle, allowed: user.permissions.chat },
     { id: "leads", label: "Clientes", icon: Users, allowed: user.permissions.leads },
-    { id: "contracts", label: "Contratos", icon: FileSignature, allowed: user.permissions.leads },
+    { id: "contracts", label: "Contratos", icon: FileSignature, allowed: user.permissions.contracts || user.role === "admin" },
     { id: "clients", label: "Clientes", icon: Users, allowed: user.permissions.clients && !user.permissions.leads },
     { id: "processes", label: "Processos", icon: BriefcaseBusiness, allowed: user.permissions.processes || user.role === "admin" },
     { id: "accessory", label: "Processos Assessoria", icon: FileText, allowed: user.permissions.accessory || user.role === "admin" },
@@ -852,9 +854,9 @@ function Sidebar({ view, user, unread, teamUnread, teamMentions, teamChatOpen, o
     { id: "calendar", label: "Agenda", icon: CalendarDays, allowed: user.permissions.agenda || user.role === "admin" },
     { id: "tasks", label: "Tarefas", icon: ListTodo, allowed: user.permissions.tasks || user.role === "admin" },
     { id: "publications", label: "Intimações", icon: Gavel, allowed: user.permissions.publications || user.role === "admin" },
-    { id: "controladoria", label: "Controladoria", icon: ClipboardCheck, allowed: user.permissions.publications || user.role === "admin" },
+    { id: "controladoria", label: "Controladoria", icon: ClipboardCheck, allowed: user.permissions.controladoria || user.role === "admin" },
     { id: "legal", label: "Jurídico", icon: Scale, allowed: user.permissions.legal || user.role === "admin" },
-    { id: "agents", label: "Agentes", icon: Bot, allowed: true },
+    { id: "agents", label: "Agentes", icon: Bot, allowed: user.permissions.agents || user.role === "admin" },
   ];
   const items = allItems.filter((item) => item.allowed);
   return (
@@ -4582,26 +4584,33 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
   );
 }
 
-type SettingsModal = { kind: "password" | "delete" | "email" | "profile"; user?: ManagedUser } | null;
-const permissionCatalog: Array<{ key: keyof Permissions; label: string; description: string; protected?: boolean; group?: "operacao" | "juridico" | "administrativo" }> = [
-  { key: "chat", label: "Chat de atendimento", description: "Atendimento ao cliente e chat interno.", group: "operacao" },
-  { key: "leads", label: "Leads", description: "Pipeline de leads e encaminhamentos.", group: "operacao" },
-  { key: "clients", label: "Clientes", description: "Cadastro completo de clientes e documentos.", group: "operacao" },
+type SettingsModal = { kind: "password" | "delete" | "email" | "profile" | "invite" | "create"; user?: ManagedUser } | null;
+type PermissionGroup = "operacao" | "juridico" | "inteligencia" | "administrativo";
+const permissionCatalog: Array<{ key: keyof Permissions; label: string; description: string; protected?: boolean; group?: PermissionGroup }> = [
+  { key: "chat", label: "Chat de atendimento", description: "Atendimento ao cliente pelo WhatsApp.", group: "operacao" },
+  { key: "leads", label: "Clientes e leads", description: "Página Clientes: funil, fichas e encaminhamentos.", group: "operacao" },
+  { key: "clients", label: "Cadastro de clientes", description: "Dados e documentos do cliente (sem o funil).", group: "operacao" },
+  { key: "contracts", label: "Contratos", description: "Página Contratos: relatório e fichas de contrato.", group: "operacao" },
   { key: "agenda", label: "Agenda", description: "Calendário com prazos, eventos e compromissos.", group: "operacao" },
   { key: "tasks", label: "Tarefas", description: "Tarefas atribuídas e providências.", group: "operacao" },
   { key: "drive", label: "Google Drive", description: "Pastas e documentos sincronizados com o Drive.", group: "operacao" },
   { key: "processes", label: "Processos", description: "Ficha completa de processos judiciais e administrativos.", group: "juridico" },
-  { key: "publications", label: "Intimações", description: "Central de intimações e providências jurídicas.", group: "juridico" },
-  { key: "legal", label: "Jurídico", description: "Fila jurídica, encaminhamentos e histórico de peças.", group: "juridico" },
-  { key: "accessory", label: "Assessoria", description: "Entrada de documentos via assessorias parceiras.", group: "juridico" },
+  { key: "accessory", label: "Processos Assessoria", description: "Entrada de documentos via assessorias parceiras.", group: "juridico" },
+  { key: "publications", label: "Intimações", description: "Central de intimações e providências.", group: "juridico" },
+  { key: "controladoria", label: "Controladoria", description: "Prazos, caixas, fases e processos parados.", group: "juridico" },
+  { key: "legal", label: "Jurídico", description: "Fila jurídica, encaminhamentos e peças.", group: "juridico" },
+  { key: "agents", label: "Agentes", description: "Inicial e contestação geradas pelo Claude.", group: "inteligencia" },
   { key: "settings", label: "Configurações", description: "Gestão de equipe e dados administrativos.", protected: true, group: "administrativo" },
 ];
-const permissionGroupLabel: Record<"operacao" | "juridico" | "administrativo", string> = {
+const permissionGroupLabel: Record<PermissionGroup, string> = {
   operacao: "Operação do dia a dia",
   juridico: "Área jurídica",
+  inteligencia: "Inteligência",
   administrativo: "Administrativo",
 };
-const accessLabels = permissionCatalog.filter(({ key }) => ["chat", "leads", "clients", "publications"].includes(key));
+/** Páginas que o administrador principal liga e desliga (Configurações fica fora: é só dele). */
+const pagePermissions = permissionCatalog.filter((entry) => !entry.protected);
+function personInitials(name: string): string { return name.split(/\s+/).map((part) => part.replace(/[^\p{L}]/gu, "")).filter((part) => part.length > 2).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || (name[0]?.toUpperCase() ?? "?"); }
 
 const activityPageColumns: Array<{ key: ActivityPageKey; label: string }> = [
   { key: "chat", label: "Chat" }, { key: "leads", label: "Leads" }, { key: "lead", label: "Ficha" },
@@ -4702,7 +4711,8 @@ function accessRoleLabel(role: User["role"]): string {
 }
 
 function SettingsPage({ currentUser }: { currentUser: User }) {
-  const canManageUsers = currentUser.role === "admin";
+  // Só o administrador principal liga/desliga páginas, ativa, muda função, convida, reenvia convite e exclui.
+  const canManageUsers = Boolean(currentUser.isOwner);
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [maintenance, setMaintenance] = useState<MaintenanceState | null>(null);
   const [zapiHealth, setZapiHealth] = useState<ZApiHealth | null>(null);
@@ -4820,6 +4830,30 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
     finally { setBusy(false); }
   }
 
+  async function resendUserInvite() {
+    if (!modal?.user) return; setBusy(true); setError("");
+    try { await api(`/api/settings/users/${modal.user.id}/resend-invite`, { method: "POST" }); setNotice(`Convite reenviado para ${modal.user.email}.`); setModal(null); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível reenviar o convite."); }
+    finally { setBusy(false); }
+  }
+  async function createManagedUser(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const access = Object.fromEntries(pagePermissions.map(({ key }) => [key, form.get(`perm-${key}`) === "on"]));
+    setBusy(true); setError("");
+    try {
+      await api("/api/settings/users", { method: "POST", body: JSON.stringify({ name: String(form.get("name") ?? "").trim(), email: String(form.get("email") ?? "").trim(), permissions: access }) });
+      await loadUsers(); setModal(null); setNotice(`Convite enviado para ${String(form.get("email") ?? "").trim()}.`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível convidar o usuário."); }
+    finally { setBusy(false); }
+  }
+  async function updateFromModal(patch: { active?: boolean; role?: "manager" | "attendant" }) {
+    if (!modal?.user) return;
+    const target = modal.user;
+    await updateAccess(target, patch);
+    setModal({ kind: "profile", user: { ...target, active: patch.active ?? target.active, role: patch.role ?? target.role } });
+  }
   async function emailReset() {
     if (!modal?.user) return; setBusy(true); setError("");
     try { await api(`/api/settings/users/${modal.user.id}/send-password-reset`, { method: "POST" }); setModal(null); setNotice("Link de redefinição enviado por e-mail."); }
@@ -4864,16 +4898,55 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
       <div className={`zapi-health-stat${zapiHealth.last24h.timeouts > 0 ? " is-warning" : ""}`}><span className="zapi-health-stat-icon"><Clock3 size={15} /></span><div><strong>{zapiHealth.last24h.timeouts}</strong><span>timeouts</span></div></div>
     </div>{Object.keys(zapiHealth.byOperation).length > 0 && <div className="zapi-health-operations"><strong>Por operação</strong><div className="zapi-health-operation-grid">{Object.entries(zapiHealth.byOperation).map(([operation, metric]) => { const OpIcon = zapiOperationIcons[operation] ?? Send; return <div className="zapi-health-operation" key={operation}><span className="zapi-health-operation-icon"><OpIcon size={14} /></span><div className="zapi-health-operation-body"><strong>{zapiOperationLabels[operation] ?? operation.replace(/[_-]+/g, " ").replace(/^./, (letter) => letter.toUpperCase())}</strong><div className="zapi-health-operation-stats"><span className="zapi-chip">{metric.requests} chamadas</span><span className={`zapi-chip${metric.failures > 0 ? " is-danger" : ""}`}>{metric.failures} falhas</span><span className={`zapi-chip${metric.timeouts > 0 ? " is-warning" : ""}`}>{metric.timeouts} timeouts</span></div></div></div>; })}</div></div>}</> : <p className="zapi-health-empty">{zapiHealthError || "Carregando diagnóstico da integração..."}</p>}</div>
     <div className="card online-team"><header><div><span className="eyebrow">Presença agora</span><h2>Equipe online</h2></div><strong>{users.filter((user) => user.online).length}</strong></header><div className="online-team-list">{users.filter((user) => user.online).map((user) => <button type="button" key={user.id} onClick={() => open({ kind: "profile", user })}><Avatar name={user.name} imageUrl={user.avatarUrl} size="sm" online /><span><strong>{user.name}</strong><small>{user.professionalRole ?? "Equipe Karrer"}{user.instagram ? ` · ${user.instagram}` : ""}</small></span></button>)}{!users.some((user) => user.online) && <p>Nenhum usuário online neste momento.</p>}</div></div>
-    <div className="card users-card"><div className="users-card-head"><div><h2>Usuários e permissões</h2><p>{canManageUsers ? "Somente você, como administrador mestre, pode alterar funções e acessos. As mudanças são validadas pela API." : "Você está em modo de consulta. Somente o administrador mestre pode alterar funções e acessos."}</p></div></div>
-      <div className="users-table users-table-head"><span>Usuário</span><span>Status</span><span>Função</span>{accessLabels.map(({ key, label }) => <span key={key}>{label}</span>)}<span>Ações</span></div>
-      {users.map((user) => <div className={`users-table ${user.active ? "" : "disabled-user"}`} key={user.id}><button type="button" className="managed-person" onClick={() => open({ kind: "profile", user })} aria-label={`Ver informações de ${user.name}`}><Avatar name={user.name} imageUrl={user.avatarUrl} size="sm" /><span><strong>{user.name}{user.id === currentUser.id && <em>Você</em>}{!user.emailVerified && <em className="pending-verification">E-mail pendente</em>}</strong><small>{user.email}</small><small>{user.professionalRole ?? "Equipe Karrer"}{user.instagram ? ` · ${user.instagram}` : ""}</small></span></button><div className="presence-control"><span className={`presence-badge ${user.online ? "online" : ""}`}><i />{user.online ? "Online" : "Offline"}</span><Toggle checked={user.active} disabled={!canManageUsers || user.id === currentUser.id} label="Usuário ativo" onChange={(checked) => void updateAccess(user, { active: checked })} /></div><div className="role-control">{user.role === "admin" ? <span className="role-pill">Mestre</span> : <select aria-label={`Função de ${user.name}`} value={user.role} disabled={!canManageUsers || user.id === currentUser.id} onChange={(event) => void updateAccess(user, { role: event.target.value as "manager" | "attendant" })}><option value="attendant">Equipe</option><option value="manager">Subadministrador</option></select>}</div>{accessLabels.map(({ key }) => <div key={key}><Toggle checked={user.permissions[key]} disabled={!canManageUsers || user.id === currentUser.id || !user.active} label={`Acesso a ${key}`} onChange={() => void updateAccess(user, { permission: key })} /></div>)}<div className="user-actions"><button title="Enviar redefinição de senha" disabled={!canManageUsers || !user.emailVerified} onClick={() => open({ kind: "email", user })}><Mail size={16} /></button><button className="danger-icon" title="Excluir usuário" disabled={!canManageUsers || user.id === currentUser.id} onClick={() => open({ kind: "delete", user })}><Trash2 size={16} /></button></div></div>)}
+    <div className="card users-card um-central"><div className="um-head"><div><span className="eyebrow">Central do administrador</span><h2>Usuários e permissões</h2><p>{canManageUsers ? "Só você, administrador principal, liga e desliga páginas, ativa, muda a função, convida, reenvia convite e exclui. O bloqueio vale na hora no servidor; o menu da pessoa atualiza quando ela recarrega." : "Modo de consulta: só o administrador principal altera acessos."}</p></div>{canManageUsers && <button type="button" className="primary um-invite" onClick={() => open({ kind: "create" })}><UmUserPlus size={16} /> Convidar usuário</button>}</div>
+      <div className="um-grid">{users.map((user) => {
+        const master = user.role === "admin";
+        const self = user.id === currentUser.id;
+        const enabled = pagePermissions.filter(({ key }) => user.permissions[key]);
+        const percent = master ? 100 : Math.round((enabled.length / pagePermissions.length) * 100);
+        return <article className={`um-card${user.active ? "" : " is-off"}${master ? " is-master" : ""}`} key={user.id} data-user={user.email}>
+          <button type="button" className="um-photo" onClick={() => open({ kind: "profile", user })} aria-label={`Ver informações de ${user.name}`}>
+            {user.avatarUrl ? <img src={user.avatarUrl} alt={`Foto de ${user.name}`} loading="lazy" /> : <span>{personInitials(user.name)}</span>}
+            <i className={`um-dot${user.online ? " online" : ""}`} aria-hidden="true" />
+          </button>
+          <div className="um-info">
+            <div className="um-name"><strong>{user.name}</strong>{self && <em>Você</em>}{!user.emailVerified && <em className="pending">Convite pendente</em>}</div>
+            <small className="um-mail">{user.email}</small>
+            <small>{user.professionalRole ?? "Equipe Karrer"}{user.instagram ? ` · ${user.instagram}` : ""}</small>
+            <div className="um-badges"><span className={`um-role ${user.role}`}>{master ? "Mestre" : user.role === "manager" ? "Subadministrador" : "Equipe"}</span><span className={`um-presence${user.online ? " online" : ""}`}><i />{user.online ? "Online" : user.lastSeenAt ? `Visto ${formatLastSeen(user.lastSeenAt)}` : "Offline"}</span>{!user.active && <span className="um-off">Desativado</span>}</div>
+          </div>
+          <div className="um-pages">
+            <div className="um-pages-head"><span>Páginas liberadas</span><b>{master ? "Acesso total" : `${enabled.length} de ${pagePermissions.length}`}</b></div>
+            <div className="um-meter" aria-hidden="true"><i style={{ width: `${percent}%` }} /></div>
+            <div className="um-chips">{master ? <span className="all">Todas as páginas</span> : enabled.length ? <>{enabled.slice(0, 5).map(({ key, label }) => <span key={key}>{label}</span>)}{enabled.length > 5 && <span className="more">+{enabled.length - 5}</span>}</> : <span className="none">Nenhuma página</span>}</div>
+          </div>
+          <div className="um-actions">
+            <button type="button" className="um-manage" onClick={() => open({ kind: "profile", user })}><UmShield size={15} /> {canManageUsers && !master && !self ? "Gerenciar acesso" : "Ver acesso"}</button>
+            {!user.emailVerified
+              ? <button type="button" className="um-icon" title="Reenviar convite" aria-label={`Reenviar convite para ${user.name}`} disabled={!canManageUsers} onClick={() => open({ kind: "invite", user })}><UmSend size={15} /></button>
+              : <button type="button" className="um-icon" title="Enviar redefinição de senha" aria-label={`Enviar redefinição de senha para ${user.name}`} disabled={!canManageUsers || !user.active} onClick={() => open({ kind: "email", user })}><UmKey size={15} /></button>}
+            <button type="button" className="um-icon danger" title="Excluir usuário" aria-label={`Excluir ${user.name}`} disabled={!canManageUsers || self || master} onClick={() => open({ kind: "delete", user })}><Trash2 size={15} /></button>
+          </div>
+        </article>;
+      })}</div>
       {!users.length && <Empty text="Nenhum usuário cadastrado." />}
     </div>
 
     {modal?.kind === "password" && <Modal title="Alterar minha senha" subtitle="As outras sessões abertas serão encerradas." onClose={() => setModal(null)}><form className="modal-form" onSubmit={changeOwnPassword}><Field label="Senha atual" name="currentPassword" type="password" required /><Field label="Nova senha" name="newPassword" type="password" minLength={10} required /><Field label="Confirmar nova senha" name="confirmation" type="password" minLength={10} required />{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button type="button" className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Salvando..." : "Alterar senha"}</button></div></form></Modal>}
     {modal?.kind === "delete" && modal.user && <Modal title="Excluir usuário?" subtitle={`O acesso de ${modal.user.name} será removido permanentemente.`} tone="danger" onClose={() => setModal(null)}>{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="danger-button" disabled={busy} onClick={() => void removeUser()}>{busy ? "Excluindo..." : "Excluir usuário"}</button></div></Modal>}
+    {modal?.kind === "invite" && modal.user && <Modal title="Reenviar convite?" subtitle={`Um novo código de ativação vai para ${modal.user.email}. O código expira em 30 minutos.`} onClose={() => setModal(null)}>{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="primary" disabled={busy} onClick={() => void resendUserInvite()}>{busy ? "Enviando..." : "Reenviar convite"}</button></div></Modal>}
+    {modal?.kind === "create" && <Modal className="user-permissions-modal" title="Convidar usuário" subtitle="A pessoa recebe um e-mail para ativar o acesso e criar a senha." onClose={() => setModal(null)}><form className="modal-form um-create" onSubmit={(event) => void createManagedUser(event)}>
+      <div className="um-create-two"><Field label="Nome completo" name="name" required /><Field label="E-mail" name="email" type="email" required /></div>
+      <div className="user-permissions-list">{(["operacao", "juridico", "inteligencia"] as const).map((group) => <div className="user-permissions-group" key={group}><h4>{permissionGroupLabel[group]}</h4><div className="user-permissions-group-items">{pagePermissions.filter((entry) => entry.group === group).map(({ key, label, description }) => <label className="user-permission-item um-create-item" key={key}><div><strong>{label}</strong><small>{description}</small></div><input type="checkbox" name={`perm-${key}`} aria-label={`Liberar ${label}`} /></label>)}</div></div>)}</div>
+      {error && <p className="form-error">{error}</p>}
+      <div className="modal-actions"><button type="button" className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Enviando..." : "Enviar convite"}</button></div>
+    </form></Modal>}
     {modal?.kind === "email" && modal.user && <Modal title="Enviar redefinição?" subtitle={`Enviaremos um link seguro para ${modal.user.email}. O link expira em 30 minutos.`} onClose={() => setModal(null)}>{error && <p className="form-error">{error}</p>}<div className="modal-actions"><button className="outline" onClick={() => setModal(null)}>Cancelar</button><button className="primary" disabled={busy} onClick={() => void emailReset()}>{busy ? "Enviando..." : "Enviar e-mail"}</button></div></Modal>}
-    {modal?.kind === "profile" && modal.user && <Modal className="user-permissions-modal" title="Informações do usuário" subtitle="Perfil, presença e permissões do sistema." onClose={() => { setModal(null); setPermissionDraft(null); setProfileImage(null); }}><div className="user-profile-modal"><div className="user-profile-hero"><div className="user-profile-photo"><Avatar name={modal.user.name} imageUrl={modal.user.avatarUrl} online={modal.user.online} onClick={modal.user.avatarUrl ? () => setProfileImage({ url: modal.user!.avatarUrl!, alt: `Foto de ${modal.user!.name}` }) : undefined} />{modal.user.avatarUrl && <small>Clique para ampliar</small>}</div><div><h3>{modal.user.name}</h3><p>{modal.user.professionalRole ?? accessRoleLabel(modal.user.role)}</p><span className={`profile-state ${modal.user.online ? "online" : ""}`}><i />{modal.user.online ? "Online agora" : modal.user.lastSeenAt ? `Visto por último ${new Date(modal.user.lastSeenAt).toLocaleString("pt-BR")}` : "Offline"}</span></div></div><dl className="user-profile-details"><div><dt>E-mail</dt><dd>{modal.user.email}</dd></div><div><dt>Instagram</dt><dd>{modal.user.instagram || "Não informado"}</dd></div><div><dt>Tipo de acesso</dt><dd>{accessRoleLabel(modal.user.role)}</dd></div><div><dt>Conta</dt><dd>{modal.user.active ? "Ativa" : "Desativada"} · {modal.user.emailVerified ? "E-mail confirmado" : "E-mail pendente"}</dd></div><div><dt>Cadastrado em</dt><dd>{new Date(modal.user.createdAt).toLocaleString("pt-BR")}</dd></div></dl><div className="user-permissions-editor"><header><div><strong>Permissões do sistema</strong><small>Ative ou desative cada acesso para este usuário.</small></div><span className={`permission-mode ${canManageUsers && modal.user.id !== currentUser.id ? "editable" : "locked"}`}>{canManageUsers && modal.user.id !== currentUser.id ? "Edição protegida" : "Somente leitura"}</span></header><div className="user-permissions-list">{(["operacao", "juridico", "administrativo"] as const).map((group) => { const entries = permissionCatalog.filter((entry) => entry.group === group); if (!entries.length) return null; return <div className="user-permissions-group" key={group}><h4>{permissionGroupLabel[group]}</h4><div className="user-permissions-group-items">{entries.map(({ key, label, description, protected: isProtected }) => { const draft = permissionDraft ?? modal.user!.permissions; const locked = !canManageUsers || modal.user!.id === currentUser.id || Boolean(isProtected); return <div className={`user-permission-item${draft[key] ? " enabled" : ""}${locked ? " locked" : ""}`} key={key}><div><strong>{label}</strong><small>{description}</small>{isProtected && <em>Exclusivo do administrador mestre</em>}</div><Toggle checked={draft[key]} disabled={locked || busy} label={`Acesso a ${label}`} ariaLabel={`Permissão ${label} de ${modal.user!.name}`} onChange={(checked) => setPermissionDraft((current) => ({ ...(current ?? draft), [key]: checked }))} /></div>; })}</div></div>; })}</div><p className="user-permissions-note">Cada permissão libera uma área específica do sistema. Toda alteração é validada pela API e registrada no histórico.</p><small className="user-permissions-owner-note">{modal.user.role === "admin" ? "O administrador mestre possui acesso completo e protegido." : "As permissões só podem ser alteradas por você, administrador mestre."}</small>{error && <p className="form-error">{error}</p>}{canManageUsers && modal.user.id !== currentUser.id && <div className="modal-actions"><button type="button" className="outline" onClick={() => setModal(null)}>Cancelar</button><button type="button" className="primary" disabled={busy} onClick={() => void saveProfilePermissions()}>{busy ? "Salvando..." : "Salvar permissões"}</button></div>}</div></div></Modal>}
+    {modal?.kind === "profile" && modal.user && <Modal className="user-permissions-modal" title="Informações do usuário" subtitle="Perfil, presença e permissões do sistema." onClose={() => { setModal(null); setPermissionDraft(null); setProfileImage(null); }}><div className="user-profile-modal"><div className="user-profile-hero"><div className="user-profile-photo"><Avatar name={modal.user.name} imageUrl={modal.user.avatarUrl} online={modal.user.online} onClick={modal.user.avatarUrl ? () => setProfileImage({ url: modal.user!.avatarUrl!, alt: `Foto de ${modal.user!.name}` }) : undefined} />{modal.user.avatarUrl && <small>Clique para ampliar</small>}</div><div><h3>{modal.user.name}</h3><p>{modal.user.professionalRole ?? accessRoleLabel(modal.user.role)}</p><span className={`profile-state ${modal.user.online ? "online" : ""}`}><i />{modal.user.online ? "Online agora" : modal.user.lastSeenAt ? `Visto por último ${new Date(modal.user.lastSeenAt).toLocaleString("pt-BR")}` : "Offline"}</span></div></div><dl className="user-profile-details"><div><dt>E-mail</dt><dd>{modal.user.email}</dd></div><div><dt>Instagram</dt><dd>{modal.user.instagram || "Não informado"}</dd></div><div><dt>Tipo de acesso</dt><dd>{accessRoleLabel(modal.user.role)}</dd></div><div><dt>Conta</dt><dd>{modal.user.active ? "Ativa" : "Desativada"} · {modal.user.emailVerified ? "E-mail confirmado" : "E-mail pendente"}</dd></div><div><dt>Cadastrado em</dt><dd>{new Date(modal.user.createdAt).toLocaleString("pt-BR")}</dd></div></dl>{canManageUsers && modal.user.role !== "admin" && modal.user.id !== currentUser.id && <div className="um-modal-admin">
+<label className="um-modal-field"><span>Acesso ao sistema</span><Toggle checked={modal.user.active} disabled={busy} label={modal.user.active ? "Ativo" : "Desativado"} ariaLabel={`Usuário ${modal.user.name} ativo`} onChange={(checked) => void updateFromModal({ active: checked })} /></label>
+<label className="um-modal-field"><span>Função</span><select aria-label={`Função de ${modal.user.name}`} value={modal.user.role} disabled={busy} onChange={(event) => void updateFromModal({ role: event.target.value as "manager" | "attendant" })}><option value="attendant">Equipe</option><option value="manager">Subadministrador</option></select></label>
+<div className="um-modal-buttons">{modal.user.emailVerified ? <button type="button" className="outline" disabled={busy || !modal.user.active} onClick={() => open({ kind: "email", user: modal.user })}><UmKey size={14} /> Redefinir senha</button> : <button type="button" className="outline" disabled={busy} onClick={() => open({ kind: "invite", user: modal.user })}><UmSend size={14} /> Reenviar convite</button>}<button type="button" className="danger-button" disabled={busy} onClick={() => open({ kind: "delete", user: modal.user })}><Trash2 size={14} /> Excluir</button></div>
+</div>}<div className="user-permissions-editor"><header><div><strong>Permissões do sistema</strong><small>Ative ou desative cada acesso para este usuário.</small></div><span className={`permission-mode ${canManageUsers && modal.user.id !== currentUser.id ? "editable" : "locked"}`}>{canManageUsers && modal.user.id !== currentUser.id ? "Edição protegida" : "Somente leitura"}</span></header><div className="user-permissions-list">{(["operacao", "juridico", "inteligencia", "administrativo"] as const).map((group) => { const entries = permissionCatalog.filter((entry) => entry.group === group); if (!entries.length) return null; return <div className="user-permissions-group" key={group}><h4>{permissionGroupLabel[group]}</h4><div className="user-permissions-group-items">{entries.map(({ key, label, description, protected: isProtected }) => { const draft = permissionDraft ?? modal.user!.permissions; const locked = !canManageUsers || modal.user!.id === currentUser.id || Boolean(isProtected); return <div className={`user-permission-item${draft[key] ? " enabled" : ""}${locked ? " locked" : ""}`} key={key}><div><strong>{label}</strong><small>{description}</small>{isProtected && <em>Exclusivo do administrador mestre</em>}</div><Toggle checked={draft[key]} disabled={locked || busy} label={`Acesso a ${label}`} ariaLabel={`Permissão ${label} de ${modal.user!.name}`} onChange={(checked) => setPermissionDraft((current) => ({ ...(current ?? draft), [key]: checked }))} /></div>; })}</div></div>; })}</div><p className="user-permissions-note">Cada permissão libera uma área específica do sistema. Toda alteração é validada pela API e registrada no histórico.</p><small className="user-permissions-owner-note">{modal.user.role === "admin" ? "O administrador mestre possui acesso completo e protegido." : "As permissões só podem ser alteradas por você, administrador mestre."}</small>{error && <p className="form-error">{error}</p>}{canManageUsers && modal.user.id !== currentUser.id && <div className="modal-actions"><button type="button" className="outline" onClick={() => setModal(null)}>Cancelar</button><button type="button" className="primary" disabled={busy} onClick={() => void saveProfilePermissions()}>{busy ? "Salvando..." : "Salvar permissões"}</button></div>}</div></div></Modal>}
     {profileImage && <div className="image-lightbox" role="dialog" aria-modal="true" aria-label="Foto do usuário em tamanho completo" onMouseDown={(event) => event.target === event.currentTarget && setProfileImage(null)}><button type="button" className="image-lightbox-close" aria-label="Fechar foto" onClick={() => setProfileImage(null)}><X size={22} /></button><img src={profileImage.url} alt={profileImage.alt} /></div>}
   </section>;
 }

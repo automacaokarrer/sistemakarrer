@@ -13,9 +13,10 @@ const MAX_PAGES_PER_FILE = 80;
 const MAX_PAGE_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_PAGE_TEXT = 40_000;
 
-/** Agentes (Inicial e Contestação) liberados para todos os usuários do escritório: a conta do Claude é a do escritório e o limite mensal é o mesmo para todos. */
+/** Agentes (Inicial e Contestação): página com interruptor próprio ("agents"); a conta do Claude é a do escritório e o limite mensal é o mesmo para todos. */
 export function requireInitialAccess(user: SessionUser): void {
   if (!user?.id) throw new HttpError("Faça login para usar os agentes.", 401);
+  if (!user.permissions?.agents) throw new HttpError("Você não tem acesso à página Agentes. Peça ao administrador principal.", 403);
 }
 
 function normalizePetitionData(input: unknown): PetitionData {

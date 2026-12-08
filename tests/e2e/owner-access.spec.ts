@@ -1,10 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const now = new Date().toISOString();
-const perms = { chat: true, leads: true, clients: true, publications: true, settings: true, agenda: true, tasks: true, processes: true, legal: true, accessory: true, drive: true };
+const perms = { chat: true, leads: true, clients: true, publications: true, settings: true, agenda: true, tasks: true, processes: true, legal: true, accessory: true, drive: true, contracts: true, controladoria: true, agents: true };
 const owner = { id: "owner-1", name: "Thiago (principal)", email: "thiago@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Administrador", permissions: perms };
 const karine = { id: "kar-1", name: "Dra. Kariny", email: "kariny@karrer.test", role: "admin", isOwner: false, avatarUrl: null, professionalRole: "Advogada", permissions: perms };
-const attendant = { id: "att-1", name: "Atendente", email: "att@karrer.test", role: "attendant", isOwner: false, avatarUrl: null, professionalRole: "Atendimento", permissions: { ...perms, settings: false, publications: false, processes: false, legal: false, accessory: false, drive: false } };
+const attendant = { id: "att-1", name: "Atendente", email: "att@karrer.test", role: "attendant", isOwner: false, avatarUrl: null, professionalRole: "Atendimento", permissions: { ...perms, settings: false, publications: false, processes: false, legal: false, accessory: false, drive: false, controladoria: false } };
 const managed = (user: typeof owner, extra: Record<string, unknown> = {}) => ({ ...user, active: true, emailVerified: true, instagram: null, online: true, lastSeenAt: now, createdAt: now, ...extra });
 const instances = [
   { id: "env-default", name: "Instância principal", instanceId: "3D5C8A8B91F0", enabled: true, isDefault: true, connected: true, smartphoneConnected: true, phone: "5592991234567", lastStatusCode: 200, lastCheckedAt: now, lastError: null, createdAt: null, updatedAt: null, webhookUrl: null, managed: false },
@@ -22,7 +22,9 @@ async function boot(page: Page, user: typeof owner | typeof karine | typeof atte
     if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
     else if (p === "/api/api-hub/summary") body = user.isOwner ? { instances, metrics: { total: 288, success: 280, errors: 8 }, events: [], secrets: [] } : { instances: instances.map((item) => ({ ...item, instanceId: "", webhookUrl: null })), metrics: { total: 0, success: 0, errors: 0 }, events: [], secrets: [] };
     else if (p.endsWith("/status") && p.includes("/api-hub/")) body = p.includes("/i2/") ? { ok: true, statusCode: 200, connected: false, smartphoneConnected: false, phone: null } : { ok: true, statusCode: 200, connected: true, smartphoneConnected: true, phone: "5592991234567" };
-    else if (p === "/api/settings/users") body = { users: [managed(owner), managed(karine), managed(attendant, { online: false, lastSeenAt: null })] };
+    else if (p === "/api/settings/users") body = { users: [managed(owner), managed(karine), managed(attendant, { online: false, lastSeenAt: null, avatarUrl: "/avatar-test.png" }), managed({ ...attendant, id: "new-1", name: "Convidada Nova", email: "nova@karrer.test" } as typeof owner, { emailVerified: false, online: false, lastSeenAt: null })] };
+    else if (p === "/api/settings/users/new-1/resend-invite") body = { ok: true, email: "nova@karrer.test" };
+    else if (p === "/api/settings/users/att-1/access") body = { ok: true };
     else if (p === "/api/settings/maintenance") body = { maintenance: { active: false, updatedAt: now, updatedBy: null } };
     else if (p === "/api/settings/zapi-health") body = { ok: true, checkedAt: now, connected: true, smartphoneConnected: true, statusCode: 200, errorCode: null, last24h: { requests: 412, accepted: 405, failures: 5, timeouts: 2 }, byOperation: { send_text: { requests: 300, accepted: 296, failures: 4, timeouts: 0 }, send_image: { requests: 112, accepted: 109, failures: 1, timeouts: 2 } } };
     else if (p === "/api/settings/activity") body = { users: [], sessions: [], daily: [] };
@@ -89,7 +91,7 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
-test("agentes liberados para todo o escritório: atendente sem permissão jurídica abre a Inicial e vê o limite, sem campos de tarefa do Claude", async ({ page }) => {
+test("Agentes ligado para a atendente: abre a Inicial e vê o limite, sem campos de tarefa do Claude", async ({ page }) => {
   await boot(page, attendant);
   await page.route("**/api/initial-cases", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ cases: [] }) }));
   await page.route("**/api/generation-quota", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ period: "2026-12", limit: 150, used: 12, usedMonthly: 12, usedCreditMonth: 0, monthlyRemaining: 138, creditBalance: 0, remaining: 138, blocked: false, low: false, order: null, pix: null }) }));
@@ -99,3 +101,59 @@ test("agentes liberados para todo o escritório: atendente sem permissão juríd
   await expect(page.getByLabel("Fire URL")).toHaveCount(0);
   await expect(page.getByLabel("Token da tarefa")).toHaveCount(0);
 });
+
+test("página desligada some do menu e não abre pelo endereço (Agentes, Controladoria, Contratos)", async ({ page }) => {
+  const blocked = { ...attendant, permissions: { ...attendant.permissions, agents: false, controladoria: false, contracts: false } };
+  await boot(page, blocked as typeof attendant);
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Bem-vindo" })).toBeVisible();
+  for (const name of ["Agentes", "Controladoria", "Contratos"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  await page.goto("/?view=agents");
+  await expect(page.getByRole("heading", { name: "Inicial de venda casada" })).toHaveCount(0);
+  await page.goto("/?view=contracts");
+  await expect(page.locator(".contracts-page")).toHaveCount(0);
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`central do administrador (${theme}): cards com foto retangular, páginas por usuário, convite e edição só do principal`, async ({ page }, info) => {
+    await page.route("**/avatar-test.png", (route) => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#4a6"/></svg>' }));
+    const calls = await boot(page, owner, theme);
+    const sent: Array<Record<string, unknown>> = [];
+    page.on("request", (request) => { if (request.url().includes("/api/settings/users/att-1/access")) sent.push(request.postDataJSON() as Record<string, unknown>); });
+    await page.goto("/?view=settings");
+    const card = page.locator(".um-card", { hasText: "Atendente" });
+    await expect(card).toBeVisible();
+    // foto retangular encaixada (mais alta que larga, cantos arredondados, sem 50%)
+    const photo = await card.locator(".um-photo").evaluate((el) => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height, radius: getComputedStyle(el).borderTopLeftRadius }; });
+    expect(photo.h).toBeGreaterThan(photo.w);
+    expect(photo.radius).not.toContain("%");
+    expect(parseFloat(photo.radius)).toBeLessThan(20);
+    const img = await card.locator(".um-photo img").evaluate((el) => getComputedStyle(el).objectFit);
+    expect(img).toBe("cover");
+    await expect(card.locator(".um-pages-head")).toContainText("de 13");
+    await expect(page.locator(".um-card", { hasText: "Thiago (principal)" }).locator(".um-photo > span")).toHaveText("TP");
+    await expect(page.locator(".um-card", { hasText: "Dra. Kariny" }).locator(".um-pages-head")).toContainText("Acesso total");
+    if (process.env.CAPTURE_UI) await page.locator(".um-central").screenshot({ path: `tmp/um-central-${theme}-${info.project.name}.png` });
+    // central do usuário: interruptores das páginas novas e gravação no banco
+    await card.getByRole("button", { name: "Gerenciar acesso" }).click();
+    const modal = page.locator(".user-permissions-modal");
+    await expect(modal.locator(".um-modal-admin")).toBeVisible();
+    for (const label of ["Contratos", "Controladoria", "Agentes", "Intimações", "Processos Assessoria"]) await expect(modal.getByRole("switch", { name: new RegExp(`Permissão ${label} de Atendente`) }).or(modal.getByLabel(`Permissão ${label} de Atendente`))).toHaveCount(1);
+    await modal.getByLabel("Permissão Agentes de Atendente").click({ force: true });
+    if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/um-modal-${theme}-${info.project.name}.png`, fullPage: true });
+    await modal.getByRole("button", { name: "Salvar permissões" }).click();
+    await expect.poll(() => sent.length).toBeGreaterThan(0);
+    expect((sent.at(-1)!.permissions as Record<string, boolean>).agents).toBe(false);
+    await page.keyboard.press("Escape");
+    // convite pendente: reenviar
+    const pending = page.locator(".um-card", { hasText: "Convidada Nova" });
+    await expect(pending).toContainText("Convite pendente");
+    await pending.getByRole("button", { name: "Reenviar convite para Convidada Nova" }).click();
+    await page.getByRole("button", { name: "Reenviar convite" }).last().click();
+    await expect.poll(() => calls.includes("POST /api/settings/users/new-1/resend-invite")).toBe(true);
+    // convidar usuário novo
+    await expect(page.getByRole("button", { name: "Convidar usuário" })).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+}

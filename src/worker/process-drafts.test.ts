@@ -24,7 +24,7 @@ function loadSchema(sqlite: DatabaseSync): void {
 }
 
 function user(id: string): SessionUser {
-  return { id, name: id, email: `${id}@example.test`, role: "attendant", avatarUrl: null, professionalRole: null, isOwner: false, permissions: { chat: false, leads: false, clients: true, publications: false, settings: false, agenda: false, tasks: false, processes: false, legal: false, accessory: false, drive: false } };
+  return { id, name: id, email: `${id}@example.test`, role: "attendant", avatarUrl: null, professionalRole: null, isOwner: false, permissions: { chat: false, leads: false, clients: true, publications: false, settings: false, agenda: false, tasks: false, processes: false, legal: false, accessory: false, drive: false, contracts: false, controladoria: false, agents: false } };
 }
 
 async function readDraft(response: Response): Promise<{ draft: { id: string; payload: Record<string, unknown>; updatedAt: string } | null }> {

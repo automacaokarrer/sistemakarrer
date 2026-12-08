@@ -83,7 +83,7 @@ const DOCUMENT_GUIDE: Array<{ title: string; hint: string }> = [
   { title: "Extrato / histórico de descontos", hint: "se houver" },
 ];
 
-function caseInitials(name: string): string { return name.split(/\s+/).filter((part) => part.length > 2).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || (name[0]?.toUpperCase() ?? "?"); }
+function caseInitials(name: string): string { return name.split(/\s+/).map((part) => part.replace(/[^\p{L}]/gu, "")).filter((part) => part.length > 2).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || (name[0]?.toUpperCase() ?? "?"); }
 
 export function shortDate(value: string): string {
   const date = new Date(value.includes("T") ? value : `${value.replace(" ", "T")}Z`);

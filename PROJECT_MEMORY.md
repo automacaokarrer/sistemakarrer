@@ -1,3 +1,16 @@
+## 8/12/2026 (1) — Um interruptor por página + central do administrador premium (NÃO PUBLICADO, aguardando aprovação)
+
+Pedido do responsável (administrador principal, único que pode mexer em acessos): poder ligar/desligar cada página do menu por usuário, com efeito real no banco; tela de usuários feia e foto oval.
+Diagnóstico: "Intimações" (can_publications) abria Intimações E Controladoria; Contratos abria com Leads; Agentes liberado para todos; Administrador mestre (role admin) ignora interruptores (mantido, decisão do responsável). Foto oval = regra minha em settings-premium.css (border-radius 50%) brigando com a retangular do polish.css.
+Feito:
+- Migration 0107 (users.can_contracts, can_controladoria, can_agents) com backfill que preserva o acesso atual (contracts = leads, controladoria = publications, agents = 1). **ORDEM OBRIGATÓRIA: aplicar a 0107 no D1 remoto ANTES do deploy** — o código novo lê essas colunas no login (sem elas, ninguém entra).
+- Permissions ganhou contracts/controladoria/agents (worker e client, auth.ts, settings.ts list/create/update).
+- Servidor: rotas /api/controladoria/* exigem "controladoria" (19 guardas); /api/contracts/* exigem "contracts" (3); requireInitialAccess (Inicial/Contestação) e o pedido de crédito exigem "agents".
+- Cliente: menu e canAccessDashboardView por página; catálogo com 13 páginas em grupos (Operação, Jurídico, Inteligência, Administrativo); canManageUsers = isOwner (só o principal edita).
+- Central do administrador: lista virou cards (foto retangular 84×104 object-fit cover, iniciais só com letras, selo Mestre/Subadministrador/Equipe, online/visto por último, "X de 13 páginas" com barra e pílulas, Gerenciar acesso, reenviar convite/redefinir senha, excluir). Modal do usuário ganhou faixa com Ativo, Função, Reenviar convite/Redefinir senha e Excluir. Botão "Convidar usuário" (POST /api/settings/users já existia sem tela). Rota nova POST /api/settings/users/:id/resend-invite (requireOwner; recusa quem já confirmou o e-mail).
+Testes: vitest 654 (page-permissions.test.ts: backfill da 0107, gravação separada das 3 páginas, mestre com tudo, Agentes bloqueado no servidor, convite); e2e owner-access (página desligada some do menu e não abre pelo endereço; central com foto retangular, 13 páginas, gravação e reenvio de convite), ui.spec ajustado (função agora no modal; "Clientes" virou "Cadastro de clientes"). Bateria completa: falhas só por lentidão em paralelo, todas passaram uma a uma.
+Rollback: voltar para c4405ee8; as colunas novas não atrapalham a versão anterior.
+
 ## 7/12/2026 (3) — Intimações: ciência só com o básico + tarefa; conclusão com relatório; cards da Inicial (PUBLICADO: versão c4405ee8)
 
 Reclamações da Dra. Karine e pedidos do responsável:

@@ -63,6 +63,9 @@ export interface Permissions {
   legal: boolean;
   accessory: boolean;
   drive: boolean;
+  contracts: boolean;
+  controladoria: boolean;
+  agents: boolean;
 }
 
 export interface ManagedUser extends User {

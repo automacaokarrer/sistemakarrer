@@ -37,7 +37,7 @@ import {
 } from "./repository";
 import type { AppEnv } from "./types";
 import { handleZApiWebhook } from "./webhook";
-import { createUser, deleteUser, getUserAvatar, listChatAttendants, listLeadAttendants, listTeamMembers, listUsers, registerUser, sendPasswordReset, updateUserAccess } from "./settings";
+import { createUser, deleteUser, getUserAvatar, listChatAttendants, listLeadAttendants, listTeamMembers, listUsers, registerUser, resendInvite, sendPasswordReset, updateUserAccess } from "./settings";
 import { completeDriveOAuth, createDriveFolder, deleteContactDocument, deleteDriveFile, downloadContactDocument, downloadDriveFile, ensureDriveWatch, handleDriveWebhook, listContactDocuments, listDriveFiles, renameContactDocument, renameDriveFile, startDriveOAuth, thumbnailDriveFile, uploadContactDocuments, uploadDriveFiles } from "./drive";
 import { DRIVE_ROOM, INBOX_ROOM, TEAM_ROOM } from "./realtime";
 import { handleLunaRequest } from "./luna";
@@ -158,7 +158,7 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (pathname === "/api/generation-quota" || pathname === "/api/generation-quota/request") {
     const quota = await import("./generation-quota");
     if (pathname === "/api/generation-quota" && method === "GET") return quota.getQuota(env);
-    if (pathname === "/api/generation-quota/request" && method === "POST") return quota.requestCredit(env, user, ctx);
+    if (pathname === "/api/generation-quota/request" && method === "POST") { requireInitialAccess(user); return quota.requestCredit(env, user, ctx); }
   }
   if (pathname === "/api/generation-credits" || pathname.startsWith("/api/generation-credits/")) {
     requireAdmin(user);
@@ -613,19 +613,19 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return createManualPublication(request, env, user);
   }
   if (method === "GET" && pathname === "/api/controladoria/overview") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     return controladoriaOverview(env, user, url);
   }
   if (method === "GET" && pathname === "/api/controladoria/client-phases") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     return controladoriaClientPhases(env);
   }
   if (method === "GET" && pathname === "/api/controladoria/datajud") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     return controladoriaDatajud(env, user, url);
   }
   if (method === "POST" && pathname === "/api/controladoria/datajud/refresh") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     return requestDatajudRefresh(request, env, user, ctx);
   }
   if (method === "POST" && pathname === "/api/reports/morning/resend") {
@@ -635,32 +635,32 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   }
   const contractEvent = routeMatch(pathname, /^\/api\/contracts\/events\/([^/]+)$/);
   if (contractEvent && method === "PATCH") {
-    requireAnyPermission(user, ["leads"]);
+    requireAnyPermission(user, ["contracts"]);
     return updateContractEvent(request, env, user, contractEvent[1]);
   }
   const contractClient = routeMatch(pathname, /^\/api\/contracts\/client\/([^/]+)$/);
   if (contractClient && method === "GET") {
-    requireAnyPermission(user, ["leads"]);
+    requireAnyPermission(user, ["contracts"]);
     return contractClientReport(env, contractClient[1]);
   }
   if (method === "GET" && pathname === "/api/contracts/report") {
-    requireAnyPermission(user, ["leads"]);
+    requireAnyPermission(user, ["contracts"]);
     return contractsReport(env, url);
   }
   if (method === "GET" && pathname === "/api/controladoria/publication") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     return controladoriaPublication(env, user, url);
   }
   if (method === "GET" && pathname === "/api/controladoria/process-movements") {
-    requireAnyPermission(user, ["processes", "publications", "settings"]);
+    requireAnyPermission(user, ["processes", "controladoria", "settings"]);
     return controladoriaProcessMovements(env, url);
   }
   if (method === "POST" && pathname === "/api/controladoria/process-movements/refresh") {
-    requireAnyPermission(user, ["processes", "publications", "settings"]);
+    requireAnyPermission(user, ["processes", "controladoria", "settings"]);
     return refreshProcessMovements(request, env, user, ctx);
   }
   if (method === "GET" && pathname === "/api/controladoria/history-sync") {
-    requireAnyPermission(user, ["processes", "publications", "settings"]);
+    requireAnyPermission(user, ["processes", "controladoria", "settings"]);
     return json(await (await import("./process-history")).loadHistoryProgress(env));
   }
   if (method === "POST" && pathname === "/api/controladoria/history-sync/run") {
@@ -670,52 +670,52 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return json({ queued: true }, { status: 202 });
   }
   if (method === "POST" && pathname === "/api/controladoria/djen-sweep") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     const { sweepDjen } = await import("./process-history");
     return json(await sweepDjen(env, { limit: 6, budgetMs: 60_000 }));
   }
   if (method === "POST" && pathname === "/api/controladoria/diagnosis/run") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     const { runDiagnosis } = await import("./process-diagnosis-store");
     return runDiagnosis(request, env, user);
   }
   if (method === "POST" && pathname === "/api/controladoria/diagnosis/review") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     const { reviewDiagnosis } = await import("./process-diagnosis-store");
     return reviewDiagnosis(request, env, user);
   }
   if (pathname === "/api/controladoria/boxes" && method === "GET") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     return (await import("./controladoria-boxes")).controladoriaBoxes(env, url);
   }
   if (method === "POST" && (pathname === "/api/controladoria/boxes/move" || pathname === "/api/controladoria/boxes/owner")) {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     const boxes = await import("./controladoria-boxes");
     return pathname.endsWith("/move") ? boxes.moveBox(request, env, user) : boxes.setBoxOwner(request, env, user);
   }
   if (pathname === "/api/controladoria/charge" && (method === "GET" || method === "POST")) {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     const charge = await import("./controladoria-charge");
     return method === "GET" ? charge.chargeOverview(env) : charge.setCharge(request, env, user);
   }
   if (method === "GET" && pathname === "/api/controladoria/stalled") {
-    requireAnyPermission(user, ["processes", "publications", "settings"]);
+    requireAnyPermission(user, ["processes", "controladoria", "settings"]);
     return controladoriaStalled(env, user, url);
   }
   if (method === "GET" && pathname === "/api/controladoria/assignees") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     return controladoriaAssignees(env, user, url);
   }
   if (method === "POST" && pathname === "/api/controladoria/tasks/undo") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     return undoControladoriaTask(request, env, user);
   }
   if (method === "POST" && pathname === "/api/controladoria/tasks") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     return createControladoriaTasks(request, env, user);
   }
   if (method === "POST" && pathname === "/api/controladoria/redistribution") {
-    requireAnyPermission(user, ["publications", "settings"]);
+    requireAnyPermission(user, ["controladoria", "settings"]);
     return requestRedistribution(request, env, user);
   }
   if (pathname === "/api/publications/deadline-rules" || pathname.startsWith("/api/publications/deadline-rules/")) {
@@ -1088,6 +1088,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && userReset) {
     requireOwner(user);
     return sendPasswordReset(request, env, user, userReset[1]);
+  }
+  const userInvite = routeMatch(pathname, /^\/api\/settings\/users\/([^/]+)\/resend-invite$/);
+  if (method === "POST" && userInvite) {
+    requireOwner(user);
+    return resendInvite(request, env, user, userInvite[1]);
   }
   const managedUser = routeMatch(pathname, /^\/api\/settings\/users\/([^/]+)$/);
   if (method === "DELETE" && managedUser) {
