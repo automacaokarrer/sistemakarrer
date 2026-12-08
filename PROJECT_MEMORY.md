@@ -1,4 +1,4 @@
-## 8/12/2026 (1) — Um interruptor por página + central do administrador premium (NÃO PUBLICADO, aguardando aprovação)
+## 8/12/2026 (1) — Um interruptor por página + central do administrador premium (PUBLICADO: versão 8270f3ba)
 
 Pedido do responsável (administrador principal, único que pode mexer em acessos): poder ligar/desligar cada página do menu por usuário, com efeito real no banco; tela de usuários feia e foto oval.
 Diagnóstico: "Intimações" (can_publications) abria Intimações E Controladoria; Contratos abria com Leads; Agentes liberado para todos; Administrador mestre (role admin) ignora interruptores (mantido, decisão do responsável). Foto oval = regra minha em settings-premium.css (border-radius 50%) brigando com a retangular do polish.css.
@@ -10,6 +10,8 @@ Feito:
 - Central do administrador: lista virou cards (foto retangular 84×104 object-fit cover, iniciais só com letras, selo Mestre/Subadministrador/Equipe, online/visto por último, "X de 13 páginas" com barra e pílulas, Gerenciar acesso, reenviar convite/redefinir senha, excluir). Modal do usuário ganhou faixa com Ativo, Função, Reenviar convite/Redefinir senha e Excluir. Botão "Convidar usuário" (POST /api/settings/users já existia sem tela). Rota nova POST /api/settings/users/:id/resend-invite (requireOwner; recusa quem já confirmou o e-mail).
 Testes: vitest 654 (page-permissions.test.ts: backfill da 0107, gravação separada das 3 páginas, mestre com tudo, Agentes bloqueado no servidor, convite); e2e owner-access (página desligada some do menu e não abre pelo endereço; central com foto retangular, 13 páginas, gravação e reenvio de convite), ui.spec ajustado (função agora no modal; "Clientes" virou "Cadastro de clientes"). Bateria completa: falhas só por lentidão em paralelo, todas passaram uma a uma.
 Rollback: voltar para c4405ee8; as colunas novas não atrapalham a versão anterior.
+Publicação (aprovada): 0107 aplicada no D1 remoto ANTES do deploy; backfill conferido (todos com contracts/controladoria/agents = 1 porque todos tinham leads/publications). Deploy 8270f3ba; site real logado como o principal: 7 cards, foto 84x104 raio 14px, permissões novas vindo da API.
+Investigação Rodrigo/Andrezza "não acessam Intimações": no D1 ambos attendant, ativos, can_publications = 1 desde a migration 0038 (nunca alterado à mão: nenhum user.access.update no audit_logs); scopeWhere libera tudo com publications; rotas exigem publications/settings; simulação e2e com as permissões exatas deles abre o menu e a página. Últimos acessos: 4/12/2026. Nenhum advogado monitorado está vinculado a usuário (monitored_lawyers.user_id nulo) — não afeta quem tem a permissão. Próximo: pedir ao responsável o que exatamente eles veem (print/mensagem) ou testar logado como um deles.
 
 ## 7/12/2026 (3) — Intimações: ciência só com o básico + tarefa; conclusão com relatório; cards da Inicial (PUBLICADO: versão c4405ee8)
 
