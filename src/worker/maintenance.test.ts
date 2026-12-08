@@ -20,7 +20,7 @@ function buildEnv(sqlite: DatabaseSync): AppEnv {
 }
 
 function loadSchema(sqlite: DatabaseSync): void {
-  for (const migration of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0004_user_profiles.sql", "0038_publications_permission.sql", "0067_permissions_granular.sql", "0105_user_owner.sql", "0107_page_permissions.sql"]) {
+  for (const migration of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0004_user_profiles.sql", "0038_publications_permission.sql", "0067_permissions_granular.sql", "0105_user_owner.sql", "0107_page_permissions.sql", "0108_publications_scope_api_hub_modules.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
   }
   sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0060_maintenance_mode.sql"), "utf8"));

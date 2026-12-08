@@ -1,5 +1,6 @@
+import { API_HUB_MODULES } from "../shared/api-hub-modules";
 import { getMapTile } from "./map-tiles";
-import { activateUser, authStatus, bootstrap, changePassword, login, logout, recordActivity, requireAdmin, requireAnyPermission, requireConnectionHelper, requireOwner, requirePermission, requireSettings, requireUser, resetPassword, touchPresence } from "./auth";
+import { activateUser, authStatus, bootstrap, changePassword, login, logout, recordActivity, requireAdmin, requireAnyPermission, requireOwner, requirePermission, requireSettings, requireUser, resetPassword, touchPresence, requireApiHubModule } from "./auth";
 export { ChatRoom } from "./chat-room";
 import { HttpError, error, json, readJson, routeMatch } from "./http";
 import {
@@ -161,7 +162,7 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     if (pathname === "/api/generation-quota/request" && method === "POST") { requireInitialAccess(user); return quota.requestCredit(env, user, ctx); }
   }
   if (pathname === "/api/generation-credits" || pathname.startsWith("/api/generation-credits/")) {
-    requireAdmin(user);
+    requireApiHubModule(user, "creditos");
     const quota = await import("./generation-quota");
     if (pathname === "/api/generation-credits" && method === "GET") return quota.adminOverview(env);
     if (pathname === "/api/generation-credits/settings" && method === "PUT") return quota.saveBilling(request, env, user);
@@ -270,11 +271,20 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     if (method === "GET" && thesisVersions) return contestationThesisVersions(env, decodeURIComponent(thesisVersions[1]));
   }
   if (pathname.startsWith("/api/api-hub/")) {
-    // Quem não é o administrador principal só vê a lista de números e reconecta (status e QR Code); o resto é só dele.
-    const connectionHelp = method === "GET" && (pathname === "/api/api-hub/summary" || /^\/api\/api-hub\/zapi\/instances\/[^/]+\/(qr|status)$/.test(pathname));
-    if (connectionHelp) requireConnectionHelper(user); else requireOwner(user);
+    // API Hub por módulo: o principal vê tudo; os demais só os módulos que ele liberou na central (Configurações).
+    if (pathname === "/api/api-hub/summary") requireApiHubModule(user, ...API_HUB_MODULES.map((item) => item.id));
+    else if (/^\/api\/api-hub\/zapi\/instances\/[^/]+\/(qr|status)$/.test(pathname)) requireApiHubModule(user, "conexoes", "instancias", "diagnostico");
+    else if (pathname === "/api/api-hub/events") requireApiHubModule(user, "monitor");
+    else if (pathname.startsWith("/api/api-hub/zapi/")) requireApiHubModule(user, "instancias");
+    else if (/^\/api\/api-hub\/secrets\/[^/]+\/reveal$/.test(pathname)) requireOwner(user); // valor da chave: só o principal
+    else if (pathname.startsWith("/api/api-hub/secrets") || pathname.startsWith("/api/api-hub/integrations")) requireApiHubModule(user, "secrets");
+    else requireOwner(user);
   }
-  if (method === "GET" && pathname === "/api/api-hub/summary") return getApiHubSummary(env, user.isOwner);
+  if (method === "GET" && pathname === "/api/api-hub/summary") {
+    // Resumo completo (eventos, secrets cadastrados, webhooks) para o principal e para quem tem módulo além de Conexões.
+    const full = user.isOwner || (user.apiHubModules ?? []).some((module) => module !== "conexoes" && module !== "docs" && module !== "mcp" && module !== "creditos");
+    return getApiHubSummary(env, full);
+  }
   if (method === "GET" && pathname === "/api/api-hub/events") return getApiHubEvents(env, url);
   if (method === "GET" && pathname === "/api/api-hub/zapi/instances") return listApiHubInstances(env);
   if (method === "POST" && pathname === "/api/api-hub/zapi/instances") return createApiHubInstance(request, env, user);
@@ -302,11 +312,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   const apiHubManagedInstance = routeMatch(pathname, /^\/api\/api-hub\/zapi\/instances\/([^/]+)$/);
   if (method === "PUT" && apiHubManagedInstance) return updateApiHubInstance(request, env, user, decodeURIComponent(apiHubManagedInstance[1]));
   const apiHubDisconnect = routeMatch(pathname, /^\/api\/api-hub\/zapi\/instances\/([^/]+)\/disconnect$/);
-  if (method === "POST" && apiHubDisconnect) { requireAdmin(user); return disconnectApiHubInstance(env, decodeURIComponent(apiHubDisconnect[1])); }
+  if (method === "POST" && apiHubDisconnect) { return disconnectApiHubInstance(env, decodeURIComponent(apiHubDisconnect[1])); }
   const apiHubImport = routeMatch(pathname, /^\/api\/api-hub\/zapi\/instances\/([^/]+)\/import-chats$/);
-  if (method === "POST" && apiHubImport) { requireAdmin(user); return importApiHubChats(env, decodeURIComponent(apiHubImport[1]), ctx); }
+  if (method === "POST" && apiHubImport) { return importApiHubChats(env, decodeURIComponent(apiHubImport[1]), ctx); }
   const apiHubBackfill = routeMatch(pathname, /^\/api\/api-hub\/zapi\/instances\/([^/]+)\/backfill-names$/);
-  if (method === "POST" && apiHubBackfill) { requireAdmin(user); return backfillApiHubContactNames(env, decodeURIComponent(apiHubBackfill[1]), ctx); }
+  if (method === "POST" && apiHubBackfill) { return backfillApiHubContactNames(env, decodeURIComponent(apiHubBackfill[1]), ctx); }
   if (method === "POST" && pathname === "/api/auth/presence") {
     await touchPresence(request, env, user);
     return json({ ok: true });

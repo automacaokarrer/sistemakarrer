@@ -924,12 +924,24 @@ function foldedSearchSql(field: string): string {
   return expression;
 }
 
+/** Vê todas as intimações: administrador ou quem tem "Ver todas as intimações" ligado (cobertura). */
+export function seesAllPublications(user: SessionUser): boolean {
+  return user.role === "admin" || user.publicationsAll === true;
+}
+
+/**
+ * Quais intimações a pessoa enxerga. Sem "Ver todas", só as que têm tarefa (não cancelada) para ela,
+ * as em que ela é a responsável ou em que é o advogado monitorado.
+ */
 export function scopeWhere(user: SessionUser, values: Array<string | number>): string {
-  if (user.role === "admin" || user.permissions.publications) return "1 = 1";
+  if (seesAllPublications(user)) return "1 = 1";
   const first = values.length + 1;
   const second = values.length + 2;
-  values.push(user.id, user.id);
-  return "(p.assigned_user_id = ?" + first + " OR EXISTS (SELECT 1 FROM publication_lawyers pl_scope JOIN monitored_lawyers ml_scope ON ml_scope.id = pl_scope.lawyer_id WHERE pl_scope.publication_id = p.id AND ml_scope.user_id = ?" + second + "))";
+  const third = values.length + 3;
+  values.push(user.id, user.id, user.id);
+  return "(p.assigned_user_id = ?" + first
+    + " OR EXISTS (SELECT 1 FROM publication_lawyers pl_scope JOIN monitored_lawyers ml_scope ON ml_scope.id = pl_scope.lawyer_id WHERE pl_scope.publication_id = p.id AND ml_scope.user_id = ?" + second + ")"
+    + " OR EXISTS (SELECT 1 FROM publication_tasks pt_scope JOIN tasks t_scope ON t_scope.id = pt_scope.task_id WHERE pt_scope.publication_id = p.id AND t_scope.assignee_id = ?" + third + " AND t_scope.status <> 'cancelled'))";
 }
 
 const CRIMINAL_SIGNAL = /\b(criminal|penal|viol[êe]ncia dom[ée]stica|habeas corpus|inqu[ée]rito|j[úu]ri)\b/i;
@@ -1031,8 +1043,10 @@ export const publicationColumns = "p.id, p.source, p.source_publication_id AS so
 async function assertAccess(env: AppEnv, user: SessionUser, publicationId: string): Promise<PublicationRow> {
   const row = await env.DB.prepare("SELECT " + publicationColumns + " FROM judicial_publications p LEFT JOIN users assigned ON assigned.id = p.assigned_user_id LEFT JOIN publication_lawyers pl ON pl.publication_id = p.id LEFT JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE p.id = ?1 GROUP BY p.id").bind(publicationId).first<PublicationRow>();
   if (!row) throw new HttpError("Publicação não encontrada.", 404);
-  if (user.role === "admin" || user.permissions.publications) return row;
-  const allowed = row.assignedUserId === user.id || await env.DB.prepare("SELECT 1 FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = ?1 AND ml.user_id = ?2").bind(publicationId, user.id).first();
+  if (seesAllPublications(user)) return row;
+  const allowed = row.assignedUserId === user.id
+    || await env.DB.prepare("SELECT 1 FROM publication_lawyers pl JOIN monitored_lawyers ml ON ml.id = pl.lawyer_id WHERE pl.publication_id = ?1 AND ml.user_id = ?2").bind(publicationId, user.id).first()
+    || await env.DB.prepare("SELECT 1 FROM publication_tasks pt JOIN tasks t ON t.id = pt.task_id WHERE pt.publication_id = ?1 AND t.assignee_id = ?2 AND t.status <> 'cancelled'").bind(publicationId, user.id).first();
   if (!allowed) throw new HttpError("Você não tem acesso a esta publicação.", 403);
   return row;
 }

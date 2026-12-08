@@ -49,6 +49,10 @@ export interface User {
   /** Administrador principal: único com Configurações, Atividade da equipe e o API Hub completo. */
   isOwner?: boolean;
   permissions: Permissions;
+  /** Vê todas as intimações (cobertura); desligado = só as com tarefa para a pessoa. */
+  publicationsAll?: boolean;
+  /** Módulos do API Hub liberados pelo administrador principal. */
+  apiHubModules?: string[];
 }
 
 export interface Permissions {
@@ -117,6 +121,8 @@ export interface ZApiHealth {
     accepted: number;
     failures: number;
     timeouts: number;
+    avgLatencyMs?: number | null;
+    recent?: Array<{ at: string; outcome: string; httpStatus: number | null; errorCode: string | null; latencyMs: number }>;
   }>;
 }
 

@@ -42,13 +42,15 @@ import {
   Webhook,
   XCircle,
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState, createContext, useContext } from "react";
 import { api, ApiError } from "./api";
 import { ModalActions, ModalShell } from "./ui";
 import { McpTab } from "./McpTab";
 import type { ApiHubEvent, ApiHubInstance, ApiHubSecretStatus, ApiHubSummary, User } from "./types";
 
-type ApiHubTab = "diagnostic" | "monitor" | "secrets" | "mcp" | "credits" | "webhooks" | "docs";
+type ApiHubTab = "diagnostic" | "connections" | "monitor" | "secrets" | "mcp" | "credits" | "webhooks" | "docs";
+/** Se a pessoa pode gerenciar instâncias (editar, desconectar, importar); sem isso os cartões ficam só com status e QR Code. */
+const InstanceManageContext = createContext(true);
 
 const emptySummary: ApiHubSummary = {
   instances: [],
@@ -99,7 +101,13 @@ function eventLabel(event: ApiHubEvent): string {
 }
 
 export function ApiHubPage({ currentUser }: { currentUser: User }) {
-  const [tab, setTab] = useState<ApiHubTab>("diagnostic");
+  const [tab, setTab] = useState<ApiHubTab>(() => {
+    // Abre na primeira aba que a pessoa pode ver (o principal e quem tem Diagnóstico abrem no Diagnóstico).
+    const allowed = currentUser.apiHubModules ?? [];
+    if (currentUser.isOwner || allowed.includes("diagnostico")) return "diagnostic";
+    const order: Array<[ApiHubTab, string]> = [["connections", "conexoes"], ["monitor", "monitor"], ["secrets", "secrets"], ["webhooks", "webhooks"], ["docs", "docs"], ["credits", "creditos"], ["mcp", "mcp"]];
+    return order.find(([, module]) => allowed.includes(module))?.[0] ?? "connections";
+  });
   const [summary, setSummary] = useState<ApiHubSummary>(emptySummary);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -468,35 +476,41 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
   const configuredSecrets = summary.secrets.filter((secret) => secret.configured).length;
   const criticalMissing = summary.secrets.filter((secret) => secret.critical && !secret.configured).length;
 
-  const owner = currentUser.isOwner;
-  if (!owner && !(currentUser.role === "admin" || currentUser.role === "manager" || currentUser.permissions.chat || currentUser.permissions.leads)) return null;
+  const owner = Boolean(currentUser.isOwner);
+  // API Hub por módulo: o principal vê tudo; os demais, só os módulos liberados na central de usuários.
+  const modules = currentUser.apiHubModules ?? [];
+  const canModule = (module: string) => owner || modules.includes(module);
+  const allTabs: Array<[ApiHubTab, string, typeof ShieldCheck, string]> = [["diagnostic", "Diagnóstico", ShieldCheck, "diagnostico"], ["connections", "Conexões", Server, "conexoes"], ["monitor", "Monitor", MonitorCog, "monitor"], ["secrets", "Secrets", KeyRound, "secrets"], ["webhooks", "Webhooks", Webhook, "webhooks"], ["docs", "Docs", BookOpen, "docs"], ["credits", "Créditos", Gauge, "creditos"], ["mcp", "MCP", Code2, "mcp"]];
+  // "Conexões" é a visão enxuta de reconectar; quem tem Diagnóstico (ou é o principal) já tem as instâncias completas lá.
+  const tabs = allTabs.filter(([key, , , module]) => key === "connections" ? !owner && canModule("conexoes") && !canModule("diagnostico") : canModule(module));
+  const activeTab: ApiHubTab = tabs.some(([key]) => key === tab) ? tab : (tabs[0]?.[0] ?? "connections");
+  const onlyConnections = !owner && tabs.length === 1 && tabs[0][0] === "connections";
+  if (!owner && !tabs.length) return null;
 
-  return <section className={`page api-hub-page${owner ? "" : " api-hub-limited"}`}>
+  return <InstanceManageContext.Provider value={canModule("instancias")}><section className={`page api-hub-page${onlyConnections ? " api-hub-limited" : ""}`}>
     <div className="page-heading api-hub-heading">
-      <div><span className="eyebrow">{owner ? "Administração" : "Conexão dos números"}</span><h1>API Hub</h1><p>{owner ? "Central de integrações, webhooks e eventos externos." : "Se um número cair, verifique o status e reconecte por QR Code."}</p></div>
-      <div className="heading-actions"><button className="outline" type="button" onClick={() => void loadSummary(true)} disabled={refreshing}><RefreshCw size={15} className={refreshing ? "spin" : undefined} /> Atualizar</button>{owner && <button className="primary" type="button" onClick={() => setFormOpen(true)}><Plus size={16} /> Nova instância</button>}</div>
+      <div><span className="eyebrow">{!onlyConnections ? "Administração" : "Conexão dos números"}</span><h1>API Hub</h1><p>{!onlyConnections ? "Central de integrações, webhooks e eventos externos." : "Se um número cair, verifique o status e reconecte por QR Code."}</p></div>
+      <div className="heading-actions"><button className="outline" type="button" onClick={() => void loadSummary(true)} disabled={refreshing}><RefreshCw size={15} className={refreshing ? "spin" : undefined} /> Atualizar</button>{canModule("instancias") && <button className="primary" type="button" onClick={() => setFormOpen(true)}><Plus size={16} /> Nova instância</button>}</div>
     </div>
 
-    {owner && <nav className="api-hub-tabs" aria-label="Seções do API Hub">
-      {([["diagnostic", "Diagnóstico", ShieldCheck], ["monitor", "Monitor", MonitorCog], ["secrets", "Secrets", KeyRound], ["webhooks", "Webhooks", Webhook], ["docs", "Docs", BookOpen]] as const).map(([key, label, Icon]) => <button key={key} type="button" className={tab === key ? "active" : ""} onClick={() => setTab(key)}><Icon size={16} />{label}</button>)}
-      <button type="button" className={tab === "credits" ? "active" : ""} onClick={() => setTab("credits")}><Gauge size={16} />Créditos</button>
-      <button type="button" className={tab === "mcp" ? "active" : ""} onClick={() => setTab("mcp")}><Code2 size={16} />MCP</button>
+    {!onlyConnections && <nav className="api-hub-tabs" aria-label="Seções do API Hub">
+      {tabs.map(([key, label, Icon]) => <button key={key} type="button" className={activeTab === key ? "active" : ""} onClick={() => setTab(key)}><Icon size={16} />{label}</button>)}
     </nav>}
 
     {error && <div className="api-hub-alert error"><AlertTriangle size={17} /><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="Fechar aviso">×</button></div>}
     {notice && <div className="api-hub-alert success"><CheckCircle2 size={17} /><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="Fechar aviso">×</button></div>}
 
-    {loading ? <div className="api-hub-loading"><LoaderCircle className="spin" size={21} /> Carregando diagnóstico...</div> : !owner ? <div className="api-hub-content">
+    {loading ? <div className="api-hub-loading"><LoaderCircle className="spin" size={21} /> Carregando diagnóstico...</div> : activeTab === "connections" ? <div className="api-hub-content">
       <section className="api-hub-panel"><header><div><span className="eyebrow">Z-API</span><h2>Instâncias conectadas</h2><p>Verifique o status e, se o número caiu, abra a conexão por QR Code e leia no WhatsApp do aparelho.</p></div><Server size={24} /></header>
         <div className="api-hub-instance-grid">{summary.instances.length ? summary.instances.map((instance) => <InstanceCard key={instance.id} limited instance={instance} statusBusy={statusBusy === instance.id} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />) : <div className="api-hub-empty"><Server size={28} /><span>Nenhuma instância cadastrada.</span></div>}</div></section>
     </div> : <>
-      {tab === "diagnostic" && <DiagnosticTab summary={summary} configuredSecrets={configuredSecrets} criticalMissing={criticalMissing} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
-      {tab === "monitor" && <MonitorTab summary={summary} events={eventData.events} eventSource={eventSource} onEventSource={(value) => { setEventSource(value); setEventPage(1); }} page={eventData.page} pageSize={eventData.pageSize} total={eventData.total} totalPages={eventData.totalPages} eventsLoading={eventsLoading} onPage={setEventPage} onPageSize={(value) => { setEventPageSize(value); setEventPage(1); }} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
-      {tab === "secrets" && <SecretsTab onCopy={copyText} summary={summary} onNew={() => setSecretFormOpen(true)} onImport={importEnvSecrets} importBusy={importBusy} onSave={saveSecret} onDelete={deleteSecret} busyName={secretBusy} onGoToDiagnostic={() => setTab("diagnostic")} onEditInstance={setEditInstance} />}
-      {tab === "credits" && <GenerationCreditsTab />}
-      {tab === "mcp" && <McpTab onCopy={copyText} />}
-      {tab === "webhooks" && <WebhooksTab instances={summary.instances} onCopy={copyText} />}
-      {tab === "docs" && <DocsTab />}
+      {activeTab === "diagnostic" && <DiagnosticTab summary={summary} configuredSecrets={configuredSecrets} criticalMissing={criticalMissing} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
+      {activeTab === "monitor" && <MonitorTab summary={summary} events={eventData.events} eventSource={eventSource} onEventSource={(value) => { setEventSource(value); setEventPage(1); }} page={eventData.page} pageSize={eventData.pageSize} total={eventData.total} totalPages={eventData.totalPages} eventsLoading={eventsLoading} onPage={setEventPage} onPageSize={(value) => { setEventPageSize(value); setEventPage(1); }} statusBusy={statusBusy} onCheck={checkInstance} onQr={openQr} onEdit={setEditInstance} onDisconnect={disconnectInstance} onImportChats={importChats} onBackfillNames={backfillNames} />}
+      {activeTab === "secrets" && <SecretsTab onCopy={copyText} summary={summary} onNew={() => setSecretFormOpen(true)} onImport={importEnvSecrets} importBusy={importBusy} onSave={saveSecret} onDelete={deleteSecret} busyName={secretBusy} onGoToDiagnostic={() => setTab("diagnostic")} onEditInstance={setEditInstance} />}
+      {activeTab === "credits" && <GenerationCreditsTab />}
+      {activeTab === "mcp" && <McpTab onCopy={copyText} />}
+      {activeTab === "webhooks" && <WebhooksTab instances={summary.instances} onCopy={copyText} />}
+      {activeTab === "docs" && <DocsTab />}
     </>}
 
     {formOpen && <ModalShell eyebrow="API Hub" title="Cadastrar instância Z-API" subtitle="Conecte uma instância já criada na Z-API sem alterar a instância principal atual." icon={<Cable size={20} />} onClose={() => setFormOpen(false)}>
@@ -536,7 +550,7 @@ export function ApiHubPage({ currentUser }: { currentUser: User }) {
       <div className="api-hub-qr-content">{qrBusy && !qrCode ? <div className="api-hub-qr-placeholder"><LoaderCircle className="spin" size={28} /><span>Solicitando QR Code...</span></div> : qrCode ? <img src={qrCode} alt={`QR Code para conectar ${qrInstance.name}`} /> : <div className="api-hub-qr-placeholder"><QrCode size={44} /><span>QR Code indisponível.</span></div>}<p>{qrSecondsRemaining > 0 ? `Este QR Code expira em aproximadamente ${qrSecondsRemaining} segundos.` : "Este QR Code expirou. Gere outro para continuar."} O status da conexão é verificado automaticamente.</p><p>Atualizações automáticas: {Math.max(0, QR_AUTO_REFRESH_LIMIT - qrRefreshes)} restantes. Depois disso, use Atualizar QR para continuar.</p></div>
       <ModalActions><button className="outline" type="button" onClick={() => void loadQr(qrInstance.id, "manual")} disabled={qrBusy}><RefreshCw size={15} /> Atualizar QR</button><button className="primary" type="button" onClick={() => { setQrInstance(null); setQrExpiresAt(null); }}>Fechar</button></ModalActions>
     </ModalShell>}
-  </section>;
+  </section></InstanceManageContext.Provider>;
 }
 
 function DiagnosticTab({ summary, configuredSecrets, criticalMissing, statusBusy, onCheck, onQr, onEdit, onDisconnect, onImportChats, onBackfillNames }: { summary: ApiHubSummary; configuredSecrets: number; criticalMissing: number; statusBusy: string | null; onCheck: (instance: ApiHubInstance) => void; onQr: (instance: ApiHubInstance) => void; onEdit: (instance: ApiHubInstance) => void; onDisconnect: (instance: ApiHubInstance) => void; onImportChats: (instance: ApiHubInstance) => void; onBackfillNames: (instance: ApiHubInstance) => void }) {
@@ -549,7 +563,8 @@ function DiagnosticTab({ summary, configuredSecrets, criticalMissing, statusBusy
 
 function ActivityIcon() { return <MonitorCog size={24} />; }
 
-function InstanceCard({ instance, statusBusy, onCheck, onQr, onEdit, onDisconnect, onImportChats, onBackfillNames, limited = false }: { limited?: boolean; instance: ApiHubInstance; statusBusy: boolean; onCheck: (instance: ApiHubInstance) => void; onQr: (instance: ApiHubInstance) => void; onEdit: (instance: ApiHubInstance) => void; onDisconnect: (instance: ApiHubInstance) => void; onImportChats: (instance: ApiHubInstance) => void; onBackfillNames: (instance: ApiHubInstance) => void }) {
+function InstanceCard({ instance, statusBusy, onCheck, onQr, onEdit, onDisconnect, onImportChats, onBackfillNames, limited: limitedProp = false }: { limited?: boolean; instance: ApiHubInstance; statusBusy: boolean; onCheck: (instance: ApiHubInstance) => void; onQr: (instance: ApiHubInstance) => void; onEdit: (instance: ApiHubInstance) => void; onDisconnect: (instance: ApiHubInstance) => void; onImportChats: (instance: ApiHubInstance) => void; onBackfillNames: (instance: ApiHubInstance) => void }) {
+  const limited = limitedProp || !useContext(InstanceManageContext);
   const status = instanceStatus(instance);
   const reconnectLabel = status.tone === "unknown" ? "Conectar" : "Reconectar";
   const webhookConfigured = instance.managed ? Boolean(instance.webhookUrl) : true;

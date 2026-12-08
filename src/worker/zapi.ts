@@ -273,7 +273,7 @@ export async function deleteMessageForEveryone(env: AppEnv, phone: string, messa
 export async function getZApiHealth(env: AppEnv): Promise<Response> {
   const credentials = await zApiCredentials(env);
   if (!credentials) {
-    throw new HttpError("IntegraÃ§Ã£o Z-API ainda nÃ£o configurada.", 503);
+    throw new HttpError("Integração Z-API ainda não configurada.", 503);
   }
   const baseUrl = `https://api.z-api.io/instances/${encodeURIComponent(credentials.instanceId)}/token/${encodeURIComponent(credentials.instanceToken)}`;
   const checkedAt = new Date().toISOString();
@@ -302,17 +302,29 @@ export async function getZApiHealth(env: AppEnv): Promise<Response> {
       COUNT(*) AS total,
       SUM(CASE WHEN outcome = 'accepted' THEN 1 ELSE 0 END) AS accepted,
       SUM(CASE WHEN outcome IN ('provider_rejected', 'timeout', 'network_error') THEN 1 ELSE 0 END) AS failures,
-      SUM(CASE WHEN outcome = 'timeout' THEN 1 ELSE 0 END) AS timeouts
+      SUM(CASE WHEN outcome = 'timeout' THEN 1 ELSE 0 END) AS timeouts,
+      AVG(latency_ms) AS avgLatency
     FROM zapi_delivery_logs
     WHERE created_at >= datetime('now', '-24 hours')
     GROUP BY operation
     ORDER BY operation`)
-    .all<{ operation: string; total: number; accepted: number; failures: number; timeouts: number }>();
+    .all<{ operation: string; total: number; accepted: number; failures: number; timeouts: number; avgLatency: number | null }>();
+  // Últimas chamadas de cada operação (até 8 por operação) para a tela mostrar o que foi cada uma.
+  const recentRows = await env.DB.prepare(`SELECT operation, created_at AS at, outcome, http_status AS httpStatus, error_code AS errorCode, latency_ms AS latencyMs
+    FROM zapi_delivery_logs WHERE created_at >= datetime('now', '-24 hours') ORDER BY created_at DESC LIMIT 600`)
+    .all<{ operation: string; at: string; outcome: string; httpStatus: number | null; errorCode: string | null; latencyMs: number }>();
+  const recent: Record<string, Array<{ at: string; outcome: string; httpStatus: number | null; errorCode: string | null; latencyMs: number }>> = {};
+  for (const row of recentRows.results ?? []) {
+    const list = recent[row.operation] ?? (recent[row.operation] = []);
+    if (list.length < 8) list.push({ at: row.at, outcome: row.outcome, httpStatus: row.httpStatus, errorCode: row.errorCode, latencyMs: Number(row.latencyMs ?? 0) });
+  }
   const byOperation = Object.fromEntries((operationMetrics.results ?? []).map((row) => [row.operation, {
     requests: Number(row.total ?? 0),
     accepted: Number(row.accepted ?? 0),
     failures: Number(row.failures ?? 0),
     timeouts: Number(row.timeouts ?? 0),
+    avgLatencyMs: row.avgLatency === null || row.avgLatency === undefined ? null : Math.round(Number(row.avgLatency)),
+    recent: recent[row.operation] ?? [],
   }]));
   return json({
     ok: connected && smartphoneConnected,

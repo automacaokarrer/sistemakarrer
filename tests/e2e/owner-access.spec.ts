@@ -2,9 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 const now = new Date().toISOString();
 const perms = { chat: true, leads: true, clients: true, publications: true, settings: true, agenda: true, tasks: true, processes: true, legal: true, accessory: true, drive: true, contracts: true, controladoria: true, agents: true };
-const owner = { id: "owner-1", name: "Thiago (principal)", email: "thiago@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Administrador", permissions: perms };
-const karine = { id: "kar-1", name: "Dra. Kariny", email: "kariny@karrer.test", role: "admin", isOwner: false, avatarUrl: null, professionalRole: "Advogada", permissions: perms };
-const attendant = { id: "att-1", name: "Atendente", email: "att@karrer.test", role: "attendant", isOwner: false, avatarUrl: null, professionalRole: "Atendimento", permissions: { ...perms, settings: false, publications: false, processes: false, legal: false, accessory: false, drive: false, controladoria: false } };
+const owner = { id: "owner-1", name: "Thiago (principal)", email: "thiago@karrer.test", role: "admin", isOwner: true, avatarUrl: null, professionalRole: "Administrador", permissions: perms, apiHubModules: [] as string[], publicationsAll: true };
+const karine = { id: "kar-1", name: "Dra. Kariny", email: "kariny@karrer.test", role: "admin", isOwner: false, avatarUrl: null, professionalRole: "Advogada", permissions: perms, apiHubModules: ["conexoes"] as string[], publicationsAll: true };
+const attendant = { id: "att-1", name: "Atendente", email: "att@karrer.test", role: "attendant", isOwner: false, avatarUrl: null, professionalRole: "Atendimento", permissions: { ...perms, settings: false, publications: false, processes: false, legal: false, accessory: false, drive: false, controladoria: false }, apiHubModules: ["conexoes"] as string[], publicationsAll: false };
 const managed = (user: typeof owner, extra: Record<string, unknown> = {}) => ({ ...user, active: true, emailVerified: true, instagram: null, online: true, lastSeenAt: now, createdAt: now, ...extra });
 const instances = [
   { id: "env-default", name: "Instância principal", instanceId: "3D5C8A8B91F0", enabled: true, isDefault: true, connected: true, smartphoneConnected: true, phone: "5592991234567", lastStatusCode: 200, lastCheckedAt: now, lastError: null, createdAt: null, updatedAt: null, webhookUrl: null, managed: false },
@@ -22,7 +22,7 @@ async function boot(page: Page, user: typeof owner | typeof karine | typeof atte
     if (p === "/api/auth/status") body = { setupRequired: false, user, features: {} };
     else if (p === "/api/api-hub/summary") body = user.isOwner ? { instances, metrics: { total: 288, success: 280, errors: 8 }, events: [], secrets: [] } : { instances: instances.map((item) => ({ ...item, instanceId: "", webhookUrl: null })), metrics: { total: 0, success: 0, errors: 0 }, events: [], secrets: [] };
     else if (p.endsWith("/status") && p.includes("/api-hub/")) body = p.includes("/i2/") ? { ok: true, statusCode: 200, connected: false, smartphoneConnected: false, phone: null } : { ok: true, statusCode: 200, connected: true, smartphoneConnected: true, phone: "5592991234567" };
-    else if (p === "/api/settings/users") body = { users: [managed(owner), managed(karine), managed(attendant, { online: false, lastSeenAt: null, avatarUrl: "/avatar-test.png" }), managed({ ...attendant, id: "new-1", name: "Convidada Nova", email: "nova@karrer.test" } as typeof owner, { emailVerified: false, online: false, lastSeenAt: null })] };
+    else if (p === "/api/settings/users") body = { users: [managed(owner), managed(karine), managed(attendant, { online: false, lastSeenAt: null, avatarUrl: "/avatar-test.png", permissions: { ...attendant.permissions, publications: true } }), managed({ ...attendant, id: "new-1", name: "Convidada Nova", email: "nova@karrer.test" } as typeof owner, { emailVerified: false, online: false, lastSeenAt: null })] };
     else if (p === "/api/settings/users/new-1/resend-invite") body = { ok: true, email: "nova@karrer.test" };
     else if (p === "/api/settings/users/att-1/access") body = { ok: true };
     else if (p === "/api/settings/maintenance") body = { maintenance: { active: false, updatedAt: now, updatedBy: null } };
@@ -157,3 +157,50 @@ for (const theme of ["dark", "light"] as const) {
     expect(overflow).toBeLessThanOrEqual(1);
   });
 }
+
+test("API Hub por módulo: com só Monitor, a pessoa vê só a aba Monitor; sem módulo, o API Hub some do menu", async ({ page }) => {
+  await boot(page, { ...attendant, apiHubModules: ["monitor"] } as typeof attendant);
+  await page.route("**/api/api-hub/events**", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ events: [], page: 1, pageSize: 20, total: 0, totalPages: 1 }) }));
+  await page.goto("/?view=api-hub");
+  const tabs = page.locator(".api-hub-tabs");
+  await expect(tabs.getByRole("button", { name: "Monitor" })).toBeVisible();
+  for (const name of ["Diagnóstico", "Secrets", "Webhooks", "Créditos", "MCP", "Conexões"]) await expect(tabs.getByRole("button", { name })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Nova instância" })).toHaveCount(0);
+});
+
+test("API Hub some do menu de quem não tem nenhum módulo", async ({ page }) => {
+  await boot(page, { ...attendant, apiHubModules: [] } as typeof attendant);
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Bem-vindo" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "API Hub" })).toHaveCount(0);
+});
+
+test("central: cobertura das intimações e módulos do API Hub gravam juntos; faixa do modal alinhada; Z-API em português", async ({ page }, info) => {
+  const calls = await boot(page, owner);
+  const sent: Array<Record<string, unknown>> = [];
+  page.on("request", (request) => { if (request.url().includes("/api/settings/users/att-1/access")) sent.push(request.postDataJSON() as Record<string, unknown>); });
+  await page.goto("/?view=settings");
+  // Z-API: nomes e explicações em português
+  const zapi = page.locator(".zh-card");
+  await expect(zapi).toContainText("Enviar texto");
+  await expect(zapi).toContainText("Mensagens de texto enviadas pelo CRM");
+  await zapi.getByRole("button", { name: /Enviar texto: ver as últimas chamadas/ }).click();
+  await expect(zapi.locator(".zh-recent")).toBeVisible();
+  const card = page.locator(".um-card", { hasText: "Atendente" });
+  await expect(card.locator(".um-scope")).toHaveText("Intimações com tarefa");
+  await expect(card.locator(".um-apihub")).toContainText("1 de 9 módulos");
+  await card.getByRole("button", { name: "Gerenciar acesso" }).click();
+  const modal = page.locator(".user-permissions-modal");
+  // faixa: três colunas com a mesma altura de controle
+  const heights = await modal.locator(".um-modal-cell").evaluateAll((cells) => cells.map((cell) => Math.round((cell.lastElementChild as HTMLElement).getBoundingClientRect().height)));
+  expect(new Set(heights).size).toBe(1);
+  const tops = await modal.locator(".um-modal-cell").evaluateAll((cells) => cells.map((cell) => Math.round((cell.lastElementChild as HTMLElement).getBoundingClientRect().top)));
+  if (info.project.name === "desktop") expect(new Set(tops).size).toBe(1);
+  await modal.getByLabel("Ver todas as intimações: Atendente").click({ force: true });
+  await modal.getByLabel("API Hub Monitor de Atendente").click({ force: true });
+  if (process.env.CAPTURE_UI) await page.screenshot({ path: `tmp/um-modal-v2-${info.project.name}.png`, fullPage: true });
+  await modal.getByRole("button", { name: "Salvar permissões" }).click();
+  await expect.poll(() => sent.length).toBeGreaterThan(0);
+  expect(sent.at(-1)).toMatchObject({ publicationsAll: true, apiHubModules: ["conexoes", "monitor"] });
+  expect(calls.filter((call) => call.startsWith("PATCH")).length).toBeGreaterThan(0);
+});

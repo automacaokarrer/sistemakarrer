@@ -39,10 +39,12 @@ describe("autorização por módulo", () => {
     expect(() => requireOwner({ ...user, role: "admin" })).toThrow(/principal/);
   });
 
-  it("quem pode reconectar os números: administradores, gerentes e quem usa o atendimento; nunca quem não tem acesso", () => {
-    expect(() => requireConnectionHelper(user)).not.toThrow(); // atendente com chat
-    expect(() => requireConnectionHelper({ ...user, permissions: { ...user.permissions, chat: false, leads: false } })).toThrow(HttpError);
-    expect(() => requireConnectionHelper({ ...user, role: "admin", permissions: { ...user.permissions, chat: false, leads: false } })).not.toThrow();
+  it("quem pode reconectar os números: quem tem o módulo Conexões (ou Gerenciar instâncias) liberado no API Hub, e o principal", () => {
+    expect(() => requireConnectionHelper({ ...user, apiHubModules: ["conexoes"] })).not.toThrow();
+    expect(() => requireConnectionHelper({ ...user, apiHubModules: ["instancias"] })).not.toThrow();
+    expect(() => requireConnectionHelper({ ...user, apiHubModules: [] })).toThrow(HttpError);
+    expect(() => requireConnectionHelper({ ...user, role: "admin", apiHubModules: [] })).toThrow(HttpError); // administrador sem o módulo também não
+    expect(() => requireConnectionHelper({ ...user, isOwner: true, apiHubModules: [] })).not.toThrow();
   });
 });
 

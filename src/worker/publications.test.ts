@@ -266,7 +266,7 @@ describe("relatório de intimações", () => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)`)
         .run("pub-search", "hash-search", "process-1", "00012345620268040001", "TJAM", "Teor sem o termo principal", JSON.stringify({ subject: "Audiência de instrução" }), "Conferir documentos urgentes", "2026-10-27");
       db.prepare("INSERT INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?, ?, 'recipient')").run("pub-search", "lawyer-1");
-      const teamUser = { id: "attendant", name: "Atendente", email: "attendant@example.test", role: "attendant", avatarUrl: null, professionalRole: null, permissions: { chat: true, leads: true, clients: true, publications: true, settings: false } } as SessionUser;
+      const teamUser = { id: "attendant", name: "Atendente", email: "attendant@example.test", role: "attendant", avatarUrl: null, professionalRole: null, publicationsAll: true, permissions: { chat: true, leads: true, clients: true, publications: true, settings: false } } as SessionUser;
 
       const byProcess = await listPublications(env, teamUser, new URL("https://crm.test/api/publications?q=Ribeiro"));
       expect((await byProcess.json() as { pagination: { total: number } }).pagination.total).toBe(1);

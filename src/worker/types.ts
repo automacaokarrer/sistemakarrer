@@ -46,6 +46,10 @@ export interface SessionUser {
   /** Administrador principal: único com acesso a Configurações, Atividade da equipe e ao API Hub completo. */
   isOwner: boolean;
   permissions: Permissions;
+  /** Vê todas as intimações (cobertura); desligado = só as com tarefa para a pessoa. Administrador sempre vê tudo. */
+  publicationsAll?: boolean;
+  /** Módulos do API Hub liberados pelo administrador principal. */
+  apiHubModules?: string[];
 }
 
 export interface LunaActor {

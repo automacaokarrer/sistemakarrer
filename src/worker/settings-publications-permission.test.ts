@@ -33,7 +33,7 @@ describe("permissão granular de leitura das intimações (como no ASTREA)", () 
   it("concede e revoga o acesso a Intimações por usuário, de forma independente de Leads", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
-      for (const migration of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0004_user_profiles.sql", "0038_publications_permission.sql", "0067_permissions_granular.sql", "0107_page_permissions.sql"]) {
+      for (const migration of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0004_user_profiles.sql", "0038_publications_permission.sql", "0067_permissions_granular.sql", "0107_page_permissions.sql", "0108_publications_scope_api_hub_modules.sql"]) {
         sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
       }
       sqlite.prepare(`INSERT INTO users (id, name, email, password_hash, password_salt, role, can_chat, can_leads, can_clients, can_settings)
@@ -69,7 +69,7 @@ describe("permissão granular de leitura das intimações (como no ASTREA)", () 
   it("recusa desativar todos os acessos, inclusive quando só restaria Intimações desmarcada", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
-      for (const migration of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0004_user_profiles.sql", "0038_publications_permission.sql", "0067_permissions_granular.sql", "0107_page_permissions.sql"]) {
+      for (const migration of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0004_user_profiles.sql", "0038_publications_permission.sql", "0067_permissions_granular.sql", "0107_page_permissions.sql", "0108_publications_scope_api_hub_modules.sql"]) {
         sqlite.exec(readFileSync(join(process.cwd(), "migrations", migration), "utf8"));
       }
       sqlite.prepare(`INSERT INTO users (id, name, email, password_hash, password_salt, role, can_chat, can_leads, can_clients, can_settings)

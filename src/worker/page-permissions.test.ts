@@ -53,3 +53,48 @@ describe("um interruptor por página", () => {
     await expect(resendInvite(new Request("https://crm.test/x", { method: "POST" }), env, owner, "nao-existe")).rejects.toThrow(/não encontrado/);
   });
 });
+
+describe("ver todas as intimações (cobertura) e API Hub por módulo", () => {
+  it("a 0108 nasce com cobertura desligada e dá Conexões a quem já via o cartão de reconectar", () => {
+    const { sqlite } = setup("0108");
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, can_chat, can_leads) VALUES ('a', 'Ana', 'a@t', 'h', 's', 'attendant', 1, 0), ('b', 'Bia', 'b@t', 'h', 's', 'attendant', 0, 0), ('m', 'Mel', 'm@t', 'h', 's', 'manager', 0, 0)").run();
+    sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0108_publications_scope_api_hub_modules.sql"), "utf8"));
+    expect(sqlite.prepare("SELECT id, can_publications_all AS c, api_hub_modules AS m FROM users ORDER BY id").all()).toEqual([{ id: "a", c: 0, m: '["conexoes"]' }, { id: "b", c: 0, m: "[]" }, { id: "m", c: 0, m: '["conexoes"]' }]);
+  });
+
+  it("desligado: só as intimações com tarefa para a pessoa; ligado: todas; abrir pelo link segue a mesma regra", async () => {
+    const { sqlite, env } = setup();
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, can_publications) VALUES ('rod', 'Rodrigo', 'r@t', 'h', 's', 'attendant', 1)").run();
+    for (const id of ["com-tarefa", "sem-tarefa", "tarefa-cancelada"]) sqlite.prepare("INSERT INTO judicial_publications (id, content_hash, original_text, processing_status, published_on) VALUES (?, ?, 'Texto.', 'classified', '2026-12-08')").run(id, `h-${id}`);
+    sqlite.prepare("INSERT INTO tasks (id, title, status, priority, assignee_id, created_by) VALUES ('t1', 'Petição', 'todo', 'high', 'rod', 'rod'), ('t2', 'Cancelada', 'cancelled', 'high', 'rod', 'rod')").run();
+    sqlite.prepare("INSERT INTO publication_tasks (publication_id, task_id) VALUES ('com-tarefa', 't1'), ('tarefa-cancelada', 't2')").run();
+    const { listPublications, getPublication } = await import("./publications");
+    const rodrigo = (all: boolean) => ({ id: "rod", name: "Rodrigo", role: "attendant", isOwner: false, publicationsAll: all, permissions: { publications: true } }) as unknown as SessionUser;
+    const ids = async (all: boolean) => ((await (await listPublications(env, rodrigo(all), new URL("https://crm.test/api/publications"))).json()) as { publications: Array<{ id: string }> }).publications.map((item) => item.id).sort();
+    expect(await ids(false)).toEqual(["com-tarefa"]);
+    expect(await ids(true)).toEqual(["com-tarefa", "sem-tarefa", "tarefa-cancelada"]);
+    await expect(getPublication(env, rodrigo(false), "sem-tarefa")).rejects.toThrow(/não tem acesso/);
+    await expect(getPublication(env, rodrigo(false), "com-tarefa")).resolves.toBeTruthy();
+    await expect(getPublication(env, rodrigo(true), "sem-tarefa")).resolves.toBeTruthy();
+  });
+
+  it("a central grava cobertura e módulos (descarta módulo inventado) sem mexer quando a tela antiga não manda", async () => {
+    const { sqlite, env } = setup();
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role, can_publications, email_verified) VALUES ('ana', 'Ana', 'a@t', 'h', 's', 'attendant', 1, 1)").run();
+    await updateUserAccess(patch({ active: true, role: "attendant", permissions: { publications: true }, publicationsAll: true, apiHubModules: ["conexoes", "monitor", "inventado"] }), env, owner, "ana");
+    expect(sqlite.prepare("SELECT can_publications_all AS c, api_hub_modules AS m FROM users WHERE id = 'ana'").get()).toEqual({ c: 1, m: '["conexoes","monitor"]' });
+    await updateUserAccess(patch({ active: true, role: "attendant", permissions: { publications: true } }), env, owner, "ana");
+    expect(sqlite.prepare("SELECT can_publications_all AS c, api_hub_modules AS m FROM users WHERE id = 'ana'").get()).toEqual({ c: 1, m: '["conexoes","monitor"]' });
+    const listed = (await (await listUsers(env)).json() as { users: Array<{ id: string; publicationsAll: boolean; apiHubModules: string[] }> }).users.find((user) => user.id === "ana")!;
+    expect(listed).toMatchObject({ publicationsAll: true, apiHubModules: ["conexoes", "monitor"] });
+  });
+
+  it("API Hub: o principal passa sempre; os demais só nos módulos liberados", async () => {
+    const { requireApiHubModule } = await import("./auth");
+    const person = (modules: string[]) => ({ id: "x", role: "attendant", isOwner: false, apiHubModules: modules, permissions: {} }) as unknown as SessionUser;
+    expect(() => requireApiHubModule(owner, "secrets")).not.toThrow();
+    expect(() => requireApiHubModule(person(["conexoes"]), "conexoes", "instancias")).not.toThrow();
+    expect(() => requireApiHubModule(person(["conexoes"]), "secrets")).toThrow(/API Hub/);
+    expect(() => requireApiHubModule(person([]), "monitor")).toThrow(/API Hub/);
+  });
+});

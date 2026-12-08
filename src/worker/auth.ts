@@ -1,3 +1,4 @@
+import { parseApiHubModules } from "../shared/api-hub-modules";
 import { HttpError, cleanText, readJson } from "./http";
 import { getApiHubSecret } from "./api-hub-secrets";
 import { getMaintenanceState, isMaintenanceActive } from "./maintenance";
@@ -70,6 +71,8 @@ type UserRow = Omit<SessionUser, "permissions" | "avatarUrl" | "isOwner"> & {
   canContracts?: number;
   canControladoria?: number;
   canAgents?: number;
+  canPublicationsAll?: number;
+  apiHubModules?: string | null;
 };
 
 function sessionUser(row: UserRow): SessionUser {
@@ -82,6 +85,8 @@ function sessionUser(row: UserRow): SessionUser {
     avatarUrl: row.avatarKey ? "/api/account/avatar" : null,
     professionalRole: row.professionalRole,
     isOwner: Boolean(row.isOwner),
+    publicationsAll: row.role === "admin" || Boolean(row.canPublicationsAll),
+    apiHubModules: parseApiHubModules(row.apiHubModules),
     permissions: {
       chat: elevated || Boolean(row.canChat),
       leads: elevated || Boolean(row.canLeads),
@@ -124,7 +129,7 @@ export async function currentUser(request: Request, env: AppEnv): Promise<Sessio
   const row = await env.DB.prepare(`
     SELECT u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole, u.can_chat AS canChat, u.can_leads AS canLeads,
       u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
-      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.can_contracts AS canContracts, u.can_controladoria AS canControladoria, u.can_agents AS canAgents, u.is_owner AS isOwner,
+      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.can_contracts AS canContracts, u.can_controladoria AS canControladoria, u.can_agents AS canAgents, u.can_publications_all AS canPublicationsAll, u.api_hub_modules AS apiHubModules, u.is_owner AS isOwner,
       s.expires_at AS sessionExpiresAt
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.active = 1 AND u.email_verified = 1
@@ -144,7 +149,7 @@ export async function loadSessionUserById(env: AppEnv, userId: string): Promise<
   const row = await env.DB.prepare(`
     SELECT u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole, u.can_chat AS canChat, u.can_leads AS canLeads,
       u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
-      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.can_contracts AS canContracts, u.can_controladoria AS canControladoria, u.can_agents AS canAgents, u.is_owner AS isOwner
+      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.can_contracts AS canContracts, u.can_controladoria AS canControladoria, u.can_agents AS canAgents, u.can_publications_all AS canPublicationsAll, u.api_hub_modules AS apiHubModules, u.is_owner AS isOwner
     FROM users u WHERE u.id = ?1 AND u.active = 1 AND u.email_verified = 1
   `).bind(userId).first<UserRow>();
   return row ? sessionUser(row) : null;
@@ -182,8 +187,14 @@ export function requireSettings(user: SessionUser): void {
 
 /** Quem pode ver e reconectar os números (QR Code) quando uma instância cai: a equipe que usa o atendimento. */
 export function requireConnectionHelper(user: SessionUser): void {
-  if (user.isOwner || user.role === "admin" || user.role === "manager" || user.permissions.chat || user.permissions.leads) return;
-  throw new HttpError("Acesso negado.", 403);
+  requireApiHubModule(user, "conexoes", "instancias");
+}
+
+/** API Hub por módulo: o principal passa sempre; os demais só nos módulos que ele liberou. */
+export function requireApiHubModule(user: SessionUser, ...modules: string[]): void {
+  if (user.isOwner) return;
+  if (modules.some((module) => user.apiHubModules?.includes(module))) return;
+  throw new HttpError("Você não tem acesso a esta parte do API Hub. Peça ao administrador principal.", 403);
 }
 
 async function createSession(userId: string, env: AppEnv): Promise<{ cookie: string }> {
@@ -208,7 +219,7 @@ export async function authStatus(request: Request, env: AppEnv) {
     SELECT account.userCount,
       u.id, u.name, u.email, u.role, u.avatar_key AS avatarKey, u.professional_role AS professionalRole,
       u.can_chat AS canChat, u.can_leads AS canLeads, u.can_clients AS canClients, u.can_publications AS canPublications, u.can_settings AS canSettings,
-      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.can_contracts AS canContracts, u.can_controladoria AS canControladoria, u.can_agents AS canAgents, u.is_owner AS isOwner
+      u.can_agenda AS canAgenda, u.can_tasks AS canTasks, u.can_processes AS canProcesses, u.can_legal AS canLegal, u.can_accessory AS canAccessory, u.can_drive AS canDrive, u.can_contracts AS canContracts, u.can_controladoria AS canControladoria, u.can_agents AS canAgents, u.can_publications_all AS canPublicationsAll, u.api_hub_modules AS apiHubModules, u.is_owner AS isOwner
     FROM (SELECT COUNT(*) AS userCount FROM users) account
     LEFT JOIN sessions s ON s.token_hash = ?1 AND s.expires_at > ?2
     LEFT JOIN users u ON u.id = s.user_id AND u.active = 1 AND u.email_verified = 1
@@ -309,7 +320,7 @@ export async function login(request: Request, env: AppEnv): Promise<{ user: Sess
   };
   const row = await env.DB.prepare(`SELECT id, name, email, role, avatar_key AS avatarKey, professional_role AS professionalRole, password_hash, password_salt, password_iterations,
     can_chat AS canChat, can_leads AS canLeads, can_clients AS canClients, can_publications AS canPublications, can_settings AS canSettings,
-    can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive, can_contracts AS canContracts, can_controladoria AS canControladoria, can_agents AS canAgents, is_owner AS isOwner
+    can_agenda AS canAgenda, can_tasks AS canTasks, can_processes AS canProcesses, can_legal AS canLegal, can_accessory AS canAccessory, can_drive AS canDrive, can_contracts AS canContracts, can_controladoria AS canControladoria, can_agents AS canAgents, can_publications_all AS canPublicationsAll, api_hub_modules AS apiHubModules, is_owner AS isOwner
     FROM users WHERE email = ?1 AND active = 1 AND email_verified = 1`)
     .bind(email).first<UserRow & { password_hash: string; password_salt: string; password_iterations: number }>();
   if (!row) {

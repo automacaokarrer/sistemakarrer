@@ -1,3 +1,17 @@
+## 8/12/2026 (2) — "Ver todas as intimações" por usuário, API Hub por módulo, faixa do modal e Saúde da Z-API (NÃO PUBLICADO, aguardando aprovação)
+
+Pedido: Dra. Karine vai viajar; o responsável quer ligar/desligar, por pessoa, a visão de todas as intimações (normal = só as com tarefa para a pessoa). Cellyne segue a mesma regra de Rodrigo/Andrezza. API Hub liberado por módulo. Faixa do modal desalinhada. Saúde da Z-API em português e mais informativa.
+Descoberta: antes, quem tinha a permissão Intimações já via TODAS (scopeWhere liberava com permissions.publications); a visão restrita não considerava tarefas.
+Feito:
+- Migration 0108: users.can_publications_all (nasce 0 para todos) e users.api_hub_modules (JSON; quem já via o cartão de reconectar — admin/manager/chat/leads — começa com ["conexoes"]). **Aplicar no D1 remoto ANTES do deploy** (o login lê as colunas).
+- SessionUser.publicationsAll (admin = sempre) e apiHubModules (src/shared/api-hub-modules.ts: conexoes, instancias, diagnostico, monitor, secrets, webhooks, docs, creditos, mcp).
+- scopeWhere/assertAccess: sem "Ver todas" = só intimações com tarefa não cancelada para a pessoa, ou responsável, ou advogado monitorado vinculado. Vale na lista, contadores, abrir pelo link, Controladoria e relatórios.
+- API Hub: requireApiHubModule por rota (summary qualquer módulo; qr/status conexoes|instancias|diagnostico; events monitor; zapi/* instancias; secrets/integrations secrets; revelar valor de secret SÓ o principal; generation-credits creditos). Tela mostra só as abas liberadas (aba "Conexões" = visão enxuta); menu do API Hub só com ≥1 módulo; cartões sem ações de gestão sem "instancias".
+- Central: no modal, grupo "Intimações: o que a pessoa vê" (Ver todas) e "API Hub · por módulo"; faixa Ativo/Função/Conta em 3 colunas alinhadas (44px); card com selo "Todas as intimações"/"Intimações com tarefa" e "X de 9 módulos".
+- Saúde da Z-API: componente ZApiHealthCard (15 operações com nome e explicação em português, agrupadas em Mensagens/Mídia/Contatos e fotos/Instância, sucesso %, tempo médio, últimas 8 chamadas por operação com hora/resultado/HTTP/tempo). getZApiHealth devolve avgLatencyMs e recent; corrigido texto com acento quebrado.
+Testes: vitest 658; e2e completo 208 + 36 (lentidão) passando um a um; owner-access cobre Monitor-only, sem módulo some do menu, gravação cobertura+módulos, faixa alinhada, Z-API em português.
+Depois de publicar: ligar "Ver todas" para Alyssonn (combinado) e, durante a viagem da Dra. Karine, para Rodrigo/Andrezza (o responsável decide).
+
 ## 8/12/2026 (1) — Um interruptor por página + central do administrador premium (PUBLICADO: versão 8270f3ba)
 
 Pedido do responsável (administrador principal, único que pode mexer em acessos): poder ligar/desligar cada página do menu por usuário, com efeito real no banco; tela de usuários feia e foto oval.
