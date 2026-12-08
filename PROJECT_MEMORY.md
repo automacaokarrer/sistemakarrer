@@ -1,3 +1,9 @@
+## 8/12/2026 (3) — Página Clientes premium + aviso "Configurações salvas" (PUBLICADO: versão 7602b973)
+
+Pedido: página Clientes mais premium e funcional; cards da equipe sem contraste (brancos no escuro, nome invisível); números e gráficos devem filtrar a lista e atualizar sozinhos; aviso verde ao salvar na central de usuários.
+Feito (só cliente, sem banco/servidor): LeadsPage em App.tsx com filtros registrationFocus/stageFilter/dayFilter/channelFilter; 7 números (LeadKpi) clicáveis com ícone, cor e barra de %; cadastros seguem período/atendente; "Novos por dia" clicável por dia; rosca clicável; novos "Funil por etapa" (funnelStageLabel = mesmo nome do selo) e "Origem" Tráfego×Karrer; faixa "Filtrando por" com X e Limpar; contagem nas abas; cards com faixa da classificação, nome em 2 linhas, telefone com ícone, último contato relativo, "Não atribuído" em âmbar; equipe com foto retangular e contraste. Estilos em src/client/clients-premium.css (vence polish/theme). SaveToast (portal, verde/vermelho, some sozinho; botão "Dispensar aviso" para não colidir com "Fechar" do modal).
+Testes: vitest 658; e2e clients-premium (filtros, funil, origem, dia, contraste ≥4,5 nos dois temas); bateria completa 223 + 25 repetidos um a um. Site real: 7 números, funil com 9 etapas, origem Tráfego 540 / Karrer 211, filtro Quentes → 282 resultados (a lista inclui clientes antigos "Cliente Karrer", que ficam fora do número do funil: 281).
+
 ## 8/12/2026 (2) — "Ver todas as intimações" por usuário, API Hub por módulo, faixa do modal e Saúde da Z-API (PUBLICADO: versão 3979ecff)
 
 Pedido: Dra. Karine vai viajar; o responsável quer ligar/desligar, por pessoa, a visão de todas as intimações (normal = só as com tarefa para a pessoa). Cellyne segue a mesma regra de Rodrigo/Andrezza. API Hub liberado por módulo. Faixa do modal desalinhada. Saúde da Z-API em português e mais informativa.
