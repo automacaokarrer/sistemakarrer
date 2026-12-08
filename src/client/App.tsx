@@ -70,6 +70,8 @@ import {
 import React, { ClipboardEvent, DragEvent, FocusEvent, FormEvent, forwardRef, Fragment, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { lazyPage, PageBoundary } from "./lazy-page";
 import { ZApiHealthCard } from "./ZApiHealthCard";
+import { Flame, Landmark, Phone, Snowflake, Thermometer } from "lucide-react";
+import "./clients-premium.css";
 import { API_HUB_MODULES } from "../shared/api-hub-modules";
 import { KeyRound as UmKey, Send as UmSend, ShieldCheck as UmShield, UserPlus as UmUserPlus } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -2037,6 +2039,11 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
   }, [editRequestId, canEditContacts]);
   const leadsPerPage = 20;
   const [filter, setFilter] = useState<"all" | Classification>("all");
+  // Filtros ligados aos números e gráficos: cadastro, etapa, dia de entrada e canal.
+  const [registrationFocus, setRegistrationFocus] = useState<"all" | "complete" | "pending" | "bank">("all");
+  const [stageFilter, setStageFilter] = useState<string | null>(null);
+  const [dayFilter, setDayFilter] = useState<string | null>(null);
+  const [channelFilter, setChannelFilter] = useState<"all" | "trafego" | "karrer">("all");
   const [search, setSearch] = useState("");
   const [period, setPeriod] = useState<"7" | "30" | "90" | "all">("all");
   const [attendant, setAttendant] = useState("all");
@@ -2089,9 +2096,15 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
     return { id, name, avatarUrl: person?.avatarUrl ?? null, online: id === currentUserId || Boolean(person?.online), activeCount: person?.activeCount ?? 0, waitingCount: person?.waitingCount ?? 0, average, count: replies.length };
   });
   const contactsById = new Map(contacts.map((contact) => [contact.id, contact]));
+  const channelOf = (item: Conversation): "trafego" | "karrer" => item.instanceRef === "env-default" ? "trafego" : "karrer";
+  const matchesRegistration = (contact: Contact | undefined) => registrationFocus === "all"
+    || (registrationFocus === "complete" ? Boolean(contact?.profileComplete) : registrationFocus === "pending" ? !contact?.profileComplete : Boolean(contact?.bank));
   const leads = periodLeads.filter((item) => {
     const contact = item.contactId ? contactsById.get(item.contactId) : undefined;
     return (filter === "all" || item.classification === filter)
+      && matchesRegistration(contact)
+      && (!stageFilter || item.stage === stageFilter)
+      && (channelFilter === "all" || channelOf(item) === channelFilter)
       && matchesSearch(`${item.name} ${item.phone} ${item.stage} ${item.assigneeName ?? ""} ${contact?.phone2 ?? ""} ${contact?.cpf ?? ""}`, search);
   });
   // Uma linha por pessoa: a mesma pessoa pode ter uma conversa por número (Tráfego/Karrer). Mostra a mais recente e junta os canais.
@@ -2107,7 +2120,7 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
     }
     return [...groups.values()];
   };
-  const leadGroups = groupByPerson(leads);
+  const leadGroups = groupByPerson(leads).filter((group) => !dayFilter || group.firstAt.slice(0, 10) === dayFilter);
   const funnelPeople = groupByPerson(periodLeads.filter(isFunnel));
   // Lista unificada: conversas (leads tradicionais) + contatos cadastrados sem conversa.
   // Contatos sem conversa não têm classificação/horário/período/responsável para filtrar, então
@@ -2115,7 +2128,9 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
   // continuam visíveis independente (não faz sentido ocultá-los por horário de entrada ou período
   // de conversa, já que eles nunca tiveram). A busca (search) sempre é aplicada.
   const conversationContactIds = new Set(conversations.map((item) => item.contactId));
-  const orphanContacts = filter === "all" ? contacts.filter((contact) => !conversationContactIds.has(contact.id) && !contact.isGroup
+  const conversationFiltersOff = filter === "all" && !stageFilter && !dayFilter && channelFilter === "all";
+  const allOrphans = contacts.filter((contact) => !conversationContactIds.has(contact.id) && !contact.isGroup);
+  const orphanContacts = conversationFiltersOff ? allOrphans.filter((contact) => matchesRegistration(contact)
     && matchesSearch(`${contact.name ?? ""} ${contact.phone} ${contact.phone2 ?? ""} ${contact.cpf ?? ""}`, search)) : [];
   type PersonRow = { kind: "lead"; lead: Conversation; channels: Conversation[] } | { kind: "contact"; contact: Contact };
   const peopleRows: PersonRow[] = [
@@ -2126,7 +2141,7 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
   const currentPage = Math.min(page, totalPages);
   const firstLeadIndex = (currentPage - 1) * leadsPerPage;
   const visibleLeads = peopleRows.slice(firstLeadIndex, firstLeadIndex + leadsPerPage);
-  useEffect(() => setPage(1), [filter, search, period, attendant, entryTime]);
+  useEffect(() => setPage(1), [filter, search, period, attendant, entryTime, registrationFocus, stageFilter, dayFilter, channelFilter]);
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
@@ -2136,7 +2151,12 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
     warm: funnelPeople.filter((group) => group.lead.classification === "warm").length,
     cold: funnelPeople.filter((group) => group.lead.classification === "cold").length,
   };
-  const registeredContacts = contacts.filter((contact) => !contact.isGroup);
+  // Cadastros no mesmo recorte de período e atendente da lista (sem filtro de período, entram também os cadastros sem conversa).
+  const scopedContactIds = new Set(periodLeads.map((item) => item.contactId).filter((id): id is string => Boolean(id)));
+  const registeredContacts = [
+    ...contacts.filter((contact) => !contact.isGroup && scopedContactIds.has(contact.id)),
+    ...(period === "all" && attendant === "all" ? allOrphans : []),
+  ];
   const registration = {
     complete: registeredContacts.filter((contact) => contact.profileComplete).length,
     pending: registeredContacts.filter((contact) => !contact.profileComplete).length,
@@ -2151,6 +2171,19 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
     return { key, label: date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }), total: funnelPeople.filter((group) => group.firstAt.slice(0, 10) === key).length };
   });
   const trendMax = Math.max(...trendData.map((item) => item.total), 1);
+  const stageCounts = [...funnelPeople.reduce((map, group) => map.set(group.lead.stage, (map.get(group.lead.stage) ?? 0) + 1), new Map<string, number>())]
+    .sort((left, right) => right[1] - left[1]);
+  const stageMax = Math.max(...stageCounts.map(([, total]) => total), 1);
+  const channelCounts = { trafego: funnelPeople.filter((group) => group.channels.some((item) => channelOf(item) === "trafego")).length, karrer: funnelPeople.filter((group) => group.channels.some((item) => channelOf(item) === "karrer")).length };
+  const channelTotal = Math.max(channelCounts.trafego + channelCounts.karrer, 1);
+  const activeFilters: Array<{ key: string; label: string; clear: () => void }> = [
+    ...(filter !== "all" ? [{ key: "class", label: `${classificationLabel[filter]}s`, clear: () => setFilter("all") }] : []),
+    ...(registrationFocus !== "all" ? [{ key: "reg", label: { complete: "Cadastros completos", pending: "Cadastros pendentes", bank: "Com banco informado" }[registrationFocus], clear: () => setRegistrationFocus("all") }] : []),
+    ...(stageFilter ? [{ key: "stage", label: `Etapa: ${funnelStageLabel(stageFilter)}`, clear: () => setStageFilter(null) }] : []),
+    ...(dayFilter ? [{ key: "day", label: `Entrada em ${dayFilter.split("-").reverse().slice(0, 2).join("/")}`, clear: () => setDayFilter(null) }] : []),
+    ...(channelFilter !== "all" ? [{ key: "channel", label: channelFilter === "trafego" ? "Origem: Tráfego" : "Origem: Karrer", clear: () => setChannelFilter("all") }] : []),
+  ];
+  function clearAllFilters() { setFilter("all"); setRegistrationFocus("all"); setStageFilter(null); setDayFilter(null); setChannelFilter("all"); setSearch(""); }
 
   function exportReport() {
     const cell = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
@@ -2188,20 +2221,28 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
           {canEditContacts && <button className="primary leads-new-contact" onClick={() => setTypeChoiceOpen(true)} title="Cadastrar um novo cliente diretamente"><Plus size={15} /><span>Novo cliente</span></button>}
         </div>
       </header>
-      <div className="leads-kpis">
-        <Kpi label="Total de leads" value={metrics.total} detail="Visão consolidada" />
-        <Kpi label="Quentes" value={metrics.hot} tone="hot" detail="Prioridade imediata" />
-        <Kpi label="Mornos" value={metrics.warm} tone="warm" detail="Em acompanhamento" />
-        <Kpi label="Frios" value={metrics.cold} tone="cold" detail="Reativação futura" />
+      <div className="leads-kpis cp-kpis" role="group" aria-label="Filtrar pelos números">
+        <LeadKpi label="Total de leads" value={metrics.total} detail="Visão consolidada" icon={<Users size={17} />} tone="total" active={filter === "all" && registrationFocus === "all"} onClick={() => { setFilter("all"); setRegistrationFocus("all"); }} />
+        <LeadKpi label="Quentes" value={metrics.hot} detail="Prioridade imediata" icon={<Flame size={17} />} tone="hot" active={filter === "hot"} onClick={() => setFilter(filter === "hot" ? "all" : "hot")} share={metrics.total ? metrics.hot / metrics.total : 0} />
+        <LeadKpi label="Mornos" value={metrics.warm} detail="Em acompanhamento" icon={<Thermometer size={17} />} tone="warm" active={filter === "warm"} onClick={() => setFilter(filter === "warm" ? "all" : "warm")} share={metrics.total ? metrics.warm / metrics.total : 0} />
+        <LeadKpi label="Frios" value={metrics.cold} detail="Reativação futura" icon={<Snowflake size={17} />} tone="cold" active={filter === "cold"} onClick={() => setFilter(filter === "cold" ? "all" : "cold")} share={metrics.total ? metrics.cold / metrics.total : 0} />
       </div>
-      {canEditContacts && <div className="leads-kpis leads-kpis-registration">
-        <Kpi label="Cadastros completos" value={registration.complete} detail="Dados conferidos" />
-        <Kpi label="Cadastros pendentes" value={registration.pending} detail="Aguardam informações" />
-        <Kpi label="Com banco informado" value={registration.bank} detail="Prontos para triagem" />
+      {canEditContacts && <div className="leads-kpis leads-kpis-registration cp-kpis" role="group" aria-label="Filtrar pelos cadastros">
+        <LeadKpi label="Cadastros completos" value={registration.complete} detail="Dados conferidos" icon={<CheckCircle2 size={17} />} tone="ok" active={registrationFocus === "complete"} onClick={() => setRegistrationFocus(registrationFocus === "complete" ? "all" : "complete")} share={registration.complete + registration.pending ? registration.complete / (registration.complete + registration.pending) : 0} />
+        <LeadKpi label="Cadastros pendentes" value={registration.pending} detail="Aguardam informações" icon={<Clock3 size={17} />} tone="pending" active={registrationFocus === "pending"} onClick={() => setRegistrationFocus(registrationFocus === "pending" ? "all" : "pending")} share={registration.complete + registration.pending ? registration.pending / (registration.complete + registration.pending) : 0} />
+        <LeadKpi label="Com banco informado" value={registration.bank} detail="Prontos para triagem" icon={<Landmark size={17} />} tone="bank" active={registrationFocus === "bank"} onClick={() => setRegistrationFocus(registrationFocus === "bank" ? "all" : "bank")} />
       </div>}
-      <div className="leads-insights">
-        <article className="lead-trend"><header><span>Novos por dia</span><button className="trend-filter" aria-haspopup="dialog" onClick={() => setEntryTimeModal(true)}>{entryTime === "all" ? "Filtrar por hora de entrada" : entryTimeLabel}<ChevronDown size={13} /></button></header><div className="lead-bars">{trendData.map((item) => <div key={item.key} title={`${item.label}: ${item.total} lead(s)`}><span>{item.total || ""}</span><i style={{ height: `${item.total ? Math.max(12, item.total / trendMax * 100) : 2}%` }} /><small>{item.label}</small></div>)}</div></article>
-        <article className="lead-distribution"><div className="lead-donut" style={{ background: `conic-gradient(#1f1f1f 0 ${metrics.total ? metrics.hot / metrics.total * 100 : 0}%, #e7ac2d 0 ${metrics.total ? (metrics.hot + metrics.warm) / metrics.total * 100 : 0}%, #f0d277 0 100%)` }}><span>{metrics.total}</span></div><div className="lead-legend"><p><i className="hot" />Quente <strong>{metrics.hot}</strong></p><p><i className="warm" />Morno <strong>{metrics.warm}</strong></p><p><i className="cold" />Frio <strong>{metrics.cold}</strong></p></div><div className="response-time"><span title="Cada lead é medido da primeira mensagem recebida até a primeira resposta enviada pelo CRM. A média por atendente considera quem enviou essa resposta, mesmo após uma transferência.">{attendant !== "all" && attendant !== "unassigned" ? `Primeira resposta por lead de ${attendantNames.get(attendant) ?? "atendente"}` : "Tempo médio da primeira resposta por lead"}</span><strong>{formatResponseDuration(averageResponse)}</strong><small>{answered.length ? `${answered.length} ${answered.length === 1 ? "lead respondido" : "leads respondidos"}` : "Nenhuma resposta no período"}</small></div></article>
+      <div className="leads-insights cp-insights">
+        <article className="lead-trend cp-panel"><header><div><span>Novos por dia</span><small>Clique num dia para ver só quem entrou nele</small></div><button className="trend-filter" aria-haspopup="dialog" onClick={() => setEntryTimeModal(true)}>{entryTime === "all" ? "Filtrar por hora de entrada" : entryTimeLabel}<ChevronDown size={13} /></button></header><div className="lead-bars">{trendData.map((item) => <button type="button" key={item.key} className={dayFilter === item.key ? "active" : ""} aria-pressed={dayFilter === item.key} title={`${item.label}: ${item.total} lead(s)`} aria-label={`Filtrar leads que entraram em ${item.label}: ${item.total}`} onClick={() => setDayFilter(dayFilter === item.key ? null : item.key)}><span>{item.total || ""}</span><i style={{ height: `${item.total ? Math.max(12, item.total / trendMax * 100) : 2}%` }} /><small>{item.label}</small></button>)}</div></article>
+        <article className="lead-distribution cp-panel"><div className="lead-donut" style={{ background: `conic-gradient(#d64545 0 ${metrics.total ? metrics.hot / metrics.total * 100 : 0}%, #e7ac2d 0 ${metrics.total ? (metrics.hot + metrics.warm) / metrics.total * 100 : 0}%, #5b8fd6 0 100%)` }}><span>{metrics.total}</span></div><div className="lead-legend">{(["hot", "warm", "cold"] as Classification[]).map((value) => <button type="button" key={value} className={filter === value ? "active" : ""} aria-pressed={filter === value} onClick={() => setFilter(filter === value ? "all" : value)}><i className={value} />{classificationLabel[value]} <strong>{metrics[value === "hot" ? "hot" : value === "warm" ? "warm" : "cold"]}</strong></button>)}</div><div className="response-time"><span title="Cada lead é medido da primeira mensagem recebida até a primeira resposta enviada pelo CRM. A média por atendente considera quem enviou essa resposta, mesmo após uma transferência.">{attendant !== "all" && attendant !== "unassigned" ? `Primeira resposta por lead de ${attendantNames.get(attendant) ?? "atendente"}` : "Tempo médio da primeira resposta por lead"}</span><strong>{formatResponseDuration(averageResponse)}</strong><small>{answered.length ? `${answered.length} ${answered.length === 1 ? "lead respondido" : "leads respondidos"}` : "Nenhuma resposta no período"}</small></div></article>
+      </div>
+      <div className="cp-insights-2">
+        <article className="cp-panel cp-funnel" aria-label="Funil por etapa"><header><div><span>Funil por etapa</span><small>Onde cada lead está agora · clique para filtrar</small></div></header>
+          {stageCounts.length ? <ul>{stageCounts.map(([stage, total]) => <li key={stage}><button type="button" className={stageFilter === stage ? "active" : ""} aria-pressed={stageFilter === stage} onClick={() => setStageFilter(stageFilter === stage ? null : stage)}><span className="cp-funnel-label">{funnelStageLabel(stage)}</span><span className="cp-funnel-bar"><i style={{ width: `${Math.max(4, total / stageMax * 100)}%` }} /></span><b>{total}</b></button></li>)}</ul> : <p className="cp-empty">Sem leads no período.</p>}
+        </article>
+        <article className="cp-panel cp-channels" aria-label="Origem dos leads"><header><div><span>Origem</span><small>Por qual número o lead chegou · clique para filtrar</small></div></header>
+          {(["trafego", "karrer"] as const).map((key) => <button type="button" key={key} className={`cp-channel ${key}${channelFilter === key ? " active" : ""}`} aria-pressed={channelFilter === key} onClick={() => setChannelFilter(channelFilter === key ? "all" : key)}><span>{key === "trafego" ? "Tráfego" : "Karrer"}</span><b>{channelCounts[key]}</b><small>{Math.round(channelCounts[key] / channelTotal * 100)}%</small><i style={{ width: `${channelCounts[key] / channelTotal * 100}%` }} /></button>)}
+        </article>
       </div>
       <section className="attendant-response" aria-label="Tempo médio por atendente">
         <header><div><h2>Equipe e primeira resposta</h2><p>Presença e atendimento agora · média por lead {period === "all" ? "de todo o período" : `dos últimos ${period} dias`}</p></div><small>{responseByAttendant.filter((person) => person.online).length} online · {responseByAttendant.filter((person) => person.online && person.activeCount > 0).length} atendendo agora</small></header>
@@ -2213,7 +2254,8 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
         {!responseByAttendant.length && <p className="attendant-response-empty">Nenhum usuário cadastrado.</p>}
       </section>
       <div className="leads-table">
-        <div className="table-toolbar"><div className="chips"><Chip active={filter === "all"} onClick={() => setFilter("all")}>Todos</Chip>{(["hot", "warm", "cold"] as Classification[]).map((value) => <Chip key={value} active={filter === value} onClick={() => setFilter(value)}>{classificationLabel[value]}s</Chip>)}</div><SearchBox value={search} onChange={setSearch} placeholder="Buscar lead" /></div>
+        <div className="table-toolbar"><div className="chips"><Chip active={filter === "all"} onClick={() => setFilter("all")}>Todos <em className="cp-chip-count">{metrics.total}</em></Chip>{(["hot", "warm", "cold"] as Classification[]).map((value) => <Chip key={value} active={filter === value} onClick={() => setFilter(value)}>{classificationLabel[value]}s <em className="cp-chip-count">{metrics[value === "hot" ? "hot" : value === "warm" ? "warm" : "cold"]}</em></Chip>)}</div><SearchBox value={search} onChange={setSearch} placeholder="Buscar lead" /></div>
+        {activeFilters.length > 0 && <div className="cp-active-filters" role="status"><span>Filtrando por</span>{activeFilters.map((item) => <button type="button" key={item.key} onClick={item.clear} aria-label={`Remover filtro ${item.label}`}>{item.label} <X size={12} /></button>)}<b>{peopleRows.length} {peopleRows.length === 1 ? "resultado" : "resultados"}</b><button type="button" className="cp-clear" onClick={clearAllFilters}>Limpar filtros</button></div>}
         <div className="lead-cards-grid">
           {visibleLeads.map((row) => {
             if (row.kind === "lead") {
@@ -2225,14 +2267,14 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
                   <Avatar name={displayName} imageUrl={lead.avatarUrl} online={lead.online} size="md" />
                   <div className="lead-card-identity">
                     <strong title={displayName}>{displayName}</strong>
-                    <small>{formatBrazilianPhone(lead.phone)}</small>
+                    <small className="cp-phone"><Phone size={11} />{formatBrazilianPhone(lead.phone)}</small>
                   </div>
                   {lead.clientType && <span className={`lead-card-chip client-type ${lead.clientType}`}>{lead.clientType === "existing" ? "Cliente Karrer" : "Cliente novo"}</span>}
                   <span className={`lead-card-chip classification ${lead.classification}`}>{classificationLabel[lead.classification]}</span>
                 </header>
                 <dl className="lead-card-meta">
                   <div><dt>Etapa</dt><dd><LeadStageBadge stage={lead.stage} lost={Boolean(lead.lostAt)} /></dd></div>{lead.lostAt && <div className="lead-card-lost-info"><dt>Motivo da perda</dt><dd>{leadLossLabel(lead.lostReasonCode)}{lead.lostReasonText ? ` — ${lead.lostReasonText}` : ""}{lead.unreadCount > 0 && <b className="lead-card-lost-unread"> · {lead.unreadCount} {lead.unreadCount === 1 ? "mensagem nova" : "mensagens novas"} do cliente</b>}</dd></div>}
-                  <div><dt>Último contato</dt><dd>{formatTime(lead.lastMessageAt)}</dd></div>
+                  <div><dt>Último contato</dt><dd title={lead.lastMessageAt ? new Date(lead.lastMessageAt).toLocaleString("pt-BR") : undefined}>{relativeContact(lead.lastMessageAt) ?? formatTime(lead.lastMessageAt)}</dd></div>
                   <div><dt>Responsável</dt><dd>{lead.assigneeName ?? <span className="lead-card-unassigned">Não atribuído</span>}</dd></div>
                   <div><dt>Canal</dt><dd>{channelNames}</dd></div>
                 </dl>
@@ -4887,7 +4929,7 @@ function SettingsPage({ currentUser }: { currentUser: User }) {
       <div className="page-heading settings-heading"><div><span className="eyebrow">Administração</span><h1>Configurações</h1><p>{canManageUsers ? "Gerencie segurança, funções, usuários, presença e acessos por área." : "Consulte a equipe e os acessos cadastrados. Alterações ficam protegidas pelo administrador mestre."}</p></div></div>
       <div className="settings-hero-note"><span><ShieldCheck size={16} /> {canManageUsers ? "Ambiente protegido" : "Modo consulta"}</span><small>{canManageUsers ? "As alterações são validadas pela API e registradas no sistema." : "As alterações ficam disponíveis somente para o administrador mestre."}</small></div>
     </div>
-    {notice && <div className="notice success">{notice}</div>}{error && !modal && <div className="notice error">{error}</div>}
+    {notice && <SaveToast key={notice} tone="success" message={notice} onDone={() => setNotice("")} />}{error && !modal && <SaveToast key={error} tone="error" message={error} onDone={() => setError("")} />}
     <div className="settings-overview">
       <div className="card security-card"><Avatar name={currentUser.name} imageUrl={currentUser.avatarUrl} /><div><span className="eyebrow">Minha conta</span><h2>{currentUser.name}</h2><p>{currentUser.email} · {accessRoleLabel(currentUser.role)}</p></div><button className="outline" onClick={() => open({ kind: "password" })}><KeyRound size={16} /> Alterar minha senha</button></div>
       <div className="card access-summary"><span className="eyebrow">Equipe</span><strong>{users.filter((user) => user.active).length}</strong><p>usuários ativos</p><small>{users.length} contas cadastradas</small></div>
@@ -5083,6 +5125,36 @@ function LeadStageBadge({ stage, lost = false }: { stage: string | null | undefi
   return <span className="stage-badge" style={{ "--stage-color": leadStageColor(stage) } as React.CSSProperties}><i />{value ? leadStageLabel(value) : "Novo contato"}</span>;
 }
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) { return <button className={`chip ${active ? "active" : ""}`} onClick={onClick}>{children}</button>; }
+/** "agora", "há 12 min", "há 3 h", "ontem", "há 4 dias"; acima de 30 dias devolve null (usa a data). */
+/** Mesmo nome que o selo do card mostra (etapa vazia ou desconhecida = Novo contato). */
+function funnelStageLabel(stage: string | null | undefined): string { const value = leadStageValue(stage); return value ? leadStageLabel(value) : "Novo contato"; }
+function relativeContact(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60_000);
+  if (!Number.isFinite(minutes) || minutes < 0) return null;
+  if (minutes < 1) return "agora";
+  if (minutes < 60) return `há ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `há ${hours} h`;
+  const days = Math.round(hours / 24);
+  if (days === 1) return "ontem";
+  return days <= 30 ? `há ${days} dias` : null;
+}
+/** Aviso flutuante de confirmação (por cima de modais): verde ao salvar, vermelho em erro; some sozinho. */
+function SaveToast({ tone, message, onDone }: { tone: "success" | "error"; message: string; onDone: () => void }) {
+  useEffect(() => { const timer = window.setTimeout(onDone, tone === "success" ? 4500 : 8000); return () => window.clearTimeout(timer); }, []);
+  return createPortal(<div className={`cp-toast ${tone}`} role={tone === "error" ? "alert" : "status"} aria-live="polite">
+    <i aria-hidden="true">{tone === "success" ? <UmShield size={18} /> : <X size={18} />}</i>
+    <div><strong>{tone === "success" ? "Configurações salvas" : "Não foi possível salvar"}</strong><span>{message}</span></div>
+    <button type="button" aria-label="Dispensar aviso" onClick={onDone}><X size={15} /></button>
+  </div>, document.body);
+}
+function LeadKpi({ label, value, detail, icon, tone, active, share, onClick }: { label: string; value: number; detail: string; icon: React.ReactNode; tone: string; active: boolean; share?: number; onClick: () => void }) {
+  return <button type="button" className={`kpi cp-kpi ${tone}${active ? " active" : ""}`} aria-pressed={active} onClick={onClick} title={active ? "Clique para tirar o filtro" : `Filtrar: ${label}`}>
+    <span className="cp-kpi-head"><i>{icon}</i>{label}</span><strong>{value.toLocaleString("pt-BR")}</strong><small>{detail}{share !== undefined && share > 0 ? ` · ${Math.round(share * 100)}%` : ""}</small>
+    {share !== undefined && <span className="cp-kpi-bar" aria-hidden="true"><em style={{ width: `${Math.round(share * 100)}%` }} /></span>}
+  </button>;
+}
 function Kpi({ label, value, detail, dark, tone }: { label: string; value: string | number; detail: string; dark?: boolean; tone?: Classification }) { return <div className={`kpi ${dark ? "dark" : ""} ${tone ?? ""}`}><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>; }
 function ClientTypeChoiceModal({ onClose, onChoose }: { onClose: () => void; onChoose: (type: ClientType) => void }) {
   return <Modal title="Novo cadastro" subtitle="Antes de preencher, informe de onde vem este cliente. Isso fica gravado no banco." onClose={onClose}>
