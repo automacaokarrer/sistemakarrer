@@ -1,3 +1,14 @@
+## 9/12/2026 (1) — GitHub no API Hub e envio do código pelo token do API Hub (PUBLICADO: versão 4f06118e)
+
+Pedido do responsável: guardar o token do GitHub em API Hub > Secrets e usar ESSE token em todo envio do código, sem login do Windows (vários projetos na máquina; já houve confusão de contas). Ideia futura dele: uma chave por secret e uma chave que chama as demais.
+Feito:
+- Secret GITHUB_TOKEN (integração "GitHub") com guia (fine-grained, só o repositório automacaokarrer/sistemakarrer, Contents: Read and write) e botão "Testar acesso ao repositório" (api-hub-github.ts: GET /user e /repos, mostra dono, repositório, branch e permissão de escrita; nunca devolve o token).
+- Migration 0109 automation_keys (só hash SHA-256 da chave da máquina; purpose 'git-push'; uso, último uso, revogação). Rota pública POST /api/automation/github-token com cabeçalho X-Automation-Key → entrega SÓ o GITHUB_TOKEN (no-store) e registra em audit_logs (issued/denied). Cartão do GitHub mostra "Envio automático do código" com a máquina, último envio e botão Revogar (só o principal).
+- scripts/automation-key.mjs (npm run automation:key): gera a chave, grava só em .karrer-automation.local (no .gitignore; NÃO usar .dev.vars porque o prebuild o regrava) e insere o hash no D1 por arquivo SQL temporário (--command quebrava no Windows). Chave criada: id cf79ed3e…, "Computador do responsável (pasta SISTEMA KARRER)".
+- scripts/git-push.mjs (npm run push:github [-- branch]): pede o token à rota, faz git push para https://github.com/automacaokarrer/sistemakarrer.git com cabeçalho de autenticação só por variáveis de ambiente (GIT_CONFIG_*), credential.helper vazio, sem prompt; limpa token da saída. **Daqui para frente, enviar ao GitHub SEMPRE com npm run push:github, nunca git push direto.**
+- Cards de secrets/integrações/categorias e topo do API Hub no padrão dos cards de usuários (api-hub-cards.css).
+Testes: vitest 663 (api-hub-github, automation-keys); e2e API Hub 20 + bateria completa ok. Conferido: sem token cadastrado, npm run push:github chega ao sistema, é reconhecido e responde "Cadastre o token". Próximo: responsável salva o token em Secrets → GitHub, clicar Testar acesso, e eu rodo npm run push:github (244+ commits pendentes).
+
 ## 8/12/2026 (encerramento) — Estado ao fim do dia
 
 Produção: versão 7602b973; D1 com migrations até 0108 (nenhuma pendente); árvore limpa; commits só locais no branch juridico-protocolo (push ao GitHub segue pendente).

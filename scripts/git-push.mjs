@@ -8,7 +8,10 @@ import { readFile } from "node:fs/promises";
 const BASE_URL = (process.env.KARRER_BASE_URL || "https://crmkarrer.com.br").replace(/\/$/, "");
 const KEY_FILE = new URL("../.karrer-automation.local", import.meta.url);
 
-function fail(message) { console.error(`\n[push:github] ${message}\n`); process.exit(1); }
+class Stop extends Error {}
+function fail(message) { console.error(`\n[push:github] ${message}\n`); throw new Stop(message); }
+// Encerra pelo código de saída: process.exit logo após uma chamada de rede quebra o Node no Windows.
+process.on("uncaughtException", (error) => { if (!(error instanceof Stop)) console.error(error); process.exitCode = 1; });
 
 const keyText = await readFile(KEY_FILE, "utf8").catch(() => "");
 const key = keyText.match(/^KARRER_GIT_SYNC_KEY=(.+)$/m)?.[1]?.trim();
@@ -48,5 +51,5 @@ child.on("close", (code) => {
     try { execFileSync("git", ["update-ref", `refs/remotes/origin/${branch}`, branch]); } catch { /* só informativo */ }
     console.log(`[push:github] Pronto: ${branch} enviado para ${repository}.`);
   } else console.error(`[push:github] O git terminou com código ${code}.`);
-  process.exit(code ?? 1);
+  process.exitCode = code ?? 1;
 });
