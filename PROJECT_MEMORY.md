@@ -2,7 +2,7 @@
 
 Produção: versão 24bc5826; D1 com migrations até 0110 (nenhuma pendente); árvore limpa; GitHub em dia: branch juridico-protocolo = HEAD local (84af25e no momento do registro), enviado com npm run push:github (token do API Hub). A main do GitHub NÃO recebeu essas mudanças; abrir PR juridico-protocolo → main só se o responsável pedir.
 Entregue no dia: (1) GitHub no API Hub (secret GITHUB_TOKEN, Testar acesso, envio automático por chave da máquina, Revogar) e primeiro envio dos commits; (2) cards de secrets/integrações/categorias e topo do API Hub no padrão premium; (3) Master acima do Mestre (responsável = Master, Dra. Kariny = Mestre, editável só por ele; nada dela foi desligado).
-Regras operacionais novas: enviar ao GitHub SEMPRE com npm run push:github (nunca git push direto nem login do Windows); passe livre de permissão só para isOwner.
+Regras operacionais novas: tudo que é código fica no GitHub (reference/ e .claude/settings.json incluídos em 9/12; só arquivos com segredo ficam fora); enviar SEMPRE com npm run push:github (nunca git push direto nem login do Windows); passe livre de permissão só para isOwner.
 Pendências: ligar "Ver todas as intimações" de Rodrigo e Andrezza durante a viagem da Dra. Karine (e desligar na volta); Dra. Karine ativar regras de prazo; dano moral variável na inicial; responsável conferir um Word gerado; ideia futura dele: uma chave por secret com uma chave que chama as demais; decidir PR para a main. O responsável indica a próxima melhoria ao retomar.
 
 ## 9/12/2026 (2) — Master acima do Mestre (PUBLICADO: versão 24bc5826)
