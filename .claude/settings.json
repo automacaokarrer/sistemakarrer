@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "ClaudeInChromeDomain(projudi-consulta.tjam.jus.br)",
+      "ClaudeInChromeDomain(pje.trt11.jus.br)",
+      "mcp__claude-in-chrome__browser_batch"
+    ]
+  }
+}

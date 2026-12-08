@@ -14,10 +14,12 @@ dist/
 coverage/
 worker-configuration.d.ts
 tmp/
-reference/
+# reference/ agora vai para o git (protótipo de design, sem segredos)
 
 # Logs locais do navegador/Playwright
 debug.log
 
 # Chave local de automação (envio ao GitHub): nunca versionar
 .karrer-automation.local
+# Resultados gerados pelos testes de tela
+test-results/

@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics><meta name="design_doc_mode" content="canvas"><link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap" rel="stylesheet"><style>body{margin:0;background:#f0eee9;font-family:'Patrick Hand',system-ui,sans-serif;color:#2b2b2b}a{color:#2b2b2b}a:hover{color:#7a7264}.dv-turn{padding:40px 44px 32px;border-bottom:1px solid rgba(0,0,0,.08);scroll-margin-top:16px}.dv-thd{display:flex;align-items:baseline;gap:10px;margin:0 0 20px}.dv-tid{font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1a1a1a;color:#fff;border-radius:4px;text-decoration:none}.dv-tname{font:600 13px/1.2 system-ui,sans-serif;color:#1a1a1a}.dv-opts{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}.dv-opt{flex:none;display:flex;flex-direction:column;gap:9px;scroll-margin-top:16px}.dv-oid{font:600 10.5px ui-monospace,Menlo,monospace;padding:3px 7px;background:rgba(0,0,0,.08);color:#1a1a1a;border-radius:5px;text-decoration:none}.dv-olabel{display:flex;align-items:baseline;gap:8px;font:400 11px/1.3 system-ui,sans-serif;color:rgba(0,0,0,.55)}.dv-card{max-width:100%;background:#fff;border:1px solid rgba(0,0,0,.08);border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.06);overflow:hidden}.dv-opt:target .dv-oid{background:#2a78d6;color:#fff}.dv-next{margin:22px 0 0;font:12px/1.5 system-ui,sans-serif;color:rgba(0,0,0,.5)}</style></helmet>
+<section class="dv-turn" id="t1">
+<div class="dv-thd"><a class="dv-tid" href="#t1">1</a><span class="dv-tname">Layout do sistema — chat, leads, cadastro e app web (paleta do esboço: grafite · taupe · areia)</span></div>
+<div class="dv-opts">
+
+<!-- 1a CHAT DESKTOP -->
+<div class="dv-opt" id="1a"><div class="dv-olabel"><a class="dv-oid" href="#1a">1a</a>Chat de atendimento — desktop, 3 colunas conforme o esboço</div>
+<div class="dv-card" style="width:1180px;height:720px;display:grid;grid-template-columns:200px 300px 1fr;background:#2b2b2b;font-size:15px">
+  <div style="display:grid;grid-template-columns:34px 1fr;background:#2b2b2b;color:#fff">
+    <div style="background:#a59e8f"></div>
+    <div style="padding:22px 14px;display:flex;flex-direction:column;gap:10px">
+      <div style="font-size:20px;letter-spacing:1px;margin-bottom:24px;border-bottom:2px dashed #6a665f;padding-bottom:10px">LOGO</div>
+      <div style="background:#fff;color:#2b2b2b;border-radius:8px;padding:10px 12px;font-size:16px">● Chat de atendimento</div>
+      <div style="border:1.5px dashed #8a847a;border-radius:8px;padding:10px 12px;color:#d8d2c5">○ Leads</div>
+      <div style="border:1.5px dashed #8a847a;border-radius:8px;padding:10px 12px;color:#d8d2c5">○ Cadastro de clientes</div>
+      <div style="margin-top:auto;display:flex;gap:8px;align-items:center;color:#d8d2c5"><div style="width:28px;height:28px;border-radius:50%;background:#a59e8f"></div>Atendente · online</div>
+    </div>
+  </div>
+  <div style="background:#a59e8f;padding:18px 12px;display:flex;flex-direction:column;gap:10px;min-width:0">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:18px">Conversas</span><span style="font-size:12px;border:1px dashed #2b2b2b;border-radius:10px;padding:0 8px">12 não lidas</span></div>
+    <div style="background:#fff;border-radius:8px;padding:8px 12px;color:#8a847a">🔍 Buscar nome ou telefone…</div>
+    <div style="display:flex;gap:6px;font-size:12px"><span style="background:#2b2b2b;color:#fff;border-radius:10px;padding:1px 10px">Todas</span><span style="border:1px dashed #2b2b2b;border-radius:10px;padding:1px 10px">Não lidas</span><span style="border:1px dashed #2b2b2b;border-radius:10px;padding:1px 10px">🔥 Quentes</span></div>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
+      <div style="background:#fff;border-radius:8px;padding:10px 12px;display:grid;grid-template-columns:38px 1fr auto;gap:10px;align-items:center;outline:2px solid #2b2b2b"><div style="width:38px;height:38px;border-radius:50%;background:#2b2b2b;position:relative"><div style="position:absolute;right:0;bottom:0;width:10px;height:10px;border-radius:50%;background:#4caf50;border:2px solid #fff"></div></div><div style="min-width:0"><div>Maria Souza</div><div style="font-size:12px;color:#8a847a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">🎤 áudio 0:42</div></div><div style="text-align:right;font-size:11px;color:#8a847a">14:32<div style="background:#2b2b2b;color:#fff;border-radius:50%;width:18px;height:18px;text-align:center;line-height:18px;margin:2px 0 0 auto">3</div></div></div>
+      <div style="background:#fff;border-radius:8px;padding:10px 12px;display:grid;grid-template-columns:38px 1fr auto;gap:10px;align-items:center"><div style="width:38px;height:38px;border-radius:50%;background:#d8d2c5"></div><div style="min-width:0"><div>João Pereira</div><div style="font-size:12px;color:#8a847a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">📄 contrato.pdf</div></div><div style="font-size:11px;color:#8a847a">13:10</div></div>
+      <div style="background:#fff;border-radius:8px;padding:10px 12px;display:grid;grid-template-columns:38px 1fr auto;gap:10px;align-items:center"><div style="width:38px;height:38px;border-radius:50%;background:#d8d2c5"></div><div style="min-width:0"><div>Ana Lima</div><div style="font-size:12px;color:#8a847a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Obrigada, vou analisar</div></div><div style="font-size:11px;color:#8a847a">ontem</div></div>
+      <div style="background:#fff;border-radius:8px;padding:10px 12px;display:grid;grid-template-columns:38px 1fr auto;gap:10px;align-items:center"><div style="width:38px;height:38px;border-radius:50%;background:#d8d2c5"></div><div style="min-width:0"><div>Carlos Mendes</div><div style="font-size:12px;color:#8a847a">🖼 imagem</div></div><div style="font-size:11px;color:#8a847a">ontem</div></div>
+      <div style="background:#fff;border-radius:8px;padding:10px 12px;display:grid;grid-template-columns:38px 1fr auto;gap:10px;align-items:center;opacity:.8"><div style="width:38px;height:38px;border-radius:50%;background:#d8d2c5"></div><div><div>+55 92 9xxxx-xxxx</div><div style="font-size:12px;color:#8a847a">Novo contato via Z-API</div></div><div style="font-size:11px;color:#8a847a">seg</div></div>
+      <div style="background:#fff;border-radius:8px;padding:10px 12px;display:grid;grid-template-columns:38px 1fr auto;gap:10px;align-items:center;opacity:.6"><div style="width:38px;height:38px;border-radius:50%;background:#d8d2c5"></div><div><div>Fernanda R.</div><div style="font-size:12px;color:#8a847a">Bom dia!</div></div><div style="font-size:11px;color:#8a847a">seg</div></div>
+    </div>
+  </div>
+  <div style="display:grid;grid-template-rows:84px minmax(0,1fr) auto;min-width:0;min-height:0">
+    <div style="background:linear-gradient(90deg,#a59e8f,#d8d2c5);display:flex;align-items:center;gap:14px;padding:0 20px">
+      <div style="width:56px;height:56px;border-radius:50%;background:#2b2b2b;position:relative"><div style="position:absolute;right:2px;bottom:2px;width:12px;height:12px;border-radius:50%;background:#4caf50;border:2px solid #fff"></div></div>
+      <div><div style="font-size:18px">Maria Souza</div><div style="font-size:12px;display:flex;gap:8px;align-items:center"><span style="color:#2e7d32">● online</span><span style="color:#5a554c">· visto por último hoje às 14:31</span><span style="background:#2b2b2b;color:#fff;border-radius:10px;padding:0 8px">🔥 Lead quente</span></div></div>
+      <div style="margin-left:auto;display:flex;gap:8px;font-size:13px"><span style="border:1.5px dashed #2b2b2b;border-radius:8px;padding:4px 10px">Ver lead →</span><span style="border:1.5px dashed #2b2b2b;border-radius:8px;padding:4px 10px">⋮</span></div>
+    </div>
+    <div style="background:#2b2b2b;padding:14px 24px;display:flex;flex-direction:column;gap:10px;color:#fff;overflow:hidden;min-height:0">
+      <div style="align-self:center;font-size:12px;color:#a59e8f;border:1px dashed #a59e8f;border-radius:10px;padding:2px 12px">⟳ Carregando mensagens… (40 anteriores, cursor D1)</div>
+      <div style="align-self:center;font-size:11px;color:#a59e8f">— hoje —</div>
+      <div style="align-self:flex-start;max-width:60%;background:#3a3a3a;border-radius:12px 12px 12px 2px;padding:8px 12px">Olá, vi o anúncio do empréstimo consignado<div style="font-size:10px;color:#a59e8f;text-align:right">14:02</div></div>
+      <div style="align-self:flex-end;max-width:60%;background:#d8d2c5;color:#2b2b2b;border-radius:12px 12px 2px 12px;padding:8px 12px">Olá Maria! Posso te ajudar sim. Me envia um documento com foto?<div style="font-size:10px;color:#7a7264;text-align:right">14:05 ✓✓</div></div>
+      <div style="align-self:flex-start;width:220px;background:#3a3a3a;border-radius:12px 12px 12px 2px;padding:6px"><div style="height:130px;background:repeating-linear-gradient(45deg,#4a4a4a 0 8px,#555 8px 16px);border-radius:8px;display:grid;place-items:center;color:#a59e8f;font-size:12px">🖼 imagem (R2)</div><div style="font-size:10px;color:#a59e8f;text-align:right;padding:4px 6px 0">14:09</div></div>
+      <div style="align-self:flex-start;max-width:60%;background:#3a3a3a;border-radius:12px 12px 12px 2px;padding:8px 12px;display:flex;gap:10px;align-items:center"><span style="width:32px;height:32px;border-radius:50%;background:#a59e8f;display:grid;place-items:center;color:#2b2b2b">▶</span><span style="width:150px;height:3px;background:#777;position:relative"><span style="position:absolute;left:0;top:-2px;width:40%;height:7px;background:#d8d2c5"></span></span><span style="font-size:11px;color:#a59e8f">0:42</span></div>
+      <div style="align-self:flex-end;max-width:60%;background:#d8d2c5;color:#2b2b2b;border-radius:12px 12px 2px 12px;padding:8px 12px;display:flex;gap:10px;align-items:center"><span style="width:36px;height:44px;border:2px solid #2b2b2b;border-radius:4px;display:grid;place-items:center;font-size:10px">PDF</span><span><div>proposta.pdf</div><div style="font-size:11px;color:#7a7264">2 pág · 340 KB</div></span></div>
+      <div style="align-self:flex-start;max-width:60%;background:#3a3a3a;border-radius:12px 12px 12px 2px;padding:8px 12px">Perfeito, obrigada!<div style="font-size:10px;color:#a59e8f;text-align:right">14:32</div></div>
+      <div style="align-self:flex-start;font-size:11px;color:#a59e8f">Maria está digitando… <span style="font-size:10px;opacity:.6">(WebSocket)</span></div>
+    </div>
+    <div style="background:#dedede;padding:14px 24px;display:flex;gap:10px;align-items:center">
+      <span style="width:34px;height:34px;border:1.5px dashed #2b2b2b;border-radius:50%;display:grid;place-items:center" title="Anexar">📎</span>
+      <span style="width:34px;height:34px;border:1.5px dashed #2b2b2b;border-radius:50%;display:grid;place-items:center">🖼</span>
+      <div style="flex:1;background:#2b2b2b;color:#a59e8f;border-radius:10px;padding:10px 16px">Digite uma mensagem…</div>
+      <span style="width:38px;height:38px;background:#2b2b2b;color:#fff;border-radius:50%;display:grid;place-items:center">🎤</span>
+    </div>
+  </div>
+</div></div>
+
+<!-- 1b CHAT + PAINEL DO LEAD -->
+<div class="dv-opt" id="1b"><div class="dv-olabel"><a class="dv-oid" href="#1b">1b</a>Chat com painel lateral do lead (classificação sem sair da conversa)</div>
+<div class="dv-card" style="width:1180px;height:720px;display:grid;grid-template-columns:64px 280px 1fr 260px;background:#2b2b2b;font-size:15px">
+  <div style="background:#2b2b2b;border-right:1px solid #444;color:#fff;display:flex;flex-direction:column;align-items:center;gap:18px;padding:18px 0"><div style="width:36px;height:36px;background:#a59e8f;border-radius:8px"></div><div style="width:40px;height:40px;background:#fff;border-radius:10px;display:grid;place-items:center;color:#2b2b2b">💬</div><div style="width:40px;height:40px;border:1.5px dashed #8a847a;border-radius:10px;display:grid;place-items:center">👥</div><div style="width:40px;height:40px;border:1.5px dashed #8a847a;border-radius:10px;display:grid;place-items:center">＋</div><div style="margin-top:auto;width:32px;height:32px;border-radius:50%;background:#a59e8f"></div></div>
+  <div style="background:#a59e8f;padding:18px 12px;display:flex;flex-direction:column;gap:8px">
+    <div style="font-size:18px">Conversas</div>
+    <div style="background:#fff;border-radius:8px;padding:8px 12px;color:#8a847a">🔍 Buscar…</div>
+    <div style="display:flex;flex-direction:column;gap:2px;margin-top:6px">
+      <div style="background:#fff;border-radius:6px;padding:10px 12px;display:flex;gap:10px;align-items:center"><div style="width:36px;height:36px;border-radius:50%;background:#2b2b2b"></div><div style="flex:1"><div>Maria Souza <span style="font-size:10px">🔥</span></div><div style="font-size:12px;color:#8a847a">🎤 áudio 0:42</div></div><span style="font-size:11px;color:#8a847a">14:32</span></div>
+      <div style="padding:10px 12px;display:flex;gap:10px;align-items:center;border-bottom:1px dashed #8a847a"><div style="width:36px;height:36px;border-radius:50%;background:#d8d2c5"></div><div style="flex:1"><div>João Pereira</div><div style="font-size:12px;color:#5a554c">📄 contrato.pdf</div></div><span style="font-size:11px">13:10</span></div>
+      <div style="padding:10px 12px;display:flex;gap:10px;align-items:center;border-bottom:1px dashed #8a847a"><div style="width:36px;height:36px;border-radius:50%;background:#d8d2c5"></div><div style="flex:1"><div>Ana Lima</div><div style="font-size:12px;color:#5a554c">Obrigada, vou analisar</div></div><span style="font-size:11px">ontem</span></div>
+      <div style="padding:10px 12px;display:flex;gap:10px;align-items:center;border-bottom:1px dashed #8a847a"><div style="width:36px;height:36px;border-radius:50%;background:#d8d2c5"></div><div style="flex:1"><div>Carlos Mendes</div><div style="font-size:12px;color:#5a554c">🖼 imagem</div></div><span style="font-size:11px">ontem</span></div>
+      <div style="padding:10px 12px;display:flex;gap:10px;align-items:center;border-bottom:1px dashed #8a847a"><div style="width:36px;height:36px;border-radius:50%;background:#d8d2c5"></div><div style="flex:1"><div>+55 92 9xxxx-xxxx</div><div style="font-size:12px;color:#5a554c">Novo via Z-API</div></div><span style="font-size:11px">seg</span></div>
+    </div>
+  </div>
+  <div style="display:grid;grid-template-rows:72px minmax(0,1fr) auto;min-width:0;min-height:0">
+    <div style="background:#d8d2c5;display:flex;align-items:center;gap:12px;padding:0 20px"><div style="width:44px;height:44px;border-radius:50%;background:#2b2b2b"></div><div><div style="font-size:17px">Maria Souza</div><div style="font-size:12px;color:#2e7d32">● online · visto por último 14:31</div></div></div>
+    <div style="background:#2b2b2b;padding:14px 24px;display:flex;flex-direction:column;gap:10px;color:#fff">
+      <div style="align-self:center;font-size:12px;color:#a59e8f">⟳ Carregando mensagens…</div>
+      <div style="align-self:flex-start;max-width:65%;background:#3a3a3a;border-radius:12px 12px 12px 2px;padding:8px 12px">Olá, vi o anúncio do empréstimo</div>
+      <div style="align-self:flex-end;max-width:65%;background:#d8d2c5;color:#2b2b2b;border-radius:12px 12px 2px 12px;padding:8px 12px">Olá Maria! Me envia um documento com foto?</div>
+      <div style="align-self:flex-start;width:200px;background:#3a3a3a;border-radius:12px;padding:6px"><div style="height:110px;background:repeating-linear-gradient(45deg,#4a4a4a 0 8px,#555 8px 16px);border-radius:8px;display:grid;place-items:center;font-size:12px;color:#a59e8f">🖼 imagem</div></div>
+      <div style="align-self:flex-start;background:#3a3a3a;border-radius:12px;padding:8px 12px;display:flex;gap:10px;align-items:center"><span style="width:28px;height:28px;border-radius:50%;background:#a59e8f;display:grid;place-items:center;color:#2b2b2b">▶</span><span style="width:120px;height:3px;background:#777"></span><span style="font-size:11px;color:#a59e8f">0:42</span></div>
+      <div style="align-self:flex-end;background:#d8d2c5;color:#2b2b2b;border-radius:12px;padding:8px 12px">📄 proposta.pdf</div>
+      <div style="align-self:flex-start;max-width:65%;background:#3a3a3a;border-radius:12px 12px 12px 2px;padding:8px 12px">Perfeito, obrigada!</div>
+    </div>
+    <div style="background:#dedede;padding:12px 20px;display:flex;gap:10px;align-items:center"><span>📎</span><span>🖼</span><div style="flex:1;background:#2b2b2b;color:#a59e8f;border-radius:10px;padding:10px 16px">Mensagem…</div><span style="width:36px;height:36px;background:#2b2b2b;color:#fff;border-radius:50%;display:grid;place-items:center">🎤</span></div>
+  </div>
+  <div style="background:#f3f1ec;border-left:1px solid #ccc;padding:20px 16px;display:flex;flex-direction:column;gap:14px;font-size:14px">
+    <div style="text-align:center"><div style="width:72px;height:72px;border-radius:50%;background:#2b2b2b;margin:0 auto 8px"></div><div style="font-size:17px">Maria Souza</div><div style="font-size:12px;color:#7a7264">+55 92 9xxxx-xxxx</div></div>
+    <div><div style="font-size:11px;color:#7a7264;letter-spacing:1px">CLASSIFICAÇÃO</div><div style="display:flex;gap:4px;margin-top:4px;font-size:12px"><span style="flex:1;text-align:center;background:#2b2b2b;color:#fff;border-radius:6px;padding:4px">🔥 Quente</span><span style="flex:1;text-align:center;border:1px dashed #7a7264;border-radius:6px;padding:4px">Morno</span><span style="flex:1;text-align:center;border:1px dashed #7a7264;border-radius:6px;padding:4px">❄ Frio</span></div></div>
+    <div><div style="font-size:11px;color:#7a7264;letter-spacing:1px">ETAPA</div><div style="border:1.5px dashed #7a7264;border-radius:6px;padding:6px 10px;margin-top:4px">Documentação recebida ▾</div></div>
+    <div><div style="font-size:11px;color:#7a7264;letter-spacing:1px">DADOS</div><div style="margin-top:4px;line-height:1.7">CPF: ___.___.___-__<br>Banco: ________<br>Origem: WhatsApp / Z-API<br>1º contato: 03/09/2026</div></div>
+    <div><div style="font-size:11px;color:#7a7264;letter-spacing:1px">MÍDIA (R2)</div><div style="display:flex;gap:6px;margin-top:4px"><span style="width:44px;height:44px;background:#d8d2c5;border-radius:6px"></span><span style="width:44px;height:44px;background:#d8d2c5;border-radius:6px"></span><span style="width:44px;height:44px;border:1.5px dashed #7a7264;border-radius:6px;display:grid;place-items:center;font-size:10px">PDF</span></div></div>
+    <div style="margin-top:auto;background:#2b2b2b;color:#fff;border-radius:8px;padding:8px;text-align:center">Abrir ficha completa</div>
+  </div>
+</div></div>
+
+<!-- 1c LEADS DASHBOARD -->
+<div class="dv-opt" id="1c"><div class="dv-olabel"><a class="dv-oid" href="#1c">1c</a>Página de leads — visão geral com relatórios + lista classificada</div>
+<div class="dv-card" style="width:1180px;height:720px;display:grid;grid-template-columns:200px 1fr;background:#f3f1ec;font-size:15px">
+  <div style="display:grid;grid-template-columns:34px 1fr;background:#2b2b2b;color:#fff"><div style="background:#a59e8f"></div><div style="padding:22px 14px;display:flex;flex-direction:column;gap:10px"><div style="font-size:20px;margin-bottom:24px;border-bottom:2px dashed #6a665f;padding-bottom:10px">LOGO</div><div style="border:1.5px dashed #8a847a;border-radius:8px;padding:10px 12px;color:#d8d2c5">○ Chat de atendimento</div><div style="background:#fff;color:#2b2b2b;border-radius:8px;padding:10px 12px">● Leads</div><div style="border:1.5px dashed #8a847a;border-radius:8px;padding:10px 12px;color:#d8d2c5">○ Cadastro de clientes</div></div></div>
+  <div style="padding:24px 28px;display:flex;flex-direction:column;gap:18px;min-width:0">
+    <div style="display:flex;align-items:center;gap:12px"><div style="font-size:26px">Leads</div><div style="margin-left:auto;display:flex;gap:8px;font-size:13px"><span style="border:1.5px dashed #2b2b2b;border-radius:8px;padding:5px 12px">📅 Últimos 30 dias ▾</span><span style="border:1.5px dashed #2b2b2b;border-radius:8px;padding:5px 12px">Atendente ▾</span><span style="background:#2b2b2b;color:#fff;border-radius:8px;padding:5px 12px">⬇ Relatório (PDF / Excel)</span></div></div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">
+      <div style="background:#2b2b2b;color:#fff;border-radius:10px;padding:14px 16px"><div style="font-size:12px;color:#a59e8f">TOTAL DE LEADS</div><div style="font-size:30px">184</div><div style="font-size:12px;color:#a59e8f">+23 esta semana</div></div>
+      <div style="background:#fff;border-radius:10px;padding:14px 16px;border:1px solid #ddd"><div style="font-size:12px;color:#7a7264">🔥 QUENTES</div><div style="font-size:30px">41</div><div style="font-size:12px;color:#7a7264">22% do total</div></div>
+      <div style="background:#fff;border-radius:10px;padding:14px 16px;border:1px solid #ddd"><div style="font-size:12px;color:#7a7264">MORNOS</div><div style="font-size:30px">67</div><div style="font-size:12px;color:#7a7264">36%</div></div>
+      <div style="background:#fff;border-radius:10px;padding:14px 16px;border:1px solid #ddd"><div style="font-size:12px;color:#7a7264">❄ FRIOS</div><div style="font-size:30px">76</div><div style="font-size:12px;color:#7a7264">42%</div></div>
+    </div>
+    <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px">
+      <div style="background:#fff;border:1px solid #ddd;border-radius:10px;padding:14px 16px;height:170px"><div style="font-size:13px;color:#7a7264">Novos leads por dia</div><div style="display:flex;align-items:flex-end;gap:6px;height:110px;margin-top:10px;border-bottom:1.5px dashed #a59e8f"><span style="flex:1;height:40%;background:#a59e8f"></span><span style="flex:1;height:60%;background:#a59e8f"></span><span style="flex:1;height:35%;background:#a59e8f"></span><span style="flex:1;height:80%;background:#2b2b2b"></span><span style="flex:1;height:55%;background:#a59e8f"></span><span style="flex:1;height:70%;background:#a59e8f"></span><span style="flex:1;height:90%;background:#2b2b2b"></span><span style="flex:1;height:50%;background:#a59e8f"></span><span style="flex:1;height:65%;background:#a59e8f"></span><span style="flex:1;height:45%;background:#a59e8f"></span></div></div>
+      <div style="background:#fff;border:1px solid #ddd;border-radius:10px;padding:14px 16px;height:170px;display:flex;gap:14px;align-items:center"><div style="width:100px;height:100px;border-radius:50%;background:conic-gradient(#2b2b2b 0 22%,#a59e8f 22% 58%,#d8d2c5 58%);display:grid;place-items:center"><div style="width:60px;height:60px;border-radius:50%;background:#fff"></div></div><div style="font-size:13px;line-height:1.8"><div>■ Quente 22%</div><div style="color:#a59e8f">■ Morno 36%</div><div style="color:#b5afa2">■ Frio 42%</div><div style="font-size:11px;color:#7a7264;margin-top:4px">Tempo médio de resposta: 4 min</div></div></div>
+    </div>
+    <div style="background:#fff;border:1px solid #ddd;border-radius:10px;overflow:hidden;flex:1">
+      <div style="display:flex;gap:8px;padding:10px 14px;border-bottom:1px solid #ddd;font-size:13px;align-items:center"><span style="background:#2b2b2b;color:#fff;border-radius:10px;padding:1px 10px">Todos</span><span style="border:1px dashed #7a7264;border-radius:10px;padding:1px 10px">🔥 Quentes</span><span style="border:1px dashed #7a7264;border-radius:10px;padding:1px 10px">Mornos</span><span style="border:1px dashed #7a7264;border-radius:10px;padding:1px 10px">❄ Frios</span><span style="margin-left:auto;border:1px dashed #7a7264;border-radius:8px;padding:2px 10px;color:#7a7264">🔍 Buscar lead…</span></div>
+      <div style="display:grid;grid-template-columns:2fr 1.2fr 1fr 1.4fr 1fr .8fr;padding:8px 14px;font-size:11px;color:#7a7264;letter-spacing:1px;border-bottom:1px dashed #ccc"><span>NOME</span><span>TELEFONE</span><span>CLASSIFICAÇÃO</span><span>ETAPA</span><span>ÚLTIMO CONTATO</span><span></span></div>
+      <div style="display:grid;grid-template-columns:2fr 1.2fr 1fr 1.4fr 1fr .8fr;padding:10px 14px;font-size:14px;align-items:center;border-bottom:1px solid #eee"><span style="display:flex;gap:8px;align-items:center"><span style="width:26px;height:26px;border-radius:50%;background:#2b2b2b"></span>Maria Souza</span><span>+55 92 9xxxx</span><span><span style="background:#2b2b2b;color:#fff;border-radius:10px;padding:0 10px;font-size:12px">🔥 Quente</span></span><span>Documentação recebida</span><span style="color:#7a7264">hoje 14:32</span><span style="text-decoration:underline">Abrir chat</span></div>
+      <div style="display:grid;grid-template-columns:2fr 1.2fr 1fr 1.4fr 1fr .8fr;padding:10px 14px;font-size:14px;align-items:center;border-bottom:1px solid #eee"><span style="display:flex;gap:8px;align-items:center"><span style="width:26px;height:26px;border-radius:50%;background:#d8d2c5"></span>João Pereira</span><span>+55 92 9xxxx</span><span><span style="background:#a59e8f;border-radius:10px;padding:0 10px;font-size:12px">Morno</span></span><span>Aguardando contrato</span><span style="color:#7a7264">hoje 13:10</span><span style="text-decoration:underline">Abrir chat</span></div>
+      <div style="display:grid;grid-template-columns:2fr 1.2fr 1fr 1.4fr 1fr .8fr;padding:10px 14px;font-size:14px;align-items:center;border-bottom:1px solid #eee"><span style="display:flex;gap:8px;align-items:center"><span style="width:26px;height:26px;border-radius:50%;background:#d8d2c5"></span>Ana Lima</span><span>+55 92 9xxxx</span><span><span style="border:1px dashed #7a7264;border-radius:10px;padding:0 10px;font-size:12px">❄ Frio</span></span><span>Primeiro contato</span><span style="color:#7a7264">ontem</span><span style="text-decoration:underline">Abrir chat</span></div>
+      <div style="display:grid;grid-template-columns:2fr 1.2fr 1fr 1.4fr 1fr .8fr;padding:10px 14px;font-size:14px;align-items:center"><span style="display:flex;gap:8px;align-items:center"><span style="width:26px;height:26px;border-radius:50%;background:#d8d2c5"></span>Carlos Mendes</span><span>+55 92 9xxxx</span><span><span style="background:#a59e8f;border-radius:10px;padding:0 10px;font-size:12px">Morno</span></span><span>Proposta enviada</span><span style="color:#7a7264">ontem</span><span style="text-decoration:underline">Abrir chat</span></div>
+    </div>
+  </div>
+</div></div>
+
+<!-- 1d LEAD DETALHE -->
+<div class="dv-opt" id="1d"><div class="dv-olabel"><a class="dv-oid" href="#1d">1d</a>Ficha do lead — histórico da conversa + análise e classificação</div>
+<div class="dv-card" style="width:1180px;height:720px;display:grid;grid-template-columns:200px 1fr;background:#f3f1ec;font-size:15px">
+  <div style="display:grid;grid-template-columns:34px 1fr;background:#2b2b2b;color:#fff"><div style="background:#a59e8f"></div><div style="padding:22px 14px;display:flex;flex-direction:column;gap:10px"><div style="font-size:20px;margin-bottom:24px;border-bottom:2px dashed #6a665f;padding-bottom:10px">LOGO</div><div style="border:1.5px dashed #8a847a;border-radius:8px;padding:10px 12px;color:#d8d2c5">○ Chat de atendimento</div><div style="background:#fff;color:#2b2b2b;border-radius:8px;padding:10px 12px">● Leads</div><div style="border:1.5px dashed #8a847a;border-radius:8px;padding:10px 12px;color:#d8d2c5">○ Cadastro de clientes</div></div></div>
+  <div style="padding:24px 28px;display:grid;grid-template-rows:auto 1fr;gap:18px;min-width:0">
+    <div style="background:linear-gradient(90deg,#a59e8f,#d8d2c5);border-radius:12px;padding:18px 22px;display:flex;align-items:center;gap:16px"><span style="font-size:13px">← Leads</span><div style="width:64px;height:64px;border-radius:50%;background:#2b2b2b"></div><div><div style="font-size:22px">Maria Souza</div><div style="font-size:13px;color:#3a3630">+55 92 9xxxx-xxxx · ● online · visto por último hoje 14:31 · origem WhatsApp (Z-API)</div></div><div style="margin-left:auto;display:flex;gap:8px;font-size:13px"><span style="background:#2b2b2b;color:#fff;border-radius:8px;padding:6px 12px">💬 Abrir chat</span><span style="border:1.5px dashed #2b2b2b;border-radius:8px;padding:6px 12px">✎ Editar cadastro</span></div></div>
+    <div style="display:grid;grid-template-columns:1fr 340px;gap:16px;min-height:0">
+      <div style="background:#fff;border:1px solid #ddd;border-radius:12px;padding:16px 20px;display:flex;flex-direction:column;gap:12px;overflow:hidden">
+        <div style="display:flex;gap:16px;border-bottom:1px solid #ddd;padding-bottom:8px;font-size:14px"><span style="border-bottom:3px solid #2b2b2b">Histórico da conversa</span><span style="color:#7a7264">Mídias e documentos</span><span style="color:#7a7264">Anotações</span><span style="color:#7a7264">Linha do tempo</span></div>
+        <div style="font-size:12px;color:#a59e8f;text-align:center">⟳ Carregando mensagens anteriores… (D1, 40 por página)</div>
+        <div style="display:grid;grid-template-columns:70px 1fr;gap:10px;font-size:14px;line-height:1.6">
+          <span style="color:#7a7264;font-size:12px">03/09 09:12</span><span><b>Maria:</b> Olá, vi o anúncio do empréstimo consignado</span>
+          <span style="color:#7a7264;font-size:12px">03/09 09:15</span><span><b>Atendente:</b> Olá Maria! Posso te ajudar sim…</span>
+          <span style="color:#7a7264;font-size:12px">03/09 09:20</span><span><b>Maria:</b> <span style="border:1px dashed #7a7264;border-radius:6px;padding:0 8px">🖼 imagem — RG frente</span></span>
+          <span style="color:#7a7264;font-size:12px">03/09 09:21</span><span><b>Maria:</b> <span style="border:1px dashed #7a7264;border-radius:6px;padding:0 8px">🎤 áudio 0:42</span></span>
+          <span style="color:#7a7264;font-size:12px">04/09 14:05</span><span><b>Atendente:</b> <span style="border:1px dashed #7a7264;border-radius:6px;padding:0 8px">📄 proposta.pdf</span></span>
+          <span style="color:#7a7264;font-size:12px">hoje 14:32</span><span><b>Maria:</b> Perfeito, obrigada!</span>
+        </div>
+        <div style="margin-top:auto;border-top:1px dashed #ccc;padding-top:10px;font-size:12px;color:#7a7264">Histórico completo vem do Cloudflare D1 · mídias do R2 · leitura apenas (responder pelo chat)</div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div style="background:#2b2b2b;color:#fff;border-radius:12px;padding:16px 18px"><div style="font-size:11px;color:#a59e8f;letter-spacing:1px">CLASSIFICAÇÃO</div><div style="display:flex;gap:4px;margin:8px 0;font-size:13px"><span style="flex:1;text-align:center;background:#fff;color:#2b2b2b;border-radius:6px;padding:5px">🔥 Quente</span><span style="flex:1;text-align:center;border:1px dashed #8a847a;border-radius:6px;padding:5px">Morno</span><span style="flex:1;text-align:center;border:1px dashed #8a847a;border-radius:6px;padding:5px">❄ Frio</span></div><div style="font-size:11px;color:#a59e8f;letter-spacing:1px;margin-top:10px">PONTUAÇÃO</div><div style="height:8px;background:#555;border-radius:4px;margin:6px 0"><div style="width:82%;height:100%;background:#d8d2c5;border-radius:4px"></div></div><div style="font-size:12px;color:#d8d2c5;line-height:1.6">✓ Respondeu em &lt; 5 min<br>✓ Enviou documentação<br>✓ 3 interações em 48h<br>✗ Proposta ainda não aceita</div></div>
+        <div style="background:#fff;border:1px solid #ddd;border-radius:12px;padding:14px 18px;font-size:13px;line-height:1.8"><div style="font-size:11px;color:#7a7264;letter-spacing:1px">DADOS DO CLIENTE</div>Nome: Maria Souza<br>CPF: ___.___.___-__<br>Banco / CCB: ________<br>Etapa: <span style="border:1px dashed #7a7264;border-radius:6px;padding:0 8px">Documentação recebida ▾</span><br>Responsável: Atendente 1</div>
+        <div style="background:#fff;border:1px solid #ddd;border-radius:12px;padding:14px 18px;font-size:13px;flex:1"><div style="font-size:11px;color:#7a7264;letter-spacing:1px">ANOTAÇÕES INTERNAS</div><div style="border:1.5px dashed #ccc;border-radius:8px;height:60px;margin-top:6px;padding:6px;color:#aaa">Escrever nota…</div></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<!-- 1e CADASTRO -->
+<div class="dv-opt" id="1e"><div class="dv-olabel"><a class="dv-oid" href="#1e">1e</a>Cadastro de clientes — formulário em duas colunas, vinculado ao WhatsApp</div>
+<div class="dv-card" style="width:1180px;height:800px;display:grid;grid-template-columns:200px 1fr;background:#f3f1ec;font-size:15px">
+  <div style="display:grid;grid-template-columns:34px 1fr;background:#2b2b2b;color:#fff"><div style="background:#a59e8f"></div><div style="padding:22px 14px;display:flex;flex-direction:column;gap:10px"><div style="font-size:20px;margin-bottom:24px;border-bottom:2px dashed #6a665f;padding-bottom:10px">LOGO</div><div style="border:1.5px dashed #8a847a;border-radius:8px;padding:10px 12px;color:#d8d2c5">○ Chat de atendimento</div><div style="border:1.5px dashed #8a847a;border-radius:8px;padding:10px 12px;color:#d8d2c5">○ Leads</div><div style="background:#fff;color:#2b2b2b;border-radius:8px;padding:10px 12px">● Cadastro de clientes</div></div></div>
+  <div style="padding:24px 28px;display:flex;flex-direction:column;gap:18px;min-width:0">
+    <div style="display:flex;align-items:center;gap:12px"><div style="font-size:26px">Cadastro de clientes</div><div style="margin-left:auto;display:flex;gap:8px;font-size:13px"><span style="border:1.5px dashed #2b2b2b;border-radius:8px;padding:5px 12px">🔍 Buscar cliente…</span><span style="background:#2b2b2b;color:#fff;border-radius:8px;padding:5px 12px">＋ Novo cliente</span></div></div>
+    <div style="display:grid;grid-template-columns:1fr 300px;gap:16px;flex:1">
+      <div style="background:#fff;border:1px solid #ddd;border-radius:12px;padding:20px 24px;display:flex;flex-direction:column;gap:14px">
+        <div style="display:flex;gap:14px;align-items:center;border-bottom:1px dashed #ccc;padding-bottom:14px"><div style="width:64px;height:64px;border-radius:50%;border:2px dashed #a59e8f;display:grid;place-items:center;font-size:11px;color:#7a7264">foto</div><div><div style="font-size:18px">Novo cliente</div><div style="font-size:12px;color:#7a7264">Ao salvar, o número fica vinculado às conversas recebidas via Z-API</div></div></div>
+        <div style="font-size:11px;color:#7a7264;letter-spacing:1px">DADOS PESSOAIS</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+          <div><div style="font-size:12px">Nome completo</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px"></div></div>
+          <div><div style="font-size:12px">WhatsApp (obrigatório)</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px;padding:0 10px;line-height:32px;color:#aaa">+55 (__) _____-____</div></div>
+          <div><div style="font-size:12px">CPF</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px"></div></div>
+          <div><div style="font-size:12px">RG / Órgão emissor</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px"></div></div>
+          <div><div style="font-size:12px">Data de nascimento</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px"></div></div>
+          <div><div style="font-size:12px">E-mail</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px"></div></div>
+        </div>
+        <div style="font-size:11px;color:#7a7264;letter-spacing:1px">ENDEREÇO</div>
+        <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px">
+          <div><div style="font-size:12px">Logradouro</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px"></div></div>
+          <div><div style="font-size:12px">Cidade / UF</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px"></div></div>
+          <div><div style="font-size:12px">CEP</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px"></div></div>
+        </div>
+        <div style="font-size:11px;color:#7a7264;letter-spacing:1px">ATENDIMENTO</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+          <div><div style="font-size:12px">Banco / Financeira</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px;padding:0 10px;line-height:32px;color:#aaa">Selecionar ▾</div></div>
+          <div><div style="font-size:12px">Classificação inicial</div><div style="display:flex;gap:4px;font-size:12px;margin-top:4px"><span style="flex:1;text-align:center;border:1px dashed #7a7264;border-radius:6px;padding:6px">🔥</span><span style="flex:1;text-align:center;background:#a59e8f;border-radius:6px;padding:6px">Morno</span><span style="flex:1;text-align:center;border:1px dashed #7a7264;border-radius:6px;padding:6px">❄</span></div></div>
+          <div><div style="font-size:12px">Responsável</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:32px;padding:0 10px;line-height:32px;color:#aaa">Atendente ▾</div></div>
+        </div>
+        <div><div style="font-size:12px">Documentos (armazenados no R2)</div><div style="border:1.5px dashed #a59e8f;border-radius:8px;height:56px;display:grid;place-items:center;color:#7a7264;font-size:13px">⬆ Arraste RG, CPF, contrato ou clique para enviar</div></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:auto;font-size:14px"><span style="border:1.5px dashed #2b2b2b;border-radius:8px;padding:8px 18px">Cancelar</span><span style="background:#2b2b2b;color:#fff;border-radius:8px;padding:8px 18px">Salvar cliente</span></div>
+      </div>
+      <div style="background:#a59e8f;border-radius:12px;padding:18px 16px;display:flex;flex-direction:column;gap:10px"><div style="font-size:16px">Cadastrados recentemente</div>
+        <div style="background:#fff;border-radius:8px;padding:8px 12px;display:flex;gap:10px;align-items:center"><span style="width:30px;height:30px;border-radius:50%;background:#2b2b2b"></span><span><div>Maria Souza</div><div style="font-size:11px;color:#7a7264">hoje · 🔥</div></span></div>
+        <div style="background:#fff;border-radius:8px;padding:8px 12px;display:flex;gap:10px;align-items:center"><span style="width:30px;height:30px;border-radius:50%;background:#d8d2c5"></span><span><div>João Pereira</div><div style="font-size:11px;color:#7a7264">ontem</div></span></div>
+        <div style="background:#fff;border-radius:8px;padding:8px 12px;display:flex;gap:10px;align-items:center"><span style="width:30px;height:30px;border-radius:50%;background:#d8d2c5"></span><span><div>Ana Lima</div><div style="font-size:11px;color:#7a7264">ontem</div></span></div>
+        <div style="background:#fff;border-radius:8px;padding:8px 12px;display:flex;gap:10px;align-items:center"><span style="width:30px;height:30px;border-radius:50%;background:#d8d2c5"></span><span><div>Carlos Mendes</div><div style="font-size:11px;color:#7a7264">seg</div></span></div>
+        <div style="margin-top:auto;font-size:12px;color:#2b2b2b;border-top:1px dashed #2b2b2b;padding-top:10px">Contatos novos que chegam pelo WhatsApp sem cadastro aparecem aqui como “pendente de cadastro”.</div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<!-- 1f APP WEB MOBILE -->
+<div class="dv-opt" id="1f"><div class="dv-olabel"><a class="dv-oid" href="#1f">1f</a>App web (PWA) — conversas · chat · leads, com barra inferior</div>
+<div style="display:flex;gap:20px">
+  <div class="dv-card" style="width:300px;height:640px;border-radius:28px;border:6px solid #2b2b2b;display:grid;grid-template-rows:auto 1fr auto;background:#a59e8f;font-size:14px">
+    <div style="padding:34px 16px 10px;background:#2b2b2b;color:#fff"><div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:20px">Conversas</span><span style="font-size:12px;color:#a59e8f">12 não lidas</span></div><div style="background:#fff;color:#8a847a;border-radius:8px;padding:6px 10px;margin-top:10px;font-size:13px">🔍 Buscar…</div></div>
+    <div style="padding:10px;display:flex;flex-direction:column;gap:6px;overflow:hidden">
+      <div style="background:#fff;border-radius:8px;padding:9px 10px;display:flex;gap:8px;align-items:center"><span style="width:36px;height:36px;border-radius:50%;background:#2b2b2b;flex:none"></span><span style="flex:1;min-width:0"><div>Maria Souza 🔥</div><div style="font-size:11px;color:#8a847a">🎤 áudio 0:42</div></span><span style="font-size:10px;color:#8a847a">14:32</span></div>
+      <div style="background:#fff;border-radius:8px;padding:9px 10px;display:flex;gap:8px;align-items:center"><span style="width:36px;height:36px;border-radius:50%;background:#d8d2c5;flex:none"></span><span style="flex:1"><div>João Pereira</div><div style="font-size:11px;color:#8a847a">📄 contrato.pdf</div></span><span style="font-size:10px;color:#8a847a">13:10</span></div>
+      <div style="background:#fff;border-radius:8px;padding:9px 10px;display:flex;gap:8px;align-items:center"><span style="width:36px;height:36px;border-radius:50%;background:#d8d2c5;flex:none"></span><span style="flex:1"><div>Ana Lima</div><div style="font-size:11px;color:#8a847a">Obrigada, vou analisar</div></span><span style="font-size:10px;color:#8a847a">ontem</span></div>
+      <div style="background:#fff;border-radius:8px;padding:9px 10px;display:flex;gap:8px;align-items:center"><span style="width:36px;height:36px;border-radius:50%;background:#d8d2c5;flex:none"></span><span style="flex:1"><div>Carlos Mendes</div><div style="font-size:11px;color:#8a847a">🖼 imagem</div></span><span style="font-size:10px;color:#8a847a">ontem</span></div>
+      <div style="background:#fff;border-radius:8px;padding:9px 10px;display:flex;gap:8px;align-items:center;opacity:.7"><span style="width:36px;height:36px;border-radius:50%;background:#d8d2c5;flex:none"></span><span style="flex:1"><div>+55 92 9xxxx</div><div style="font-size:11px;color:#8a847a">Novo via Z-API</div></span><span style="font-size:10px;color:#8a847a">seg</span></div>
+    </div>
+    <div style="background:#2b2b2b;color:#fff;display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center;padding:10px 0 18px;font-size:11px"><span style="color:#fff">💬<br>Chat</span><span style="color:#8a847a">👥<br>Leads</span><span style="color:#8a847a">＋<br>Cadastro</span></div>
+  </div>
+  <div class="dv-card" style="width:300px;height:640px;border-radius:28px;border:6px solid #2b2b2b;display:grid;grid-template-rows:auto 1fr auto;background:#2b2b2b;font-size:14px">
+    <div style="padding:34px 12px 10px;background:linear-gradient(90deg,#a59e8f,#d8d2c5);display:flex;gap:10px;align-items:center"><span>←</span><span style="width:38px;height:38px;border-radius:50%;background:#2b2b2b;flex:none"></span><span style="flex:1;min-width:0"><div>Maria Souza</div><div style="font-size:11px;color:#2e7d32">● online · visto 14:31</div></span><span style="font-size:11px;background:#2b2b2b;color:#fff;border-radius:10px;padding:0 8px">🔥</span></div>
+    <div style="padding:10px;display:flex;flex-direction:column;gap:8px;color:#fff;font-size:13px;overflow:hidden">
+      <div style="align-self:center;font-size:10px;color:#a59e8f;border:1px dashed #a59e8f;border-radius:10px;padding:1px 10px">⟳ Carregando mensagens…</div>
+      <div style="align-self:flex-start;max-width:80%;background:#3a3a3a;border-radius:12px 12px 12px 2px;padding:7px 10px">Olá, vi o anúncio do empréstimo</div>
+      <div style="align-self:flex-end;max-width:80%;background:#d8d2c5;color:#2b2b2b;border-radius:12px 12px 2px 12px;padding:7px 10px">Olá Maria! Me envia um documento com foto?</div>
+      <div style="align-self:flex-start;width:170px;background:#3a3a3a;border-radius:12px;padding:5px"><div style="height:100px;background:repeating-linear-gradient(45deg,#4a4a4a 0 8px,#555 8px 16px);border-radius:8px;display:grid;place-items:center;font-size:11px;color:#a59e8f">🖼 imagem</div></div>
+      <div style="align-self:flex-start;background:#3a3a3a;border-radius:12px;padding:7px 10px;display:flex;gap:8px;align-items:center"><span style="width:26px;height:26px;border-radius:50%;background:#a59e8f;display:grid;place-items:center;color:#2b2b2b">▶</span><span style="width:100px;height:3px;background:#777"></span><span style="font-size:10px;color:#a59e8f">0:42</span></div>
+      <div style="align-self:flex-end;background:#d8d2c5;color:#2b2b2b;border-radius:12px;padding:7px 10px">📄 proposta.pdf</div>
+      <div style="align-self:flex-start;max-width:80%;background:#3a3a3a;border-radius:12px 12px 12px 2px;padding:7px 10px">Perfeito, obrigada!</div>
+    </div>
+    <div style="background:#dedede;padding:10px 12px 22px;display:flex;gap:8px;align-items:center"><span>📎</span><div style="flex:1;background:#2b2b2b;color:#a59e8f;border-radius:10px;padding:8px 12px;font-size:13px">Mensagem…</div><span style="width:34px;height:34px;background:#2b2b2b;color:#fff;border-radius:50%;display:grid;place-items:center">🎤</span></div>
+  </div>
+  <div class="dv-card" style="width:300px;height:640px;border-radius:28px;border:6px solid #2b2b2b;display:grid;grid-template-rows:auto 1fr auto;background:#f3f1ec;font-size:14px">
+    <div style="padding:34px 16px 12px;background:#2b2b2b;color:#fff"><div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:20px">Leads</span><span style="font-size:12px;border:1px dashed #a59e8f;border-radius:8px;padding:0 8px">⬇ Relatório</span></div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:12px;text-align:center"><div style="background:#fff;color:#2b2b2b;border-radius:8px;padding:6px"><div style="font-size:20px">41</div><div style="font-size:10px">🔥 Quentes</div></div><div style="background:#a59e8f;color:#2b2b2b;border-radius:8px;padding:6px"><div style="font-size:20px">67</div><div style="font-size:10px">Mornos</div></div><div style="border:1px dashed #a59e8f;border-radius:8px;padding:6px"><div style="font-size:20px">76</div><div style="font-size:10px">❄ Frios</div></div></div></div>
+    <div style="padding:10px;display:flex;flex-direction:column;gap:6px;overflow:hidden">
+      <div style="display:flex;gap:4px;font-size:11px"><span style="background:#2b2b2b;color:#fff;border-radius:10px;padding:1px 8px">Todos</span><span style="border:1px dashed #7a7264;border-radius:10px;padding:1px 8px">🔥</span><span style="border:1px dashed #7a7264;border-radius:10px;padding:1px 8px">Mornos</span><span style="border:1px dashed #7a7264;border-radius:10px;padding:1px 8px">❄</span></div>
+      <div style="background:#fff;border:1px solid #ddd;border-radius:8px;padding:9px 10px;display:flex;gap:8px;align-items:center"><span style="width:32px;height:32px;border-radius:50%;background:#2b2b2b;flex:none"></span><span style="flex:1"><div>Maria Souza</div><div style="font-size:11px;color:#7a7264">Documentação recebida</div></span><span style="font-size:10px;background:#2b2b2b;color:#fff;border-radius:8px;padding:0 6px">🔥</span></div>
+      <div style="background:#fff;border:1px solid #ddd;border-radius:8px;padding:9px 10px;display:flex;gap:8px;align-items:center"><span style="width:32px;height:32px;border-radius:50%;background:#d8d2c5;flex:none"></span><span style="flex:1"><div>João Pereira</div><div style="font-size:11px;color:#7a7264">Aguardando contrato</div></span><span style="font-size:10px;background:#a59e8f;border-radius:8px;padding:0 6px">Morno</span></div>
+      <div style="background:#fff;border:1px solid #ddd;border-radius:8px;padding:9px 10px;display:flex;gap:8px;align-items:center"><span style="width:32px;height:32px;border-radius:50%;background:#d8d2c5;flex:none"></span><span style="flex:1"><div>Ana Lima</div><div style="font-size:11px;color:#7a7264">Primeiro contato</div></span><span style="font-size:10px;border:1px dashed #7a7264;border-radius:8px;padding:0 6px">❄</span></div>
+      <div style="background:#fff;border:1px solid #ddd;border-radius:8px;padding:9px 10px;display:flex;gap:8px;align-items:center"><span style="width:32px;height:32px;border-radius:50%;background:#d8d2c5;flex:none"></span><span style="flex:1"><div>Carlos Mendes</div><div style="font-size:11px;color:#7a7264">Proposta enviada</div></span><span style="font-size:10px;background:#a59e8f;border-radius:8px;padding:0 6px">Morno</span></div>
+      <div style="background:#fff;border:1px solid #ddd;border-radius:8px;padding:8px 10px;font-size:11px;color:#7a7264;display:flex;align-items:flex-end;gap:3px;height:60px"><span style="flex:1;height:40%;background:#a59e8f"></span><span style="flex:1;height:70%;background:#a59e8f"></span><span style="flex:1;height:50%;background:#a59e8f"></span><span style="flex:1;height:90%;background:#2b2b2b"></span><span style="flex:1;height:60%;background:#a59e8f"></span><span style="flex:1;height:75%;background:#a59e8f"></span><span style="flex:1;height:55%;background:#a59e8f"></span></div>
+    </div>
+    <div style="background:#2b2b2b;color:#fff;display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center;padding:10px 0 18px;font-size:11px"><span style="color:#8a847a">💬<br>Chat</span><span style="color:#fff">👥<br>Leads</span><span style="color:#8a847a">＋<br>Cadastro</span></div>
+  </div>
+</div></div>
+
+</div>
+<p class="dv-next">Próximos passos: "seguir com <a class="dv-oid" href="#1a">1a</a> e <a class="dv-oid" href="#1c">1c</a> em alta fidelidade" · "juntar o painel de <a class="dv-oid" href="#1b">1b</a> no <a class="dv-oid" href="#1a">1a</a>" · "menu por ícones como em <a class="dv-oid" href="#1b">1b</a> em todas as telas"</p>
+</section>
+</x-dc>
+</body>
+</html>
