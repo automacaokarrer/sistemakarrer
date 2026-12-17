@@ -1,3 +1,44 @@
+## 17/12/2026 — PUBLICADO: medidor de custo real por peça e limite mensal por agente (versão b735907e)
+
+Decisão do responsável: medir o consumo **pela própria tarefa** (ele não quer trabalhar com API agora) e, como a
+Inicial e a Contestação custam diferente, **limitar por agente** em vez de um teto só. Motivo dele, textual: se a
+peça custa R$ 7, 150 por mês dão R$ 1.050, "sem condições" — então o teto da cara tem de cair.
+
+**Como a medição funciona (provado antes de implementar):** toda sessão do Claude Code grava o próprio consumo em
+disco, por mensagem, no `.jsonl` de `~/.claude/projects/`. Conferido nesta máquina: os campos são `input_tokens`,
+`cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens` e `output_tokens_details.thinking_tokens`.
+Somando as 996 mensagens desta sessão deu 370,3 M de cache lido contra 2 mil de entrada sem cache — ou seja,
+**medir só o que passa pelo conector subestimaria o custo de forma grosseira**, e por isso essa via foi descartada.
+Então a tarefa soma o próprio arquivo e reporta pela ferramenta nova `registrar_consumo`, ligada nos DOIS
+conectores restritos (/mcp/contestacao e /mcp/inicial).
+
+**Regra que ficou no código: nunca estimar.** Sem reporte, a geração fica marcada como "sem medição" e aparece
+assim na tela. A ferramenta recusa chamada sem token nenhum e orienta a não chamar quando não achar o arquivo.
+O raciocínio já está DENTRO da saída: entra como informação, não soma no preço (senão cobraria duas vezes).
+
+**O que foi publicado:**
+- `migrations/0115`: em `generation_usage`, model, input/cache_write/cache_read/output/thinking_tokens,
+  `cost_usd_micros`, `measured_at` e `partial`; em `generation_billing`, os quatro preços (centavos de dólar por
+  milhão de tokens: 400/500/20/2000) e o câmbio (540 = R$ 5,40), todos editáveis na tela.
+- `migrations/0116`: `monthly_limit_inicial` e `monthly_limit_contestacao`. **NULL mantém o comportamento de hoje**
+  (um limite só, somando os dois), de propósito: o deploy não podia afrouxar o teto sozinho.
+- `src/worker/generation-cost.ts` (novo): preços, cálculo em micro-dólares, `parseUsage`, `mcpRecordUsage`,
+  `usageStats` e `caseCost`.
+- `reserveGeneration` trava pelo teto do próprio agente ANTES do teto geral, com mensagem que nomeia o agente.
+- API Hub → Créditos: custo do mês, média/menor/maior por peça, tokens por balde, simulador ("com R$ X dá Y peças",
+  pelo custo médio e pelo da mais cara") e campos de preço, câmbio e limite por agente.
+- Páginas Agentes (Inicial e Contestação): cada caso mostra "Custo medido desta peça", com os tokens no tooltip.
+
+**Validação:** 7 testes novos em `generation-cost.test.ts` (conta dos quatro baldes, recusa de número inventado,
+raciocínio clampado à saída, gravação vinculada à geração do caso, resumo do período, teto por agente travando um
+agente sem travar o outro, e "em branco mantém o limite único"). Suíte: 129 arquivos, 787 testes, tudo passando.
+Migrations aplicadas ANTES do código; conferido que as 2 gerações existentes continuaram intactas; site conferido
+(página 200 e bundle 200 em text/javascript). Rollback: `wrangler rollback 0e2946ea-…` e as colunas são aditivas.
+
+**Pendente:** a primeira medição real só aparece na PRÓXIMA geração — a peça de hoje rodou na nuvem e o arquivo
+de sessão dela não está nesta máquina, então o custo dela continua sendo só estimativa (US$ 1,30 a 1,80).
+Falta também a escrita da peça em partes (paralelismo), que o responsável aprovou e ainda não foi feita.
+
 ## 17/12/2026 — VERIFICAÇÃO: dá para ler o consumo real de tokens da geração?
 
 Responsável pediu medição real de tokens e custo por peça, porque depois das 150 gerações vai cobrar do cliente
