@@ -1,3 +1,43 @@
+## 17/12/2026 — PUBLICADO: contestação escrita em partes, ao mesmo tempo (versão 6f79a5c1)
+
+Objetivo do responsável: cair dos 8 min 40 s para no máximo 2 min 30, **sem trocar de modelo e sem baixar a
+qualidade** ("o Claude precisa gerar a peça toda"). Gargalo medido antes: leitura das 148 páginas em 42 segundos,
+redação em ~8 minutos — são ~12,6 mil tokens de texto saindo no ritmo de um escritor só.
+
+**A decisão de desenho que importa:** cada parte grava o PRÓPRIO texto com `contestacao_salvar_parte`. Se o
+agente principal tivesse de receber os blocos e repassar a peça inteira na chamada final, o tempo voltaria
+inteiro, porque reemitir 44 KB custa o mesmo que escrevê-los. Era a armadilha óbvia desse recurso.
+
+**Divisão escolhida, respeitando dependência:** em paralelo vão `abertura` (endereçamento, qualificação,
+tempestividade, síntese), `proposta` (proposta de acordo + realidade dos fatos), `preliminares` e `merito`.
+A `conclusao` vem depois, sozinha, porque os pedidos dependem do que as outras partes sustentaram.
+O agente monta antes uma ficha curta do caso (partes, datas, valores conferidos, documentos com página, teses que
+cabem e as que não cabem) e entrega essa ficha a cada parte — é o que mantém a peça coerente.
+
+**O que foi publicado:**
+- `migrations/0117`: tabela `contest_piece_parts` (case_id, part_key, position, sections_json, points_json).
+- `contestacao_salvar_parte` e `contestacao_fechar_peca` no conector restrito /mcp/contestacao.
+- O fechamento junta na ORDEM da peça, não na ordem de chegada (teste entrega fora de ordem de propósito),
+  valida o conjunto como peça inteira (lacuna por preencher, tamanho) e apaga as partes.
+- Regravar a mesma parte substitui, não duplica.
+- Disparar uma geração apaga partes de tentativa anterior: peça nova não herda bloco velho.
+- `contestacao_salvar_peca` continua valendo: se não der para escrever em paralelo, o agente escreve tudo e grava
+  de uma vez. O resultado é o mesmo, só demora mais. A regra 3.3 diz isso ao agente.
+- `PIECE_RULES` reescrita com o novo fluxo (regras 3, 3.1, 3.2, 3.3) e com o passo 10, do `registrar_consumo`,
+  mandando somar também os arquivos de sessão das partes paralelas.
+
+**Validação:** 5 testes novos em `contestation-piece.test.ts` e 1 em `contestation-generate.test.ts`.
+Suíte: 129 arquivos, 792 testes, tudo passando. Migration aplicada ANTES do código; site conferido (200).
+Rollback: `wrangler rollback b735907e-…`; a tabela é nova e isolada.
+
+**Ressalva honesta, que só o teste real resolve:** o paralelismo depende de a tarefa na nuvem conseguir abrir
+várias escritas ao mesmo tempo com acesso ao conector. Isso NÃO foi testado na nuvem — e, se não der, o agente
+cai no caminho de sempre em vez de quebrar. O ganho esperado é de ~8,7 min para ~3 min; o custo deve SUBIR, porque
+cada parte lê o seu contexto (mais leitura de cache). O teste de geração que o responsável pediu vai mostrar as
+duas coisas de uma vez, agora com o medidor ligado: tempo real e custo real.
+
+**Próximo passo combinado:** gerar uma peça de teste para ver o cálculo real.
+
 ## 17/12/2026 — PUBLICADO: medidor de custo real por peça e limite mensal por agente (versão b735907e)
 
 Decisão do responsável: medir o consumo **pela própria tarefa** (ele não quer trabalhar com API agora) e, como a
