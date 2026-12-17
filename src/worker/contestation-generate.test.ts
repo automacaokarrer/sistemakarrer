@@ -88,3 +88,13 @@ describe("botão Gerar da contestação", () => {
     expect((await (await getMyTrigger(env, colleague)).json() as { configured: boolean }).configured).toBe(true);
   });
 });
+
+describe("partes de uma tentativa anterior", () => {
+  it("são apagadas ao disparar de novo, para não entrarem na peça nova", async () => {
+    const { sqlite, env, user } = await setup({ url: URL_OK, token: "t" });
+    sqlite.prepare("INSERT INTO contest_piece_parts (case_id, part_key, position, sections_json) VALUES ('c1', 'abertura', 1, '[]')").run();
+    const send = (async () => Response.json({})) as unknown as typeof fetch;
+    expect((await generateContestation(env, user, "c1", send)).status).toBe(202);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM contest_piece_parts").get()).toEqual({ n: 0 });
+  });
+});

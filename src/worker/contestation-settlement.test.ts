@@ -69,7 +69,8 @@ describe("proposta de acordo montada pelo cálculo", () => {
     expect(regras).toMatch(/corretagem/i);
     expect(regras).toMatch(/NUNCA invente número/i);
     // a ordem da peça precisa citar a proposta antes da síntese, como no modelo do escritório
-    const ordem = PIECE_RULES.find((rule) => rule.startsWith("3)"))!;
+    // a regra da ordem é a que lista a peça inteira, qualquer que seja o número dela
+    const ordem = PIECE_RULES.find((rule) => rule.includes("a ordem, o tom"))!;
     expect(ordem.indexOf("PROPOSTA DE ACORDO")).toBeLessThan(ordem.indexOf("síntese"));
   });
 });

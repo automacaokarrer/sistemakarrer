@@ -75,6 +75,8 @@ export async function generateContestation(env: AppEnv, user: SessionUser, caseI
   const reservation = await reserveGeneration(env, user, "contestacao", caseId);
   const stamp = new Date().toISOString();
   await env.DB.prepare("UPDATE contest_cases SET status = 'awaiting_read', generation_requested_at = ?1, generation_requested_by = ?3, generation_url = NULL, progress_json = NULL, updated_at = datetime('now') WHERE id = ?2").bind(stamp, caseId, user.id).run();
+  // Partes de uma tentativa anterior não podem entrar nesta peça: a geração começa com a mesa limpa.
+  await env.DB.prepare("DELETE FROM contest_piece_parts WHERE case_id = ?1").bind(caseId).run();
   const failed = async (message: string, status = 502): Promise<never> => {
     await releaseGeneration(env, reservation);
     await env.DB.prepare("UPDATE contest_cases SET generation_requested_at = NULL WHERE id = ?1").bind(caseId).run();

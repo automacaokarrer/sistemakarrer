@@ -1,5 +1,5 @@
 import { mcpRecordUsage } from "./generation-cost";
-import { mcpPieceInstructions, mcpReadModel, mcpSavePiece } from "./contestation-piece";
+import { mcpPieceInstructions, mcpReadModel, mcpSavePiece , mcpSavePiecePart, mcpClosePiece} from "./contestation-piece";
 // Ferramentas que o Claude/Codex enxergam pelo MCP. Versão 1: SOMENTE LEITURA + envio do relatório diário para a Dra. Kariny.
 // Nenhuma ferramenta altera intimações, processos, tarefas ou conversas, e nenhuma envia mensagem a clientes.
 
@@ -382,6 +382,33 @@ export const mcpTools: McpToolDefinition[] = [
     description: "Texto de um modelo do escritório, em partes. Siga proxima_parte até o fim.",
     inputSchema: { type: "object", properties: { modelo_id: { type: "string" }, parte: { type: "integer", minimum: 1 } }, required: ["modelo_id"] },
     annotations: READ_ONLY,
+  },
+  {
+    name: "contestacao_salvar_parte",
+    title: "Salvar uma parte da contestação",
+    description: "Grava UM bloco da peça, escrito por você. Serve para escrever a contestação em partes ao mesmo tempo, que é o que deixa a geração rápida: cada parte grava o próprio texto aqui, sem devolvê-lo a quem coordena. Partes: abertura, proposta, preliminares, merito, conclusao. Quando todas estiverem gravadas, alguém chama contestacao_fechar_peca.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        caso_id: { type: "string" },
+        parte: { type: "string", enum: ["abertura", "proposta", "preliminares", "merito", "conclusao"], description: "Qual bloco você escreveu." },
+        secoes: { type: "array", description: "Seções deste bloco, na ordem. titulo vazio para endereçamento, qualificação e fecho.", items: { type: "object", properties: { titulo: { type: "string" }, texto: { type: "string", description: "Parágrafos separados por linha em branco." } }, required: ["texto"] } },
+        pontos_a_conferir: { type: "array", items: { type: "string" }, description: "O que ficou por confirmar neste bloco." },
+      },
+      required: ["caso_id", "parte", "secoes"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "contestacao_fechar_peca",
+    title: "Fechar a contestação escrita em partes",
+    description: "Junta as partes já gravadas na ordem certa e publica a peça para o advogado. Chame quando todas as partes estiverem gravadas.",
+    inputSchema: {
+      type: "object",
+      properties: { caso_id: { type: "string" }, modelo_usado: { type: "string" } },
+      required: ["caso_id"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "registrar_consumo",
@@ -1001,6 +1028,12 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "inicial_salvar_dados":
       if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
       return mcpSaveInitialPetitions(env, user, args);
+    case "contestacao_salvar_parte":
+      if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
+      return mcpSavePiecePart(env, user, args);
+    case "contestacao_fechar_peca":
+      if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
+      return mcpClosePiece(env, user, args);
     case "registrar_consumo":
       if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
       return mcpRecordUsage(env, user, args);

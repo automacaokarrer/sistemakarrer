@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { getContestationCaseData } from "./contestation-agent";
-import { approvePiece, mcpPieceInstructions, mcpReadModel, mcpSavePiece, saveContestModel, validatePiece } from "./contestation-piece";
+import { approvePiece, mcpClosePiece, mcpPieceInstructions, mcpReadModel, mcpSavePiece, mcpSavePiecePart, saveContestModel, validatePiece } from "./contestation-piece";
 import { CONTESTATION_TOOLS } from "./mcp";
 import { mcpTools } from "./mcp-tools";
 import type { AppEnv, SessionUser } from "./types";
@@ -46,3 +46,62 @@ describe("peça inteira", () => {
     }
   });
 });
+
+describe("contestação escrita em partes", () => {
+  function setup() {
+    const sqlite = new DatabaseSync(":memory:");
+    for (const file of readdirSync(join(process.cwd(), "migrations")).filter((name) => name.endsWith(".sql")).sort()) sqlite.exec(readFileSync(join(process.cwd(), "migrations", file), "utf8"));
+    sqlite.exec("PRAGMA foreign_keys = OFF");
+    const wrap = (sql: string, values: unknown[]) => ({ first: async () => sqlite.prepare(sql).get(...values as []) ?? null, all: async () => ({ results: sqlite.prepare(sql).all(...values as []) }), run: async () => ({ meta: { changes: Number(sqlite.prepare(sql).run(...values as []).changes) } }) });
+    const env = { DB: { prepare: (sql: string) => ({ ...wrap(sql, []), bind: (...values: unknown[]) => wrap(sql, values) }) } } as unknown as AppEnv;
+    sqlite.prepare("INSERT INTO contest_cases (id, title, created_by) VALUES ('c1', 'Caso', 'u')").run();
+    return { sqlite, env, user: { id: "u", name: "Claude", role: "admin", permissions: {} } as unknown as SessionUser };
+  }
+  const part = (key: string, titulo: string) => ({ caso_id: "c1", parte: key, secoes: [{ titulo, texto: "Parágrafo com conteúdo suficiente para valer como seção da peça." }] });
+
+  it("junta as partes na ordem da peça, não na ordem em que chegaram", async () => {
+    const { env, user } = setup();
+    // chegam fora de ordem, como aconteceria com partes escritas ao mesmo tempo
+    await mcpSavePiecePart(env, user, { ...part("merito", "5. DO MÉRITO"), pontos_a_conferir: ["conferir cálculo"] });
+    await mcpSavePiecePart(env, user, part("conclusao", "6. DA CONCLUSÃO"));
+    await mcpSavePiecePart(env, user, part("abertura", "1. DA TEMPESTIVIDADE"));
+    await mcpSavePiecePart(env, user, part("proposta", "2. PROPOSTA DE ACORDO"));
+    await mcpSavePiecePart(env, user, part("preliminares", "4. DAS PRELIMINARES"));
+    const answer = await mcpClosePiece(env, user, { caso_id: "c1", modelo_usado: "caminho-das-aguas.md" }) as Record<string, unknown>;
+    expect(answer.secoes).toBe(5);
+    const saved = await getPiece(env, "c1");
+    expect(saved.sections.map((section) => section.titulo)).toEqual(["1. DA TEMPESTIVIDADE", "2. PROPOSTA DE ACORDO", "4. DAS PRELIMINARES", "5. DO MÉRITO", "6. DA CONCLUSÃO"]);
+    expect(saved.points).toEqual(["conferir cálculo"]);
+    expect(saved.model).toBe("caminho-das-aguas.md");
+  });
+
+  it("regravar a mesma parte substitui, não duplica", async () => {
+    const { env, user } = setup();
+    await mcpSavePiecePart(env, user, part("abertura", "Primeira tentativa"));
+    await mcpSavePiecePart(env, user, part("abertura", "Versão corrigida"));
+    await mcpSavePiecePart(env, user, part("merito", "5. DO MÉRITO"));
+    await mcpSavePiecePart(env, user, part("proposta", "2. PROPOSTA"));
+    await mcpClosePiece(env, user, { caso_id: "c1" });
+    const saved = await getPiece(env, "c1");
+    expect(saved.sections.map((section) => section.titulo)).toEqual(["Versão corrigida", "2. PROPOSTA", "5. DO MÉRITO"]);
+  });
+
+  it("recusa parte desconhecida, lacuna por preencher e fechamento sem partes", async () => {
+    const { env, user } = setup();
+    await expect(mcpSavePiecePart(env, user, part("fecho", "x"))).rejects.toThrow(/Parte inválida/);
+    await expect(mcpSavePiecePart(env, user, { caso_id: "c1", parte: "abertura", secoes: [{ titulo: "x", texto: "Valor de R$ [preencher] a restituir." }] })).rejects.toThrow(/lacuna/i);
+    await expect(mcpClosePiece(env, user, { caso_id: "c1" })).rejects.toThrow(/Nenhuma parte gravada/);
+  });
+
+  it("limpa as partes depois de fechar, para a próxima geração começar limpa", async () => {
+    const { sqlite, env, user } = setup();
+    for (const key of ["abertura", "proposta", "merito"]) await mcpSavePiecePart(env, user, part(key, key));
+    await mcpClosePiece(env, user, { caso_id: "c1" });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM contest_piece_parts").get()).toEqual({ n: 0 });
+  });
+});
+
+async function getPiece(env: AppEnv, caseId: string) {
+  const row = await env.DB.prepare("SELECT piece_json AS json FROM contest_cases WHERE id = ?1").bind(caseId).first<{ json: string }>();
+  return JSON.parse(row!.json) as import("../shared/piece").Piece;
+}
