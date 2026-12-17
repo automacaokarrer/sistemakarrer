@@ -1,3 +1,26 @@
+## 17/12/2026 — POR QUE AS INTIMAÇÕES ESCAPARAM, E O QUE CORRIGE (diagnóstico; nada implementado)
+
+Autorizado pelo responsável ("comece pelos processos... vamos verificar o que a gente pode melhorar na busca de intimações para isso não ocorrer novamente"). Só leitura e consultas ao DJEN fora do Worker.
+
+**Não é defeito do crawl.** Busquei no DJEN os destinatários-advogados de TODAS as 33 comunicações que escaparam desde 12/10: **em ZERO delas aparece qualquer uma das 4 OABs monitoradas** (Cellyne 20259/AM, Andrezza 18377/AM, Kariny 3779/AM, Alyssonn 6310/AM). O crawl por OAB fez o que devia; as intimações simplesmente não citam esses advogados.
+
+Quem aparece nessas comunicações: ELLEN PEREIRA DE SOUSA 18266/AM (33x), SARA LEÃO RODRIGUES 15381/AM (28x), JEAN CARLOS PINTO DA SILVA 5328/AM (20x), JOÃO VICTOR BARBOSA GENEROSO DE ARAÚJO 16121/AM (19x), CARLOS ARIMAR BARROSO DA SILVA JÚNIOR 17883/AM (14x), LUCCA FERNANDES ALBUQUERQUE 11712/AM (9x), SIMONE BATISTA HANYSZ 5778/AM (8x), ANA PAULA BENEVIDES DE ARAÚJO 10188/AM (8x), JONES KARRER DE CASTRO MONTEIRO 906/AM (1x) e outros. **Nenhum deles é usuário do sistema**, então não dá para concluir pelo banco quais são do escritório — é pergunta para o responsável.
+
+**Descoberta que resolve barato: o DJEN aceita busca por NOME DA PARTE, com filtro de datas.** Testado: `?nomeParte=PARAÍSO DOS LAGOS&dataDisponibilizacaoInicio=...&dataDisponibilizacaoFim=...`. Validação decisiva: as **7 comunicações do ASTR-00919 que escaparam em 14/12 aparecem todas** numa única consulta por "PARAÍSO DOS LAGOS" naquele dia (ids 813837188/192/193/197/200/201/204).
+
+Cobertura medida entre 12/10 e 17/12, por nome: PARAÍSO DOS LAGOS 125 comunicações/63 processos (cobre 7 dos 19 cegos); DNA EMPREENDIMENTOS 190/105 (9); E. DE J. DE S. MELO 180/97 (9); ELISSANDRO DE JESUS DE SOUZA MELO 67/24 (3). Juntos cobrem **10 dos 19**. Atenção: "CAMINHO DAS ÁGUAS" devolve 3.296 comunicações em 2.264 processos e **não cobre nenhum** dos cegos — é nome genérico demais, só traz ruído; não usar.
+
+Os 9 processos que sobram são de outros clientes e outros tribunais (TJAL, TRF1 x2, TRT11, apelação criminal do MP, etc.), ou seja, nome de parte não resolve sozinho.
+
+**Opções, com custo real:**
+1. **Ampliar as OABs monitoradas** — imediato e barato, mas depende de o responsável dizer quais advogados da lista acima são do escritório. Se Ellen (18266) e Sara (15381) forem, já cobrem a maior parte.
+2. **Busca diária por nome da parte** — 3 consultas por dia (PARAÍSO DOS LAGOS, DNA EMPREENDIMENTOS, E. DE J. DE S. MELO) cobrem 10 dos 19 e ~100 processos ativos da Assessoria. Barato e já validado.
+3. **Varredura por número de processo** — única que cobre 19 de 19 e todos os tribunais. 2.683 consultas de 3 a 7 s cada; teria de rodar em lotes distribuídos pelos crons, fechando o ciclo a cada poucos dias, com prioridade para processos ativos.
+
+Recomendação: 1 + 2 agora (rápido) e 3 como rede de segurança.
+
+**Lista dos 19 processos para conferência do escritório** (código, CNJ, última comunicação, prazo citado): ASTR-00823 `0080768-58.2025.8.04.1000` 17/12; ASTR-00110 `0213158-89.2025.8.04.1000` 17/12 (15 dias); ASTR-00232 `1060102-32.2025.4.01.3200` 15/12 TRF1; ASTR-01125 `0136129-26.2026.8.04.1000` 14/12; **ASTR-00919 `0402102-36.2023.8.04.0001` 14/12, acórdão de 11/12 com 15 dias úteis, 8 comunicações**; ASTR-01919 `0521692-07.2023.8.04.0001` 04/12 (15 dias); ASTR-01141 `0252108-36.2026.8.04.1000` 02/12 (15 dias úteis); ASTR-00953 `0000079-02.2012.8.02.0042` 01/12 TJAL (15 dias); ASTR-00423 `0758696-31.2022.8.04.0001` 30/11; ASTR-01909 `0664469-54.2019.8.04.0001` 24/11; ASTR-00307 `0000776-54.2019.8.04.3200` 20/11; ASTR-00606 `1003026-16.2026.4.01.3200` 20/11 TRF1; ASTR-00902 `0768691-39.2020.8.04.0001` 19/11 (8 dias corridos, apelação criminal); ASTR-00272 `0000697-82.2026.5.11.0000` 27/10 TRT11 (10 dias); ASTR-00208 `0752800-07.2022.8.04.0001` 22/10; ASTR-00046 `0302353-51.2026.8.04.1000` 21/10; ASTR-00945 `0000273-26.2014.4.01.3200` 19/10 TRF1; ASTR-00778 `0040018-77.2026.8.04.1000` 15/10; ASTR-00252 `0551654-41.2024.8.04.0001` 14/10.
+
 ## 17/12/2026 — VARREDURA DO DJEN CONCLUÍDA (2.683 processos, nada implementado)
 
 Autorizada pelo responsável ("vamos fazer a varredura e trazer dados... por enquanto você não coloca, não faz nada"). Consulta de LEITURA ao DJEN por número de processo, rodada fora do Worker, em 4 consultas paralelas com recuo automático. **Nada foi gravado no CRM.** Arquivos em `C:\Users\conta\AppData\Local\Temp\claude\s\807255312149\scratchpad\` (`varredura.jsonl`, `analise_final.txt`, scripts `varredura2.mjs`, `analise.mjs`, `cobertura.mjs`) — pasta temporária, some com limpeza do sistema.
