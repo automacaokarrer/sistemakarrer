@@ -1,3 +1,24 @@
+## 17/12/2026 — ESTUDO parte 3 (nada implementado): onde estão os dados que faltam
+
+Responsável pediu mais dados, mais precisão e mais antecedência. Investigação só de leitura (D1 em produção + consultas AO VIVO ao DJEN por número de processo, que não gravam nada).
+
+**Correção do número da parte 2:** existem DOIS formatos de aviso de pauta e meu filtro anterior só pegava um. Com os dois ("SESSÃO VIRTUAL DE" e "VIDEOCONFERÊNCIA DE"): **80 avisos, 40 processos, antecedência média de 48,1 dias e MÁXIMA DE 182 DIAS** (sessão de 31/05/2027 avisada em 30/11/2026); 47 avisos com 30 dias ou mais. O número da parte 2 (71 avisos, 37 dias) estava subestimado.
+
+**Prova concreta do que já está parado na base:** 35 avisos, referentes a **17 processos com data de julgamento já marcada em 2027** — 25/01 (5 processos, avisado em 29/10), 01/02 (7, avisado em 22/10), 01/03 (1), 08/03 (2), 22/03 (1) e 31/05 (1). Tudo isso já entrou no sistema e ninguém vê.
+
+**Onde estão os dados que faltam (medido em amostra de 5 processos, comparando DJEN ao vivo com a nossa base):**
+- DJEN tem **42** comunicações nesses 5 processos; a nossa base tem **16**.
+- **19** são anteriores a 12/10/2026 — a base de intimações começa nessa data, então não é falha: é ausência de histórico.
+- Das 23 que caem dentro do período que cobrimos, **temos 16 e faltam 7 (30%)**. Causa: o crawl diário busca por OAB dos 4 advogados monitorados (18377/AM, 20259/AM, 3779/AM, 6310/AM); intimações do MESMO processo endereçadas a outros advogados ou às partes não entram. Exemplo: processo 0457158-54.2023.8.04.0001 — DJEN 12, nós 5; o lote de 20/10 (5 intimações de pauta) não entrou, o de 30/11 entrou.
+- A consulta por número de processo **já existe no código** (`djenFetchItemsByCnj` / `djenQueryByCnj`, em `publications.ts`), é somente leitura e devolve o histórico completo do processo.
+
+**Caminho para mais dados e mais precisão (NÃO implementado, aguardando decisão):**
+1. Varredura por número de processo nos 2.683 processos com CNJ, em segundo plano e devagar (o DJEN limita requisições, devolve 429), para (a) recuperar o histórico anterior a 12/10 e (b) fechar o buraco de 30% da cobertura atual.
+2. Com esse histórico, calcular estatística real de transição por vara/comarca ("depois de X vem Y em N dias") em vez de regra geral — é daí que sai a precisão.
+3. Extrair de cada intimação os campos estruturados que o texto já traz: data da sessão de julgamento, prazo em dias, nome e data do evento ("Referente ao evento X (DD/MM/AAAA)").
+
+Limites honestos a registrar: o DJEN não publica tudo que acontece no processo (ato interno sem intimação não aparece); a varredura de 2.683 processos esbarra em limite de requisições e leva tempo; e nada disso substitui o PJe/Projudi do tribunal como fonte primária.
+
 ## 17/12/2026 — ESTUDO parte 2 (nada implementado): dá para antecipar prazo usando o PRÓPRIO DJEN?
 
 Pergunta do responsável: a publicação do DJEN já não diz quando a sentença saiu, antes de a intimação sair? Dá para extrair e sugerir na Controladoria? Resposta medida: **extrair a data da sentença do texto não serve, MAS o DJEN já manda aviso de ato FUTURO, e esse serve muito bem.**
