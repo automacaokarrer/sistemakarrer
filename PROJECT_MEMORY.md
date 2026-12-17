@@ -1,3 +1,17 @@
+## 17/12/2026 — FASE 1 PUBLICADA e validada em produção; e o que a Controladoria já tem pronto
+
+**Versão no ar: `4d7127e3-5b84-4e5d-a0c5-f6e18b9013ce`. Migration 0114 aplicada em produção** (antes do deploy, de propósito: se o código subisse primeiro, a captura diária quebraria ao gravar numa coluna inexistente). Conferido depois da migration: 860 intimações intactas, todas com `found_by` nulo.
+
+**Validação em produção, sem esperar o cron:** chamei `POST /api/controladoria/process-movements/refresh` para o ASTR-00110 (logado como o responsável). Resultado: `djenInserted: 0` (não virou linha do tempo) e **a intimação foi criada** — `found_by = 'varredura'`, disponibilizada em 17/12, vinculada ao processo, classificada como "Manifestação" e com **prazo legal sugerido para 12/01/2027**. Aparece na lista da Central de Intimações, com `lawyerNames` nulo (nenhum advogado monitorado citado, como esperado). Site conferido: `/` em 200 text/html e bundle em 200 text/javascript.
+
+Observação de tela, ainda PENDENTE: a origem `found_by = 'varredura'` **não aparece na interface**. A intimação entra sem nome de advogado e sem etiqueta dizendo de onde veio, o que pode confundir a equipe. Falta uma etiqueta "achada na varredura".
+
+**Controladoria — descoberta importante: a data do julgamento JÁ é extraída e guardada.** A tabela `publication_analysis` (migration 0081) tem `session_from`, `session_to`, `hearing_on`, `hearing_time`. Em produção agora: **71 intimações com sessão identificada, 26 delas FUTURAS, em 36 processos** (de 26/10/2026 a 08/03/2027), e **17 com audiência, 11 futuras**. Nada disso é mostrado em lugar nenhum do sistema.
+
+**Furo do extrator (medido):** a regex em `src/worker/djen-structured.ts:118` só entende `SESSÃO VIRTUAL DE <data> [hora] ATÉ <data>`. Os formatos `SESSÃO PRESENCIAL/VIDEOCONFERÊNCIA DE <data> <hora>` (sem "ATÉ") e `INCLUSÃO EM PAUTA PARA JULGAMENTO DE MÉRITO PARA SESSÃO PRESENCIAL/VIDEOCONFERÊNCIA DE ...` passam batido. Pela varredura: 641 + 109 avisos no formato que funciona, contra **75 + 10 no formato perdido (~10%)** — e é justamente o formato do aviso com **182 dias de antecedência** (sessão de 31/05/2027 do processo 0457158-54.2023.8.04.0001, avisada em 30/11/2026).
+
+**Próximos passos propostos para a Controladoria (não implementados):** (1) ensinar o extrator o segundo formato e reprocessar as intimações já guardadas; (2) mostrar na Controladoria a agenda do tribunal — sessões e audiências futuras com os dias restantes e o link para a intimação que avisou; (3) etiqueta de origem na Central de Intimações.
+
 ## 17/12/2026 — FASE 1 ESCRITA E TESTADA (ainda NÃO publicada): achado da varredura vira intimação
 
 Autorizado pelo responsável ("siga sem quebrar nada, analise duas três vezes se for necessário"). Código pronto e testado localmente; **nada publicado e nenhum dado de produção alterado até aqui**.
