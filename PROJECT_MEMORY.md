@@ -1,3 +1,22 @@
+## 17/12/2026 — MEDIÇÃO E PLANO: a varredura por processo JÁ EXISTE; o furo é o destino do que ela acha
+
+**Medição concluída** (1.505 processos com comunicação no DJEN, 0 erros): **1.447 (96,1%) têm advogado DO ESCRITÓRIO citado** em alguma comunicação; só 58 (3,9%) não têm. Por carteira: Assessoria 1.326 de 1.379 (96,2%), Karrer 121 de 126 (96,0%). **A hipótese de que a Assessoria era só acompanhamento estava ERRADA — o escritório atua na imensa maioria.** Dos 58 sem atuação, 22 tiveram movimento nos últimos 90 dias e 10 nos últimos 30.
+
+**O furo real é pequeno e preciso:** de todos os 1.447 em que o escritório atua, **apenas 3** tiveram movimento nos últimos 90 dias sem nenhuma comunicação citando advogado nosso — ASTR-00110 (`0213158-89.2025.8.04.1000`, movimento 17/12, nossa última citação 10/08/2026), ASTR-00823 (`0080768-58.2025.8.04.1000`, movimento 17/12, nossa última 23/12/2025) e ASTR-00307 (`0000776-54.2019.8.04.3200`, movimento 20/11, nossa última 27/02/2026).
+
+**Descoberta que muda o plano: a varredura por número de processo já está implementada e rodando.** `sweepDjen` em `src/worker/process-history.ts`, chamada por `scheduledPublicationMaintenance` (`publications.ts:1615`) com `limit: 60` e orçamento de 240 s; reteste a cada **7 dias** (`DJEN_RECHECK_DAYS`). Em produção: **2.650 processos já conferidos**, primeira passagem desde 05/12, **8.339 eventos trazidos**.
+
+**Então por que escapou?** Porque `pullDjenHistory` grava o que encontra em `process_timeline` como evento `djen` — linha do tempo do processo — e **não** cria intimação em `judicial_publications`. Resultado: não há classificação, prazo sugerido, responsável, alerta nem relatório. **Prova:** a decisão do ASTR-00307 de 20/11 **está no sistema desde então** como "Decisão publicada no DJEN" na linha do tempo, e ninguém viu.
+
+Volume que isso representaria se virasse intimação: `process_timeline` tem 8.902 eventos `djen`, mas só **39 nos últimos 60 dias** (o resto é histórico antigo). Ou seja, ligar isso geraria da ordem de **20 a 40 intimações por mês** — não é enxurrada.
+
+**PLANO PROPOSTO, em 3 fases, aguardando aprovação (nada implementado):**
+- **Fase 1 — o achado vira intimação.** Quando a varredura encontrar comunicação que não está em `judicial_publications`, criar a intimação pelo fluxo normal com `source` marcando a origem (a coluna `source` já existe, hoje sempre 'djen'), para reaproveitar tela, classificação, prazo sugerido e relatório, com etiqueta visível de origem. Antes de ligar, rodar em modo só-contagem e mostrar quantas e quais seriam criadas.
+- **Fase 2 — reduzir a latência.** Hoje o reteste é a cada 7 dias para todos. Priorizar processos com movimento recente ou prazo aberto (1 a 2 dias) e manter 7 dias para o resto: mesmo número de consultas, só muda a ordem da fila.
+- **Fase 3 — marcar os 58 sem atuação**, com a medição de hoje, para o sistema nunca sugerir prazo neles.
+
+Descartado por decisão do responsável e por não fazer sentido: monitorar OAB de advogado de fora do escritório.
+
 ## 17/12/2026 — CORREÇÃO: os 19 "cegos" não são todos risco do escritório
 
 O responsável recusou, com razão, a ideia de ampliar as OABs monitoradas: "por que eu vou ampliar as OABs monitoradas se nenhum desses advogados é do escritório? Tu está querendo trazer intimação de outro advogado para dentro da Karrer?". **A recomendação estava errada e foi descartada**: monitorar OAB de terceiro traria a carteira inteira de outro advogado, incluindo processos sem relação com a Karrer. O escopo correto é o processo estar no cadastro do escritório, não a OAB de quem assina.
