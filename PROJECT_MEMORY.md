@@ -1,3 +1,19 @@
+## 17/12/2026 — Início da frente AGENTES: levantamento (nada alterado)
+
+Responsável encerrou as intimações e abriu duas frentes na página Agentes: (1) o agente de **contestação e cálculo**, com o modelo da Dra. Karine substituindo/corrigindo o atual ("esse modelo de agora não está 100% viável"); (2) o **conector**, para a Dra. Karine pedir tarefas ao Claude e ele executar no sistema.
+
+**Modelo de contestação — estado real conferido hoje:** a tabela `contest_models` em produção está **VAZIA**. O que o sistema usa hoje é o embutido em `src/worker/contestation-style-examples.ts`: **5 modelos** (#1 e #2 juizado/Paraíso dos Lagos, #3 comum/Caminho das Águas, #4 comum/Paraíso dos Lagos, #5 comum/Chácaras Amazonas), com as seções `enderecamento`, `qualificacao_requerida`, `tempestividade`, `sintese_fatos`, `realidade_dos_fatos`, `proposta_acordo`, `conclusao_pedidos`, `fecho_assinaturas`.
+
+**O PDF recebido** ("PROPOSTA DE ACORDO E REALIDADE DOS FATOS", caso Caminho das Águas, lote 25 quadra I, rito comum) cobre só DUAS dessas seções, e com abordagem bem diferente da atual:
+- *Proposta de acordo*: o modelo atual é genérico e oferece depósito judicial; o da Dra. Karine traz **números fechados** (valor a restituir, número e valor das parcelas, vencimento da 1ª em 15 dias da homologação), diz que as propostas são flexíveis e esclarece que a entrada foi **corretagem paga ao corretor, não à empresa**.
+- *Realidade dos fatos*: o atual começa descrevendo o contrato; o da Dra. Karine monta **cronologia ancorada em prova** (data do contrato → 60 dias de inadimplemento → e-mail de notificação com prazo de 5 dias → resposta da parte 14 dias depois → resposta da empresa item a item, de "a)" a "e)" → cancelamento → **Cláusula Sexta transcrita**), repetindo que a autora não juntou prova das tratativas.
+
+**Conector — o que já existe:** 26 ferramentas em `mcp-tools.ts` + 4 em `mcp-office-tools.ts`. Já há `tarefas_equipe`, `intimacoes_do_dia`, `buscar_intimacoes`, `calcular_prazo`, `sugerir_prazo`, `listar_equipe`, `propor_distribuicao_de_tarefas`, `executar_distribuicao_de_tarefas`, `processos_parados`, `fases_clientes`, `juridico_encaminhamentos`. Já existe o interruptor por conexão **`allow_actions`** (`mcp-oauth.ts`) e `readOnlyHint` por ferramenta.
+
+**O que FALTA para o pedido do responsável:** (a) prazos da própria pessoa e os que vencem em N dias; (b) tarefas pendentes de cada membro (hoje só o painel agregado); (c) **criar tarefa** avulsa (existe só a distribuição a partir de intimação); (d) **concluir tarefa**; (e) **enviar mensagem no chat interno** (hoje só `enviar_relatorio_whatsapp`).
+
+Aguardando duas definições do responsável: se o modelo da Dra. Karine entra como modelo novo ou substitui os atuais, e o que exatamente está "não viável" no atual.
+
 ## 17/12/2026 — PUBLICADO: etiqueta "Achada na varredura" na Central de Intimações (intimações FECHADO)
 
 **Versão no ar: `5e49c4c4-8185-412b-8dc7-ba677f50b3e0`.** Sem migration. Último item dos três combinados para as intimações.
