@@ -1,3 +1,15 @@
+## 17/12/2026 — CORREÇÃO: os 19 "cegos" não são todos risco do escritório
+
+O responsável recusou, com razão, a ideia de ampliar as OABs monitoradas: "por que eu vou ampliar as OABs monitoradas se nenhum desses advogados é do escritório? Tu está querendo trazer intimação de outro advogado para dentro da Karrer?". **A recomendação estava errada e foi descartada**: monitorar OAB de terceiro traria a carteira inteira de outro advogado, incluindo processos sem relação com a Karrer. O escopo correto é o processo estar no cadastro do escritório, não a OAB de quem assina.
+
+**Segundo erro, mais grave, já corrigido com o responsável:** eu havia sinalizado o ASTR-00919 (`0402102-36.2023.8.04.0001`) como prazo urgente de 15 dias úteis. Conferido o processo inteiro no DJEN: **20 comunicações e NENHUMA cita advogado do escritório** (atuam Ellen Pereira de Sousa 18266, Lucca Albuquerque 11712, Simone Hanysz 5778, Ana Paula Benevides 10188). O prazo não é do escritório.
+
+Classificação dos 19, pelo histórico completo de cada processo:
+- **Grupo A — o escritório É advogado (3 processos):** ASTR-00110 `0213158-89.2025.8.04.1000` (nossa última citação 10/08/2026; escapou a intimação de 17/12 com prazo de 15 dias), ASTR-00823 `0080768-58.2025.8.04.1000` (última nossa 23/12/2025; escaparam 2 comunicações de 17/12) e ASTR-00307 `0000776-54.2019.8.04.3200` (última nossa 27/02/2026; escapou decisão de 20/11). Nesses três o risco é real: a comunicação recente foi endereçada a OUTRO advogado do mesmo processo e a busca por OAB não pega.
+- **Grupo B — o escritório não aparece em nenhuma comunicação (16 processos):** inclusive ASTR-00919, ASTR-00902 (apelação criminal) e os do TRF1/TRT11. Prazo não é nosso.
+
+Consequência de desenho: se boa parte dos 2.550 processos da Assessoria for acompanhamento para o cliente e não atuação, o sistema **nunca deve criar prazo** nesses — no máximo mostrar andamento. Por isso o responsável mandou medir antes de decidir ("faça a leitura aí para a gente ter dados concretos antes de tomar decisão sempre"). Medição em curso: conferir, nos 1.505 processos que têm comunicação no DJEN, se alguma cita advogado do escritório. Resultado entra em nota própria.
+
 ## 17/12/2026 — POR QUE AS INTIMAÇÕES ESCAPARAM, E O QUE CORRIGE (diagnóstico; nada implementado)
 
 Autorizado pelo responsável ("comece pelos processos... vamos verificar o que a gente pode melhorar na busca de intimações para isso não ocorrer novamente"). Só leitura e consultas ao DJEN fora do Worker.
