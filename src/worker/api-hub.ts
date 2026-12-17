@@ -283,12 +283,15 @@ async function listInstances(env: AppEnv): Promise<Array<Record<string, unknown>
   return instances;
 }
 
+// Atenção: o campo "error" da Z-API é "detalhe do status", não falha — quando a instância está
+// conectada ela devolve {connected: true, error: "You are already connected"}. Gravar esse texto
+// fazia o card do API Hub mostrar tarja vermelha de erro com o número funcionando normalmente.
+// Só vale o motivo calculado por quem chama (errorMessage), que já é nulo quando está tudo certo.
 async function updateManagedStatus(env: AppEnv, row: ApiHubInstanceRow, payload: { connected?: unknown; smartphoneConnected?: unknown; phone?: unknown; error?: unknown }, statusCode: number, errorMessage: string | null): Promise<void> {
-  const payloadError = typeof payload.error === "string" && payload.error.trim() ? payload.error.trim().slice(0, 240) : null;
   await env.DB.prepare(`UPDATE api_hub_zapi_instances SET connected = ?1, smartphone_connected = ?2, phone = ?3,
     last_status_code = ?4, last_checked_at = ?5, last_error = ?6, updated_at = ?5 WHERE id = ?7`)
     .bind(payload.connected === true ? 1 : 0, payload.smartphoneConnected === true ? 1 : 0,
-      normalizeConnectedPhone(payload.phone) ?? row.phone, statusCode, new Date().toISOString(), errorMessage ?? payloadError, row.id).run();
+      normalizeConnectedPhone(payload.phone) ?? row.phone, statusCode, new Date().toISOString(), errorMessage, row.id).run();
 }
 
 async function updateLegacyStatus(env: AppEnv, payload: { connected?: unknown; smartphoneConnected?: unknown; phone?: unknown }, statusCode: number, errorMessage: string | null): Promise<void> {
@@ -440,20 +443,23 @@ async function importChat(env: AppEnv, credentials: ApiHubCredentials, chat: ZAp
   const isGroup = Boolean(chat.isGroup);
   const now = new Date().toISOString();
   const importVariants = isGroup || chatId.includes("@") || chatId.includes("-") ? [chatId] : phoneVariants(chatId).slice(0, 8);
-  const existing = await env.DB.prepare(`SELECT id, name, is_group AS isGroup FROM contacts WHERE phone IN (${importVariants.map((_, index) => `?${index + 1}`).join(", ")}) ORDER BY (phone = ?1) DESC LIMIT 1`)
-    .bind(...importVariants).first<{ id: string; name: string | null; isGroup: number }>();
+  const existing = await env.DB.prepare(`SELECT id, name, is_group AS isGroup, name_source AS nameSource FROM contacts WHERE phone IN (${importVariants.map((_, index) => `?${index + 1}`).join(", ")}) ORDER BY (phone = ?1) DESC LIMIT 1`)
+    .bind(...importVariants).first<{ id: string; name: string | null; isGroup: number; nameSource: string | null }>();
   let contactId: string;
   if (existing) {
     contactId = existing.id;
     const needsFlagFix = isGroup && existing.isGroup !== 1;
-    const needsNameUpdate = chat.name && existing.name !== chat.name;
+    // Nome conferido pela equipe é intocável: antes, uma importação de conversas apagava a correção
+    // feita na ficha e devolvia o nome que vem do WhatsApp.
+    const nameIsTheirs = existing.nameSource === "team";
+    const needsNameUpdate = !nameIsTheirs && chat.name && existing.name !== chat.name;
     if (needsFlagFix || needsNameUpdate) {
       await env.DB.prepare("UPDATE contacts SET is_group = COALESCE(?1, is_group), name = COALESCE(?2, name), updated_at = ?3 WHERE id = ?4")
         .bind(isGroup ? 1 : null, chat.name ?? null, now, contactId).run();
     }
   } else {
     contactId = crypto.randomUUID();
-    await env.DB.prepare("INSERT INTO contacts (id, phone, name, is_group) VALUES (?1, ?2, ?3, ?4)")
+    await env.DB.prepare("INSERT INTO contacts (id, phone, name, is_group, name_source) VALUES (?1, ?2, ?3, ?4, 'whatsapp')")
       .bind(contactId, chatId, chat.name ?? chatId, isGroup ? 1 : 0).run();
   }
   let parent = await env.DB.prepare("SELECT id FROM conversations WHERE contact_id = ?1 ORDER BY created_at, id LIMIT 1")
@@ -519,7 +525,7 @@ export async function backfillApiHubContactNames(env: AppEnv, instanceRef: strin
     try {
       const pending = await env.DB.prepare(`SELECT DISTINCT ct.id, ct.phone, ct.chat_lid AS chatLid
         FROM contacts ct JOIN conversation_channels ch ON ch.contact_id = ct.id
-        WHERE ch.instance_ref = ?1 AND (ct.name IS NULL OR ct.name = ct.phone OR ct.name LIKE '%@lid')`)
+        WHERE ch.instance_ref = ?1 AND ct.name_source <> 'team' AND (ct.name IS NULL OR ct.name = ct.phone OR ct.name LIKE '%@lid')`)
         .bind(instanceRef).all<{ id: string; phone: string; chatLid: string | null }>();
       const rows = pending.results;
       let updated = 0;
@@ -529,7 +535,7 @@ export async function backfillApiHubContactNames(env: AppEnv, instanceRef: strin
         try {
           const resolved = await fetchZApiContactName(env, target, instanceRef);
           if (resolved) {
-            await env.DB.prepare("UPDATE contacts SET name = ?1, updated_at = ?2 WHERE id = ?3")
+            await env.DB.prepare("UPDATE contacts SET name = ?1, updated_at = ?2 WHERE id = ?3 AND name_source <> 'team'")
               .bind(resolved, new Date().toISOString(), row.id).run();
             updated++;
           }

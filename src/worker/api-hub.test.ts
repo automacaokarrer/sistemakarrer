@@ -146,6 +146,17 @@ describe("API Hub Z-API", () => {
     expect(await response.json()).toMatchObject({ connected: true, smartphoneConnected: true, phone: "5592999990000", error: null });
   });
 
+  it("não guarda como erro o aviso de status que a Z-API manda junto com a conexão", async () => {
+    const { db, env } = createTestEnv();
+    const created = await register(env);
+    db.prepare("UPDATE api_hub_zapi_instances SET last_error = ?1 WHERE id = ?2").run("You are already connected", created.instance.id);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ connected: true, smartphoneConnected: true, phone: "5592999990000", error: "You are already connected" }), { status: 200, headers: { "content-type": "application/json" } })));
+    const response = await getApiHubInstanceStatus(env, created.instance.id);
+    expect(await response.json()).toMatchObject({ ok: true, connected: true, smartphoneConnected: true, error: null });
+    const row = db.prepare("SELECT connected, last_error FROM api_hub_zapi_instances WHERE id = ?1").get(created.instance.id) as { connected: number; last_error: string | null };
+    expect(row).toEqual({ connected: 1, last_error: null });
+  });
+
   it("preserva o motivo de desconexão informado pela Z-API", async () => {
     const { db, env } = createTestEnv();
     const created = await register(env);
