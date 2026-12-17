@@ -1,3 +1,22 @@
+## 17/12/2026 — FASE 1 ESCRITA E TESTADA (ainda NÃO publicada): achado da varredura vira intimação
+
+Autorizado pelo responsável ("siga sem quebrar nada, analise duas três vezes se for necessário"). Código pronto e testado localmente; **nada publicado e nenhum dado de produção alterado até aqui**.
+
+O que mudou (3 arquivos, nenhum comportamento existente alterado):
+1. **`migrations/0114_publication_found_by.sql`** — aditiva: coluna `found_by TEXT` em `judicial_publications` (nula = veio da busca por OAB) e índice parcial só para as não-nulas. Nenhuma consulta existente muda.
+2. **`src/worker/publications.ts`** — `persistCommunication` passou a aceitar `currentLawyer: LawyerRow | null` e um `options { foundBy, skipCriminalAlert }`. Só existe UM chamador do fluxo antigo (linha 893), que continua passando o advogado: comportamento idêntico. Nova função exportada `persistSweepCommunication`, usada só pela varredura, que grava `found_by = 'varredura'` e **não dispara alerta criminal** (a equipe tria antes).
+3. **`src/worker/process-history.ts`** — `pullDjenHistory` passou a, antes de montar a linha do tempo, converter em INTIMAÇÃO as comunicações que: (a) o processo está **ativo** no cadastro; (b) **o escritório atua no processo** — conferido pelos advogados destinatários de TODAS as comunicações trazidas, com queda para o teor quando o DJEN não manda a lista; (c) a comunicação é dos **últimos 15 dias** (`INTAKE_DAYS`, maior que os 7 dias de reteste da varredura); (d) ainda não existe como intimação. Várias comunicações do MESMO ato (uma por parte) viram UMA intimação, ficando a de teor mais completo. O que vira intimação não repete como lançamento da linha do tempo. O número do processo é injetado no item quando o DJEN não o repete — senão a intimação nasceria sem CNJ e sem vínculo (furo achado pelo teste).
+
+Por que o filtro de atuação foi acrescentado no meio do caminho: a previsão mostrou **13 intimações** na janela de 15 dias, das quais **7 em processos onde o escritório NÃO atua** (inclusive 4 do ASTR-00919) — ou seja, metade seria prazo falso. Com o filtro, a previsão caiu para **6 intimações, todas em processos com atuação**: ASTR-00823 (2 comunicações juntadas), ASTR-00110, e 4 em processos KRR (um deles em sigilo, cujo teor é só o aviso do Projudi).
+
+Riscos conferidos: `analyzePublication` é local (zero chamada externa, sem custo de IA e sem lentidão no cron); apenas **3 processos de 2.681** têm mais de 50 comunicações, limite da consulta — e a falha ali é conservadora (deixa de criar, nunca cria errado); rodar de novo não duplica (dedupe por `source_publication_id` e por teor idêntico).
+
+Validação: **9 testes novos** em `src/worker/djen-sweep-intake.test.ts`, inclusive o caso decisivo (escritório citado só num ato ANTIGO e o recente no nome de outro advogado → cria) e o oposto (nenhuma citação ao escritório → não cria). Suíte completa: **125 arquivos, 746 testes, tudo passando**, com tipos limpos.
+
+Rollback: `DELETE FROM judicial_publications WHERE found_by = 'varredura'` (e `wrangler rollback` da versão anterior). A coluna é aditiva e pode ficar.
+
+**Aguardando aprovação do responsável para publicar** (a publicação aplica a migration 0114 e passa a criar intimações em produção).
+
 ## 17/12/2026 — MEDIÇÃO E PLANO: a varredura por processo JÁ EXISTE; o furo é o destino do que ela acha
 
 **Medição concluída** (1.505 processos com comunicação no DJEN, 0 erros): **1.447 (96,1%) têm advogado DO ESCRITÓRIO citado** em alguma comunicação; só 58 (3,9%) não têm. Por carteira: Assessoria 1.326 de 1.379 (96,2%), Karrer 121 de 126 (96,0%). **A hipótese de que a Assessoria era só acompanhamento estava ERRADA — o escritório atua na imensa maioria.** Dos 58 sem atuação, 22 tiveram movimento nos últimos 90 dias e 10 nos últimos 30.

@@ -722,11 +722,13 @@ export async function backfillPublicationDeadlines(env: AppEnv, user: SessionUse
   return json({ scanned: rows.results.length, updated });
 }
 
-async function matchingLawyers(env: AppEnv, text: string, current: LawyerRow): Promise<LawyerRow[]> {
+/** `current` é nulo quando a intimação veio da varredura por processo: aí não há advogado destinatário conhecido. */
+async function matchingLawyers(env: AppEnv, text: string, current: LawyerRow | null): Promise<LawyerRow[]> {
   const lawyers = await activeLawyers(env);
   const normalized = text.toLocaleLowerCase("pt-BR");
-  const matched = lawyers.filter((lawyer) => lawyer.id === current.id || normalized.includes(lawyer.fullName.toLocaleLowerCase("pt-BR")) || normalized.includes(lawyer.oabState.toLocaleLowerCase("pt-BR") + " " + lawyer.oabNumber));
-  return matched.length ? matched : [current];
+  const matched = lawyers.filter((lawyer) => lawyer.id === current?.id || normalized.includes(lawyer.fullName.toLocaleLowerCase("pt-BR")) || normalized.includes(lawyer.oabState.toLocaleLowerCase("pt-BR") + " " + lawyer.oabNumber));
+  if (matched.length) return matched;
+  return current ? [current] : [];
 }
 
 function cancellationReasonOf(item: DjenItem): unknown {
@@ -773,7 +775,13 @@ export async function findDeadlineRule(env: AppEnv, actType: string, proceduralC
   }
 }
 
-async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: LawyerRow, actor: SessionUser | null): Promise<"imported" | "updated"> {
+/**
+ * Grava a comunicação do DJEN como intimação.
+ * `currentLawyer` nulo = veio da varredura por número de processo (nenhum advogado monitorado foi citado);
+ * nesse caso `options.foundBy` marca a origem e o alerta criminal não dispara (a equipe tria antes).
+ */
+async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: LawyerRow | null, actor: SessionUser | null, options: { foundBy?: string | null; skipCriminalAlert?: boolean } = {}): Promise<"imported" | "updated"> {
+  const foundBy = options.foundBy ?? null;
   const text = itemText(item);
   if (!text) throw new Error("A comunicação não contém teor textual utilizável.");
   const sourcePublicationId = sourceId(item);
@@ -787,7 +795,7 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
   const tribunal = itemString(item, ["siglaTribunal", "tribunal"]);
   const courtBody = itemString(item, ["nomeOrgao", "nome_orgao", "orgaoJulgador"]);
   const lawyers = await matchingLawyers(env, (item.nomeAdvogado ?? item.nome_advogado ?? "") + " " + text, currentLawyer);
-  const analysis = heuristicAnalysis(text, lawyers[0]?.fullName ?? currentLawyer.fullName, cnj);
+  const analysis = heuristicAnalysis(text, lawyers[0]?.fullName ?? currentLawyer?.fullName ?? "", cnj);
   // Sem prazo no teor: usa regra configurada e ATIVA (sempre sugestão, nunca confirmada).
   if (!analysis.deadline) {
     const rule = await findDeadlineRule(env, detectActType(text), itemString(item, ["classeProcessual", "nomeClasse", "classe"]), courtBody);
@@ -802,7 +810,7 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
         ? await env.DB.prepare("SELECT 1 AS found FROM publication_audit_logs WHERE publication_id = ?1 AND action = 'publication.duplicate_merged' AND metadata_json LIKE ?2 LIMIT 1").bind(twin, `%"sourcePublicationId":${JSON.stringify(sourcePublicationId)}%`).first()
         : null;
       if (!alreadyMerged) await env.DB.prepare("UPDATE judicial_publications SET occurrences = occurrences + 1 WHERE id = ?1").bind(twin).run();
-      for (const lawyer of lawyers) await env.DB.prepare("INSERT OR IGNORE INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?1, ?2, ?3)").bind(twin, lawyer.id, lawyer.id === currentLawyer.id ? "recipient" : "mentioned").run();
+      for (const lawyer of lawyers) await env.DB.prepare("INSERT OR IGNORE INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?1, ?2, ?3)").bind(twin, lawyer.id, lawyer.id === currentLawyer?.id ? "recipient" : "mentioned").run();
       if (!alreadyMerged) await env.DB.prepare("INSERT INTO publication_audit_logs (id, publication_id, actor_id, action, metadata_json) VALUES (?1, ?2, ?3, 'publication.duplicate_merged', ?4)").bind(crypto.randomUUID(), twin, actor?.id ?? null, JSON.stringify({ sourcePublicationId })).run();
       return "updated";
     }
@@ -816,7 +824,7 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
   const partiesJson = partiesSource === undefined ? null : JSON.stringify(partiesSource);
   const certificate = sourcePublicationId ? DJEN_API + "/comunicacao/" + encodeURIComponent(String(item.hash ?? sourcePublicationId)) + "/certidao" : null;
   if (existing && existing.contentHash === contentHash && existing.processingStatus === processingStatus) {
-    await env.DB.prepare("INSERT OR IGNORE INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?1, ?2, ?3)").bind(existing.id, currentLawyer.id, "recipient").run();
+    if (currentLawyer) await env.DB.prepare("INSERT OR IGNORE INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?1, ?2, ?3)").bind(existing.id, currentLawyer.id, "recipient").run();
     // Intimação gravada antes de guardarmos as partes: completa agora (só onde ainda está vazio).
     if (partiesJson && partiesJson !== "[]") await env.DB.prepare("UPDATE judicial_publications SET parties_json = ?1 WHERE id = ?2 AND (parties_json IS NULL OR parties_json = '[]')").bind(partiesJson, existing.id).run();
     await storeDeadlines(env, existing.id, availableOn, publishedOn, analysis);
@@ -828,18 +836,19 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
     await env.DB.prepare("UPDATE judicial_publications SET content_hash = ?1, cnj_number = ?2, tribunal = ?3, court_body = ?4, procedural_class = ?5, communication_type = ?6, document_type = ?7, available_on = ?8, published_on = ?9, official_url = ?10, certificate_url = ?11, parties_json = ?12, original_text = ?13, processing_status = ?14, classification = ?15, classification_confidence = ?16, classification_reason = ?17, summary_json = ?18, suggested_action = ?19, cancelled_at = ?20, last_consulted_at = ?21, updated_at = ?21 WHERE id = ?22")
       .bind(contentHash, cnj, tribunal, courtBody, itemString(item, ["classeProcessual", "nomeClasse", "classe"]), itemString(item, ["tipoComunicacao"]), itemString(item, ["tipoDocumento"]), availableOn, publishedOn, officialUrl(item), certificate, partiesJson, text, processingStatus, analysis.classification, analysis.confidence, analysis.reason, JSON.stringify(analysis.summary), analysis.suggestedAction, cancellationReason ? (dateOnly(item.data_cancelamento) ?? stamp) : null, stamp, publicationId).run();
   } else {
-    await env.DB.prepare("INSERT INTO judicial_publications (id, source, source_publication_id, content_hash, cnj_number, tribunal, court_body, procedural_class, communication_type, document_type, available_on, published_on, official_url, certificate_url, parties_json, original_text, processing_status, classification, classification_confidence, classification_reason, summary_json, suggested_action, last_consulted_at, cancelled_at, updated_at) VALUES (?1, 'djen', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)")
-      .bind(publicationId, sourcePublicationId, contentHash, cnj, tribunal, courtBody, itemString(item, ["classeProcessual", "nomeClasse", "classe"]), itemString(item, ["tipoComunicacao"]), itemString(item, ["tipoDocumento"]), availableOn, publishedOn, officialUrl(item), certificate, partiesJson, text, processingStatus, analysis.classification, analysis.confidence, analysis.reason, JSON.stringify(analysis.summary), analysis.suggestedAction, stamp, cancellationReason ? (dateOnly(item.data_cancelamento) ?? stamp) : null, stamp).run();
-    await env.DB.prepare("INSERT INTO publication_actions (id, publication_id, actor_id, action_type, observation) VALUES (?1, ?2, ?3, 'captured', ?4)").bind(crypto.randomUUID(), publicationId, actor?.id ?? null, "Capturada na consulta oficial do DJEN.").run();
+    await env.DB.prepare("INSERT INTO judicial_publications (id, source, source_publication_id, content_hash, cnj_number, tribunal, court_body, procedural_class, communication_type, document_type, available_on, published_on, official_url, certificate_url, parties_json, original_text, processing_status, classification, classification_confidence, classification_reason, summary_json, suggested_action, last_consulted_at, cancelled_at, updated_at, found_by) VALUES (?1, 'djen', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)")
+      .bind(publicationId, sourcePublicationId, contentHash, cnj, tribunal, courtBody, itemString(item, ["classeProcessual", "nomeClasse", "classe"]), itemString(item, ["tipoComunicacao"]), itemString(item, ["tipoDocumento"]), availableOn, publishedOn, officialUrl(item), certificate, partiesJson, text, processingStatus, analysis.classification, analysis.confidence, analysis.reason, JSON.stringify(analysis.summary), analysis.suggestedAction, stamp, cancellationReason ? (dateOnly(item.data_cancelamento) ?? stamp) : null, stamp, foundBy).run();
+    await env.DB.prepare("INSERT INTO publication_actions (id, publication_id, actor_id, action_type, observation) VALUES (?1, ?2, ?3, 'captured', ?4)")
+      .bind(crypto.randomUUID(), publicationId, actor?.id ?? null, foundBy === "varredura" ? "Encontrada na varredura por número de processo (não citava advogado monitorado)." : "Capturada na consulta oficial do DJEN.").run();
   }
   await env.DB.prepare("DELETE FROM publication_lawyers WHERE publication_id = ?1").bind(publicationId).run();
-  for (const lawyer of lawyers) await env.DB.prepare("INSERT OR IGNORE INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?1, ?2, ?3)").bind(publicationId, lawyer.id, lawyer.id === currentLawyer.id ? "recipient" : "mentioned").run();
+  for (const lawyer of lawyers) await env.DB.prepare("INSERT OR IGNORE INTO publication_lawyers (publication_id, lawyer_id, relation_type) VALUES (?1, ?2, ?3)").bind(publicationId, lawyer.id, lawyer.id === currentLawyer?.id ? "recipient" : "mentioned").run();
   await linkProcess(env, publicationId, cnj);
   await storeDeadlines(env, publicationId, availableOn, publishedOn, analysis);
   await storePublicationAnalysis(env, publicationId);
   await syncHearingDeadlines(env, publicationId);
-  await env.DB.prepare("INSERT INTO publication_audit_logs (id, publication_id, actor_id, action, metadata_json) VALUES (?1, ?2, ?3, ?4, ?5)").bind(crypto.randomUUID(), publicationId, actor?.id ?? null, existing ? "publication.updated" : "publication.captured", JSON.stringify({ source: "djen", sourcePublicationId, needsReview: true })).run();
-  if (!existing && !cancellationReason && isCriminalPublication(courtBody, itemString(item, ["classeProcessual", "nomeClasse", "classe"]))) {
+  await env.DB.prepare("INSERT INTO publication_audit_logs (id, publication_id, actor_id, action, metadata_json) VALUES (?1, ?2, ?3, ?4, ?5)").bind(crypto.randomUUID(), publicationId, actor?.id ?? null, existing ? "publication.updated" : "publication.captured", JSON.stringify({ source: "djen", foundBy, sourcePublicationId, needsReview: true })).run();
+  if (!existing && !cancellationReason && !options.skipCriminalAlert && isCriminalPublication(courtBody, itemString(item, ["classeProcessual", "nomeClasse", "classe"]))) {
     await safeDispatchCriminalAlert(env, {
       publicationId,
       tribunal,
@@ -852,6 +861,16 @@ async function persistCommunication(env: AppEnv, item: DjenItem, currentLawyer: 
     });
   }
   return existing ? "updated" : "imported";
+}
+
+/**
+ * Grava como intimação uma comunicação achada pela varredura por número de processo — aquela que a busca
+ * por OAB não traz porque o ato foi endereçado a outro advogado do mesmo processo. Fica marcada com
+ * `found_by = 'varredura'` para a equipe saber a origem e para o desfazimento ser trivial.
+ * O alerta criminal não dispara por este caminho: a equipe confere antes.
+ */
+export async function persistSweepCommunication(env: AppEnv, item: DjenItem): Promise<"imported" | "updated"> {
+  return persistCommunication(env, item, null, null, { foundBy: "varredura", skipCriminalAlert: true });
 }
 
 export async function syncPublications(env: AppEnv, actor: SessionUser | null, options: { lookbackDays?: number; from?: string; to?: string } = {}): Promise<{ status: string; imported: number; updated: number; requests: number; errors: string[]; window: { from: string; to: string } }> {

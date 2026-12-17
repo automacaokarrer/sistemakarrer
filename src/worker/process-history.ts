@@ -5,11 +5,13 @@
  * para fora: falha do CNJ/DJEN só adia o processo (espera crescente) e a rodada seguinte continua. Dados vêm só das fontes oficiais.
  */
 import { datajudAlias, fetchDatajud, saveDatajudRecord, type DatajudRecord } from "./datajud";
-import { djenFetchItemsByCnj } from "./publications";
+import { djenFetchItemsByCnj, persistSweepCommunication } from "./publications";
 import type { AppEnv } from "./types";
 
 const RETRY_MINUTES = [30, 120, 480, 1440, 4320];
 const REFRESH_DAYS = 7;
+/** Janela em que a comunicação achada pela varredura ainda vira intimação (a varredura reconfere cada processo a cada 7 dias). */
+const INTAKE_DAYS = 15;
 const NOT_FOUND_DAYS = 3;
 const MAX_EVENTS_PER_PROCESS = 120;
 
@@ -66,14 +68,89 @@ async function markSync(env: AppEnv, candidate: Candidate, status: "ok" | "not_f
     .bind(candidate.id, candidate.cnj, status, patch.datajud ?? 0, patch.djen ?? 0, status === "ok" ? 0 : attempts, patch.error?.slice(0, 300) ?? null, new Date().toISOString(), minutesFromNow(wait)).run();
 }
 
+/** Nome do ato citado na comunicação, para juntar numa só as várias intimações do MESMO ato (uma por parte). */
+function actKey(texto: string): string {
+  const match = /Referente ao evento\s+(.+?)\s*\(\d{2}\/\d{2}\/\d{4}/s.exec(texto);
+  const core = match ? match[1] : texto.replace(/<[^>]+>/g, " ").slice(0, 120);
+  return core.replace(/\s+/g, " ").trim().toLocaleUpperCase("pt-BR");
+}
+
+/**
+ * O escritório atua neste processo? Decide pelos advogados destinatários de TODAS as comunicações do processo
+ * (não só a recente): é comum o escritório constar no processo e um ato específico sair no nome de outro advogado.
+ * Sem isso, a varredura criaria intimação — e prazo sugerido — em processo que só acompanhamos.
+ */
+async function firmActsInProcess(env: AppEnv, items: Array<Record<string, unknown>>): Promise<boolean> {
+  const rows = await env.DB.prepare("SELECT oab_number AS oab, full_name AS name FROM monitored_lawyers WHERE active = 1")
+    .all<{ oab: string; name: string }>().catch(() => ({ results: [] as Array<{ oab: string; name: string }> }));
+  const ours = (rows.results ?? []).filter((lawyer) => lawyer.oab);
+  if (!ours.length) return false;
+  const numbers = new Set(ours.map((lawyer) => lawyer.oab.replace(/\D/g, "")).filter(Boolean));
+  let listed = false;
+  for (const item of items) {
+    const list = Array.isArray(item.destinatarioadvogados) ? item.destinatarioadvogados : Array.isArray(item.destinatarioAdvogados) ? item.destinatarioAdvogados : [];
+    for (const entry of list as Array<Record<string, unknown>>) {
+      const lawyer = (entry?.advogado ?? entry) as Record<string, unknown>;
+      const oab = String(lawyer?.numero_oab ?? lawyer?.numeroOab ?? "").replace(/\D/g, "");
+      if (!oab) continue;
+      listed = true;
+      if (numbers.has(oab)) return true;
+    }
+  }
+  // A lista de advogados veio e nenhum é nosso: é processo que o escritório só acompanha.
+  if (listed) return false;
+  // Sem lista: decide pelo teor, como faz a captura por OAB.
+  const text = items.map((item) => String(item.texto ?? "")).join(" ").toLocaleLowerCase("pt-BR");
+  return ours.some((lawyer) => text.includes(lawyer.name.toLocaleLowerCase("pt-BR")) || text.includes(`oab ${lawyer.oab.replace(/\D/g, "")}`));
+}
+
+/**
+ * Comunicação RECENTE do processo que a busca por OAB não trouxe (foi endereçada a outro advogado) vira INTIMAÇÃO,
+ * marcada com `found_by = 'varredura'`. Só para processo ativo e só dentro da janela: o histórico antigo continua
+ * sendo linha do tempo, para a página de intimações não receber despejo de anos anteriores.
+ * Devolve os ids já aproveitados, que não devem repetir como lançamento.
+ */
+async function intakeRecentCommunications(env: AppEnv, candidate: { id: string; cnj: string }, items: Array<Record<string, unknown>>, known: Set<string>): Promise<Set<string>> {
+  const used = new Set<string>();
+  const since = new Date(Date.now() - INTAKE_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const active = await env.DB.prepare("SELECT 1 AS ok FROM legal_processes WHERE id = ?1 AND status = 'active'").bind(candidate.id).first<{ ok: number }>().catch(() => null);
+  if (!active) return used;
+  if (!await firmActsInProcess(env, items)) return used;
+  const byAct = new Map<string, { item: Record<string, unknown>; ids: string[]; size: number }>();
+  for (const item of items) {
+    const id = String(item.id ?? item.hash ?? "").trim();
+    const day = String(item.dataDisponibilizacao ?? item.data_disponibilizacao ?? item.datadisponibilizacao ?? "").slice(0, 10);
+    if (!id || known.has(id) || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day < since) continue;
+    const texto = String(item.texto ?? item.conteudoComunicacao ?? item.conteudo ?? "");
+    if (!texto.trim()) continue;
+    const key = `${day}|${actKey(texto)}`;
+    const current = byAct.get(key);
+    if (!current) byAct.set(key, { item, ids: [id], size: texto.length });
+    else { current.ids.push(id); if (texto.length > current.size) { current.item = item; current.size = texto.length; } }
+  }
+  for (const group of byAct.values()) {
+    try {
+      // A consulta foi POR este processo: garante o número mesmo quando o item não o repete,
+      // senão a intimação nasceria sem CNJ e sem vínculo com o processo.
+      await persistSweepCommunication(env, { ...group.item, numeroProcesso: group.item.numeroProcesso ?? group.item.numero_processo ?? candidate.cnj } as never);
+      for (const id of group.ids) used.add(id);
+      console.log(JSON.stringify({ event: "djen.intake", cnj: candidate.cnj, comunicacoes: group.ids.length }));
+    } catch (reason) {
+      console.error(JSON.stringify({ event: "djen.intake_failed", cnj: candidate.cnj, reason: reason instanceof Error ? reason.message : "erro" }));
+    }
+  }
+  return used;
+}
+
 /** Comunicações do DJEN do processo (pelo CNJ) viram lançamentos da linha do tempo; as que já existem como intimação capturada são puladas. */
 export async function pullDjenHistory(env: AppEnv, candidate: { id: string; cnj: string }, djen: typeof djenFetchItemsByCnj = djenFetchItemsByCnj): Promise<number> {
   const items = await djen(env, candidate.cnj, 50) as unknown as Array<Record<string, unknown>>;
   const known = new Set(((await env.DB.prepare("SELECT source_publication_id AS id FROM judicial_publications WHERE process_id = ?1").bind(candidate.id).all<{ id: string }>()).results ?? []).map((row) => String(row.id)));
+  const used = await intakeRecentCommunications(env, candidate, items, known).catch(() => new Set<string>());
   const events = items.flatMap((item): HistoryEvent[] => {
     const id = String(item.id ?? item.hash ?? "").trim();
     const day = String(item.dataDisponibilizacao ?? item.data_disponibilizacao ?? item.datadisponibilizacao ?? "").slice(0, 10);
-    if (!id || known.has(id) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
+    if (!id || known.has(id) || used.has(id) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
     const kind = String(item.tipoDocumento ?? item.tipoComunicacao ?? "Comunicação").trim();
     const body = plain(String(item.texto ?? item.conteudoComunicacao ?? item.conteudo ?? ""));
     return [{ key: `djen:${id}`, type: "djen", title: `${kind} publicada no DJEN`, description: [item.nomeOrgao ? String(item.nomeOrgao) : null, body ? body.slice(0, 500) : null].filter(Boolean).join(" — ") || null, at: `${day}T12:00:00.000Z`, fullText: body ? keepText(body) : null }];
