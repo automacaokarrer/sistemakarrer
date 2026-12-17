@@ -1,3 +1,39 @@
+## 17/12/2026 — VERIFICAÇÃO: dá para ler o consumo real de tokens da geração?
+
+Responsável pediu medição real de tokens e custo por peça, porque depois das 150 gerações vai cobrar do cliente
+por token e precisa saber o mínimo de crédito a vender. Também decidiu: **mantém o mesmo modelo e escreve a peça
+em partes** (descartou trocar de modelo). Antes de desenhar, fui conferir na documentação oficial o que existe.
+
+**Resultado da conferência (documentação da Anthropic, dez/2026):**
+1. **Não existe** endpoint que devolva tokens de uma execução de routine do Claude Code (nem no /fire, nem em
+   runs, nem em sessions). A página `code.claude.com/docs/en/api` responde 404.
+2. **Não existe** API para ler o consumo de uma sessão na nuvem (`claude.ai/code/cse_...`).
+3. A Usage and Cost Analytics API (`GET /v1/organizations/analytics/usage` e `/cost`, beta
+   `analytics-usage-cost-2026-08-24`) cobre **organização do Console e Claude Enterprise**, com Admin API key ou
+   escopo `org:admin`/`read:analytics`. **Não cobre assinatura individual** (Pro/Max/Team do claude.ai), e conta
+   individual do Console nem pode criar Admin API key. A unidade de medida é api_key_id/workspace, não routine.
+4. `POST /v1/messages/count_tokens` é **gratuito** (sujeito a limite de requisições por minuto), mas conta o que
+   VOCÊ vai mandar: serve para medir entrada, não para ler consumo de execução já feita. A própria doc chama o
+   número de estimativa.
+
+**Conclusão honesta:** o consumo real da geração de hoje não é legível por API nenhuma, porque roda na assinatura.
+O que o sistema PODE medir com exatidão é tudo que atravessa o nosso conector (texto das páginas entregue,
+páginas mandadas como imagem, modelo e instruções lidos, peça gravada). O que fica invisível para nós é o
+raciocínio e o reenvio do contexto a cada turno do agente — e, pela estimativa de hoje, isso é a maior parte
+(≈ 1,36 M de leitura de cache contra 119 mil de conteúdo).
+**Portanto: medir só o nosso lado SUBESTIMA o custo.** Para virar número confiável de cobrança, falta um fator de
+calibração, lido uma vez na conta do Claude (Uso) e guardado ajustável no API Hub.
+
+**Secrets conferidos no API Hub (só nomes):** GITHUB_TOKEN, WEBSHARE_USER/PASS, ADMIN_WHATSAPP_PHONE,
+ALYSSON_WHATSAPP_PHONE. **Não há chave da Anthropic cadastrada** — seria preciso criar no Console e cadastrar
+pela UI do API Hub para usar o count_tokens oficial.
+
+**Tabelas que já existem:** `generation_usage` (agente, caso, usuário, origem, período — SEM tokens e SEM custo),
+`generation_billing` (limite mensal de 150, Pix, pacote padrão) e `generation_credit_orders` (pedidos de crédito).
+O lugar da medição é `generation_usage`. Em dezembro saíram 6 gerações de 150.
+
+**Nada implementado: aguardando decisão sobre a calibração.**
+
 ## 17/12/2026 — AUDITORIA da peça gerada: qualidade, custo e onde vão os 8 minutos
 
 Responsável perguntou três coisas: se a peça ficou 100%, qual o custo de cada peça e como reduzir o tempo
