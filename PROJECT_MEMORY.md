@@ -1,3 +1,23 @@
+## 17/12/2026 — VARREDURA DO DJEN CONCLUÍDA (2.683 processos, nada implementado)
+
+Autorizada pelo responsável ("vamos fazer a varredura e trazer dados... por enquanto você não coloca, não faz nada"). Consulta de LEITURA ao DJEN por número de processo, rodada fora do Worker, em 4 consultas paralelas com recuo automático. **Nada foi gravado no CRM.** Arquivos em `C:\Users\conta\AppData\Local\Temp\claude\s\807255312149\scratchpad\` (`varredura.jsonl`, `analise_final.txt`, scripts `varredura2.mjs`, `analise.mjs`, `cobertura.mjs`) — pasta temporária, some com limpeza do sistema.
+
+Resultado: 2.683 processos consultados, 2 erros, 232 recuos absorvidos. **1.505 processos têm comunicação no DJEN; 1.176 não têm nenhuma.** Total de **10.144 comunicações**, período de **07/09/2021 a 17/12/2026** — cinco anos de histórico contra os dois meses da nossa base. **9.372 (92,4%) não existem no CRM**, das quais 9.319 são anteriores a 12/10/2026.
+
+**19 tribunais** aparecem: TJAM 9.371, TRT11 534, TRF1 52, TST 49, TJSP 28, TJMG 27, TJRO 27, STJ 17, TJRJ 9, TJSC 8, TRF4 6, SEEU 5, e TJMS/TJPB/TJPR/TJAL/TJPE/TJES/TJAP com 1 ou 2.
+
+**Catálogo de 97 tipos de evento.** 4.229 das 10.144 comunicações (41,7%) nomeiam o evento e sua data, o que permite medir o atraso entre o ato e a intimação. Principais: JUNTADA DE CERTIDÃO 686 (4,6d), JUNTADA DE ATO ORDINATÓRIO 664 (3,6d), INCLUÍDO EM PAUTA 641 (3,3d), JUNTADA DE ACÓRDÃO 441 (9,1d), DECISÃO INTERLOCUTÓRIA 439 (**10,4d**), JULGADA PROCEDENTE EM PARTE 177 (8,7d), DESPACHO DE MERO EXPEDIENTE 123 (**18,6d**), DILIGÊNCIAS 104 (8,0d), ALVARÁ ENVIADO 20 (10,3d), HOMOLOGADA A TRANSAÇÃO 12 (23,4d), AUDIÊNCIA DE INSTRUÇÃO DESIGNADA 7 (37,7d), RECEBIDO RECURSO COM EFEITO SUSPENSIVO 4 (73,5d). Correção de número dado antes com amostra pequena: decisão interlocutória é 10,4d, não 19,7d.
+
+**Agenda futura já conhecida: 45 compromissos em 27 processos.** Sessão de julgamento: 763 avisos, 266 processos, antecedência média 28,4d e **máxima 182d**. Audiência: 61 avisos, 37 processos, média **49,6d**, máxima 149d. Perícia (TRT11): média 29d, máxima 48d.
+
+**Estatística "o que vem depois de quê"** (mediana de dias até a próxima comunicação do mesmo processo): sentença/decisão 7d (n=1015), certidão 23d, ato ordinatório 22d, **decisão interlocutória 34d** (n=430), **contestação 31d** (n=145), despacho de mero expediente 16d, improcedência 11d, embargos de declaração 118d (n=10).
+
+**ACHADO OPERACIONAL (exige conferência do responsável).** Cobertura da captura desde 12/10: Assessoria (ASTR) 92,2% das comunicações, Karrer (KRR) 96,4% — ou seja, a busca por OAB funciona bem. Mas **19 processos da Assessoria tiveram movimento no período e NENHUMA comunicação entrou no CRM**; 13 deles nos últimos 30 dias, 8 com texto de decisão ou prazo. Todos os 13 são ASTR (a Assessoria é 2.550 dos 2.687 processos). Causa provável: a intimação sai em nome de outros advogados/partes, e o crawl busca pelas 4 OABs monitoradas (18377/AM, 20259/AM, 3779/AM, 6310/AM).
+
+Caso mais grave encontrado, **a conferir com urgência**: processo **ASTR-00919** (`0402102-36.2023.8.04.0001`, Floriano Vieira Ramos x DNA, Segunda Câmara Cível) — **JUNTADA DE ACÓRDÃO em 11/12/2026, intimação disponibilizada em 14/12 com prazo de 15 dias úteis**, em 7 comunicações, e **nada disso está no CRM**. Outros: ASTR-00110 (`0213158-89.2025.8.04.1000`, intimação de 17/12 para cumprimento), ASTR-01125 (`0136129-26.2026.8.04.1000`, prazos de 5 dias úteis em 17/11 e decisão em 14/12) e ASTR-00902 (`0768691-39.2020.8.04.0001`, apelação criminal, decisão em 17/11 e despacho em 19/11).
+
+Conclusão para decidir: a varredura por processo resolve as três coisas ao mesmo tempo — recupera 5 anos de histórico, fecha o ponto cego de ~8% da Assessoria e alimenta a estatística que dá precisão à previsão de prazo. Nada disso foi implementado; aguardando decisão.
+
 ## 17/12/2026 — ESTUDO parte 3 (nada implementado): onde estão os dados que faltam
 
 Responsável pediu mais dados, mais precisão e mais antecedência. Investigação só de leitura (D1 em produção + consultas AO VIVO ao DJEN por número de processo, que não gravam nada).
