@@ -470,3 +470,7 @@
 
 .report-modal .report-done { margin: 0; padding: 10px 12px; border: 1px solid rgba(47, 133, 90, .35); border-radius: 8px; background: rgba(47, 133, 90, .1); color: #1f6b46; font-size: 13px; font-weight: 600; }
 :root[data-theme="dark"] .report-modal .report-done { color: #7ad0a2; background: rgba(47, 133, 90, .18); }
+
+/* Intimação que a busca por OAB não traria: veio da conferência processo a processo no DJEN. */
+.publication-sweep-badge { display: inline-flex; align-items: center; gap: 5px; padding: 6px 12px; border-radius: 999px; background: linear-gradient(135deg, rgb(140 104 44 / 92%) 0%, rgb(104 76 30 / 92%) 100%); color: #fdf3df; font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; box-shadow: 0 2px 8px rgb(140 104 44 / 32%), inset 0 1px 0 rgb(255 255 255 / 14%); }
+.publication-sweep-badge svg { color: #f2dfb4; }

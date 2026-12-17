@@ -114,7 +114,7 @@ describe("relatório de intimações", () => {
 
   function fixture() {
     const db = new DatabaseSync(":memory:");
-    for (const name of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0025_judicial_publications.sql"]) {
+    for (const name of ["0001_initial.sql", "0002_user_access.sql", "0003_email_confirmation.sql", "0025_judicial_publications.sql", "0114_publication_found_by.sql"]) {
       db.exec(readFileSync(join(process.cwd(), "migrations", name), "utf8"));
     }
     db.exec(`
@@ -255,6 +255,23 @@ describe("relatório de intimações", () => {
       const confirmed = await linkPublicationProcess(confirmedRequest, env, admin, "00012345620268040001");
       expect(confirmed.status).toBe(200);
       expect(db.prepare("SELECT process_id FROM judicial_publications WHERE id = ?").get("00012345620268040001")).toMatchObject({ process_id: "process-wrong" });
+    } finally { db.close(); }
+  });
+
+  it("informa na listagem de onde veio a intimação (busca por OAB ou varredura do processo)", async () => {
+    const { db, env } = fixture();
+    try {
+      db.prepare(`INSERT INTO judicial_publications (id, content_hash, cnj_number, tribunal, original_text, operational_status, published_on, found_by)
+        VALUES (?, ?, ?, 'TJAM', 'Teor', 'new', '2026-12-17', ?)`).run("pub-oab", "hash-oab", "00012345620268040001", null);
+      db.prepare(`INSERT INTO judicial_publications (id, content_hash, cnj_number, tribunal, original_text, operational_status, published_on, found_by)
+        VALUES (?, ?, ?, 'TJAM', 'Teor', 'new', '2026-12-17', ?)`).run("pub-varredura", "hash-varredura", "00012345620268040002", "varredura");
+      const admin = { id: "admin", name: "Admin", email: "admin@example.test", role: "admin", avatarUrl: null, professionalRole: null, publicationsAll: true, permissions: { chat: true, leads: true, clients: true, publications: true, settings: true } } as SessionUser;
+
+      const response = await listPublications(env, admin, new URL("https://crm.test/api/publications"));
+      const payload = await response.json() as { publications: Array<{ id: string; foundBy: string | null }> };
+      const porId = Object.fromEntries(payload.publications.map((item) => [item.id, item.foundBy]));
+      expect(porId["pub-varredura"]).toBe("varredura");
+      expect(porId["pub-oab"]).toBeNull();
     } finally { db.close(); }
   });
 

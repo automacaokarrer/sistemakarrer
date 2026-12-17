@@ -1,3 +1,19 @@
+## 17/12/2026 — PUBLICADO: etiqueta "Achada na varredura" na Central de Intimações (intimações FECHADO)
+
+**Versão no ar: `5e49c4c4-8185-412b-8dc7-ba677f50b3e0`.** Sem migration. Último item dos três combinados para as intimações.
+
+`found_by` entrou em `publicationColumns` (a lista de campos que a API devolve) e no tipo do cliente. No card da Central de Intimações, quando a intimação veio da varredura por processo, aparece a etiqueta dourada **"ACHADA NA VARREDURA"**, ao lado de "Revisão jurídica necessária" e "Não lida", com explicação no `title`: não citava advogado monitorado, foi encontrada na conferência do processo no DJEN, conferir teor e prazo. Conferido na tela com a intimação real do ASTR-00110 (`0213158-89.2025.8.04.1000`).
+
+**ERRO MEU, registrado para não repetir: publiquei com teste vermelho.** Ao acrescentar `p.found_by` em `publicationColumns`, **9 testes quebraram** com "no such column: p.found_by", porque vários fixtures montam o banco com uma LISTA FIXA de migrations (ex.: `["0001_initial.sql", "0023_calendar_tasks.sql", "0025_judicial_publications.sql", ...]`) e não com todas. Eu rodei `npm run check` olhando só o rodapé da saída (duração), que não mostra o número de falhas, e deparei com o erro só depois do deploy. **Produção não quebrou** — o banco real tem a coluna desde a migration 0114, e conferi em produção na hora (`/api/publications` 200 e `/api/controladoria/overview` 200). Corrigido acrescentando `0114_publication_found_by.sql` aos 5 fixtures afetados (`publication-complete`, `publication-detail-lawyers`, `publication-task-create`, `process-link`, `task-process-link`).
+
+Lição prática: ao conferir a suíte, ler a linha **"Tests N passed/failed"**, nunca só o fim da saída. E ao acrescentar coluna usada em `publicationColumns`, lembrar que há ~20 fixtures com lista fixa de migrations.
+
+Suíte depois da correção: **127 arquivos, 767 testes, tudo passando.**
+
+**As três entregas das intimações estão fechadas:** (1) o achado da varredura vira intimação; (2) a agenda do tribunal na Controladoria com fuso horário; (3) a etiqueta de origem.
+
+**Próximo, por decisão do responsável:** página **Agentes**; depois, finalizar a Controladoria.
+
 ## 17/12/2026 — PUBLICADO: fuso horário na agenda da Controladoria (o escritório é em Manaus)
 
 **Versão no ar: `36918265-b174-4b9a-a46c-5a6e1d0a3d11`.** Sem migration. Pedido do responsável: "nós estamos em Manaus... você tem que analisar se a audiência é em Manaus ou se é fora do estado... deixar claro a data exata e o horário exato com base do que vai ser lá no estado e o que vai ser aqui em Manaus".

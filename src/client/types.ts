@@ -617,6 +617,8 @@ export interface JudicialPublication {
   /** Textos do card montados no servidor a partir da análise estruturada (ausente em respostas antigas). */
   insights?: PublicationInsights | null;
   source: string;
+  /** Nulo: veio da busca pelas OABs monitoradas. "varredura": achada na conferência processo a processo no DJEN. */
+  foundBy?: string | null;
   sourcePublicationId: string | null;
   processId: string | null;
   cnjNumber: string | null;
