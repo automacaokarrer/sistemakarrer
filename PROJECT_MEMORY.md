@@ -1,3 +1,29 @@
+## 17/12/2026 — ESTUDO (nada implementado): dá para saber o prazo ANTES da intimação chegar?
+
+Pergunta do responsável: o advogado só fica sabendo do prazo quando é intimado; o juiz julga antes. Dá para ver o ato antes da intimação e levar isso para a Controladoria? Orientação expressa dele: **"não é para implementar nada ainda, a gente está verificando possibilidades"**. Só consultas de leitura em produção (`wrangler d1 execute --remote`), nenhuma alteração.
+
+**Veredito medido: o DataJud, que é a única fonte "anterior à intimação" que já temos integrada, NÃO serve para isso hoje.** O teste decisivo: dos 430 processos com intimação nos últimos 45 dias, em 208 nós consultamos o DataJud DEPOIS de a intimação chegar; em **ZERO** deles o DataJud já continha algum movimento daquela data ou posterior. Na média, o movimento mais novo do DataJud era **97,5 dias mais velho** que a intimação. Outros 154 desses processos nem têm registro no DataJud.
+
+Números de apoio (produção, 17/12):
+- 2.687 processos cadastrados (2.684 com CNJ); `process_datajud` tem 1.809 registros, 1.722 com status ok.
+- Atraso do acervo por tribunal: **TJAM, 1.115 processos, atraso médio de 648 dias** entre a consulta e o movimento mais novo; o MENOR atraso observado em toda a base do TJAM foi de 31 dias. TRT11 (1 processo): 45 dias.
+- Desde junho/2026 há 264 movimentos de julgamento/sentença/decisão em 208 processos; dos 164 que já têm intimação posterior, só 31 tiveram intimação em até 1 dia e 102 passaram de 30 dias — amostra ruidosa, porque "primeira intimação após a decisão" nem sempre é a intimação daquela decisão.
+- Conferido que NÃO há defeito nosso de ordenação: `movimentos_json` guarda os 80 mais recentes em ordem crescente, e o último deles bate com `facts.ultimaMovimentacao`. O atraso é da fonte.
+
+**Antecedência que já temos hoje, pelo DJEN:** em 860 intimações dos últimos 90 dias, a disponibilização vem em média **1,43 dia antes da publicação**, e o sistema captura no **mesmo dia da disponibilização em 796 de 860 (93%)**, média de 0,26 dia. Ou seja, no caminho do DJEN já estamos no primeiro dia possível; não há ganho a extrair daí. Tipos recebidos em 90 dias: Intimação 781, Lista de distribuição 72, Ata de sessão 7.
+
+Ponto jurídico a confirmar com o advogado, mas que muda o desenho: o prazo corre da intimação/publicação, não da data da decisão. Antecipar não encurta nem adianta o prazo legal — o ganho é tempo de trabalho e previsibilidade na Controladoria ("decisão proferida, intimação a caminho"), nunca um prazo oficial.
+
+Caminhos possíveis, nenhum verificado ainda (não afirmar que funcionam antes de testar):
+1. **PJe/TJAM com credencial do advogado** (consulta direta ou MNI). Já anotado em 4/12 que o TJAM exige credencial. É o caminho com fonte primária.
+2. **Painel de expedientes do PJe**: a intimação eletrônica fica disponível para ciência antes da publicação, com prazo de 10 dias corridos para abertura (Lei 11.419/2006, art. 5º, §3º) — a confirmar como o TJAM opera na prática.
+3. **API comercial de monitoramento** (Judit, Escavador, Digesto, Codilo). Busca na web em 17/12 não trouxe nenhum dado independente de preço nem de frequência real de atualização; o material é quase todo do próprio fornecedor. Exigir teste pago/piloto medindo defasagem real no TJAM antes de contratar.
+4. **Sem integração nova**: prever o próximo ato a partir do ato atual (sentença → prazo recursal, contestação → réplica) e marcar como previsão, não como prazo.
+
+Como validar qualquer um deles sem risco: piloto de 2 semanas com uma amostra de processos, comparando a data em que a fonte nova mostra o ato com a data em que a intimação chega pelo DJEN. A métrica é uma só: dias de antecedência. Se der zero, como deu o DataJud, não se implementa.
+
+Aguardando a decisão do responsável sobre qual caminho investigar a fundo.
+
 ## 17/12/2026 — CORRIGIDO e PUBLICADO: tarja "You are already connected." no card do API Hub
 
 Autorizado pelo responsável ("aplique a correção... de forma efetiva e sem quebrar nada"). **Versão no ar: `3f3a9fb6-66d3-4617-b224-1ceca1a874fd`.** Sem migration, sem alteração de dados.
