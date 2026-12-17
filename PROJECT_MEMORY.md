@@ -1,3 +1,28 @@
+## 17/12/2026 — TESTE REAL do agente de contestação: proposta de acordo saiu certa; tempo é o problema
+
+Responsável mandou gerar para testar ("clica em gerar precisamos testar tudo"). Geração disparada às 15:45 no caso "Teste 2" (Rafaela Brilhante × DNA). Cópia da peça anterior guardada antes de sobrescrever. Consumiu 1 das 150 gerações do mês (ficou 2/150).
+
+**Resultado: a correção funcionou.** A peça nova tem **21 seções e 44 KB**, e agora traz **"2. PROPOSTA DE ACORDO"** (2.223 caracteres) exatamente na posição definida — depois da tempestividade, antes da síntese. Modelo usado: `caminho-das-aguas-valdineia.md`, da skill (a tabela `contest_models` segue vazia).
+
+**Conta da proposta conferida número por número, toda exata:**
+- 76 parcelas pagas = R$ 33.677,44 + entrada R$ 2.100,00 = **R$ 35.777,44**
+- menos R$ 1.200,00 de corretagem entregue ao corretor (Sr. Vanderson Printes, CRECI 5454, Termo de 05/11/2019) = base de **R$ 34.577,44**
+- multa rescisória reduzida a 15% = **R$ 5.186,62** (34.577,44 × 0,15 = 5.186,616)
+- restituição = **R$ 29.390,82**
+- parcelamento: 14 × R$ 1.959,39 + 1 × R$ 1.959,36 = **R$ 29.390,82 exatos**
+Saiu com o esclarecimento da corretagem e o vencimento da primeira em 15 dias após a homologação, como no modelo da Dra. Karine.
+
+**DIVERGÊNCIA DE DATA RESOLVIDA pelo próprio agente**, em pontos a conferir: "o contrato e a proposta trazem **21/10/2019** (CDA - 416, p. 10 e 20); a inicial diz 21/11/2019". Ou seja, a data está provada no contrato, nas páginas 10 e 20. O documento da Dra. Karine diz 19/11/2019, que não bate nem com o contrato nem com a inicial — **provável erro no documento dela**, a confirmar com ela antes de usar como modelo.
+
+Outros pontos a conferir que o agente levantou sozinho: falta do mandado de citação nos autos lidos (tempestividade a conferir no PROJUDI); valor pago divergente entre inicial (R$ 35.046,36), emenda (R$ 35.009,93) e relatório; entrada de R$ 2.100,00 que não consta do relatório financeiro; páginas 13 e 14 do contrato de intermediação em branco.
+
+**TEMPO — medido por fase (o responsável quer no máximo 2min30):**
+- Disparo → ler as **148 páginas** dos 5 documentos: **42 segundos**. Não é o gargalo.
+- Redigir: **cerca de 8 minutos**. Total: **8,7 minutos**.
+- A tarefa na nuvem está configurada em **Opus 5.5, esforço "Médio"** (visto na página da rotina).
+
+**Caminho para encurtar, com número:** das 21 seções, as preliminares e as teses de mérito são texto FIXO do escritório que o Claude reescreve do zero a cada geração — na peça anterior somavam ~25,5 KB de 46 KB (mais da metade). O sistema já tem esse texto: **35 teses, 161 KB, na tabela `contest_theses`** — porém **todas com status `draft`, nenhuma revisada por advogado**. Existe a arquitetura para montar a peça com as teses da biblioteca e o Claude escrevendo só as partes do caso (`assembleDraft` + `contestacao_salvar_minuta`), mas o botão "Gerar" usa o caminho da peça inteira. Revisar a biblioteca uma vez cortaria o texto gerado para ~20 KB e aproximaria dos 2min30, além de garantir o texto exato do escritório em toda peça. Decisão do responsável.
+
 ## 17/12/2026 — PUBLICADO: proposta de acordo na contestação e correção da escolha de modelo
 
 **Versão no ar: `0e2946ea-b684-43c4-b6d0-8d0ed70f1955`.** Sem migration. Autorizado pelo responsável, que quer a Dra. Karine usando isso pelo conector dela assim que voltar.
