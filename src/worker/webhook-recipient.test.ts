@@ -11,7 +11,7 @@ vi.mock("./auth", () => ({ safeEqual: async () => true }));
 
 function testEnvironment() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const file of ["0001_initial.sql", "0004_user_profiles.sql", "0006_conversation_waiting.sql", "0011_luna_conversation_control.sql", "0014_message_actions.sql", "0021_zapi_delivery_controls.sql", "0056_api_hub.sql", "0063_zapi_instance_scoping.sql", "0064_zapi_channel_threads.sql", "0065_group_support.sql", "0068_message_kinds.sql", "0074_message_task_done.sql"]) {
+  for (const file of ["0001_initial.sql", "0004_user_profiles.sql", "0006_conversation_waiting.sql", "0011_luna_conversation_control.sql", "0014_message_actions.sql", "0021_zapi_delivery_controls.sql", "0056_api_hub.sql", "0063_zapi_instance_scoping.sql", "0064_zapi_channel_threads.sql", "0065_group_support.sql", "0068_message_kinds.sql", "0074_message_task_done.sql", "0112_contact_instagram.sql", "0113_contact_name_source.sql"]) {
     sqlite.exec(readFileSync(join(process.cwd(), "migrations", file), "utf8"));
   }
   sqlite.exec(`CREATE TRIGGER test_conversation_channel AFTER INSERT ON conversations

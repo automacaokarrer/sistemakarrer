@@ -420,6 +420,8 @@ body {
 :root[data-theme="dark"] .team-chat-message > div { border-color: var(--theme-border); background: var(--theme-surface-raised); }
 :root[data-theme="dark"] .team-chat-message.mine > div { background: #2d4934; }
 :root[data-theme="dark"] .team-chat-message p { color: var(--theme-text); }
+:root[data-theme="dark"] .team-chat-message .message-text p a { color: #f1cf91; }
+:root[data-theme="dark"] .team-chat-message.mine .message-text p a { color: #c8e6c8; }
 :root[data-theme="dark"] .team-chat-composer textarea { background: var(--theme-control); color: var(--theme-text); }
 :root[data-theme="dark"] .team-chat-avatar { border-color: var(--theme-border-strong); background: #4a3b2c; color: var(--theme-text-strong); }
 :root[data-theme="dark"] .team-chat-message.mine .team-chat-avatar { background: #31523b; }

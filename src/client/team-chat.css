@@ -35,6 +35,8 @@
 .team-chat-message header strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .team-chat-message time { flex: none; color: #8c8278; font-size: 9px; }
 .team-chat-message p { overflow-wrap: anywhere; color: #333; font-size: 12px; line-height: 1.45; white-space: pre-wrap; }
+.team-chat-message .message-text p a { color: #7b5d39; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.team-chat-message.mine .message-text p a { color: #35633d; }
 .team-chat-mentions { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
 .team-chat-mentions span, .team-chat-selected-mentions button { padding: 3px 7px; border: 0; border-radius: 12px; background: #dfebda; color: #315b36; font-size: 10px; }
 .team-chat-image { display: block; max-width: 100%; margin-top: 6px; padding: 0; overflow: hidden; border: 0; border-radius: 7px; background: transparent; }

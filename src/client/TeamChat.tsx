@@ -2,6 +2,7 @@ import { AtSign, Check, ImagePlus, LoaderCircle, Mic, Send, Users, X } from "luc
 import { type ClipboardEvent, type FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, formatTime, initials } from "./api";
+import { MessageText } from "./MessageText";
 import type { User } from "./types";
 import { playNotificationSound } from "./notification-sound";
 import "./team-chat.css";
@@ -298,7 +299,7 @@ export function TeamChat({ user, open, onClose, onCounts }: {
           <TeamChatAvatar name={message.authorName} imageUrl={message.authorAvatarUrl} size="message" />
           <div><header><strong>{message.authorId === user.id ? "Você" : message.authorName}</strong><time>{formatTime(message.createdAt)}</time></header>
             {(message.mentionAll || message.mentions.length > 0) && <div className="team-chat-mentions">{message.mentionAll && <span>@todos</span>}{message.mentions.map((person) => <span key={person.id}>@{person.name}</span>)}</div>}
-            {message.body && <p>{message.body}</p>}
+            {message.body && <MessageText body={message.body} showPreview={false} />}
             {message.audioUrl && <audio className="team-chat-audio" controls preload="metadata" src={message.audioUrl} aria-label={`Áudio de ${message.authorName}`} />}
             {message.imageUrl && <button type="button" className="team-chat-image" onClick={() => setOpenImage(message.imageUrl)} aria-label={`Abrir print de ${message.authorName}`}><img src={message.imageUrl} alt={`Print enviado por ${message.authorName}`} loading="lazy" /></button>}
           </div>

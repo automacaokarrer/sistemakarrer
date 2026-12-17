@@ -241,11 +241,11 @@ export async function handleZApiWebhook(request: Request, env: AppEnv, suppliedT
 async function processIncomingMessage(env: AppEnv, ctx: ExecutionContext | undefined, payload: ZApiPayload,
   incoming: NormalizedIncoming, channelRef: string): Promise<Response> {
 
-  type ContactIdentity = { id: string; phone: string; chatLid: string | null; name: string | null; isGroup: number };
+  type ContactIdentity = { id: string; phone: string; chatLid: string | null; name: string | null; isGroup: number; nameSource: string | null };
   // Variantes com/sem o 9º dígito evitam criar um segundo contato para o mesmo celular (cadastro manual x WhatsApp).
   const lookupPhones = incoming.isGroup || isZApiLid(incoming.phone) || isZApiGroupId(incoming.phone) ? [incoming.phone] : phoneVariants(incoming.phone).slice(0, 8);
   const phonePlaceholders = lookupPhones.map((_, index) => `?${index + 2}`).join(", ");
-  const matches = await env.DB.prepare(`SELECT id, phone, chat_lid AS chatLid, name, is_group AS isGroup FROM contacts WHERE phone IN (${phonePlaceholders}) OR phone = ?1 OR chat_lid = ?1`)
+  const matches = await env.DB.prepare(`SELECT id, phone, chat_lid AS chatLid, name, is_group AS isGroup, name_source AS nameSource FROM contacts WHERE phone IN (${phonePlaceholders}) OR phone = ?1 OR chat_lid = ?1`)
     .bind(incoming.chatLid ?? "", ...lookupPhones).all<ContactIdentity>();
   // Só colapsa quando TODOS são o mesmo celular em variantes (9º dígito); LID em outro contato continua sendo conflito.
   if (matches.results.length > 1 && matches.results.every((row) => lookupPhones.includes(row.phone))) {
@@ -257,14 +257,16 @@ async function processIncomingMessage(env: AppEnv, ctx: ExecutionContext | undef
     throw new HttpError("LID divergente para o contato. Recebimento interrompido.", 409);
   }
   if (!contact) {
-    contact = { id: crypto.randomUUID(), phone: incoming.phone, chatLid: incoming.chatLid, name: null, isGroup: incoming.isGroup ? 1 : 0 };
+    contact = { id: crypto.randomUUID(), phone: incoming.phone, chatLid: incoming.chatLid, name: null, isGroup: incoming.isGroup ? 1 : 0, nameSource: "whatsapp" };
     await env.DB.prepare("INSERT INTO contacts (id, phone, chat_lid, name, is_group) VALUES (?1, ?2, ?3, ?4, ?5)")
       .bind(contact.id, incoming.phone, incoming.chatLid, incoming.name, incoming.isGroup ? 1 : 0).run();
   } else {
     // Casou por variante (com/sem 9º dígito)? Mantém o telefone já cadastrado em vez de sobrescrever.
     const realPhone = isZApiLid(incoming.phone) || lookupPhones.includes(contact.phone) ? contact.phone : incoming.phone;
+    // Nome salvo pela equipe na ficha vale para tudo: mensagem recebida nunca o substitui.
+    // Fora isso, só preenchemos quando o cadastro ainda está sem nome de verdade.
     const placeholderName = !contact.name || contact.name === contact.phone || contact.name === contact.chatLid || isZApiLid(contact.name);
-    const nextName = incoming.name && placeholderName ? incoming.name : contact.name;
+    const nextName = incoming.name && placeholderName && contact.nameSource !== "team" ? incoming.name : contact.name;
     await env.DB.prepare("UPDATE contacts SET phone = ?1, chat_lid = COALESCE(chat_lid, ?2), name = ?3, updated_at = ?4 WHERE id = ?5")
       .bind(realPhone, incoming.chatLid, nextName, new Date().toISOString(), contact.id).run();
   }

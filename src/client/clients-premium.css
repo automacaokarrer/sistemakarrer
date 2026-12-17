@@ -122,3 +122,7 @@
 :root[data-theme] .cp-toast.error > i { background: color-mix(in srgb, #d64545 18%, transparent); color: #d64545; }
 @keyframes cp-toast-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 @media (max-width: 560px) { :root[data-theme] .cp-toast { right: 16px; bottom: 16px; } }
+
+/* Aviso por campo na ficha do cliente: o erro aparece ao sair do campo, não só depois de salvar. */
+.client-form label.field-invalid > input { border-color: #c0392b; box-shadow: 0 0 0 2px rgb(192 57 43 / 12%); }
+.client-form .field-error { display: block; margin-top: 4px; color: #c0392b; font-size: 11.5px; line-height: 1.35; }

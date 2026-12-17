@@ -323,6 +323,8 @@ export interface Contact {
   birthDate: string | null;
   email: string | null;
   email2: string | null;
+  /** Perfil do Instagram do cliente, sempre guardado como `@perfil`. */
+  instagram: string | null;
   addressLine: string | null;
   city: string | null;
   state: string | null;

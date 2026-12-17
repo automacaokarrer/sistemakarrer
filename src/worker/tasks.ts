@@ -319,7 +319,8 @@ async function findOrCreateLegalConversation(env: AppEnv, phone: string, name: s
   const conversationId = crypto.randomUUID();
   const contactPhone = contact?.phone ?? candidates[0];
   const statements = [];
-  if (!contact) statements.push(env.DB.prepare("INSERT INTO contacts (id, phone, name) VALUES (?1, ?2, ?3)").bind(contactId, contactPhone, name));
+  // Nome informado por quem criou a tarefa: é da equipe, não pode ser trocado pelo nome do WhatsApp.
+  if (!contact) statements.push(env.DB.prepare("INSERT INTO contacts (id, phone, name, name_source) VALUES (?1, ?2, ?3, 'team')").bind(contactId, contactPhone, name));
   statements.push(env.DB.prepare("INSERT INTO conversations (id, contact_id) VALUES (?1, ?2)").bind(conversationId, contactId));
   await env.DB.batch(statements);
   await ensureConversationChannel(env, conversationId, contactId, "env-default");

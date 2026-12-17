@@ -1191,6 +1191,12 @@ body:has(.lead-client-editor-backdrop) .task-alert-launcher { display: none; }
 .composer .send-button.recording { background: #a33; animation: recording-pulse 1.2s ease-in-out infinite; }
 @keyframes recording-pulse { 50% { opacity: .65; } }
 .message-error { align-self: center; background: #fff0ed; color: #8c3b2e; border-radius: 8px; padding: 8px 12px; font-size: 12px; }
+/* Envio de arquivo grande: sem progresso, 200 MB parecem travamento e o usuário fecha a aba no meio. */
+.upload-progress { align-self: center; display: grid; gap: 6px; justify-items: center; min-width: min(320px, 80%); background: var(--surface, #fff); border: 1px solid var(--border, #e3e6ea); border-radius: 10px; padding: 10px 14px; box-shadow: 0 2px 10px rgb(0 0 0 / 6%); }
+.upload-progress strong { font-size: 12px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-progress small { font-size: 11px; opacity: .72; }
+.upload-progress-track { display: block; width: 100%; height: 6px; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); overflow: hidden; }
+.upload-progress-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent, #2f6fed); transition: width .25s ease; }
 .bubble.image { width: fit-content; max-width: min(58%, 348px); }
 .message-image { display: block; width: auto; max-width: 100%; height: auto; max-height: 320px; object-fit: contain; border-radius: 8px; }
 .message-image-link { display: block; width: fit-content; max-width: 100%; padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: zoom-in; }

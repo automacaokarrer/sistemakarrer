@@ -317,6 +317,31 @@ test("print colado no chat interno mostra prévia antes do envio", async ({ page
   await expect(dialog.getByAltText("Prévia do print")).toHaveCount(0);
 });
 
+test("links colados no chat interno ficam clicáveis", async ({ page }) => {
+  const sharedUrl = "https://example.com/guia";
+  await mockDashboard(page);
+  await page.route("**/api/team-chat/messages", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({
+      messages: [{ id: 1, authorId: "user-2", authorName: "João Lima", authorAvatarUrl: null, body: `Acesse ${sharedUrl}.`, imageUrl: null, audioUrl: null, mentionAll: false, mentions: [], createdAt: now }],
+      hasMore: false,
+      nextCursor: null,
+    }) });
+  });
+  const previewRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/link-preview")) previewRequests.push(request.url());
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Chat interno da equipe" }).click();
+  const dialog = page.getByRole("dialog", { name: "Chat interno da equipe" });
+  const messageLink = dialog.getByRole("link", { name: sharedUrl });
+  await expect(messageLink).toHaveAttribute("href", sharedUrl);
+  await expect(messageLink).toHaveAttribute("target", "_blank");
+  await expect(messageLink).toHaveAttribute("rel", /noopener/);
+  expect(previewRequests).toEqual([]);
+});
+
 test("painel principal abre todos os módulos autorizados", async ({ page }, testInfo) => {
   await mockDashboard(page);
   await page.goto("/");

@@ -76,6 +76,8 @@ import { API_HUB_MODULES } from "../shared/api-hub-modules";
 import { KeyRound as UmKey, Send as UmSend, ShieldCheck as UmShield, UserPlus as UmUserPlus } from "lucide-react";
 import { createPortal } from "react-dom";
 import { api, downloadApi, downloadFile, formatResponseDuration, formatTime, initials, NETWORK_ERROR } from "./api";
+import { LARGE_UPLOAD_THRESHOLD_BYTES, sendLargeMedia } from "./large-upload";
+import { validarCep, validarCpf, validarEmail, validarInstagram, validarNascimento, validarNome, validarRg, validarTelefone } from "./field-validation";
 import { dayLabel, withinLoaded } from "./chat-timeline";
 import { matchesSearch } from "./search";
 import { MAX_TOP_LEVEL_FOLDERS, MAX_TOTAL_FILES, uploadFolderEntries, type DroppedEntry } from "./drive-folder-upload";
@@ -86,6 +88,7 @@ import { processTypeExtraFields, processTypeOptions } from "./processType";
 import { serviceAreaExtraFields, serviceAreaLabel, serviceAreaOptions, type ServiceAreaValue } from "./serviceArea";
 import type { ProcessPrefill, ClientType, ActivityDailySummary, ActivityPageKey, ActivitySession, ActivityUserSummary, AssignmentEvent, AuthStatus, CalendarEvent, Classification, Contact, ContactDocument, Conversation, ConversationEntryEvent, ConversationNote, ConversationTimelineEntry, DriveBrowserFile, LeadAttendant, LeadStage, LeadTag, LeadTagHistory, ManagedUser, MaintenanceState, Message, Permissions, ProcessAlert, ServiceStatus, Task, TaskPriority, TaskProcessOption, TaskStatus, User, ZApiChannel, ZApiHealth } from "./types";
 import { TeamChat } from "./TeamChat";
+import { MessageText } from "./MessageText";
 import { WelcomePage } from "./WelcomePage";
 import { playNotificationSound, primeNotificationSound } from "./notification-sound";
 import { ModalShell } from "./ui";
@@ -96,7 +99,6 @@ import "./accessory-processes.css";
 
 type View = "welcome" | "chat" | "leads" | "contracts" | "clients" | "processes" | "accessory" | "drive" | "calendar" | "tasks" | "publications" | "controladoria" | "legal" | "agents" | "lead" | "settings" | "activity" | "api-hub";
 type PendingAttachment = { id: string; file: File; kind: "image" | "audio" | "document" | "video"; previewUrl: string | null; duration?: number };
-type LinkPreviewData = { url: string; title: string; description: string | null; siteName: string };
 type ConversationFilter = "all" | "mine" | "unassigned" | "unread" | "hot" | "archived";
 type ConversationSort = "recent" | "waiting";
 
@@ -106,9 +108,6 @@ const serviceStatusLabel: Record<ServiceStatus, string> = { new: "Nova", in_prog
 const resetToken = new URLSearchParams(location.search).get("reset");
 const activationEmail = new URLSearchParams(location.search).get("activate");
 const activationRequiresPassword = new URLSearchParams(location.search).get("invite") === "1";
-const urlPattern = /https?:\/\/[^\s<>]+/gi;
-const trailingUrlPunctuation = /[),.!?;:]+$/;
-const linkPreviewCache = new Map<string, Promise<LinkPreviewData | null>>();
 // Páginas pesadas fora do atendimento carregam sob demanda: o primeiro carregamento (login/chat) baixa bem menos JavaScript.
 const ControladoriaPage = lazyPage(() => import("./ControladoriaPage").then((module) => ({ default: module.ControladoriaPage })));
 const PublicationsPage = lazyPage(() => import("./PublicationsPage").then((module) => ({ default: module.PublicationsPage })));
@@ -1056,6 +1055,8 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  /** Progresso do envio em pedaços: um arquivo de centenas de MB não pode parecer travado. */
+  const [uploadProgress, setUploadProgress] = useState<{ name: string; ratio: number } | null>(null);
   const [recording, setRecording] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [openImage, setOpenImage] = useState<{ url: string; alt: string; downloadUrl?: string } | null>(null);
@@ -1429,13 +1430,28 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
     let sent = 0;
     try {
       for (const attachment of attachments) {
-        const form = new FormData();
-        form.set("file", attachment.file);
-        form.set("kind", attachment.kind);
-        form.set("dedupeKey", attachment.id);
-        if (caption && !captionSent && attachment.kind !== "audio") form.set("caption", caption);
-        if (attachment.duration) form.set("duration", String(attachment.duration));
-        const result = await api<{ message: Message }>(`/api/conversations/${conversation.id}/media`, { method: "POST", body: form });
+        const withCaption = Boolean(caption) && !captionSent && attachment.kind !== "audio";
+        // Arquivo grande não cabe numa requisição só: sobe em pedaços, com progresso na tela.
+        const result = attachment.file.size > LARGE_UPLOAD_THRESHOLD_BYTES
+          ? await sendLargeMedia<{ message: Message }>({
+            conversationId: conversation.id,
+            file: attachment.file,
+            kind: attachment.kind,
+            caption: withCaption ? caption : null,
+            duration: attachment.duration ?? null,
+            dedupeKey: attachment.id,
+            onProgress: (ratio) => setUploadProgress({ name: attachment.file.name, ratio }),
+          })
+          : await (async () => {
+            const form = new FormData();
+            form.set("file", attachment.file);
+            form.set("kind", attachment.kind);
+            form.set("dedupeKey", attachment.id);
+            if (withCaption) form.set("caption", caption);
+            if (attachment.duration) form.set("duration", String(attachment.duration));
+            return api<{ message: Message }>(`/api/conversations/${conversation.id}/media`, { method: "POST", body: form });
+          })();
+        setUploadProgress(null);
         setMessages((current) => current.some((item) => item.id === result.message.id)
           ? current.map((item) => item.id === result.message.id ? result.message : item)
           : [...current, result.message]);
@@ -1450,7 +1466,7 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
     } catch (reason) {
       const detail = reason instanceof Error ? reason.message : "Não foi possível enviar o arquivo.";
       setSendError(sent ? `${sent} de ${attachments.length} arquivos enviados. ${detail}` : detail);
-    } finally { setUploadingMedia(false); }
+    } finally { setUploadingMedia(false); setUploadProgress(null); }
   }
 
   function stageAttachments(files: File[], kind: "image" | "audio" | "document" | "video", duration?: number) {
@@ -1461,8 +1477,9 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
       setSendError("Envie no máximo 10 arquivos por vez.");
       return;
     }
-    // Limites alinhados ao WhatsApp: imagem/áudio 16 MB; documento 95 MB.
-    const MEDIA_LIMITS = { image: 16, audio: 16, document: 95, video: 64 } as const;
+    // Imagem, áudio e vídeo seguem o teto do WhatsApp para mídia. Documento segue o teto do
+    // aplicativo (2 GB): acima de 80 MB o arquivo sobe em pedaços, sem o antigo corte em 95 MB.
+    const MEDIA_LIMITS = { image: 16, audio: 16, document: 2048, video: 64 } as const;
     const limitMb = MEDIA_LIMITS[kind];
     const limitBytes = limitMb * 1024 * 1024;
     const oversized = accepted.filter((file) => file.size > limitBytes);
@@ -1470,7 +1487,8 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
     if (oversized.length) {
       const names = oversized.map((file) => `${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)`).join(", ");
       const target = kind === "document" ? "documentos" : kind === "video" ? "vídeos" : kind === "image" ? "imagens" : "áudios";
-      setSendError(`Arquivo(s) acima do limite de ${limitMb} MB para ${target}: ${names}. Para arquivos maiores, use o Google Drive e envie o link no chat.`);
+      const ceiling = limitMb >= 1024 ? `${limitMb / 1024} GB` : `${limitMb} MB`;
+      setSendError(`Arquivo(s) acima do limite de ${ceiling} para ${target}: ${names}. Para arquivos maiores, use o Google Drive e envie o link no chat.`);
       if (!valid.length) return;
     }
     const staged = valid.map((file) => ({
@@ -1595,6 +1613,11 @@ function ConversationPanel({ conversation, channels, attendants, canAssign, canM
               : <ConversationEntryNotice event={item.entry!} />}
         </Fragment>)}
         {sendError && <div className="message-error" role="alert">{sendError}</div>}
+        {uploadProgress && <div className="upload-progress" role="status" aria-live="polite">
+          <strong>Enviando {uploadProgress.name}</strong>
+          <span className="upload-progress-track"><i style={{ width: `${Math.round(uploadProgress.ratio * 100)}%` }} /></span>
+          <small>{Math.round(uploadProgress.ratio * 100)}% · arquivo grande, não feche esta aba</small>
+        </div>}
         {!loading && messages.length === 0 && <Empty text="Este cliente foi cadastrado no CRM e ainda não trocou mensagens no WhatsApp. Escreva abaixo para iniciar a conversa." dark />}
         <div ref={endRef} />
       </div>
@@ -1667,7 +1690,8 @@ const MessageComposer = forwardRef<MessageComposerHandle, { conversationId: stri
     onSend(body);
   }
   return <form className="composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-    <input ref={documentInputRef} className="composer-file-input" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" onChange={(event) => { onStageDocuments(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
+    {/* Processo baixado do PJe/Projudi costuma vir .zip, e peça assinada vem .p7s: sem isso o arquivo nem aparecia para escolher. */}
+    <input ref={documentInputRef} className="composer-file-input" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip,.rar,.7z,.ppt,.pptx,.odt,.ods,.rtf,.xml,.p7s" onChange={(event) => { onStageDocuments(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
     <input ref={imageInputRef} className="composer-file-input" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => { onStageImages(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
     <button type="button" title="Anexar documento" aria-label="Anexar documento" disabled={uploadingMedia} onClick={onOpenDocumentPicker}><Paperclip size={20} /></button>
     <input ref={videoInputRef} className="composer-file-input" type="file" multiple accept="video/mp4,video/quicktime,video/3gpp" onChange={(event) => { onStageVideos(Array.from(event.target.files ?? [])); event.currentTarget.value = ""; }} />
@@ -1798,6 +1822,13 @@ function MessageBubble({ message, onImageOpen, onUpdated, onReply, isGroup = fal
   const mediaDownloadUrl = mediaBaseUrl ? `${mediaBaseUrl}?download=1&filename=${encodeURIComponent(mediaFileName)}` : null;
   // Documento aberto no navegador leva o nome original do cliente (título da aba do PDF).
   const mediaUrl = mediaBaseUrl && message.type === "document" && message.fileName?.trim() ? `${mediaBaseUrl}?filename=${encodeURIComponent(mediaFileName)}` : mediaBaseUrl;
+  // Arquivo acima do teto do WhatsApp foi entregue como cartão com link: a equipe precisa saber disso na bolha.
+  const shareInfo = useMemo(() => {
+    const share = (message.payload as { share?: { url?: unknown; expiresAt?: unknown } } | null | undefined)?.share;
+    if (!share || typeof share.url !== "string" || typeof share.expiresAt !== "string") return null;
+    const expires = new Date(share.expiresAt);
+    return { url: share.url, until: Number.isNaN(expires.getTime()) ? "—" : expires.toLocaleDateString("pt-BR") };
+  }, [message.payload]);
 
   useEffect(() => {
     if (message.deletedAt) { setEditing(false); setConfirmDelete(false); }
@@ -1856,7 +1887,7 @@ function MessageBubble({ message, onImageOpen, onUpdated, onReply, isGroup = fal
           {message.type === "image" && (mediaUrl ? <button type="button" className="message-image-link" aria-label="Abrir imagem em tamanho completo" title="Abrir imagem" onClick={() => onImageOpen({ url: mediaUrl, alt: imageAlt, downloadUrl: mediaDownloadUrl! })}><img className="message-image" src={mediaUrl} alt={imageAlt} /></button> : <div className="media-placeholder"><Image /></div>)}
           {message.type === "audio" && (mediaUrl ? <audio className="message-audio" controls preload="metadata" src={mediaUrl} /> : <div className="audio-player"><Mic size={18} /><span /><small>{message.duration ? `${message.duration}s` : "Áudio"}</small></div>)}
           {message.type === "video" && (mediaUrl ? <video className="message-video" controls playsInline preload="metadata" src={`${mediaUrl}#t=0.1`} /> : <div className="media-placeholder"><FileText /></div>)}
-          {message.type === "document" && <div className="document-message"><FileText /><span><strong>{message.fileName ?? message.body ?? "Documento"}</strong><small>Arquivo recebido</small></span></div>}
+          {message.type === "document" && <div className="document-message"><FileText /><span><strong>{message.fileName ?? message.body ?? "Documento"}</strong><small>{shareInfo ? `Enviado como link para download · válido até ${shareInfo.until}` : "Arquivo recebido"}</small></span></div>}
           {mediaUrl && mediaDownloadUrl && <MediaActionLinks mediaUrl={mediaUrl} downloadUrl={mediaDownloadUrl} fileName={mediaFileName} onPreview={message.type === "image" ? () => onImageOpen({ url: mediaUrl, alt: imageAlt, downloadUrl: mediaDownloadUrl }) : undefined} />}
           {editing ? <form className="message-edit-form" onSubmit={(event) => void saveEdit(event)}>
             <textarea aria-label="Editar mensagem" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={10_000} rows={3} disabled={Boolean(busy)} autoFocus />
@@ -1966,54 +1997,6 @@ function ContactCard({ message }: { message: Message }) {
     </div>
     {error && <p className="rich-card-error" role="alert">{error}</p>}
   </div>;
-}
-
-function splitMessageUrls(body: string): Array<{ text: string; url?: string }> {
-  const parts: Array<{ text: string; url?: string }> = [];
-  let cursor = 0;
-  for (const match of body.matchAll(urlPattern)) {
-    const index = match.index ?? 0;
-    if (index > cursor) parts.push({ text: body.slice(cursor, index) });
-    const matched = match[0];
-    const suffix = matched.match(trailingUrlPunctuation)?.[0] ?? "";
-    const url = suffix ? matched.slice(0, -suffix.length) : matched;
-    parts.push({ text: url, url });
-    if (suffix) parts.push({ text: suffix });
-    cursor = index + matched.length;
-  }
-  if (cursor < body.length) parts.push({ text: body.slice(cursor) });
-  return parts;
-}
-
-function MessageText({ body }: { body: string }) {
-  const parts = splitMessageUrls(body);
-  const firstUrl = parts.find((part) => part.url)?.url ?? null;
-  return <div className="message-text">
-    <p>{parts.map((part, index) => part.url
-      ? <a key={`${part.url}-${index}`} href={part.url} target="_blank" rel="noopener noreferrer">{part.text}</a>
-      : <span key={index}>{part.text}</span>)}</p>
-    {firstUrl && <LinkPreview url={firstUrl} />}
-  </div>;
-}
-
-function LinkPreview({ url }: { url: string }) {
-  const [preview, setPreview] = useState<LinkPreviewData | null>(null);
-  useEffect(() => {
-    let active = true;
-    let request = linkPreviewCache.get(url);
-    if (!request) {
-      request = api<LinkPreviewData>(`/api/link-preview?url=${encodeURIComponent(url)}`).catch(() => null);
-      linkPreviewCache.set(url, request);
-    }
-    void request.then((data) => { if (active) setPreview(data); });
-    return () => { active = false; };
-  }, [url]);
-  if (!preview) return null;
-  return <a className="link-preview" href={preview.url} target="_blank" rel="noopener noreferrer" aria-label={`Abrir prévia: ${preview.title}`}>
-    <small>{preview.siteName}</small>
-    <strong>{preview.title}</strong>
-    {preview.description && <span>{preview.description}</span>}
-  </a>;
 }
 
 function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, googleDrive, canManageDrive, canEditContacts, refreshClients, editRequestId = null, onEditRequestHandled }: { currentUserId: string; conversations: Conversation[]; contacts: Contact[]; onOpen: (id: string) => void; onRefresh: () => Promise<void>; googleDrive: boolean; canManageDrive: boolean; canEditContacts: boolean; refreshClients: () => Promise<void>; editRequestId?: string | null; onEditRequestHandled?: () => void }) {
@@ -2311,6 +2294,7 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
                 {contact.cpf && <div><dt>CPF</dt><dd>{contact.cpf}</dd></div>}
                 {contact.origin && <div><dt>Origem</dt><dd>{clientOriginLabel[contact.origin]}</dd></div>}
                 {contact.email && <div><dt>E-mail</dt><dd className="truncate" title={contact.email}>{contact.email}</dd></div>}
+                {contact.instagram && <div><dt>Instagram</dt><dd className="truncate" title={contact.instagram}><a href={`https://instagram.com/${contact.instagram.replace(/^@/, "")}`} target="_blank" rel="noopener noreferrer">{contact.instagram}</a></dd></div>}
               </dl>
               <footer className="lead-card-footer">
                 <span className="lead-card-hint">Nunca enviou mensagem pelo WhatsApp</span>
@@ -4602,7 +4586,7 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
     <section className={`page clients-page${embedded ? " clients-page-embedded" : ""}`}>{!embedded && <><header className="clients-hero"><div><h1>Cadastro de clientes</h1><p>WhatsApp vinculado às conversas <span>{contacts.length} contatos</span></p></div><div className="clients-hero-actions"><button className="outline" onClick={() => setSection("documents")}><FileText size={15} /> Documentos</button>{canManageDrive && <button className="outline" onClick={() => setSection("drive")}><FileText size={15} /> Drive completo</button>}<SearchBox value={search} onChange={setSearch} placeholder="Buscar cliente" /></div></header><div className="clients-kpis"><Kpi label="Total de clientes" value={contacts.length} detail="Base consolidada" /><Kpi label="Cadastros completos" value={completeContacts} detail="Dados conferidos" /><Kpi label="Pendentes" value={pendingContacts} detail="Aguardam informações" /><Kpi label="Com banco informado" value={bankContacts} detail="Prontos para triagem" /></div></>}<div className="clients-grid"><form key={`${selected?.id ?? "new"}-${formResetKey}`} ref={formRef} className="card client-form" onSubmit={submit}>
       <div className="form-title"><CircleUserRound size={32} /><div><h2>{selected ? "Editar cliente" : "Novo cliente"}</h2><p>{selected ? `Alterando cadastro de ${selected.name ?? selected.phone}` : "Campos com * são obrigatórios"}</p>{selected?.signedContracts ? <span className="client-contracts-badge">{selected.signedContracts} {selected.signedContracts === 1 ? "contrato assinado" : "contratos assinados"}</span> : null}</div></div>
       <FormSection icon={<Users size={17} />} title="Dados pessoais" subtitle="Identificação e contatos do cliente.">
-        <div className="form-grid"><Field label={selected ? "Nome completo" : "Nome completo *"} name="name" defaultValue={selected?.name ?? prefill?.name ?? ""} autoComplete="name" required={!selected} /><Field label="WhatsApp *" name="phone" defaultValue={maskBrazilianPhone(selected?.phone ?? prefill?.phone ?? "")} inputMode="tel" autoComplete="tel" placeholder="(92) 99999-9999" required onInput={(event) => { event.currentTarget.value = maskBrazilianPhone(event.currentTarget.value); }} /><Field label="Celular (alternativo)" name="phone2" defaultValue={maskBrazilianPhone(selected?.phone2 ?? "")} inputMode="tel" autoComplete="tel" placeholder="(92) 99999-9999" onInput={(event) => { event.currentTarget.value = maskBrazilianPhone(event.currentTarget.value); }} /><Field label={selected ? "CPF" : "CPF *"} name="cpf" defaultValue={maskCpf(selected?.cpf ?? "")} inputMode="numeric" placeholder="000.000.000-00" required={!selected} onInput={(event) => { event.currentTarget.value = maskCpf(event.currentTarget.value); }} /><Field label="RG" name="rg" defaultValue={selected?.rg ?? ""} /><Field label="Órgão emissor" name="rgIssuer" defaultValue={selected?.rgIssuer ?? ""} /><Field label="Data de nascimento" name="birthDate" defaultValue={selected?.birthDate ?? ""} type="date" /><Field label="E-mail" name="email" defaultValue={selected?.email ?? prefill?.email ?? ""} type="email" autoComplete="email" /><Field label="E-mail (alternativo)" name="email2" defaultValue={selected?.email2 ?? ""} type="email" autoComplete="email" /></div>
+        <div className="form-grid"><Field label={selected ? "Nome completo" : "Nome completo *"} name="name" validate={validarNome} defaultValue={selected?.name ?? prefill?.name ?? ""} autoComplete="name" required={!selected} /><Field label="WhatsApp *" name="phone" validate={validarTelefone} defaultValue={maskBrazilianPhone(selected?.phone ?? prefill?.phone ?? "")} inputMode="tel" autoComplete="tel" placeholder="(92) 99999-9999" required onInput={(event) => { event.currentTarget.value = maskBrazilianPhone(event.currentTarget.value); }} /><Field label="Celular (alternativo)" name="phone2" validate={validarTelefone} defaultValue={maskBrazilianPhone(selected?.phone2 ?? "")} inputMode="tel" autoComplete="tel" placeholder="(92) 99999-9999" onInput={(event) => { event.currentTarget.value = maskBrazilianPhone(event.currentTarget.value); }} /><Field label={selected ? "CPF" : "CPF *"} name="cpf" validate={validarCpf} defaultValue={maskCpf(selected?.cpf ?? "")} inputMode="numeric" placeholder="000.000.000-00" required={!selected} onInput={(event) => { event.currentTarget.value = maskCpf(event.currentTarget.value); }} /><Field label="RG" name="rg" validate={validarRg} defaultValue={selected?.rg ?? ""} /><Field label="Órgão emissor" name="rgIssuer" defaultValue={selected?.rgIssuer ?? ""} /><Field label="Data de nascimento" name="birthDate" validate={validarNascimento} defaultValue={selected?.birthDate ?? ""} type="date" /><Field label="E-mail" name="email" validate={validarEmail} defaultValue={selected?.email ?? prefill?.email ?? ""} type="email" autoComplete="email" /><Field label="E-mail (alternativo)" name="email2" validate={validarEmail} defaultValue={selected?.email2 ?? ""} type="email" autoComplete="email" /><Field label="Instagram" name="instagram" validate={validarInstagram} defaultValue={selected?.instagram ?? ""} placeholder="@perfil" autoComplete="off" /></div>
         <label className="client-type-field">Tipo de cadastro{selected ? "" : " *"}<select name="clientType" defaultValue={selected?.clientType ?? prefill?.clientType ?? ""} required={!selected}><option value="" disabled={!selected}>{selected ? "Não informado" : "Selecione..."}</option><option value="new">Cliente novo (fechando / veio do tráfego)</option><option value="existing">Cliente antigo da Karrer</option></select></label>
         {!selected && prefill?.name && <p className="client-prefill-note">Dados pré-preenchidos do lead "<strong>{prefill.name}</strong>". Confira antes de salvar. Se este lead já estiver cadastrado (mesmo telefone/CPF), o sistema vai alertar em vez de duplicar.</p>}
       </FormSection>
@@ -4610,7 +4594,7 @@ function ClientsPage({ contacts, googleDrive, canManageDrive, initialSelectedId 
         <ClientOriginField defaultOrigin={selected?.origin ?? ""} defaultReferrerName={selected?.referrerName ?? ""} />
       </FormSection>
       <FormSection icon={<MapPin size={17} />} title="Endereço" subtitle="Usado para documentos e correspondência.">
-        <div className="form-grid address"><Field label="CEP" name="postalCode" defaultValue={selected?.postalCode ?? ""} inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" maxLength={9} onInput={(event) => { if (event.currentTarget.value.replace(/\D/g, "").length === 8 && event.currentTarget.form) void lookupCep(event.currentTarget.form, event.currentTarget); }} onBlur={fillAddress} /><Field label="Logradouro, bairro e número" name="addressLine" defaultValue={selected?.addressLine ?? ""} autoComplete="street-address" onChange={scheduleStreetLookup} /><Field label="Cidade" name="city" defaultValue={selected?.city ?? ""} autoComplete="address-level2" onChange={scheduleStreetLookup} /><Field label="UF" name="state" defaultValue={selected?.state ?? ""} autoComplete="address-level1" maxLength={2} onChange={scheduleStreetLookup} /></div>
+        <div className="form-grid address"><Field label="CEP" name="postalCode" validate={validarCep} defaultValue={selected?.postalCode ?? ""} inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" maxLength={9} onInput={(event) => { if (event.currentTarget.value.replace(/\D/g, "").length === 8 && event.currentTarget.form) void lookupCep(event.currentTarget.form, event.currentTarget); }} onBlur={fillAddress} /><Field label="Logradouro, bairro e número" name="addressLine" defaultValue={selected?.addressLine ?? ""} autoComplete="street-address" onChange={scheduleStreetLookup} /><Field label="Cidade" name="city" defaultValue={selected?.city ?? ""} autoComplete="address-level2" onChange={scheduleStreetLookup} /><Field label="UF" name="state" defaultValue={selected?.state ?? ""} autoComplete="address-level1" maxLength={2} onChange={scheduleStreetLookup} /></div>
         {cepStatus && <small className="cep-status" aria-live="polite">{cepStatus}</small>}
         <small className="address-lookup-hint">Para buscar pela rua, informe também a cidade e a UF.</small>
       </FormSection>
@@ -5166,7 +5150,23 @@ function ClientTypeChoiceModal({ onClose, onChoose }: { onClose: () => void; onC
   </Modal>;
 }
 
-function Field(props: React.InputHTMLAttributes<HTMLInputElement> & { label: string }) { const { label, ...input } = props; return <label>{label}<input {...input} /></label>; }
+/**
+ * Campo da ficha. Com `validate`, confere o que foi digitado ao sair do campo e mostra o aviso
+ * embaixo dele — antes isso só aparecia depois de salvar, numa mensagem no topo da ficha.
+ * O aviso some assim que a pessoa começa a corrigir, para não ficar brigando com quem digita.
+ */
+function Field({ label, validate, onBlur, onInput, ...input }: React.InputHTMLAttributes<HTMLInputElement> & { label: string; validate?: (value: string) => string | null }) {
+  const [erro, setErro] = useState<string | null>(null);
+  return <label className={erro ? "field-invalid" : undefined}>{label}
+    <input
+      {...input}
+      aria-invalid={erro ? true : undefined}
+      onBlur={(event) => { if (validate) setErro(validate(event.currentTarget.value)); onBlur?.(event); }}
+      onInput={(event) => { if (erro) setErro(null); onInput?.(event); }}
+    />
+    {erro && <small className="field-error" role="alert">{erro}</small>}
+  </label>;
+}
 
 function ServiceAreaSection({ defaultArea, defaultDetails, defaultBank, defaultCcb, defaultClassification, defaultLeadStage }: { defaultArea: string; defaultDetails: Record<string, string>; defaultBank: string; defaultCcb: string; defaultClassification: Classification | null; defaultLeadStage: string }) {
   const initialArea = serviceAreaOptions.some((option) => option.value === defaultArea) ? defaultArea as ServiceAreaValue : "financial";

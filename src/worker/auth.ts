@@ -54,25 +54,29 @@ async function passwordHash(password: string, salt: Uint8Array, iterations = ITE
   return bytesToBase64(new Uint8Array(bits));
 }
 
-type UserRow = Omit<SessionUser, "permissions" | "avatarUrl" | "isOwner"> & {
-  isOwner?: number | null;
+// Linha do usuário como ela vem do D1. Todo campo é OBRIGATÓRIO de propósito: se uma coluna nova de
+// permissão for esquecida por quem monta este tipo, o tsc acusa na hora. Campo opcional já escondeu
+// duas vezes a MESMA falha no authStatus (isOwner em 6/12; api_hub_modules e as 3 páginas em 8/12).
+// O LEFT JOIN do authStatus pode trazer null em qualquer coluna: por isso `| null`, nunca opcional.
+type UserRow = Omit<SessionUser, "permissions" | "avatarUrl" | "isOwner" | "publicationsAll" | "apiHubModules"> & {
+  isOwner: number | null;
   avatarKey: string | null;
-  canChat: number;
-  canLeads: number;
-  canClients: number;
-  canPublications: number;
-  canSettings: number;
-  canAgenda: number;
-  canTasks: number;
-  canProcesses: number;
-  canLegal: number;
-  canAccessory: number;
-  canDrive: number;
-  canContracts?: number;
-  canControladoria?: number;
-  canAgents?: number;
-  canPublicationsAll?: number;
-  apiHubModules?: string | null;
+  canChat: number | null;
+  canLeads: number | null;
+  canClients: number | null;
+  canPublications: number | null;
+  canSettings: number | null;
+  canAgenda: number | null;
+  canTasks: number | null;
+  canProcesses: number | null;
+  canLegal: number | null;
+  canAccessory: number | null;
+  canDrive: number | null;
+  canContracts: number | null;
+  canControladoria: number | null;
+  canAgents: number | null;
+  canPublicationsAll: number | null;
+  apiHubModules: string | null;
 };
 
 function sessionUser(row: UserRow): SessionUser {
@@ -224,47 +228,12 @@ export async function authStatus(request: Request, env: AppEnv) {
     FROM (SELECT COUNT(*) AS userCount FROM users) account
     LEFT JOIN sessions s ON s.token_hash = ?1 AND s.expires_at > ?2
     LEFT JOIN users u ON u.id = s.user_id AND u.active = 1 AND u.email_verified = 1
-  `).bind(tokenHash, new Date().toISOString()).first<{
-    userCount: number;
-    id: string | null;
-    name: string | null;
-    email: string | null;
-    role: SessionUser["role"] | null;
-    avatarKey: string | null;
-    professionalRole: string | null;
-    canChat: number | null;
-    canLeads: number | null;
-    canClients: number | null;
-    canPublications: number | null;
-    canSettings: number | null;
-    canAgenda: number | null;
-    canTasks: number | null;
-    canProcesses: number | null;
-    canLegal: number | null;
-    canAccessory: number | null;
-    canDrive: number | null;
-    isOwner: number | null;
-  }>();
-  const current = row?.id ? sessionUser({
-    id: row.id,
-    name: row.name!,
-    email: row.email!,
-    role: row.role!,
-    avatarKey: row.avatarKey,
-    professionalRole: row.professionalRole,
-    canChat: row.canChat ?? 0,
-    canLeads: row.canLeads ?? 0,
-    canClients: row.canClients ?? 0,
-    canPublications: row.canPublications ?? 0,
-    canSettings: row.canSettings ?? 0,
-    canAgenda: row.canAgenda ?? 0,
-    canTasks: row.canTasks ?? 0,
-    canProcesses: row.canProcesses ?? 0,
-    canLegal: row.canLegal ?? 0,
-    canAccessory: row.canAccessory ?? 0,
-    canDrive: row.canDrive ?? 0,
-    isOwner: row.isOwner ?? 0,
-  }) : null;
+  `).bind(tokenHash, new Date().toISOString()).first<UserRow & { userCount: number }>();
+  // A linha do banco vai INTEIRA para o sessionUser, como em currentUser e loadSessionUserById.
+  // Nunca voltar a copiar campo por campo aqui: era assim que o authStatus buscava can_contracts,
+  // can_controladoria, can_agents, can_publications_all e api_hub_modules do D1 e os descartava,
+  // escondendo o API Hub, Contratos, Controladoria e Agentes de todo usuário que não é o Master.
+  const current = row?.id ? sessionUser(row) : null;
   const [maintenance, googleClientId, googleClientSecret, googleRefreshToken, googleServiceEmail, googlePrivateKey, googleFolderId] = await Promise.all([
     getMaintenanceState(env),
     getApiHubSecret(env, "GOOGLE_OAUTH_CLIENT_ID"),

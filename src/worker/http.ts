@@ -88,3 +88,22 @@ export function cleanText(value: unknown, maxLength: number, required = false): 
 export function routeMatch(pathname: string, pattern: RegExp): RegExpMatchArray | null {
   return pathname.match(pattern);
 }
+
+/**
+ * `bytes=0-15728639` e `bytes=1000-`: quem baixa arquivo grande costuma pedir por faixa,
+ * e sem isso não há retomada de download interrompido.
+ */
+export function parseByteRange(header: string | null, size: number): { offset: number; length: number } | null {
+  if (!header) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  if (!match[1]) {
+    const suffix = Math.min(Number(match[2]), size);
+    return suffix > 0 ? { offset: size - suffix, length: suffix } : null;
+  }
+  const offset = Number(match[1]);
+  if (offset >= size) return null;
+  const end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  if (end < offset) return null;
+  return { offset, length: end - offset + 1 };
+}

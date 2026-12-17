@@ -36,6 +36,8 @@ import {
   updateLeadStage,
   uploadMedia,
 } from "./repository";
+import { abortLargeUpload, finishLargeUpload, startLargeUpload, uploadLargePart } from "./large-upload";
+import { shareDownload, shareLandingPage, shortDownload, shortLandingPage } from "./share-link";
 import type { AppEnv } from "./types";
 import { handleZApiWebhook } from "./webhook";
 import { createUser, deleteUser, getUserAvatar, listChatAttendants, listLeadAttendants, listTeamMembers, listUsers, registerUser, resendInvite, sendPasswordReset, updateUserAccess } from "./settings";
@@ -127,8 +129,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   }
   // Mídia assinada pública: Z-API baixa documentos grandes do R2 via HMAC + expiração curta.
   const signedMedia = routeMatch(pathname, /^\/api\/media\/signed\/(.+)$/);
-  if (method === "GET" && signedMedia) {
-    return getSignedMedia(env, decodeURIComponent(signedMedia[1]), url);
+  if ((method === "GET" || method === "HEAD") && signedMedia) {
+    return getSignedMedia(env, decodeURIComponent(signedMedia[1]), url, request);
   }
 
   const accessoryIntake = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?$/);
@@ -950,6 +952,25 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     return sendMediaMessage(request, env, user, conversationMedia[1], ctx);
   }
 
+  // Arquivo grande: sobe em pedaços (a Cloudflare recusa requisição acima de 100 MB) e só então é entregue.
+  if (method === "POST" && pathname === "/api/uploads/large/start") {
+    requirePermission(user, "chat");
+    return startLargeUpload(request, env, user);
+  }
+  if (method === "PUT" && pathname === "/api/uploads/large/part") {
+    requirePermission(user, "chat");
+    return uploadLargePart(request, env, user, url);
+  }
+  if (method === "POST" && pathname === "/api/uploads/large/abort") {
+    requirePermission(user, "chat");
+    return abortLargeUpload(request, env, user);
+  }
+  const conversationLargeMedia = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/media\/large$/);
+  if (conversationLargeMedia && method === "POST") {
+    requirePermission(user, "chat");
+    return finishLargeUpload(request, env, user, conversationLargeMedia[1], ctx);
+  }
+
   const conversationShared = routeMatch(pathname, /^\/api\/conversations\/([^/]+)\/(location|contact)$/);
   if (conversationShared && method === "POST") {
     requirePermission(user, "chat");
@@ -1125,6 +1146,20 @@ export default {
       const pathname = new URL(request.url).pathname;
       const mcpResponse = await handleMcpRoute(request, env);
       if (mcpResponse) return mcpResponse;
+      // Página pública de download do arquivo grande (link enviado ao WhatsApp). Sem sessão, por desenho:
+      // quem recebe o cartão é o cliente, que não tem acesso ao sistema. O token assinado é a credencial.
+      const share = routeMatch(pathname, /^\/(?:arquivo|a)\/([^/]+)(\/baixar)?$/);
+      if (share && (request.method === "GET" || request.method === "HEAD")) {
+        const code = decodeURIComponent(share[1]);
+        const short = pathname.startsWith("/a/");
+        try {
+          if (share[2]) return short ? await shortDownload(env, code, request) : await shareDownload(env, code, request);
+          return short ? await shortLandingPage(env, code) : await shareLandingPage(env, code);
+        } catch (reason) {
+          const status = reason instanceof HttpError ? reason.status : 500;
+          return new Response("Arquivo indisponível.", { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+        }
+      }
       if ((request.method === "GET" || request.method === "HEAD") && !pathname.startsWith("/api/")) {
         const response = await env.ASSETS.fetch(request);
         // Arquivo de /assets/ que não existe (ex.: instante de um deploy) cai no fallback do app e voltaria como HTML com cache de 1 ano

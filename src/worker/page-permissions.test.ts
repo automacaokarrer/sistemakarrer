@@ -125,3 +125,52 @@ describe("Master acima do Mestre", () => {
     expect(listed.find((user) => user.id === "kar")).toMatchObject({ isOwner: false, permissions: { publications: false } });
   });
 });
+
+// Regressão de 11/12/2026: o authStatus buscava as colunas novas no D1 e as DESCARTAVA ao montar o
+// usuário à mão, escondendo API Hub, Contratos, Controladoria e Agentes de todo não-Master. Os testes
+// antigos não pegaram porque montavam o SessionUser direto, sem passar pelo /api/auth/status — que é
+// a ÚNICA fonte das permissões da tela. Este teste chama a rota de verdade.
+describe("/api/auth/status entrega as permissões completas à tela", () => {
+  it("devolve apiHubModules, Contratos, Controladoria, Agentes e cobertura de quem não é o Master", async () => {
+    const { sqlite, env } = setup();
+    const { authStatus, digest } = await import("./auth");
+    sqlite.prepare(`INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified, active, is_owner,
+      can_chat, can_leads, can_publications, can_contracts, can_controladoria, can_agents, can_publications_all, api_hub_modules)
+      VALUES ('rod', 'Rodrigo', 'r@t', 'h', 's', 'attendant', 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, '["conexoes","instancias"]')`).run();
+    const token = "token-do-rodrigo";
+    sqlite.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, 'rod', ?2)")
+      .run(await digest(token), new Date(Date.now() + 86_400_000).toISOString());
+
+    const status = await authStatus(new Request("https://crm.test/api/auth/status", { headers: { cookie: `karrer_session=${token}` } }), env);
+
+    expect(status.user).not.toBeNull();
+    // O que estava quebrado: estes cinco campos vinham vazios/falsos para qualquer não-Master.
+    expect(status.user!.apiHubModules).toEqual(["conexoes", "instancias"]);
+    expect(status.user!.permissions).toMatchObject({ contracts: true, controladoria: true, agents: true });
+    expect(status.user!.publicationsAll).toBe(true);
+    expect(status.user!.isOwner).toBe(false);
+  });
+
+  it("não inventa acesso: desligado no banco continua desligado, e sem módulo o API Hub fica sem nada", async () => {
+    const { sqlite, env } = setup();
+    const { authStatus, digest } = await import("./auth");
+    sqlite.prepare(`INSERT INTO users (id, name, email, password_hash, password_salt, role, email_verified, active, is_owner,
+      can_leads, can_contracts, can_controladoria, can_agents, can_publications_all, api_hub_modules)
+      VALUES ('ana', 'Ana', 'a@t', 'h', 's', 'attendant', 1, 1, 0, 1, 0, 0, 0, 0, '[]')`).run();
+    const token = "token-da-ana";
+    sqlite.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, 'ana', ?2)")
+      .run(await digest(token), new Date(Date.now() + 86_400_000).toISOString());
+
+    const status = await authStatus(new Request("https://crm.test/api/auth/status", { headers: { cookie: `karrer_session=${token}` } }), env);
+
+    expect(status.user!.apiHubModules).toEqual([]);
+    expect(status.user!.permissions).toMatchObject({ leads: true, contracts: false, controladoria: false, agents: false });
+    expect(status.user!.publicationsAll).toBe(false);
+  });
+
+  it("sem sessão válida não devolve usuário", async () => {
+    const { env } = setup();
+    const { authStatus } = await import("./auth");
+    expect((await authStatus(new Request("https://crm.test/api/auth/status"), env)).user).toBeNull();
+  });
+});

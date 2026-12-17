@@ -1,7 +1,7 @@
-import { HttpError, cleanText, json, normalizePhone, phoneVariants, readJson } from "./http";
+import { HttpError, cleanText, json, normalizePhone, parseByteRange, phoneVariants, readJson } from "./http";
 import type { AppEnv, SessionUser } from "./types";
 import { quoteSnapshot, type QuotedSnapshot } from "./zapi-incoming";
-import { fetchContactProfilePicture, sendContactCard, sendLocation, sendMedia, sendTextDetailed } from "./zapi";
+import { fetchContactProfilePicture, sendContactCard, sendLinkPreview, sendLocation, sendMedia, sendTextDetailed, type LinkPreviewMessage } from "./zapi";
 import { isZApiLid, normalizeZApiRecipient } from "./recipient-safety";
 import { INBOX_ROOM } from "./realtime";
 import { scheduleHumanConversationMemory, scheduleHumanConversationMemoryFlush } from "./luna-passive";
@@ -9,6 +9,7 @@ import { linkOrphanPartiesToContact, parseProcessTypeDetails, processTypeDetails
 import { parseServiceAreaDetails, serviceAreaDetailsJson, serviceAreaValue } from "./service-area";
 import { isEnabledZApiChannel } from "./zapi-channels";
 import { DEFAULT_CHANNEL_REF, ensureConversationChannel, resolveConversationChannel } from "./conversation-channels";
+import { createShareLink, formatBytes, PROVIDER_DOCUMENT_LIMIT_BYTES, sharePreviewImage } from "./share-link";
 
 type Classification = "hot" | "warm" | "cold";
 export type ServiceStatus = "new" | "in_progress" | "waiting_customer" | "resolved";
@@ -591,6 +592,10 @@ function sendMediaForInstance(env: AppEnv, phone: string, kind: "image" | "audio
   return instanceRef === "env-default" ? sendMedia(env, phone, kind, dataUrl, fileName, caption) : sendMedia(env, phone, kind, dataUrl, fileName, caption, instanceRef);
 }
 
+function sendLinkForInstance(env: AppEnv, phone: string, link: LinkPreviewMessage, instanceRef: string) {
+  return instanceRef === "env-default" ? sendLinkPreview(env, phone, link) : sendLinkPreview(env, phone, link, instanceRef);
+}
+
 export async function sendMessage(request: Request, env: AppEnv, user: SessionUser, conversationId: string,
   ctx?: ExecutionContext): Promise<Response> {
   const input = await readJson<{ body?: unknown; dedupeKey?: unknown; replyToMessageId?: unknown }>(request);
@@ -658,24 +663,76 @@ function base64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-export async function sendMediaMessage(request: Request, env: AppEnv, user: SessionUser, conversationId: string,
-  ctx?: ExecutionContext): Promise<Response> {
-  const form = await request.formData();
-  const file = form.get("file");
-  const kind = form.get("kind");
-  if (!(file instanceof File) || !file.size) throw new HttpError("Selecione um arquivo válido.", 422);
-  if (kind !== "image" && kind !== "audio" && kind !== "document" && kind !== "video") throw new HttpError("Tipo de arquivo inválido.", 422);
-  // Limites alinhados ao WhatsApp (teto da plataforma): imagem/áudio 16 MB; documento 95 MB.
-  const MEDIA_LIMITS = { image: 16 * 1024 * 1024, audio: 16 * 1024 * 1024, document: 95 * 1024 * 1024, video: 64 * 1024 * 1024 } as const;
+export type MediaKind = "image" | "audio" | "document" | "video";
+
+/**
+ * Tetos por tipo. Imagem, áudio e vídeo seguem o que o WhatsApp aceita como mídia.
+ * Documento segue o teto do aplicativo do WhatsApp (2 GB) e NÃO o antigo teto de 95 MB:
+ * acima de ~80 MB o arquivo sobe em partes (`large-upload.ts`), porque a Cloudflare corta
+ * requisição acima de 100 MB e o Worker só tem 128 MB de RAM. Quem recusa acima de 100 MB,
+ * se recusar, é a Z-API — e aí o erro dela chega ao usuário com o texto original.
+ */
+export const MEDIA_LIMITS = {
+  image: 16 * 1024 * 1024,
+  audio: 16 * 1024 * 1024,
+  document: 2 * 1024 * 1024 * 1024,
+  video: 64 * 1024 * 1024,
+} as const;
+
+/** Acima disso o envio TEM de ser em partes: um POST único não cabe no limite de corpo da Cloudflare. */
+export const SINGLE_REQUEST_MEDIA_BYTES = 80 * 1024 * 1024;
+
+export function mediaKindLabel(kind: MediaKind): string {
+  return kind === "document" ? "documentos" : kind === "video" ? "vídeos" : kind === "image" ? "imagens" : "áudios";
+}
+
+export function assertMediaKind(value: unknown): MediaKind {
+  if (value !== "image" && value !== "audio" && value !== "document" && value !== "video") throw new HttpError("Tipo de arquivo inválido.", 422);
+  return value;
+}
+
+export function assertMediaSize(kind: MediaKind, size: number): void {
+  if (!Number.isFinite(size) || size <= 0) throw new HttpError("Selecione um arquivo válido.", 422);
   const limitBytes = MEDIA_LIMITS[kind];
-  if (file.size > limitBytes) throw new HttpError(`O arquivo tem ${(file.size / 1024 / 1024).toFixed(1)} MB. O limite para ${kind === "document" ? "documentos" : kind === "video" ? "vídeos" : kind === "image" ? "imagens" : "áudios"} é ${limitBytes / 1024 / 1024} MB.`, 413);
-  if (kind === "image" && !["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new HttpError("Use uma imagem JPG, PNG ou WebP.", 422);
-  if (kind === "audio" && !file.type.startsWith("audio/")) throw new HttpError("Formato de áudio inválido.", 422);
-  if (kind === "video" && !["video/mp4", "video/quicktime", "video/3gpp"].includes(file.type)) throw new HttpError("Use um vídeo MP4, MOV ou 3GP.", 422);
-  const safeName = (file.name || `${kind}.bin`).replace(/[^a-zA-Z0-9._-]/g, "_");
-  const caption = cleanText(form.get("caption"), 2_000);
-  const durationValue = Number(form.get("duration") ?? 0);
-  const duration = kind === "audio" && Number.isFinite(durationValue) ? Math.max(0, Math.min(Math.round(durationValue), 3_600)) : null;
+  if (size > limitBytes) {
+    throw new HttpError(`O arquivo tem ${(size / 1024 / 1024).toFixed(1)} MB. O limite para ${mediaKindLabel(kind)} é ${Math.round(limitBytes / 1024 / 1024)} MB.`, 413);
+  }
+}
+
+export function assertMediaType(kind: MediaKind, mime: string): void {
+  if (kind === "image" && !["image/jpeg", "image/png", "image/webp"].includes(mime)) throw new HttpError("Use uma imagem JPG, PNG ou WebP.", 422);
+  if (kind === "audio" && !mime.startsWith("audio/")) throw new HttpError("Formato de áudio inválido.", 422);
+  if (kind === "video" && !["video/mp4", "video/quicktime", "video/3gpp"].includes(mime)) throw new HttpError("Use um vídeo MP4, MOV ou 3GP.", 422);
+}
+
+export function safeMediaName(name: unknown, kind: MediaKind): string {
+  const raw = typeof name === "string" && name.trim() ? name.trim() : `${kind}.bin`;
+  return raw.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 200) || `${kind}.bin`;
+}
+
+export interface StoredMediaDelivery {
+  kind: MediaKind;
+  /** Objeto já gravado no R2 (upload único ou upload em partes). */
+  mediaKey: string;
+  fileName: string;
+  mime: string;
+  size: number;
+  caption: string | null;
+  duration: number | null;
+  dedupeKey: string;
+  /** Identidade do conteúdo para a trava anti-duplicidade. */
+  contentHash: string;
+  /** Só o fluxo pequeno manda o conteúdo embutido; o grande sempre vai por URL assinada. */
+  inlineDataUrl?: string | null;
+}
+
+/**
+ * Grava a mensagem e entrega o arquivo à Z-API. Vale para os dois caminhos de upload,
+ * para que envio pequeno e envio em partes não divirjam em status, dedupe, auditoria ou memória.
+ */
+export async function deliverStoredMedia(env: AppEnv, user: SessionUser, conversationId: string,
+  input: StoredMediaDelivery, ctx?: ExecutionContext): Promise<Response> {
+  const { kind, mediaKey, fileName, mime, size, caption, duration } = input;
   const channel = await resolveConversationChannel(env, conversationId);
   const conversation = await env.DB.prepare("SELECT phone FROM contacts WHERE id = ?1")
     .bind(channel.contactId).first<{ phone: string }>();
@@ -684,17 +741,14 @@ export async function sendMediaMessage(request: Request, env: AppEnv, user: Sess
 
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
-  const key = dedupeKey(form.get("dedupeKey"));
-  const buffer = await file.arrayBuffer();
-  const hash = await requestHash([conversationId, String(kind), safeName, caption ?? "", String(file.size), file.type, await bufferHash(buffer)]);
+  const key = input.dedupeKey;
+  const hash = await requestHash([conversationId, kind, fileName, caption ?? "", String(size), mime, input.contentHash]);
   const reservation = await reserveSend(env, key, hash);
   if (reservation.replay) return json({ message: reservation.replay });
-  const mediaKey = `uploads/${createdAt.slice(0, 10)}/${id}-${safeName}`;
-  await env.MEDIA.put(mediaKey, buffer, { httpMetadata: { contentType: file.type || "application/octet-stream" }, customMetadata: { uploadedBy: user.id } });
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO messages (id, conversation_id, channel_id, sender_user_id, direction, type, body, media_key, file_name, mime, size, duration, status, zapi_instance_ref, created_at)
       VALUES (?1, ?2, ?3, ?4, 'outbound', ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'sending', ?12, ?13)`)
-      .bind(id, channel.conversationId, channel.channelId, user.id, kind, caption, mediaKey, safeName, file.type || "application/octet-stream", file.size, duration, channel.instanceRef, createdAt),
+      .bind(id, channel.conversationId, channel.channelId, user.id, kind, caption, mediaKey, fileName, mime, size, duration, channel.instanceRef, createdAt),
     env.DB.prepare("UPDATE conversation_channels SET last_message_at = ?1, service_status = CASE WHEN service_status IN ('new', 'resolved') THEN 'in_progress' ELSE service_status END, updated_at = ?1 WHERE id = ?2").bind(createdAt, channel.channelId),
   ]);
   await updateSendDedupe(env, key, { status: "pending", messageId: id });
@@ -702,33 +756,87 @@ export async function sendMediaMessage(request: Request, env: AppEnv, user: Sess
   let providerId: string | null = null;
   let recipientPhone: string | null = null;
   let failure: string | null = null;
+  // Acima do teto de documento do WhatsApp o anexo é recusado pela Z-API ("Size limit 100mb").
+  // Nesse caso o arquivo vai como LINK COM PRÉ-VISUALIZAÇÃO: o cliente toca no cartão e baixa inteiro.
+  const asLink = kind === "document" && size > PROVIDER_DOCUMENT_LIMIT_BYTES;
+  let share: { url: string; expiresAt: string } | null = null;
   try {
-    // Para arquivos pequenos (≤5 MB), seguimos com data URL base64 (compatibilidade com fluxo original).
-    // Acima disso, a conversão base64 cresce ~33% e pode estourar os 128 MB de RAM do Worker, então
-    // enviamos ao Z-API uma URL assinada apontando para o próprio R2 — a Z-API baixa o arquivo direto.
-    const useSignedUrl = file.size > 5 * 1024 * 1024;
-    const mediaPayload = useSignedUrl
-      ? await signMediaUrl(env, mediaKey, 3600)
-      : `data:${file.type || "application/octet-stream"};base64,${base64(buffer)}`;
-    providerId = await sendMediaForInstance(env, conversation.phone, kind, mediaPayload, safeName, caption, channel.instanceRef);
+    if (asLink) {
+      const link = await createShareLink(env, { mediaKey, fileName, mime, size, conversationId, messageId: id, createdBy: user.id });
+      const url = link.url;
+      share = { url, expiresAt: link.expiresAt };
+      const readableSize = formatBytes(size);
+      // A doc da Z-API exige o mesmo endereço repetido NO FINAL do texto, senão a prévia não é garantida.
+      // Texto mantido exatamente como o responsável aprovou em 14/12: muda só o tamanho do endereço.
+      const text = `${caption ? `${caption}\n\n` : ""}📎 ${fileName} (${readableSize})\nO arquivo é grande demais para o WhatsApp, então segue para download:\n${url}`;
+      providerId = await sendLinkForInstance(env, conversation.phone, {
+        message: text,
+        image: sharePreviewImage(env),
+        linkUrl: url,
+        title: fileName,
+        linkDescription: `Documento · ${readableSize} · toque para baixar`,
+        linkType: "LARGE",
+      }, channel.instanceRef);
+    } else {
+      // Arquivo pequeno segue embutido em base64 (fluxo original). Acima disso a Z-API recebe uma URL
+      // assinada do nosso R2 e baixa o arquivo sozinha — é o que permite arquivo grande sem estourar a RAM.
+      // 6 h de validade porque baixar centenas de MB pode demorar e o link não pode morrer no meio.
+      const mediaPayload = input.inlineDataUrl ?? await signMediaUrl(env, mediaKey, 21_600);
+      providerId = await sendMediaForInstance(env, conversation.phone, kind, mediaPayload, fileName, caption, channel.instanceRef);
+    }
     recipientPhone = normalizeZApiRecipient(conversation.phone);
   } catch (reason) {
     status = "failed";
     failure = reason instanceof Error ? reason.message : "Falha no envio";
   }
-  await env.DB.prepare("UPDATE messages SET status = ?1, zapi_message_id = ?2, recipient_phone = ?3, error_message = ?4 WHERE id = ?5").bind(status, providerId, recipientPhone, failure, id).run();
+  // Envio grande que falhou deixaria centenas de MB guardados sem servir para nada: o chat não oferece
+  // reenvio, quem tentar de novo anexa o arquivo outra vez. Então o objeto sai junto com a falha.
+  if (status === "failed" && size > SINGLE_REQUEST_MEDIA_BYTES) {
+    await env.MEDIA.delete(mediaKey).catch(() => undefined);
+  }
+  await env.DB.prepare("UPDATE messages SET status = ?1, zapi_message_id = ?2, recipient_phone = ?3, error_message = ?4, payload_json = ?5 WHERE id = ?6")
+    .bind(status, providerId, recipientPhone, failure, share && status !== "failed" ? JSON.stringify({ share }) : null, id).run();
   await updateSendDedupe(env, key, { status: failure && failure.includes("prazo") ? "uncertain" : status === "failed" ? "failed" : "done",
     messageId: id, providerMessageId: providerId, recipientPhone,
     errorCode: failure ? sendFailureCode(new HttpError(failure, failure.includes("prazo") ? 504 : 502)) : null });
-  const message: MessageRow = { id, conversationId, direction: "outbound", type: kind, body: caption, mediaKey, fileName: safeName, duration, status, createdAt,
+  const message: MessageRow = { id, conversationId, direction: "outbound", type: kind, body: caption, mediaKey, fileName, duration, status, createdAt,
     editedAt: null, deletedAt: null, recipientMismatch: false, senderUserId: user.id, senderName: user.name,
+    payload: share && status !== "failed" ? { share } : null,
     canEdit: false, canDelete: status === "sent" && Boolean(providerId && recipientPhone) && !isZApiLid(recipientPhone) };
   await env.CHAT_ROOMS.getByName(conversationId).broadcast({ type: "message.new", message });
   await env.CHAT_ROOMS.getByName(INBOX_ROOM).broadcast({ type: "conversation.updated", conversationId });
-  await audit(env, user, "message.send", "conversation", conversationId, { messageId: id, type: kind, status });
+  await audit(env, user, "message.send", "conversation", conversationId, { messageId: id, type: kind, status, size });
   if (status !== "failed") scheduleHumanConversationMemory(env, ctx, { id, conversationId, direction: "outbound", type: kind,
-    body: caption, mediaKey, fileName: safeName, mime: file.type || "application/octet-stream", createdAt });
+    body: caption, mediaKey, fileName, mime, createdAt });
   return json(status === "failed" ? { message, error: failure ?? "Falha no envio." } : { message }, { status: status === "failed" ? 502 : 201 });
+}
+
+export async function sendMediaMessage(request: Request, env: AppEnv, user: SessionUser, conversationId: string,
+  ctx?: ExecutionContext): Promise<Response> {
+  const form = await request.formData();
+  const file = form.get("file");
+  if (!(file instanceof File) || !file.size) throw new HttpError("Selecione um arquivo válido.", 422);
+  const kind = assertMediaKind(form.get("kind"));
+  // Este caminho é o POST único: além do teto do tipo, o arquivo precisa caber numa requisição só.
+  assertMediaSize(kind, file.size);
+  if (file.size > SINGLE_REQUEST_MEDIA_BYTES) {
+    throw new HttpError("Arquivo grande demais para envio em uma requisição. Use o envio em partes.", 413);
+  }
+  assertMediaType(kind, file.type);
+  const safeName = safeMediaName(file.name, kind);
+  const caption = cleanText(form.get("caption"), 2_000);
+  const durationValue = Number(form.get("duration") ?? 0);
+  const duration = kind === "audio" && Number.isFinite(durationValue) ? Math.max(0, Math.min(Math.round(durationValue), 3_600)) : null;
+  const key = dedupeKey(form.get("dedupeKey"));
+  const mime = file.type || "application/octet-stream";
+  const buffer = await file.arrayBuffer();
+  const mediaKey = `uploads/${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID()}-${safeName}`;
+  await env.MEDIA.put(mediaKey, buffer, { httpMetadata: { contentType: mime }, customMetadata: { uploadedBy: user.id } });
+  return deliverStoredMedia(env, user, conversationId, {
+    kind, mediaKey, fileName: safeName, mime, size: file.size, caption, duration, dedupeKey: key,
+    contentHash: await bufferHash(buffer),
+    inlineDataUrl: file.size > 5 * 1024 * 1024 ? null : `data:${mime};base64,${base64(buffer)}`,
+  }, ctx);
 }
 
 function brazilianDigits(value: unknown): string {
@@ -829,7 +937,8 @@ export async function quickStartContact(request: Request, env: AppEnv, user: Ses
   const created = !existing;
   if (!existing) {
     contactId = crypto.randomUUID();
-    await env.DB.prepare("INSERT INTO contacts (id, phone, name) VALUES (?1, ?2, ?3)").bind(contactId, digits, name).run();
+    // Nome digitado por alguém da equipe ao iniciar a conversa: vale mais que o nome do WhatsApp.
+    await env.DB.prepare("INSERT INTO contacts (id, phone, name, name_source) VALUES (?1, ?2, ?3, 'team')").bind(contactId, digits, name).run();
   }
   let parent = await env.DB.prepare("SELECT id FROM conversations WHERE contact_id = ?1 ORDER BY created_at, id LIMIT 1").bind(contactId).first<{ id: string }>();
   if (!parent) {
@@ -944,13 +1053,29 @@ export async function updateLeadStage(request: Request, env: AppEnv, user: Sessi
 }
 
 // Quem só tem a permissão de leads vê nome/telefone/tipo, mas não os dados pessoais sensíveis do cadastro.
-const SENSITIVE_CONTACT_FIELDS = ["cpf", "rg", "rgIssuer", "birthDate", "email", "email2", "addressLine", "city", "state", "postalCode", "bank", "ccb", "referrerName"] as const;
+const SENSITIVE_CONTACT_FIELDS = ["cpf", "rg", "rgIssuer", "birthDate", "email", "email2", "instagram", "addressLine", "city", "state", "postalCode", "bank", "ccb", "referrerName"] as const;
+
+/**
+ * Instagram do cliente: aceita o que a pessoa tiver à mão — `@fulano`, `fulano`, o endereço completo
+ * do perfil com ou sem `www`, e com parâmetros colados no fim (o que o aplicativo copia). Guarda
+ * sempre no mesmo formato `@perfil`, para a ficha não virar uma mistura de formatos.
+ * Campo opcional: vazio é vazio, não é erro.
+ */
+export function contactInstagram(value: unknown): string | null {
+  const raw = cleanText(value, 200);
+  if (!raw) return null;
+  const profile = raw
+    .replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/^instagram\.com\//i, "")
+    .replace(/^@/, "").split(/[/?#]/)[0].trim();
+  if (!/^[A-Za-z0-9._]{1,30}$/.test(profile)) throw new HttpError("Informe um perfil válido do Instagram (ex.: @karrersilva).", 422);
+  return `@${profile}`;
+}
 
 /** Etapa do lead exibida no cartão do cliente: a do canal de atendimento (a que o chat e as etiquetas alteram), preferindo a mais avançada/recente; cai na ficha antiga. */
 const CONTACT_LEAD_STAGE_SQL = `COALESCE((SELECT cc.stage FROM conversation_channels cc WHERE cc.contact_id = contacts.id ORDER BY (cc.stage <> 'Primeiro contato') DESC, cc.updated_at DESC LIMIT 1), (SELECT stage FROM conversations WHERE contact_id = contacts.id))`;
 
 export async function listContacts(env: AppEnv, includeSensitive = true): Promise<Response> {
-  const result = await env.DB.prepare(`SELECT id, phone, phone2, name, cpf, rg, rg_issuer AS rgIssuer, birth_date AS birthDate, email, email2,
+  const result = await env.DB.prepare(`SELECT id, phone, phone2, name, cpf, rg, rg_issuer AS rgIssuer, birth_date AS birthDate, email, email2, instagram,
     origin, referrer_name AS referrerName, address_line AS addressLine, city, state, postal_code AS postalCode, bank, ccb,
     service_area AS serviceArea, service_area_details_json AS serviceAreaDetailsJson, profile_complete AS profileComplete,
     process_type AS processType, process_type_details_json AS processTypeDetailsJson, is_group AS isGroup, client_type AS clientType,
@@ -996,10 +1121,23 @@ export function contactInput(input: Record<string, unknown>, editing = false, cu
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError("E-mail inválido.", 422);
   const email2 = cleanText(input.email2, 180);
   if (email2 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email2)) throw new HttpError("Segundo e-mail inválido.", 422);
+  const instagram = contactInstagram(input.instagram);
   const birthDate = cleanText(input.birthDate, 20);
   if (birthDate && (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || Number.isNaN(Date.parse(birthDate)))) throw new HttpError("Data de nascimento inválida.", 422);
+  // Data no futuro ou idade impossível quase sempre é erro de digitação (ano trocado).
+  if (birthDate) {
+    const nascimento = Date.parse(`${birthDate}T12:00:00Z`);
+    if (nascimento > Date.now()) throw new HttpError("Data de nascimento no futuro.", 422);
+    if (nascimento < Date.parse("1900-01-01T12:00:00Z")) throw new HttpError("Data de nascimento muito antiga. Confira o ano.", 422);
+  }
   const state = cleanText(input.state, 2);
   if (state && !/^[a-zA-Z]{2}$/.test(state)) throw new HttpError("UF inválida.", 422);
+  const postalCode = cleanText(input.postalCode, 12);
+  if (postalCode && postalCode.replace(/\D/g, "").length !== 8) throw new HttpError("CEP inválido. Use 8 dígitos.", 422);
+  const rg = cleanText(input.rg, 40);
+  // RG não tem formato nacional único: aceitamos números e letras com separadores, mas barramos texto solto.
+  if (rg && !/^[0-9A-Za-z][0-9A-Za-z.\-/ ]{2,}$/.test(rg)) throw new HttpError("RG inválido. Use números e letras, com ponto, barra ou hífen.", 422);
+  if (name && name.replace(/[^\p{L}]/gu, "").length < 2) throw new HttpError("Informe o nome do cliente.", 422);
   const selectedLeadStage = input.leadStage ? leadStage(input.leadStage) : null;
   const origin = input.origin === "instagram" || input.origin === "traffic" || input.origin === "referral" ? input.origin : null;
   const referrerName = origin === "referral" ? cleanText(input.referrerName, 120) : null;
@@ -1009,9 +1147,9 @@ export function contactInput(input: Record<string, unknown>, editing = false, cu
   if (rawClientType !== undefined && rawClientType !== null && rawClientType !== "" && rawClientType !== "new" && rawClientType !== "existing") throw new HttpError("Tipo de cliente inválido.", 422);
   const clientType: "new" | "existing" | null = rawClientType === "new" || rawClientType === "existing" ? rawClientType : null;
   return {
-    clientType, name, phone, phone2, origin, referrerName, cpf: cpf || null, rg: cleanText(input.rg, 40), rgIssuer: cleanText(input.rgIssuer, 40), birthDate, email, email2,
+    clientType, name, phone, phone2, origin, referrerName, cpf: cpf || null, rg, rgIssuer: cleanText(input.rgIssuer, 40), birthDate, email, email2, instagram,
     addressLine: cleanText(input.addressLine, 240), city: cleanText(input.city, 100), state: state?.toUpperCase() ?? null,
-    postalCode: cleanText(input.postalCode, 12), bank: cleanText(input.bank, 120), ccb: cleanText(input.ccb, 80),
+    postalCode, bank: cleanText(input.bank, 120), ccb: cleanText(input.ccb, 80),
     serviceArea, serviceAreaDetailsJson: serviceAreaDetailsJson(input.serviceAreaDetails),
     processType: processTypeValue(input.processType), processTypeDetailsJson: processTypeDetailsJson(input.processTypeDetails),
     classification: classification(input.classification ?? "warm"), leadStage: selectedLeadStage, profileComplete: Boolean(name && cpf),
@@ -1019,7 +1157,7 @@ export function contactInput(input: Record<string, unknown>, editing = false, cu
 }
 
 export async function getContact(env: AppEnv, contactId: string): Promise<Response> {
-  const row = await env.DB.prepare(`SELECT id, phone, phone2, name, cpf, rg, rg_issuer AS rgIssuer, birth_date AS birthDate, email, email2,
+  const row = await env.DB.prepare(`SELECT id, phone, phone2, name, cpf, rg, rg_issuer AS rgIssuer, birth_date AS birthDate, email, email2, instagram,
     origin, referrer_name AS referrerName, address_line AS addressLine, city, state, postal_code AS postalCode, bank, ccb,
     service_area AS serviceArea, service_area_details_json AS serviceAreaDetailsJson, profile_complete AS profileComplete,
     process_type AS processType, process_type_details_json AS processTypeDetailsJson, is_group AS isGroup, client_type AS clientType, created_at AS createdAt,
@@ -1042,9 +1180,9 @@ export async function createContact(request: Request, env: AppEnv, user: Session
   const duplicate = await env.DB.prepare(`SELECT id FROM contacts WHERE cpf = ?1 OR phone IN (${placeholders}) LIMIT 1`).bind(data.cpf, ...variants).first();
   if (duplicate) throw new HttpError("WhatsApp ou CPF já cadastrado.", 409);
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO contacts (id, phone, phone2, name, origin, referrer_name, cpf, rg, rg_issuer, birth_date, email, email2, address_line, city, state, postal_code, bank, ccb, service_area, service_area_details_json, process_type, process_type_details_json, profile_complete, client_type)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, 1, ?23)`)
-      .bind(id, data.phone, data.phone2, data.name, data.origin, data.referrerName, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.email2, data.addressLine, data.city, data.state, data.postalCode, data.bank, data.ccb, data.serviceArea, data.serviceAreaDetailsJson, data.processType, data.processTypeDetailsJson, data.clientType),
+    env.DB.prepare(`INSERT INTO contacts (id, phone, phone2, name, origin, referrer_name, cpf, rg, rg_issuer, birth_date, email, email2, instagram, address_line, city, state, postal_code, bank, ccb, service_area, service_area_details_json, process_type, process_type_details_json, profile_complete, client_type, name_source)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, 1, ?24, 'team')`)
+      .bind(id, data.phone, data.phone2, data.name, data.origin, data.referrerName, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.email2, data.instagram, data.addressLine, data.city, data.state, data.postalCode, data.bank, data.ccb, data.serviceArea, data.serviceAreaDetailsJson, data.processType, data.processTypeDetailsJson, data.clientType),
     env.DB.prepare("INSERT INTO conversations (id, contact_id, assignee_id, stage, classification, classification_source, score) VALUES (?1, ?2, ?3, COALESCE(?4, 'Primeiro contato'), ?5, 'manual', ?6)")
       .bind(conversationId, id, user.id, data.leadStage, data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25),
   ]);
@@ -1066,11 +1204,11 @@ export async function updateContact(request: Request, env: AppEnv, user: Session
   const updatedAt = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare(`UPDATE contacts SET phone = ?1, phone2 = ?2, name = ?3, origin = ?4, referrer_name = ?5, cpf = ?6, rg = ?7, rg_issuer = ?8, birth_date = ?9, email = ?10, email2 = ?11,
-      address_line = ?12, city = ?13, state = ?14, postal_code = ?15, bank = ?16, ccb = ?17, service_area = ?18, service_area_details_json = ?19, process_type = ?20, process_type_details_json = ?21, profile_complete = ?22, updated_at = ?23, client_type = COALESCE(?25, client_type),
+      address_line = ?12, city = ?13, state = ?14, postal_code = ?15, bank = ?16, ccb = ?17, service_area = ?18, service_area_details_json = ?19, process_type = ?20, process_type_details_json = ?21, profile_complete = ?22, updated_at = ?23, client_type = COALESCE(?25, client_type), instagram = ?26, name_source = 'team',
       avatar_key = CASE WHEN phone <> ?1 THEN NULL ELSE avatar_key END,
       avatar_checked_at = CASE WHEN phone <> ?1 THEN NULL ELSE avatar_checked_at END WHERE id = ?24`)
       .bind(data.phone, data.phone2, data.name, data.origin, data.referrerName, data.cpf, data.rg, data.rgIssuer, data.birthDate, data.email, data.email2, data.addressLine,
-        data.city, data.state, data.postalCode, data.bank, data.ccb, data.serviceArea, data.serviceAreaDetailsJson, data.processType, data.processTypeDetailsJson, data.profileComplete ? 1 : 0, updatedAt, contactId, data.clientType),
+        data.city, data.state, data.postalCode, data.bank, data.ccb, data.serviceArea, data.serviceAreaDetailsJson, data.processType, data.processTypeDetailsJson, data.profileComplete ? 1 : 0, updatedAt, contactId, data.clientType, data.instagram),
     env.DB.prepare(`UPDATE conversations SET stage = COALESCE(?1, stage), classification = ?2, classification_source = 'manual', score = ?3, updated_at = ?4 WHERE contact_id = ?5`)
       .bind(data.leadStage, data.classification, data.classification === "hot" ? 75 : data.classification === "warm" ? 50 : 25, updatedAt, contactId),
     env.DB.prepare(`UPDATE conversation_channels SET stage = COALESCE(?1, stage), classification = ?2, classification_source = 'manual', score = ?3, updated_at = ?4 WHERE contact_id = ?5`)
@@ -1185,7 +1323,7 @@ export async function signMediaUrl(env: AppEnv, key: string, ttlSeconds = 3600):
   return `${base}/api/media/signed/${encodeURIComponent(key)}?exp=${exp}&sig=${hexEncode(signature)}`;
 }
 
-export async function getSignedMedia(env: AppEnv, key: string, url: URL): Promise<Response> {
+export async function getSignedMedia(env: AppEnv, key: string, url: URL, request?: Request): Promise<Response> {
   const exp = Number(url.searchParams.get("exp"));
   const sig = url.searchParams.get("sig");
   if (!Number.isFinite(exp) || !sig || !/^[0-9a-f]+$/.test(sig)) throw new HttpError("Assinatura inválida.", 401);
@@ -1194,12 +1332,33 @@ export async function getSignedMedia(env: AppEnv, key: string, url: URL): Promis
   const payload = `${key}|${exp}`;
   const valid = await crypto.subtle.verify("HMAC", hmacKey, hexDecode(sig), new TextEncoder().encode(payload));
   if (!valid) throw new HttpError("Assinatura inválida.", 401);
-  const object = await env.MEDIA.get(key);
+  const head = await env.MEDIA.head(key);
+  if (!head) throw new HttpError("Arquivo não encontrado.", 404);
+  if (request?.method === "HEAD") {
+    // Alguns baixadores conferem tamanho e suporte a faixa antes de puxar o arquivo.
+    const probe = new Headers();
+    head.writeHttpMetadata(probe);
+    probe.set("ETag", head.httpEtag);
+    probe.set("Accept-Ranges", "bytes");
+    probe.set("Content-Length", String(head.size));
+    probe.set("X-Content-Type-Options", "nosniff");
+    return new Response(null, { headers: probe });
+  }
+  const range = parseByteRange(request?.headers.get("range") ?? null, head.size);
+  const object = await env.MEDIA.get(key, range ? { range } : undefined);
   if (!object) throw new HttpError("Arquivo não encontrado.", 404);
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set("ETag", object.httpEtag);
   headers.set("Cache-Control", "public, max-age=300, immutable");
   headers.set("X-Content-Type-Options", "nosniff");
+  // Sem isto o baixador não sabe que pode pedir por faixa, e arquivo grande vira um download só, sem retomada.
+  headers.set("Accept-Ranges", "bytes");
+  if (range) {
+    headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${head.size}`);
+    headers.set("Content-Length", String(range.length));
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers.set("Content-Length", String(head.size));
   return new Response(object.body, { headers });
 }

@@ -32,6 +32,12 @@ interface ZApiPhoneLookup {
 }
 
 const ZAPI_REQUEST_TIMEOUT_MS = 15_000;
+/**
+ * Envio de arquivo tem prazo próprio: a Z-API baixa o arquivo da URL que mandamos antes de responder,
+ * e baixar centenas de MB não cabe em 15 s. Com o prazo curto, arquivo grande virava "não respondeu
+ * dentro do prazo" mesmo quando o envio tinha dado certo do outro lado.
+ */
+const ZAPI_MEDIA_TIMEOUT_MS = 180_000;
 
 type ZApiLogOutcome = "accepted" | "provider_rejected" | "timeout" | "network_error";
 
@@ -47,10 +53,11 @@ async function recordZApiDelivery(env: AppEnv, operation: string, httpStatus: nu
   }
 }
 
-async function fetchZApi(env: AppEnv, operation: string, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+async function fetchZApi(env: AppEnv, operation: string, input: RequestInfo | URL, init?: RequestInit,
+  timeoutMs = ZAPI_REQUEST_TIMEOUT_MS): Promise<Response> {
   const startedAt = Date.now();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), ZAPI_REQUEST_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(input, { ...init, signal: controller.signal });
     await recordZApiDelivery(env, operation, response.status, response.ok ? "accepted" : "provider_rejected",
@@ -65,6 +72,25 @@ async function fetchZApi(env: AppEnv, operation: string, input: RequestInfo | UR
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Texto curto do erro devolvido pela Z-API, sem derrubar o envio se o corpo vier vazio ou não for JSON. */
+async function providerRejection(response: Response): Promise<string | null> {
+  const text = await response.text().catch(() => "");
+  if (!text.trim()) return `HTTP ${response.status}`;
+  try {
+    const payload: unknown = JSON.parse(text);
+    if (payload && typeof payload === "object") {
+      const record = payload as Record<string, unknown>;
+      for (const field of ["error", "message", "value", "description"]) {
+        const value = record[field];
+        if (typeof value === "string" && value.trim()) return `${value.trim().slice(0, 240)} (HTTP ${response.status})`;
+      }
+    }
+  } catch {
+    // corpo não-JSON: usa o texto cru abaixo
+  }
+  return `${text.trim().slice(0, 240)} (HTTP ${response.status})`;
 }
 
 function providerMessageId(value: unknown): string | null {
@@ -192,8 +218,58 @@ export async function sendMedia(env: AppEnv, phone: string, kind: "image" | "aud
     method: "POST",
     headers: { "Client-Token": credentials.clientToken, "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  }, ZAPI_MEDIA_TIMEOUT_MS);
+  if (!response.ok) {
+    // O motivo da recusa vem junto: sem ele, "a Z-API recusou" não distingue arquivo grande demais
+    // de link inacessível, de número bloqueado ou de instância desconectada.
+    const reason = await providerRejection(response);
+    throw new HttpError(`A Z-API recusou o envio do arquivo.${reason ? ` Motivo: ${reason}` : ""}`, 502);
+  }
+  const result: unknown = await response.json().catch(() => null);
+  return providerMessageId(result);
+}
+
+export interface LinkPreviewMessage {
+  /** Texto da mensagem. A doc da Z-API exige que ele TERMINE com o mesmo endereço de `linkUrl`. */
+  message: string;
+  /** Endereço público da imagem do cartão: a doc do send-link só admite link, não base64. */
+  image: string;
+  linkUrl: string;
+  title: string;
+  linkDescription: string;
+  /** Tamanho do cartão: SMALL (padrão da Z-API), MEDIUM ou LARGE. */
+  linkType?: "SMALL" | "MEDIUM" | "LARGE";
+}
+
+/**
+ * Envia um link com pré-visualização (cartão com título, descrição e imagem).
+ * Usado quando o arquivo passa do teto de documento do WhatsApp: em vez do anexo recusado,
+ * o destinatário recebe o cartão e baixa o arquivo inteiro pela página do escritório.
+ */
+export async function sendLinkPreview(env: AppEnv, phone: string, link: LinkPreviewMessage, instanceRef = "env-default"): Promise<string | null> {
+  const credentials = await zApiCredentials(env, instanceRef);
+  if (!credentials) {
+    if (env.ENVIRONMENT === "development") return `local-${crypto.randomUUID()}`;
+    throw new HttpError("Integração Z-API ainda não configurada.", 503);
+  }
+  const baseUrl = `https://api.z-api.io/instances/${encodeURIComponent(credentials.instanceId)}/token/${encodeURIComponent(credentials.instanceToken)}`;
+  const response = await fetchZApi(env, "send_link", `${baseUrl}/send-link`, {
+    method: "POST",
+    headers: { "Client-Token": credentials.clientToken, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      phone: normalizeZApiRecipient(phone),
+      message: link.message,
+      image: link.image,
+      linkUrl: link.linkUrl,
+      title: link.title,
+      linkDescription: link.linkDescription,
+      ...(link.linkType ? { linkType: link.linkType } : {}),
+    }),
   });
-  if (!response.ok) throw new HttpError("A Z-API recusou o envio do arquivo.", 502);
+  if (!response.ok) {
+    const reason = await providerRejection(response);
+    throw new HttpError(`A Z-API recusou o envio do link.${reason ? ` Motivo: ${reason}` : ""}`, 502);
+  }
   const result: unknown = await response.json().catch(() => null);
   return providerMessageId(result);
 }
