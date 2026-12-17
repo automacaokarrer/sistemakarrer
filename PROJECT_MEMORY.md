@@ -1,3 +1,25 @@
+## 17/12/2026 — ESTUDO parte 2 (nada implementado): dá para antecipar prazo usando o PRÓPRIO DJEN?
+
+Pergunta do responsável: a publicação do DJEN já não diz quando a sentença saiu, antes de a intimação sair? Dá para extrair e sugerir na Controladoria? Resposta medida: **extrair a data da sentença do texto não serve, MAS o DJEN já manda aviso de ato FUTURO, e esse serve muito bem.**
+
+O que NÃO funciona (verificado):
+- O texto publicado **é** a própria sentença/decisão; não traz "proferida em tal dia". Conferidos 4 textos reais de 16/12.
+- Nas intimações do tipo "Referente ao evento X (DD/MM/AAAA)" a data do ato vem no texto: em 413 intimações, o ato ocorreu em média **4,74 dias** antes da disponibilização (236 em 1 dia, 148 entre 2 e 7, 29 acima de 7, máx 112). Mas essa data chega JUNTO com a intimação — antecipação zero.
+- A intimação da outra parte não sai antes: duas consultas ao vivo no DJEN (processos 0002303-90.2026.8.04.5400 e 0449580-40.2023.8.04.0001) mostram as intimações das duas partes **no mesmo dia**.
+
+**O que FUNCIONA — aviso de pauta de julgamento.** O DJEN manda "INCLUÍDO EM PAUTA PARA SESSÃO VIRTUAL DE <data> ATÉ <data>", e esse aviso chega muito antes:
+- **71 avisos, em 37 processos, com média de 37 dias de antecedência** (máximo 102); **65 dos 71 chegaram antes da sessão**.
+- Depois da sessão, a intimação seguinte do mesmo processo leva em média **20,8 dias** (medido em 21 dos 45 casos cuja sessão já passou).
+- Somando: cerca de **58 dias** de aviso prévio de que vai sair decisão e, atrás dela, prazo.
+
+Outros sinais prospectivos já presentes na base: 14 intimações dizem "conclusos para sentença/julgamento" e 30 tratam de audiência designada. Das 333 que dizem "com prazo de", **326 dão o prazo em dias** ("5 dias úteis") e só **5** trazem data-limite explícita — ou seja, a ideia de ler a data-limite pronta do texto rende pouco (número corrigido: uma primeira contagem com LIKE frouxo deu 279 e estava errada).
+
+Ressalva de amostra: a base de intimações começa em **12/10/2026** (860 intimações, ~2 meses). Os números acima são desse período, não de um ano.
+
+Desenho possível para a Controladoria (NÃO implementado, aguardando decisão): cartão "vai ser julgado" — processo pautado para sessão em <data>, com contagem regressiva; passada a sessão, vira "julgado em <data>, aguardando intimação do acórdão (média de 21 dias)". Tudo como PREVISÃO, nunca prazo: o prazo continua nascendo da intimação. Usa só dado que já entra no sistema — nenhuma integração nova, nenhum custo, diferente do DataJud (reprovado no estudo da parte 1) e das APIs comerciais.
+
+Limite honesto: cobre principalmente julgamento colegiado em segundo grau (37 processos em 2 meses). Sentença de primeiro grau continua sem aviso prévio; o único sinal é "conclusos para sentença" (14 casos) e sem data.
+
 ## 17/12/2026 — ESTUDO (nada implementado): dá para saber o prazo ANTES da intimação chegar?
 
 Pergunta do responsável: o advogado só fica sabendo do prazo quando é intimado; o juiz julga antes. Dá para ver o ato antes da intimação e levar isso para a Controladoria? Orientação expressa dele: **"não é para implementar nada ainda, a gente está verificando possibilidades"**. Só consultas de leitura em produção (`wrangler d1 execute --remote`), nenhuma alteração.
