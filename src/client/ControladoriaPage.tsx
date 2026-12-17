@@ -53,6 +53,8 @@ interface AgendaItem {
   tribunal: string | null; orgao: string | null;
   avisadoEm: string | null; diasAteOAto: number; diasDeAviso: number | null;
   publicationId: string;
+  uf: string | null; estado: string | null; mesmoFusoDeManaus: boolean | null;
+  dataManaus: string | null; horaManaus: string | null; mudouDeDia: boolean;
 }
 interface Filters { q: string; tribunal: string; tipo: string; desfecho: string }
 
@@ -332,9 +334,18 @@ function AgendaBlock({ data, loading }: { data: Overview["agenda"]; loading: boo
           <div className="controladoria-agenda-quando">
             <strong>{longDate(item.data)}{item.dataFim ? ` a ${shortLabel(item.dataFim)}` : ""}{item.hora ? ` às ${item.hora}` : ""}</strong>
             <span>{item.diasAteOAto === 0 ? "é hoje" : item.diasAteOAto === 1 ? "falta 1 dia" : `faltam ${item.diasAteOAto} dias`}</span>
+            {item.hora && item.horaManaus && <em className="controladoria-agenda-fuso">
+              {item.hora} em {item.estado ?? "outro estado"} · <b>{item.horaManaus} em Manaus</b>{item.mudouDeDia && item.dataManaus ? ` (${shortLabel(item.dataManaus)})` : ""}
+            </em>}
+            {item.hora && !item.horaManaus && item.mesmoFusoDeManaus === null && <em className="controladoria-agenda-fuso conferir">
+              horário do tribunal — conferir o fuso
+            </em>}
           </div>
           <div className="controladoria-agenda-oque">
-            <span className="controladoria-agenda-tipo">{item.tipo === "julgamento" ? "Julgamento" : `Audiência${item.especie ? ` de ${item.especie}` : ""}`}</span>
+            <span className="controladoria-agenda-tipo">
+              {item.tipo === "julgamento" ? "Julgamento" : `Audiência${item.especie ? ` de ${item.especie}` : ""}`}
+              {item.uf && item.uf !== "AM" && <b className="controladoria-agenda-uf" title={`Ato fora do Amazonas — ${item.estado}`}>fora do estado · {item.uf}</b>}
+            </span>
             <strong>{item.cliente ?? item.codigo ?? "Processo sem cliente identificado"}</strong>
             <small>{[item.codigo, item.cnj, item.orgao].filter(Boolean).join(" · ")}</small>
           </div>

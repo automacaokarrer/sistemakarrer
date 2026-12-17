@@ -1,3 +1,26 @@
+## 17/12/2026 — PUBLICADO: fuso horário na agenda da Controladoria (o escritório é em Manaus)
+
+**Versão no ar: `36918265-b174-4b9a-a46c-5a6e1d0a3d11`.** Sem migration. Pedido do responsável: "nós estamos em Manaus... você tem que analisar se a audiência é em Manaus ou se é fora do estado... deixar claro a data exata e o horário exato com base do que vai ser lá no estado e o que vai ser aqui em Manaus".
+
+**O risco era real e já estava na base.** A hora publicada numa intimação é a hora LOCAL do tribunal. Sem conversão, a equipe leria "09:40" e se programaria para 09:40 de Manaus numa audiência que, na Paraíba, acontece às 08:40 daqui — uma hora de atraso.
+
+Novo módulo puro `src/worker/court-timezone.ts`:
+- Fuso por estado usando nomes IANA (`America/Manaus`, `America/Sao_Paulo`, `America/Rio_Branco`…), nunca offset fixo no código: as regras vêm do próprio sistema.
+- Estado deduzido da sigla (`TJxx`), dos TRTs de fuso único (TRT11 = AM+RR, ambos UTC-4) e, para a Justiça Federal, do nome do órgão ("Seção Judiciária do Amazonas", "SJAM"). Tribunais superiores → Brasília.
+- **TRT14 fica propositalmente de fora**: cobre Rondônia (UTC-4) e Acre (UTC-5), não dá para afirmar. Nesses casos a tela mostra só o horário publicado com "conferir o fuso" — sem inventar.
+- `mesmoFusoDeManaus` compara a HORA, não o nome do fuso: Porto Velho e Manaus são fusos diferentes com o mesmo relógio (teste pegou esse erro na primeira versão).
+- Conversão em duas passadas e com `try/catch`: se o ambiente não conhecer o fuso, não converte em vez de errar.
+
+Registrado de propósito no código: o extremo oeste do Amazonas é **UTC-5** (`America/Eirunepe`), e a divisa definida em lei é uma linha de Tabatinga (AM) a Porto Acre (AC), não uma lista de municípios — por isso não há palpite de comarca. **Conferido na base: nenhuma intimação veio dessas comarcas.** Se aparecer, cai no caso "fuso não identificado".
+
+Na tela: quando o ato é fora do Amazonas, aparece a etiqueta **"fora do estado · UF"**; quando o relógio difere, aparece **"09:40 em Paraíba · 08:40 em Manaus"**, e a data de Manaus junto se a conversão mudar o dia (audiência de madrugada).
+
+**Casos reais em produção, conferidos na tela:** audiência do TJPB em 25/01/2027 às 09:40 → **08:40 em Manaus**; TJPI em 15/02/2027 às 11:30 → **10:30**; TJPB em 19/02 às 10:20 → **09:20**. E os que NÃO levam conversão, só a marca de fora do estado: TJRO (Rondônia, mesmo relógio) e TRT11 (Amazonas).
+
+Validação: **8 testes** do módulo de fuso (inclusive Acre atrasado, virada de dia, ausência de horário de verão em janeiro e julho, TRT14 indefinido) e **4 testes novos** na agenda (fora do estado converte, mesmo fuso não converte, Manaus não converte, fuso incerto não inventa). Suíte: **762 testes passando**. Conferido na tela real, logado como o responsável — `Intl` com fuso funciona no runtime da Cloudflare, que era o risco técnico.
+
+Rollback: `wrangler rollback 8ad098f0-e80e-4917-902f-815dc7765121`.
+
 ## 17/12/2026 — PUBLICADO: Controladoria mostra "O que o tribunal já marcou"
 
 **Versão no ar: `8ad098f0-e80e-4917-902f-815dc7765121`.** Sem migration nova. Autorizado pelo responsável ("siga sem quebrar nada").

@@ -1,6 +1,7 @@
 import { HttpError, json, readJson } from "./http";
 import { counterpartyOf, summarizeParties } from "./djen-structured";
 import { loadDatajudView, refreshDatajudBatch } from "./datajud";
+import { courtZone, toManaus } from "./court-timezone";
 import { holidaysFromDate } from "./holidays";
 import { addCountedDays, isBusinessDay, manausDate, nextBusinessDay, scopeWhere } from "./publications";
 import { buildInsights, type InsightInput } from "./publication-insights";
@@ -343,6 +344,9 @@ export interface CourtAgendaItem {
   tribunal: string | null; orgao: string | null;
   avisadoEm: string | null; diasAteOAto: number; diasDeAviso: number | null;
   publicationId: string;
+  /** Onde o ato acontece e como a hora publicada fica no relógio de Manaus. */
+  uf: string | null; estado: string | null; mesmoFusoDeManaus: boolean | null;
+  dataManaus: string | null; horaManaus: string | null; mudouDeDia: boolean;
 }
 
 const DAY = 86_400_000;
@@ -381,6 +385,9 @@ export async function loadCourtAgenda(env: AppEnv, user: SessionUser, today: str
       const current = byAct.get(key);
       // o mesmo ato vem numa intimação por parte: fica a que avisou primeiro
       if (current && (current.avisadoEm ?? "9999") <= (row.avisadoEm ?? "9999")) continue;
+      // O horário publicado é o do tribunal. Se ele não estiver no fuso de Manaus, converte para o relógio daqui.
+      const zone = courtZone(row.tribunal, row.orgao);
+      const emManaus = zone && entry.hora && !zone.mesmoFusoDeManaus ? toManaus(entry.data, entry.hora, zone.zone) : null;
       byAct.set(key, {
         ...entry,
         cnj: row.cnj, codigo: row.codigo, processId: row.processId, cliente: row.cliente,
@@ -388,6 +395,8 @@ export async function loadCourtAgenda(env: AppEnv, user: SessionUser, today: str
         diasAteOAto: daysBetween(today, entry.data),
         diasDeAviso: row.avisadoEm ? daysBetween(row.avisadoEm, entry.data) : null,
         publicationId: row.publicationId,
+        uf: zone?.uf ?? null, estado: zone?.estado ?? null, mesmoFusoDeManaus: zone ? zone.mesmoFusoDeManaus : null,
+        dataManaus: emManaus?.data ?? null, horaManaus: emManaus?.hora ?? null, mudouDeDia: emManaus?.mudouDeDia ?? false,
       });
     }
   }
