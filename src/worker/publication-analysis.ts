@@ -4,7 +4,8 @@ import { decodeHtmlEntities } from "./intimacao-analysis";
 import type { AppEnv } from "./types";
 
 /** Sobe quando as regras de extração mudam: o backfill reprocessa as linhas de versão anterior. */
-export const ANALYZER_VERSION = 1;
+/** 2: passou a ler também a pauta de sessão presencial/videoconferência (dia único), além da sessão virtual. */
+export const ANALYZER_VERSION = 2;
 
 export interface AnalysisInput {
   text: string;

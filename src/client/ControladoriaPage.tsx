@@ -43,6 +43,16 @@ interface Overview {
   chegadas: { dia: string; hoje: boolean; total: number; itens: Arrival[]; dias?: Array<{ dia: string; total: number }> };
   filtros: { tribunais: string[]; tipos: string[] };
   regras: { sugeridasNaoValidadas: number };
+  agenda?: { total: number; itens: AgendaItem[] };
+}
+/** Ato que o tribunal já marcou (julgamento ou audiência), lido do texto da intimação. É previsão, não prazo. */
+interface AgendaItem {
+  tipo: "julgamento" | "audiência";
+  data: string; dataFim: string | null; hora: string | null; especie: string | null;
+  cnj: string | null; codigo: string | null; processId: string | null; cliente: string | null;
+  tribunal: string | null; orgao: string | null;
+  avisadoEm: string | null; diasAteOAto: number; diasDeAviso: number | null;
+  publicationId: string;
 }
 interface Filters { q: string; tribunal: string; tipo: string; desfecho: string }
 
@@ -240,6 +250,8 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
       <Kpi label="Audiências · 7 dias" value={kpis?.audiencias7d} hint="data informada no texto" />
     </div>
 
+    <AgendaBlock data={overview?.agenda} loading={loading && !overview} />
+
     <ResponsiblesBlock people={overview?.responsaveis ?? []} loading={loading && !overview} today={overview?.today ?? ""} onText={setTextItem} />
     <ArrivalsBlock data={overview?.chegadas} loading={loading && !overview} creating={creating} today={overview?.today ?? ""} canResend={canRunHistory} onDay={setArrivalDay} onText={(item) => setTextItem(item as Item)} onCreate={openCreate} onUndo={(id) => void undoTask(id)} onOpenPublications={onOpenPublications} />
 
@@ -286,6 +298,57 @@ export function ControladoriaPage({ onOpenPublications, onOpenProcess, canRunHis
     {andamentoItem && <AndamentoModal item={andamentoItem} onClose={() => setAndamentoItem(null)} />}
     {redistributionItem && <RedistributionModal item={redistributionItem} onClose={() => setRedistributionItem(null)} onSent={() => { setRedistributionItem(null); setNotice({ message: "Pedido enviado à equipe no chat interno.", tone: "success" }); }} />}
   </section>;
+}
+
+const AGENDA_PAGE = 8;
+const longDate = (day: string): string => { const [year, month, date] = day.split("-"); return `${date} de ${MONTHS[Number(month) - 1]} de ${year}`; };
+
+/**
+ * "O que o tribunal já marcou": julgamento e audiência com data definida, lidos do texto das intimações.
+ * É PREVISÃO de ato — o prazo continua nascendo da intimação do resultado. Serve para o advogado se preparar antes.
+ */
+function AgendaBlock({ data, loading }: { data: Overview["agenda"]; loading: boolean }) {
+  const [aberto, setAberto] = useState(false);
+  const itens = data?.itens ?? [];
+  const julgamentos = itens.filter((item) => item.tipo === "julgamento").length;
+  const audiencias = itens.length - julgamentos;
+  const visiveis = aberto ? itens : itens.slice(0, AGENDA_PAGE);
+  if (loading) return <div className="card controladoria-block controladoria-agenda"><header className="controladoria-block-head"><div><h2>O que o tribunal já marcou</h2><small>Carregando…</small></div></header></div>;
+  if (!itens.length) return null;
+  return <div className="card controladoria-block controladoria-agenda">
+    <header className="controladoria-block-head">
+      <div>
+        <h2>O que o tribunal já marcou <b>{data?.total ?? itens.length}</b></h2>
+        <small>{julgamentos} {julgamentos === 1 ? "julgamento" : "julgamentos"} e {audiencias} {audiencias === 1 ? "audiência" : "audiências"} com data definida. É previsão do ato, não prazo: o prazo nasce da intimação do resultado.</small>
+      </div>
+    </header>
+    <ul className="controladoria-agenda-list">
+      {visiveis.map((item) => {
+        const urgente = item.diasAteOAto <= 7;
+        return <li key={`${item.publicationId}-${item.tipo}-${item.data}`} className={`controladoria-agenda-item${urgente ? " urgente" : ""}`}>
+          <div className={`controladoria-agenda-icone ${item.tipo === "julgamento" ? "julgamento" : "audiencia"}`} aria-hidden="true">
+            {item.tipo === "julgamento" ? <Gavel size={17} /> : <CalendarCheck size={17} />}
+          </div>
+          <div className="controladoria-agenda-quando">
+            <strong>{longDate(item.data)}{item.dataFim ? ` a ${shortLabel(item.dataFim)}` : ""}{item.hora ? ` às ${item.hora}` : ""}</strong>
+            <span>{item.diasAteOAto === 0 ? "é hoje" : item.diasAteOAto === 1 ? "falta 1 dia" : `faltam ${item.diasAteOAto} dias`}</span>
+          </div>
+          <div className="controladoria-agenda-oque">
+            <span className="controladoria-agenda-tipo">{item.tipo === "julgamento" ? "Julgamento" : `Audiência${item.especie ? ` de ${item.especie}` : ""}`}</span>
+            <strong>{item.cliente ?? item.codigo ?? "Processo sem cliente identificado"}</strong>
+            <small>{[item.codigo, item.cnj, item.orgao].filter(Boolean).join(" · ")}</small>
+          </div>
+          {item.avisadoEm && <div className="controladoria-agenda-aviso">
+            <span>avisado em {shortLabel(item.avisadoEm)}</span>
+            {item.diasDeAviso !== null && <small>{item.diasDeAviso} dias de antecedência</small>}
+          </div>}
+        </li>;
+      })}
+    </ul>
+    {itens.length > AGENDA_PAGE && <button type="button" className="outline controladoria-agenda-mais" onClick={() => setAberto(!aberto)}>
+      {aberto ? "Mostrar menos" : `Ver todos os ${itens.length}`}
+    </button>}
+  </div>;
 }
 
 function Kpi({ label, value, hint, tone }: { label: string; value: string | number | undefined; hint: string; tone?: "warn" | "danger" }) {

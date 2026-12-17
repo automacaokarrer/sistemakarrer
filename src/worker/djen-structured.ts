@@ -115,7 +115,12 @@ export function parseStub(text: string): StubInfo | null {
   let eventoEm: string | null = null;
   const tail = evento.match(/^(.*?)\s*\((\d{2}\/\d{2}\/\d{4})\)$/);
   if (tail) { evento = tail[1].trim(); eventoEm = brToIso(tail[2]); }
-  const session = evento.match(/SESS[ÃA]O VIRTUAL DE (\d{2}\/\d{2}\/\d{4})(?: \d{2}:\d{2})? AT[ÉE] (\d{2}\/\d{2}\/\d{4})/i);
+  // Duas formas de pauta no TJAM: a sessão virtual tem intervalo ("DE x ATÉ y") e a
+  // presencial/videoconferência tem um dia só ("DE x 09:00"). Sem a segunda, perdíamos ~10% dos
+  // avisos de julgamento — justamente os de maior antecedência.
+  const session = evento.match(/SESS[ÃA]O[A-Za-zÇÃÕÉÊÍÓÚçãõéêíóú/\s]*?DE (\d{2}\/\d{2}\/\d{4})(?:\s+\d{2}:\d{2})?(?:\s+AT[ÉE]\s+(\d{2}\/\d{2}\/\d{4}))?/i);
+  const sessionFrom = session ? brToIso(session[1]) ?? session[1] : null;
+  const sessionTo = session ? (session[2] ? brToIso(session[2]) ?? session[2] : sessionFrom) : null;
   return {
     cliente: match[1].trim(),
     dias: match[2] ? Number(match[2]) : null,
@@ -123,7 +128,7 @@ export function parseStub(text: string): StubInfo | null {
     prazoData: match[4] ? longDateToIso(match[4]) : null,
     evento,
     eventoEm,
-    sessaoVirtual: session ? { de: brToIso(session[1]) ?? session[1], ate: brToIso(session[2]) ?? session[2] } : null,
+    sessaoVirtual: sessionFrom && sessionTo ? { de: sessionFrom, ate: sessionTo } : null,
   };
 }
 

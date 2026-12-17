@@ -69,7 +69,10 @@ export function buildInsights(input: InsightInput, full = false): Insights {
   else if (a?.eventName && /^Para advogados/i.test(text.trim())) {
     const prazo = daysLabel(a);
     determination = `Movimentação do PJe: ${clean(a.eventName).toLowerCase().replace(/^./, (letter) => letter.toUpperCase())}${prazo ? ` — prazo ${prazo} informado pelo tribunal` : ""}.`;
-    if (a.sessionFrom && a.sessionTo) determination = `Processo incluído em julgamento eletrônico (sessão virtual de ${brDate(a.sessionFrom)} a ${brDate(a.sessionTo)}).`;
+    // Sessão presencial/videoconferência tem dia único; a virtual tem intervalo.
+    if (a.sessionFrom && a.sessionTo) determination = a.sessionTo === a.sessionFrom
+      ? `Processo incluído em pauta de julgamento (sessão em ${brDate(a.sessionFrom)}).`
+      : `Processo incluído em julgamento eletrônico (sessão virtual de ${brDate(a.sessionFrom)} a ${brDate(a.sessionTo)}).`;
   } else if (text.trim()) {
     const act = summarizeAct(text.slice(0, 60_000), input.cnj);
     determination = act.determination ? clean(act.determination) : null;
@@ -95,7 +98,11 @@ export function buildInsights(input: InsightInput, full = false): Insights {
         ? `Preparar a audiência${a.hearingKind ? ` de ${a.hearingKind}` : ""} de ${brDate(a.hearingOn)}${a.hearingTime ? ` às ${a.hearingTime}` : ""}: avisar o cliente e organizar documentos e testemunhas.`
         : "Confirmar no sistema do tribunal a data e a hora da audiência (o DJEN não informou) e avisar o cliente.";
       break;
-    case "ciencia": suggestedAction = a.sessionFrom ? `Acompanhar o julgamento na sessão virtual (${brDate(a.sessionFrom)} a ${brDate(a.sessionTo ?? a.sessionFrom)}) e registrar o resultado.` : "Ciência: sem providência obrigatória; registrar e acompanhar."; break;
+    case "ciencia": suggestedAction = a.sessionFrom
+      ? (a.sessionTo && a.sessionTo !== a.sessionFrom
+        ? `Acompanhar o julgamento na sessão virtual (${brDate(a.sessionFrom)} a ${brDate(a.sessionTo)}) e registrar o resultado.`
+        : `Acompanhar o julgamento na sessão de ${brDate(a.sessionFrom)} e registrar o resultado.`)
+      : "Ciência: sem providência obrigatória; registrar e acompanhar."; break;
     default: suggestedAction = null;
   }
 

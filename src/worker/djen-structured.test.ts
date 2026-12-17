@@ -70,6 +70,25 @@ describe("intimação curta do PJe", () => {
     expect(stub?.cliente).toBe("AMBAR ENERGIA AMAZONAS S.A.");
   });
 
+  it("extrai a pauta de sessão presencial/videoconferência, que tem dia único", () => {
+    // Texto real do TJAM: avisado em 30/11/2026 para julgar em 31/05/2027 — 182 dias de antecedência.
+    const stub = parseStub("Para advogados/curador/defensor de Cosme Ramos de Freitas - Referente ao evento INCLUSÃO EM PAUTA PARA JULGAMENTO DE MÉRITO PARA SESSÃO PRESENCIAL/VIDEOCONFERÊNCIA DE 31/05/2027 09:00 (24/11/2026).");
+    expect(stub?.sessaoVirtual).toEqual({ de: "2027-05-31", ate: "2027-05-31" });
+    expect(stub?.eventoEm).toBe("2026-11-24");
+    expect(stub?.cliente).toBe("Cosme Ramos de Freitas");
+  });
+
+  it("extrai a pauta presencial também na forma curta", () => {
+    const stub = parseStub("Para advogados/curador/defensor de DNA EMPREENDIMENTOS - Referente ao evento INCLUÍDO EM PAUTA PARA SESSÃO PRESENCIAL/VIDEOCONFERÊNCIA DE 04/02/2027 09:00 (12/12/2026).");
+    expect(stub?.sessaoVirtual).toEqual({ de: "2027-02-04", ate: "2027-02-04" });
+  });
+
+  it("não confunde evento sem pauta com sessão", () => {
+    const stub = parseStub("Para advogados/curador/defensor de FULANO com prazo de 5 dias úteis - Referente ao evento JUNTADA DE ATO ORDINATÓRIO (24/08/2026).");
+    expect(stub?.sessaoVirtual).toBeNull();
+    expect(stub?.dias).toBe(5);
+  });
+
   it("não inventa nada quando o texto não é desse formato", () => {
     expect(parseStub("DESPACHO Vistos. Intime-se a parte no prazo de 15 (quinze) dias.")).toBeNull();
     expect(parseStub("")).toBeNull();

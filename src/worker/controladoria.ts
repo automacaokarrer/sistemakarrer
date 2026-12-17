@@ -336,6 +336,65 @@ export function buildItems(rows: Row[], today: string, holidays: ReadonlySet<str
   return items;
 }
 
+export interface CourtAgendaItem {
+  tipo: "julgamento" | "audiência";
+  data: string; dataFim: string | null; hora: string | null; especie: string | null;
+  cnj: string | null; codigo: string | null; processId: string | null; cliente: string | null;
+  tribunal: string | null; orgao: string | null;
+  avisadoEm: string | null; diasAteOAto: number; diasDeAviso: number | null;
+  publicationId: string;
+}
+
+const DAY = 86_400_000;
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
+
+/**
+ * Agenda do tribunal: julgamento e audiência JÁ marcados, lidos do texto das intimações que o tribunal
+ * mandou com antecedência. É previsão de ATO, não prazo — o prazo continua nascendo da intimação do resultado.
+ * O mesmo ato chega em várias intimações (uma por parte): fica só uma, a do aviso mais antigo.
+ */
+export async function loadCourtAgenda(env: AppEnv, user: SessionUser, today: string): Promise<{ total: number; itens: CourtAgendaItem[] }> {
+  const values: Array<string | number> = [today, today];
+  const scope = scopeWhere(user, values);
+  const rows = await env.DB.prepare(`SELECT p.id AS publicationId, p.cnj_number AS cnj, p.tribunal, p.court_body AS orgao, p.available_on AS avisadoEm,
+      a.session_from AS sessionFrom, a.session_to AS sessionTo, a.hearing_on AS hearingOn, a.hearing_time AS hearingTime, a.hearing_kind AS hearingKind,
+      a.client_name AS cliente, lp.internal_code AS codigo, lp.id AS processId
+    FROM publication_analysis a
+    JOIN judicial_publications p ON p.id = a.publication_id
+    LEFT JOIN legal_processes lp ON lp.id = p.process_id
+    WHERE p.cancelled_at IS NULL AND p.processing_status <> 'cancelled'
+      AND (a.session_from >= ?1 OR a.hearing_on >= ?2) AND ${scope}
+    ORDER BY COALESCE(a.session_from, a.hearing_on) ASC LIMIT 200`)
+    .bind(...values).all<{
+      publicationId: string; cnj: string | null; tribunal: string | null; orgao: string | null; avisadoEm: string | null;
+      sessionFrom: string | null; sessionTo: string | null; hearingOn: string | null; hearingTime: string | null; hearingKind: string | null;
+      cliente: string | null; codigo: string | null; processId: string | null;
+    }>().catch(() => ({ results: [] }));
+
+  const byAct = new Map<string, CourtAgendaItem>();
+  for (const row of rows.results ?? []) {
+    const entries: Array<{ tipo: CourtAgendaItem["tipo"]; data: string; dataFim: string | null; hora: string | null; especie: string | null }> = [];
+    if (row.sessionFrom && row.sessionFrom >= today) entries.push({ tipo: "julgamento", data: row.sessionFrom, dataFim: row.sessionTo && row.sessionTo !== row.sessionFrom ? row.sessionTo : null, hora: null, especie: null });
+    if (row.hearingOn && row.hearingOn >= today) entries.push({ tipo: "audiência", data: row.hearingOn, dataFim: null, hora: row.hearingTime, especie: row.hearingKind });
+    for (const entry of entries) {
+      const key = `${row.cnj ?? row.publicationId}|${entry.tipo}|${entry.data}`;
+      const current = byAct.get(key);
+      // o mesmo ato vem numa intimação por parte: fica a que avisou primeiro
+      if (current && (current.avisadoEm ?? "9999") <= (row.avisadoEm ?? "9999")) continue;
+      byAct.set(key, {
+        ...entry,
+        cnj: row.cnj, codigo: row.codigo, processId: row.processId, cliente: row.cliente,
+        tribunal: row.tribunal, orgao: row.orgao, avisadoEm: row.avisadoEm,
+        diasAteOAto: daysBetween(today, entry.data),
+        diasDeAviso: row.avisadoEm ? daysBetween(row.avisadoEm, entry.data) : null,
+        publicationId: row.publicationId,
+      });
+    }
+  }
+  const itens = [...byAct.values()].sort((a, b) => a.data.localeCompare(b.data) || a.tipo.localeCompare(b.tipo));
+  return { total: itens.length, itens: itens.slice(0, 60) };
+}
+
 export async function controladoriaOverview(env: AppEnv, user: SessionUser, url: URL): Promise<Response> {
   const today = manausDate();
   const month = /^\d{4}-\d{2}$/.test(url.searchParams.get("month") ?? "") ? (url.searchParams.get("month") as string) : today.slice(0, 7);
@@ -444,8 +503,11 @@ export async function controladoriaOverview(env: AppEnv, user: SessionUser, url:
   await attachAndamento(env, [...dayItems, ...lostShown.slice(lostOffset, lostOffset + PAGE_SIZE)]);
   const tribunais = [...new Set(items.map((item) => item.tribunal).filter((value): value is string => Boolean(value)))].sort();
   const tipos = [...new Set(items.map((item) => item.tipo))].sort();
+  const agenda = await loadCourtAgenda(env, user, today);
+
   return json({
     today,
+    agenda,
     kpis: {
       intimacoesDoDia: Number(arrivals?.total ?? 0),
       venceHoje: openAll.filter((item) => item.dueOn === today).length,

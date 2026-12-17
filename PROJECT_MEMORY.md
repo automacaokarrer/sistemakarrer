@@ -1,3 +1,23 @@
+## 17/12/2026 — PUBLICADO: Controladoria mostra "O que o tribunal já marcou"
+
+**Versão no ar: `8ad098f0-e80e-4917-902f-815dc7765121`.** Sem migration nova. Autorizado pelo responsável ("siga sem quebrar nada").
+
+Duas entregas:
+
+**1. Extrator de pauta corrigido.** `src/worker/djen-structured.ts` só entendia `SESSÃO VIRTUAL DE <data> [hora] ATÉ <data>`. Agora entende também `SESSÃO PRESENCIAL/VIDEOCONFERÊNCIA DE <data> <hora>`, que tem **dia único** (nesse caso `session_to` = `session_from`). Eram ~10% dos avisos de julgamento, justamente os de maior antecedência — o de **182 dias** (sessão de 31/05/2027 avisada em 30/11/2026) estava nesse grupo. `ANALYZER_VERSION` subiu de 1 para 2, então o backfill que já roda no cron das :30 (150 por rodada) reprocessa as 860 intimações sozinho, em poucas rodadas — os números da agenda vão **crescer** nas próximas horas. Só o analisador escreve em `publication_analysis`, então reprocessar não apaga nada de ninguém. Textos ajustados em `publication-insights.ts` para não dizer "de 31/05 a 31/05" quando a sessão é de um dia só.
+
+**2. Bloco "O que o tribunal já marcou" na Controladoria.** Nova função `loadCourtAgenda` (`controladoria.ts`), incluída na resposta de `/api/controladoria/overview` como `agenda`. Lista julgamento e audiência FUTUROS lidos do texto das intimações, respeitando o escopo de quem está logado, com: data (e intervalo, quando sessão virtual), hora, quantos dias faltam, tipo, cliente, código do processo, CNJ, órgão, quando foi avisado e **quantos dias de antecedência**. O mesmo ato chega em várias intimações (uma por parte) e é reunido num item só, ficando o aviso mais antigo. Atos passados e intimações canceladas não entram.
+
+Em produção agora: **23 atos — 14 julgamentos e 9 audiências**. Exemplos conferidos na tela: julgamento em 25/01/2027 do KRR-2026-4A31F290 (Urban92) avisado com **88 dias**; audiência em 25/01/2027 às 09:40 avisada com 89 dias; julgamento em 01/02/2027 do BALAIO DE PELOS CLINICA VETERINARIA avisado com **102 dias**.
+
+Deixado explícito na própria tela, por decisão de desenho: "É previsão do ato, não prazo: o prazo nasce da intimação do resultado."
+
+Validação: **5 testes novos** em `controladoria-agenda.test.ts` (ordem e antecedência, intervalo da sessão virtual, ato passado ignorado, reunião do mesmo ato avisado a várias partes, cancelada fora, código do processo) e **3 testes novos** de extração de pauta em `djen-structured.test.ts`, com os textos reais do TJAM. Suíte: **126 arquivos, 754 testes, tudo passando**. Conferido na tela real, logado como o responsável.
+
+Rollback: `wrangler rollback 4d7127e3-5b84-4e5d-a0c5-f6e18b9013ce`. O bloco some sozinho quando não há ato futuro.
+
+**Pendente da lista de 3 passos:** a etiqueta de origem ("achada na varredura") na Central de Intimações — a intimação criada pela varredura entra sem nome de advogado e sem indicação de origem.
+
 ## 17/12/2026 — FASE 1 PUBLICADA e validada em produção; e o que a Controladoria já tem pronto
 
 **Versão no ar: `4d7127e3-5b84-4e5d-a0c5-f6e18b9013ce`. Migration 0114 aplicada em produção** (antes do deploy, de propósito: se o código subisse primeiro, a captura diária quebraria ao gravar numa coluna inexistente). Conferido depois da migration: 860 intimações intactas, todas com `found_by` nulo.
