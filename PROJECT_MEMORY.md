@@ -1,3 +1,48 @@
+## 17/12/2026 — AUDITORIA da peça gerada: qualidade, custo e onde vão os 8 minutos
+
+Responsável perguntou três coisas: se a peça ficou 100%, qual o custo de cada peça e como reduzir o tempo
+**sem baixar a qualidade e mantendo o Claude escrevendo a peça inteira**. Só leitura; nada foi alterado.
+
+**1) Qualidade — li as 21 seções inteiras (44.075 caracteres).**
+Estrutura completa e ADAPTADA, não copiada: o modelo `caminho-das-aguas-valdineia.md` tem preliminares do caso
+dele (erro na expedição de mandado, ilegitimidade do corréu, ausência do 2º promitente comprador, apensamento,
+denúncia) que NÃO foram copiadas; a peça trouxe as que cabem aqui (gratuidade e valor da causa). O tópico
+"inexistência de danos morais" do modelo também foi corretamente omitido, porque a inicial não pediu dano moral.
+Contas conferidas: 24 parcelas do plano original + 52 do refinanciamento = 76; 14 × R$ 1.959,39 + 1 × R$ 1.959,36
+= R$ 29.390,82 exatos; multa de 15% sobre R$ 34.577,44 = R$ 5.186,62. Fundamentos conferidos um a um
+(arts. 231 II, 239 §1º, 335 III, 100, 292 II, 293, 296, 373 §1º, 396 do CPC; Súmula 543 do STJ; art. 32-A da
+Lei 6.766/79). Os Temas 99 e 112 do STJ NÃO foram inventados: vêm da biblioteca de teses do escritório
+(14 ocorrências em `contestation-theses-seed.ts`).
+**Veredito: o texto está no padrão do escritório, mas a peça NÃO está pronta para protocolar sem o advogado.**
+Três pontos travam o protocolo: (a) tempestividade — os autos lidos param na mov. 20.0 e não há juntada do
+mandado cumprido, então a data do prazo precisa ser conferida no PROJUDI; (b) a entrada de R$ 2.100,00, que
+entra na base da proposta, não consta do relatório financeiro (o próprio agente marcou isso no ponto 4);
+(c) o tópico da SELIC pode estar desatualizado pela Lei 14.905/2024, que mudou os arts. 389 e 406 do CC —
+o próprio agente levantou. Ao todo são 19 pontos a conferir, e essa lista é mérito do agente, não defeito.
+
+**2) Custo medido por token (estimativa com números reais).**
+Entrada: 190.980 caracteres de texto dos 5 documentos (≈ 54,6 mil tokens) + 21 páginas sem texto enviadas como
+imagem (≈ 31,5 mil) + modelo e skill (≈ 22,9 mil) → contexto de pico ≈ 119 mil tokens. Saída: ≈ 12,6 mil tokens
+visíveis. Preços oficiais do Opus 5.5: US$ 4 por milhão na entrada, US$ 20 na saída, US$ 0,20 na leitura de cache.
+Resultado: **US$ 1,30 a 1,80 por peça (≈ R$ 7 a R$ 10)** se fosse cobrado por token.
+Só que HOJE não é cobrado assim: roda na assinatura do Claude do escritório. O custo real é a mensalidade
+dividida pelas peças do mês — e em dezembro saíram só 6 gerações de 150, então o custo por peça está caro por
+falta de volume, não por consumo. O número exato de tokens está na conta do Claude (Uso), não no nosso sistema.
+
+**3) Onde vão os 8 min 40 s (19:45:51 → 19:54:32 UTC, pelo audit_logs).**
+Leitura dos 148 páginas: 42 segundos. Redação: ~8 minutos. O gargalo é FÍSICO: são ~12,6 mil tokens visíveis mais
+o raciocínio, a ~27 tokens/s visíveis. Não é lentidão nossa nem do conector.
+Caminhos possíveis, sem tocar na qualidade e sem encurtar a peça:
+(a) **Modo rápido (fast mode) do Opus 5.5** — mesmo modelo, até 2,5× mais tokens por segundo, preço dobra
+(US$ 8/US$ 40 por milhão). Levaria de 8,7 min para ~3,5 min sem mudar uma vírgula do texto. Falta confirmar se
+a tarefa disparada aceita o ajuste.
+(b) **Escrever em paralelo** — dividir a peça em 3 ou 4 blocos escritos ao mesmo tempo e juntar no fim. Exige
+mudar `contestacao_salvar_peca`, que hoje é tudo de uma vez. Levaria a ~3 min.
+(a)+(b) juntos chegam aos 2 min 30 pedidos.
+NÃO recomendado: baixar o esforço de "Médio" para "Baixo" (mexe no raciocínio jurídico) e usar Sonnet
+(barato e rápido, mas é troca de qualidade).
+**Decisão pendente do responsável: qual caminho seguir. Nada implementado.**
+
 ## 17/12/2026 — TESTE REAL do agente de contestação: proposta de acordo saiu certa; tempo é o problema
 
 Responsável mandou gerar para testar ("clica em gerar precisamos testar tudo"). Geração disparada às 15:45 no caso "Teste 2" (Rafaela Brilhante × DNA). Cópia da peça anterior guardada antes de sobrescrever. Consumiu 1 das 150 gerações do mês (ficou 2/150).
