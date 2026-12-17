@@ -8,12 +8,13 @@ import { HttpError, json, readJson } from "./http";
 import { manausDate } from "./publications";
 import { audit } from "./repository";
 import { getApiHubSecret } from "./api-hub-secrets";
+import { loadPrices, usageStats } from "./generation-cost";
 import { sendText } from "./zapi";
 import type { AppEnv, SessionUser } from "./types";
 
 export type GenerationAgent = "inicial" | "contestacao";
 
-interface Billing { monthlyLimit: number; pixKey: string | null; pixHolder: string | null; defaultUnits: number; defaultAmountCents: number | null }
+interface Billing { monthlyLimit: number; pixKey: string | null; pixHolder: string | null; defaultUnits: number; defaultAmountCents: number | null; limitInicial: number | null; limitContestacao: number | null }
 interface OrderRow { id: string; status: "requested" | "awaiting_payment" | "paid" | "cancelled"; requestedBy: string | null; requestedByName: string | null; requestedAt: string; units: number | null; amountCents: number | null; quotedAt: string | null; paidAt: string | null; notes: string | null }
 
 export const QUOTA_PREFIX = "LIMITE DE GERAÇÕES";
@@ -21,8 +22,10 @@ export const QUOTA_PREFIX = "LIMITE DE GERAÇÕES";
 export function currentPeriod(date: Date = new Date()): string { return manausDate(date).slice(0, 7); }
 
 async function billing(env: AppEnv): Promise<Billing> {
-  const row = await env.DB.prepare("SELECT monthly_limit AS monthlyLimit, pix_key AS pixKey, pix_holder AS pixHolder, default_units AS defaultUnits, default_amount_cents AS defaultAmountCents FROM generation_billing WHERE id = 1").first<Billing>();
-  return row ?? { monthlyLimit: 150, pixKey: null, pixHolder: null, defaultUnits: 30, defaultAmountCents: null };
+  const row = await env.DB.prepare(`SELECT monthly_limit AS monthlyLimit, pix_key AS pixKey, pix_holder AS pixHolder, default_units AS defaultUnits,
+      default_amount_cents AS defaultAmountCents, monthly_limit_inicial AS limitInicial, monthly_limit_contestacao AS limitContestacao
+    FROM generation_billing WHERE id = 1`).first<Billing>();
+  return row ?? { monthlyLimit: 150, pixKey: null, pixHolder: null, defaultUnits: 30, defaultAmountCents: null, limitInicial: null, limitContestacao: null };
 }
 
 const ORDER_SELECT = `SELECT o.id, o.status, o.requested_by AS requestedBy, u.name AS requestedByName, o.requested_at AS requestedAt, o.units, o.amount_cents AS amountCents, o.quoted_at AS quotedAt, o.paid_at AS paidAt, o.notes
@@ -43,9 +46,18 @@ export async function quotaStatus(env: AppEnv, includePix = true) {
   const creditBalance = Math.max(0, Number(granted?.n ?? 0) - Number(spent?.n ?? 0));
   const monthlyRemaining = Math.max(0, settings.monthlyLimit - usedMonthly);
   const remaining = monthlyRemaining + creditBalance;
+  // Limite próprio do agente (quando o administrador definiu um): a Inicial e a Contestação custam diferente.
+  const perAgentRows = await env.DB.prepare("SELECT agent, COUNT(*) AS n FROM generation_usage WHERE period = ?1 GROUP BY agent").bind(period).all<{ agent: string; n: number }>();
+  const usedByAgent = (name: GenerationAgent): number => Number((perAgentRows.results ?? []).find((row) => row.agent === name)?.n ?? 0);
+  const agents = (["inicial", "contestacao"] as const).map((name) => {
+    const limit = name === "inicial" ? settings.limitInicial : settings.limitContestacao;
+    const used = usedByAgent(name);
+    return { agent: name, limit, used, remaining: limit === null ? null : Math.max(0, limit - used), blocked: limit !== null && used >= limit };
+  });
   const order = await openOrder(env);
   return {
     period, limit: settings.monthlyLimit, used: usedMonthly + usedCreditMonth, usedMonthly, usedCreditMonth, monthlyRemaining, creditBalance, remaining, blocked: remaining <= 0, low: remaining > 0 && remaining <= 10,
+    agents,
     order: order ? { id: order.id, status: order.status, requestedAt: order.requestedAt, requestedByName: order.requestedByName, units: order.units, amountCents: order.amountCents } : null,
     // A chave Pix só aparece para quem precisa pagar: depois que o administrador definiu o pacote e o valor.
     pix: includePix && order?.status === "awaiting_payment" && settings.pixKey ? { key: settings.pixKey, holder: settings.pixHolder } : null,
@@ -55,6 +67,10 @@ export async function quotaStatus(env: AppEnv, includePix = true) {
 /** Reserva uma vaga antes de disparar o Claude. Sem saldo, trava com a mensagem que a tela reconhece. */
 export async function reserveGeneration(env: AppEnv, user: SessionUser, agent: GenerationAgent, caseId: string): Promise<string> {
   const status = await quotaStatus(env, false);
+  const own = status.agents.find((item) => item.agent === agent);
+  const label = agent === "inicial" ? "Inicial" : "Contestação";
+  // O teto do próprio agente vale mesmo havendo saldo no limite geral: é o que segura o custo de quem gera caro.
+  if (own?.blocked) throw new HttpError(`${QUOTA_PREFIX} ATINGIDO: o limite de ${own.limit} gerações mensais da ${label} acabou. Peça ao administrador para ajustar o limite ou liberar crédito.`, 402);
   if (status.blocked) throw new HttpError(`${QUOTA_PREFIX} ATINGIDO: o limite de ${status.limit} gerações do mês acabou e não há crédito extra. Peça mais crédito ao administrador para continuar.`, 402);
   const id = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO generation_usage (id, agent, case_id, user_id, source, period) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
@@ -119,17 +135,41 @@ export async function adminOverview(env: AppEnv): Promise<Response> {
   const orders = (await env.DB.prepare(`${ORDER_SELECT} ORDER BY o.requested_at DESC LIMIT 40`).all<OrderRow>()).results ?? [];
   const byAgent = (await env.DB.prepare("SELECT agent, COUNT(*) AS n FROM generation_usage WHERE period = ?1 GROUP BY agent").bind(period).all<{ agent: string; n: number }>()).results ?? [];
   const byUser = (await env.DB.prepare("SELECT COALESCE(u.name, 'Sem usuário') AS name, COUNT(*) AS n FROM generation_usage g LEFT JOIN users u ON u.id = g.user_id WHERE g.period = ?1 GROUP BY g.user_id ORDER BY n DESC LIMIT 10").bind(period).all<{ name: string; n: number }>()).results ?? [];
-  return json({ status: await quotaStatus(env), settings, orders, byAgent, byUser });
+  const prices = await loadPrices(env);
+  const usage = await usageStats(env, period, prices);
+  return json({ status: await quotaStatus(env), settings, orders, byAgent, byUser, prices, usage });
 }
 
 export async function saveBilling(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
-  const input = await readJson<{ monthlyLimit?: unknown; pixKey?: unknown; pixHolder?: unknown; defaultUnits?: unknown; defaultAmountCents?: unknown }>(request);
+  const input = await readJson<{ monthlyLimit?: unknown; pixKey?: unknown; pixHolder?: unknown; defaultUnits?: unknown; defaultAmountCents?: unknown; priceInputCents?: unknown; priceCacheWriteCents?: unknown; priceCacheReadCents?: unknown; priceOutputCents?: unknown; usdBrlCents?: unknown; limitInicial?: unknown; limitContestacao?: unknown }>(request);
   const limit = Number(input.monthlyLimit);
   if (!Number.isInteger(limit) || limit < 0 || limit > 100_000) throw new HttpError("Informe o limite mensal (0 a 100.000).", 422);
   const text = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "") || null;
   const amount = input.defaultAmountCents === null || input.defaultAmountCents === undefined || input.defaultAmountCents === "" ? null : money(input.defaultAmountCents, "Valor padrão");
-  await env.DB.prepare("UPDATE generation_billing SET monthly_limit = ?1, pix_key = ?2, pix_holder = ?3, default_units = ?4, default_amount_cents = ?5, updated_at = ?6 WHERE id = 1")
-    .bind(limit, text(input.pixKey, 300), text(input.pixHolder, 120), units(input.defaultUnits ?? 30), amount, new Date().toISOString()).run();
+  // Preços em centavos de dólar por milhão de tokens e câmbio em centavos por dólar: o administrador atualiza quando mudarem.
+  const price = (value: unknown, label: string, fallback: number): number => {
+    if (value === null || value === undefined || value === "") return fallback;
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 0 || n > 1_000_000) throw new HttpError(`${label}: informe o preço em centavos de dólar por milhão de tokens.`, 422);
+    return n;
+  };
+  // Limite por agente: em branco volta ao comportamento de um limite só para os dois somados.
+  const agentLimit = (value: unknown, label: string): number | null => {
+    if (value === null || value === undefined || value === "") return null;
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 0 || n > 100_000) throw new HttpError(`${label}: informe de 0 a 100.000, ou deixe em branco.`, 422);
+    return n;
+  };
+  const current = await loadPrices(env);
+  const rate = Number(input.usdBrlCents ?? current.usdBrlCents);
+  if (!Number.isInteger(rate) || rate < 1 || rate > 100_000) throw new HttpError("Câmbio: informe quantos centavos de real vale um dólar (540 = R$ 5,40).", 422);
+  await env.DB.prepare(`UPDATE generation_billing SET monthly_limit = ?1, pix_key = ?2, pix_holder = ?3, default_units = ?4, default_amount_cents = ?5, updated_at = ?6,
+      price_input_cents = ?7, price_cache_write_cents = ?8, price_cache_read_cents = ?9, price_output_cents = ?10, usd_brl_cents = ?11,
+      monthly_limit_inicial = ?12, monthly_limit_contestacao = ?13 WHERE id = 1`)
+    .bind(limit, text(input.pixKey, 300), text(input.pixHolder, 120), units(input.defaultUnits ?? 30), amount, new Date().toISOString(),
+      price(input.priceInputCents, "Preço de entrada", current.inputCents), price(input.priceCacheWriteCents, "Preço de cache gravado", current.cacheWriteCents),
+      price(input.priceCacheReadCents, "Preço de cache lido", current.cacheReadCents), price(input.priceOutputCents, "Preço de saída", current.outputCents), rate,
+      agentLimit(input.limitInicial, "Limite da Inicial"), agentLimit(input.limitContestacao, "Limite da Contestação")).run();
   await audit(env, user, "generation_billing.save", "generation_billing", "1", { monthlyLimit: limit });
   return adminOverview(env);
 }

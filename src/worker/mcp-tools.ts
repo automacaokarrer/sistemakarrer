@@ -1,3 +1,4 @@
+import { mcpRecordUsage } from "./generation-cost";
 import { mcpPieceInstructions, mcpReadModel, mcpSavePiece } from "./contestation-piece";
 // Ferramentas que o Claude/Codex enxergam pelo MCP. Versão 1: SOMENTE LEITURA + envio do relatório diário para a Dra. Kariny.
 // Nenhuma ferramenta altera intimações, processos, tarefas ou conversas, e nenhuma envia mensagem a clientes.
@@ -381,6 +382,26 @@ export const mcpTools: McpToolDefinition[] = [
     description: "Texto de um modelo do escritório, em partes. Siga proxima_parte até o fim.",
     inputSchema: { type: "object", properties: { modelo_id: { type: "string" }, parte: { type: "integer", minimum: 1 } }, required: ["modelo_id"] },
     annotations: READ_ONLY,
+  },
+  {
+    name: "registrar_consumo",
+    title: "Registrar o consumo de tokens desta geração",
+    description: "Grava quantos tokens esta execução gastou, para o escritório saber o custo real da peça. Chame por ÚLTIMO, depois de gravar a peça ou os dados. Os números saem do SEU arquivo de sessão do Claude Code (o .jsonl mais recente em ~/.claude/projects/), somando o campo usage de todas as mensagens: input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens e output_tokens_details.thinking_tokens. Não estime e não calcule de cabeça: se não conseguir ler o arquivo, NÃO chame esta ferramenta.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        caso_id: { type: "string", description: "O caso que você acabou de gravar." },
+        modelo: { type: "string", description: "Modelo que executou, como está no arquivo de sessão (ex.: claude-opus-5-5)." },
+        entrada: { type: "integer", minimum: 0, description: "Soma de input_tokens (entrada sem cache)." },
+        cache_gravado: { type: "integer", minimum: 0, description: "Soma de cache_creation_input_tokens." },
+        cache_lido: { type: "integer", minimum: 0, description: "Soma de cache_read_input_tokens." },
+        saida: { type: "integer", minimum: 0, description: "Soma de output_tokens." },
+        raciocinio: { type: "integer", minimum: 0, description: "Soma de output_tokens_details.thinking_tokens (já está dentro da saída)." },
+        parcial: { type: "boolean", description: "false só se a soma incluir o turno desta chamada. Na dúvida, deixe em branco." },
+      },
+      required: ["caso_id"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "contestacao_salvar_peca",
@@ -980,6 +1001,9 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "inicial_salvar_dados":
       if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
       return mcpSaveInitialPetitions(env, user, args);
+    case "registrar_consumo":
+      if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
+      return mcpRecordUsage(env, user, args);
     case "contestacao_instrucoes": return mcpPieceInstructions(env);
     case "contestacao_ler_modelo": return mcpReadModel(env, args);
     case "contestacao_salvar_peca":

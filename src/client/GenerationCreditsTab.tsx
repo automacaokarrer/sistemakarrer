@@ -5,8 +5,10 @@ import { brl, type Quota } from "./GenerationQuota";
 import "./generation-credits.css";
 
 interface Order { id: string; status: "requested" | "awaiting_payment" | "paid" | "cancelled"; requestedByName: string | null; requestedAt: string; units: number | null; amountCents: number | null; paidAt: string | null; notes: string | null }
-interface Settings { monthlyLimit: number; pixKey: string | null; pixHolder: string | null; defaultUnits: number; defaultAmountCents: number | null }
-interface Overview { status: Quota; settings: Settings; orders: Order[]; byAgent: Array<{ agent: string; n: number }>; byUser: Array<{ name: string; n: number }> }
+interface Settings { monthlyLimit: number; pixKey: string | null; pixHolder: string | null; defaultUnits: number; defaultAmountCents: number | null; limitInicial: number | null; limitContestacao: number | null }
+interface Prices { inputCents: number; cacheWriteCents: number; cacheReadCents: number; outputCents: number; usdBrlCents: number }
+interface Usage { measured: number; unmeasured: number; tokens: { input: number; cacheWrite: number; cacheRead: number; output: number; thinking: number; total: number }; costUsd: number; costBrl: number; perPieceBrl: { average: number; min: number; max: number } | null }
+interface Overview { status: Quota; settings: Settings; orders: Order[]; byAgent: Array<{ agent: string; n: number }>; byUser: Array<{ name: string; n: number }>; prices: Prices; usage: Usage }
 const isOverview = (value: unknown): value is Overview => Boolean(value && typeof value === "object" && Array.isArray((value as Overview).orders) && (value as Overview).status);
 
 const STATUS: Record<Order["status"], string> = { requested: "Aguardando você definir o pacote", awaiting_payment: "Aguardando o Pix", paid: "Pago e liberado", cancelled: "Cancelado" };
@@ -51,6 +53,11 @@ export function GenerationCreditsTab() {
         <div className={status.blocked ? "bad" : ""}><span>Restam</span><strong>{status.remaining}</strong></div>
         <div><span>Crédito extra</span><strong>{status.creditBalance}</strong></div>
       </div>
+      {(status.agents ?? []).some((item) => item.limit !== null) && <div className="gc-stats">
+        {(status.agents ?? []).map((item) => <div key={item.agent} className={item.blocked ? "bad" : ""}>
+          <span>{AGENT[item.agent] ?? item.agent}{item.limit === null ? " (limite geral)" : ""}</span>
+          <strong>{item.limit === null ? item.used : `${item.used}/${item.limit}`}</strong></div>)}
+      </div>}
       {(data.byAgent.length > 0 || data.byUser.length > 0) && <div className="gc-split">
         <div><h3>Por agente</h3>{data.byAgent.map((row) => <p key={row.agent}><span>{AGENT[row.agent] ?? row.agent}</span><b>{row.n}</b></p>)}</div>
         <div><h3>Por pessoa</h3>{data.byUser.map((row) => <p key={row.name}><span><UserRound size={13} /> {row.name}</span><b>{row.n}</b></p>)}</div>
@@ -70,6 +77,7 @@ export function GenerationCreditsTab() {
         <small>{order.requestedByName ?? "Liberação manual"} · {when(order.paidAt ?? order.requestedAt)}{order.notes ? ` · ${order.notes}` : ""}</small></li>)}</ul>}
     </section>
 
+    <CostPanel usage={data.usage} prices={data.prices} />
     <SettingsPanel settings={settings} busy={busy === "settings"} onSave={(body) => void run("settings", () => api<unknown>("/api/generation-credits/settings", { method: "PUT", body: JSON.stringify(body) }), "Configuração salva.")} />
     <GrantPanel busy={busy === "grant"} onGrant={(units, amountCents, notes) => void run("grant", () => api<unknown>("/api/generation-credits/grant", { method: "POST", body: JSON.stringify({ units, amountCents, notes }) }), "Crédito liberado.")} />
   </div>;
@@ -102,10 +110,14 @@ function SettingsPanel({ settings, busy, onSave }: { settings: Settings; busy: b
   const [holder, setHolder] = useState(settings.pixHolder ?? "");
   const [units, setUnits] = useState(String(settings.defaultUnits));
   const [amount, setAmount] = useState(centsToText(settings.defaultAmountCents));
+  const [limitInicial, setLimitInicial] = useState(settings.limitInicial === null ? "" : String(settings.limitInicial));
+  const [limitContestacao, setLimitContestacao] = useState(settings.limitContestacao === null ? "" : String(settings.limitContestacao));
   return <section className="api-hub-panel">
     <header><div><span className="eyebrow">Configuração</span><h2>Limite e Pix</h2><p>A chave Pix só aparece para o cliente depois que você envia a cobrança de um pedido.</p></div><Settings2 size={24} /></header>
-    <form className="gc-form" onSubmit={(event: FormEvent) => { event.preventDefault(); onSave({ monthlyLimit: Number(limit), pixKey, pixHolder: holder, defaultUnits: Number(units), defaultAmountCents: toCents(amount) }); }}>
+    <form className="gc-form" onSubmit={(event: FormEvent) => { event.preventDefault(); onSave({ monthlyLimit: Number(limit), pixKey, pixHolder: holder, defaultUnits: Number(units), defaultAmountCents: toCents(amount), limitInicial: limitInicial.trim() === "" ? null : Number(limitInicial), limitContestacao: limitContestacao.trim() === "" ? null : Number(limitContestacao) }); }}>
       <label><span>Limite mensal de gerações</span><input type="number" min={0} value={limit} onChange={(event) => setLimit(event.target.value)} /></label>
+      <label><span>Limite só da Inicial</span><input type="number" min={0} value={limitInicial} onChange={(event) => setLimitInicial(event.target.value)} placeholder="Em branco: usa o limite geral" /></label>
+      <label><span>Limite só da Contestação</span><input type="number" min={0} value={limitContestacao} onChange={(event) => setLimitContestacao(event.target.value)} placeholder="Em branco: usa o limite geral" /></label>
       <label><span>Pacote padrão (gerações)</span><input type="number" min={1} value={units} onChange={(event) => setUnits(event.target.value)} /></label>
       <label><span>Valor padrão do pacote (R$)</span><input value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="Opcional" inputMode="decimal" /></label>
       <label className="wide"><span><QrCode size={12} /> Chave Pix</span><input value={pixKey} onChange={(event) => setPixKey(event.target.value)} placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória" /></label>
@@ -127,5 +139,48 @@ function GrantPanel({ busy, onGrant }: { busy: boolean; onGrant: (units: number,
       <label className="wide"><span>Observação</span><input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Ex.: Pix de 12/12, comprovante conferido" /></label>
       <div className="gc-actions"><button type="submit" className="primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={14} /> : <CheckCircle2 size={14} />} Liberar crédito</button></div>
     </form>
+  </section>;
+}
+
+/** Custo medido das gerações do mês. Os números vêm da própria tarefa do Claude, que soma o consumo da execução. */
+function CostPanel({ usage, prices }: { usage: Usage; prices: Prices }) {
+  const [credit, setCredit] = useState("");
+  const money = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  const num = (value: number) => value.toLocaleString("pt-BR");
+  const average = usage.perPieceBrl?.average ?? 0;
+  const creditValue = Number(credit.replace(/\./g, "").replace(",", ".")) || 0;
+  return <section className="api-hub-panel">
+    <header><div><span className="eyebrow">Custo real</span><h2>Quanto custou cada peça</h2>
+      <p>Medido pela própria execução do Claude, não estimado. Geração sem medição não entra na conta — fica à parte, para você saber que falta.</p></div><Gauge size={24} /></header>
+    {usage.measured === 0
+      ? <p className="gc-empty"><Gauge size={18} /> Nenhuma geração medida ainda neste mês. A medição começa na próxima vez que o agente gerar.</p>
+      : <>
+        <div className="gc-stats">
+          <div><span>Gerações medidas</span><strong>{usage.measured}</strong></div>
+          <div className={usage.unmeasured ? "bad" : ""}><span>Sem medição</span><strong>{usage.unmeasured}</strong></div>
+          <div><span>Custo do mês</span><strong>{money(usage.costBrl)}</strong></div>
+          <div><span>Média por peça</span><strong>{money(average)}</strong></div>
+        </div>
+        <div className="gc-split">
+          <div><h3>Por peça</h3>
+            <p><span>Mais barata</span><b>{money(usage.perPieceBrl?.min ?? 0)}</b></p>
+            <p><span>Mais cara</span><b>{money(usage.perPieceBrl?.max ?? 0)}</b></p>
+            <p><span>Em dólar no mês</span><b>US$ {usage.costUsd.toFixed(2)}</b></p>
+          </div>
+          <div><h3>Tokens do mês</h3>
+            <p><span>Entrada</span><b>{num(usage.tokens.input)}</b></p>
+            <p><span>Cache gravado</span><b>{num(usage.tokens.cacheWrite)}</b></p>
+            <p><span>Cache lido</span><b>{num(usage.tokens.cacheRead)}</b></p>
+            <p><span>Saída (raciocínio: {num(usage.tokens.thinking)})</span><b>{num(usage.tokens.output)}</b></p>
+          </div>
+        </div>
+        <form className="gc-form" onSubmit={(event: FormEvent) => event.preventDefault()}>
+          <label><span>Simular crédito (R$)</span><input value={credit} onChange={(event) => setCredit(event.target.value)} placeholder="Ex.: 200,00" inputMode="decimal" /></label>
+          <p className="gc-msg">{creditValue > 0 && average > 0
+            ? `Com ${money(creditValue)} dá cerca de ${Math.floor(creditValue / average)} peças ao custo médio, ou ${Math.floor(creditValue / (usage.perPieceBrl?.max || average))} se todas saírem no custo da mais cara.`
+            : "Informe o valor do crédito para ver quantas peças ele paga, pelo custo medido."}</p>
+        </form>
+      </>}
+    <p className="gc-msg">Preços em vigor: US$ {(prices.inputCents / 100).toFixed(2)} entrada · US$ {(prices.cacheWriteCents / 100).toFixed(2)} cache gravado · US$ {(prices.cacheReadCents / 100).toFixed(2)} cache lido · US$ {(prices.outputCents / 100).toFixed(2)} saída, por milhão de tokens. Câmbio: R$ {(prices.usdBrlCents / 100).toFixed(2)} por dólar.</p>
   </section>;
 }

@@ -18,7 +18,9 @@ type CaseStatus = "draft" | "awaiting_read" | "read";
 interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; createdAt?: string | null; updatedAt: string; files: number; petitions: number; generationAt?: string | null; generationByName?: string | null }
 interface CaseFile { id: string; fileName: string; mime: string; size: number; pages: number; readPages: number }
 interface PetitionRow { id: string; bankName: string; data: PetitionData; causeValueCents: number | null; reviewed: boolean; updatedAt: string }
-interface CaseDetail extends Omit<CaseSummary, "files" | "petitions"> { files: CaseFile[]; petitions: PetitionRow[]; readAt?: string | null; generationAt?: string | null; generationByName?: string | null; generationUrl?: string | null; generation?: GenerationState | null }
+import type { GenerationCost } from "./ContestationAgentPage";
+
+interface CaseDetail extends Omit<CaseSummary, "files" | "petitions"> { files: CaseFile[]; petitions: PetitionRow[]; readAt?: string | null; generationAt?: string | null; generationByName?: string | null; generationUrl?: string | null; generation?: GenerationState | null; cost?: GenerationCost | null }
 
 const STATUS_LABEL: Record<CaseStatus, string> = { draft: "Reunindo documentos", awaiting_read: "Claude trabalhando", read: "Lido pelo Claude" };
 const POLL_MS = 6000;
@@ -345,6 +347,7 @@ export function InitialAgentPage() {
                     : <p role="status">{written || detail.petitions.length ? "Dados lidos. Revise a petição abaixo, aprove e gere o PDF." : "Envie os documentos e clique em Gerar: o Claude lê tudo, acha o seguro em cada contrato e separa uma petição por banco."}</p>}
                   <GenerationTimer startedAt={detail.generationAt} finishedAt={detail.readAt} running={running} endpoint="/api/initial-claude" />
                   {generatedByText(detail.generationByName, detail.generationAt) && <p className="gen-by">{generatedByText(detail.generationByName, detail.generationAt)}</p>}
+                  {detail.cost && <p className="gen-by" title={`${detail.cost.tokens.toLocaleString("pt-BR")} tokens medidos na própria execução${detail.cost.partial ? ", sem o último turno" : ""}`}>Custo medido desta petição: {detail.cost.costBrl.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} (US$ {detail.cost.costUsd.toFixed(2)})</p>}
                   {detail.generationUrl && <a href={detail.generationUrl} target="_blank" rel="noreferrer">Acompanhar no Claude</a>}</div>
                   <div className="ia-claude-actions">
                     <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running || Boolean(quota?.blocked)} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written || detail.petitions.length ? "Gerar de novo" : "Gerar"}</button>

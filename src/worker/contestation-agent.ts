@@ -2,6 +2,7 @@ import { generationState, type GenerationProgress } from "../shared/generation";
 // Agente de contestação e cálculo (Fase 2): casos com os documentos do processo, páginas lidas e os dados extraídos para conferência.
 // A tela envia os arquivos; o Claude (pelo conector MCP) lê as páginas e devolve DADOS com a origem de cada um; o advogado confere na tela.
 
+import { caseCost } from "./generation-cost";
 import { HttpError, json, readJson } from "./http";
 import { base64, cleanPageText, type McpContentBlock } from "./initial-agent";
 import {
@@ -90,10 +91,12 @@ export async function getContestationCaseData(env: AppEnv, caseId: string) {
   let piece: import("../shared/piece").Piece | null = null;
   try { piece = stored?.pieceJson ? JSON.parse(stored.pieceJson) : null; } catch { /* peça corrompida: gera de novo */ }
   const fileList = (files.results ?? []).map((file) => ({ ...file, readPages: (pageRows.results ?? []).filter((page) => page.fileId === file.id).length }));
+  const cost = await caseCost(env, caseId);
   return {
     ...base,
     piece,
     pieceAt: stored?.pieceAt ?? null,
+    cost,
     generation: generationState({ requestedAt: base.generationAt ?? null, pieceAt: stored?.pieceAt ?? null, progress, pagesTotal: fileList.reduce((sum, file) => sum + file.pages, 0) }),
     files: fileList,
     data,

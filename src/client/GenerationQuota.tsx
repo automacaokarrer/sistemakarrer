@@ -7,6 +7,8 @@ export interface Quota {
   period: string; limit: number; used: number; usedMonthly: number; usedCreditMonth: number; monthlyRemaining: number; creditBalance: number; remaining: number; blocked: boolean; low: boolean;
   order: { id: string; status: "requested" | "awaiting_payment"; requestedAt: string; requestedByName: string | null; units: number | null; amountCents: number | null } | null;
   pix: { key: string; holder: string | null } | null;
+  /** Limite próprio de cada agente; limit em null = os dois somam no mesmo limite geral. */
+  agents?: Array<{ agent: "inicial" | "contestacao"; limit: number | null; used: number; remaining: number | null; blocked: boolean }>;
 }
 const isQuota = (value: unknown): value is Quota => Boolean(value && typeof value === "object" && typeof (value as Quota).limit === "number" && typeof (value as Quota).remaining === "number");
 export const isQuotaError = (message: string) => /LIMITE DE GERAÇÕES/i.test(message);

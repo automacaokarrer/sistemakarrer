@@ -18,7 +18,8 @@ import { QuotaPanel, isQuotaError, useGenerationQuota } from "./GenerationQuota"
 type CaseStatus = "draft" | "awaiting_read" | "read";
 interface CaseSummary { id: string; title: string; status: CaseStatus; createdByName: string | null; updatedAt: string; files: number; reviewedAt: string | null }
 interface CaseFile { id: string; fileName: string; mime: string; size: number; pages: number; readPages: number; docType: string | null }
-interface CaseDetail extends Omit<CaseSummary, "files"> { reviewedByName: string | null; generationAt?: string | null; generationByName?: string | null; generationUrl?: string | null; piece?: import("../shared/piece").Piece | null; generation?: import("../shared/generation").GenerationState | null; pieceAt?: string | null; files: CaseFile[]; data: ContestationData; missingFields: string[]; missingDocuments: string[] }
+export interface GenerationCost { costBrl: number; costUsd: number; tokens: number; partial: boolean; measuredAt: string }
+interface CaseDetail extends Omit<CaseSummary, "files"> { reviewedByName: string | null; generationAt?: string | null; generationByName?: string | null; generationUrl?: string | null; piece?: import("../shared/piece").Piece | null; generation?: import("../shared/generation").GenerationState | null; pieceAt?: string | null; files: CaseFile[]; data: ContestationData; missingFields: string[]; missingDocuments: string[]; cost?: GenerationCost | null }
 
 const BASE = "/api/contestation-cases";
 const STATUS_LABEL: Record<CaseStatus, string> = { draft: "Reunindo documentos", awaiting_read: "Aguardando o Claude", read: "Dados extraídos" };
@@ -292,6 +293,7 @@ export function ContestationAgentPage() {
                     : <p role="status">{written ? "Contestação pronta. Leia abaixo ou baixe o Word." : "Envie os documentos e clique em Gerar: o Claude lê tudo e redige a contestação com a skill do escritório."}</p>}
                   <GenerationTimer startedAt={detail.generationAt} finishedAt={detail.pieceAt} running={running} />
                   {generatedByText(detail.generationByName, detail.generationAt) && <p className="gen-by">{generatedByText(detail.generationByName, detail.generationAt)}</p>}
+                  {detail.cost && <p className="gen-by" title={`${detail.cost.tokens.toLocaleString("pt-BR")} tokens medidos na própria execução${detail.cost.partial ? ", sem o último turno" : ""}`}>Custo medido desta peça: {detail.cost.costBrl.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} (US$ {detail.cost.costUsd.toFixed(2)})</p>}
                   {detail.generationUrl && <a href={detail.generationUrl} target="_blank" rel="noreferrer">Acompanhar no Claude</a>}</div>
                   <div className="ia-claude-actions">
                     <button type="button" className="primary" disabled={busy || pendingUpload || detail.files.length === 0 || running || Boolean(quota?.blocked)} onClick={() => void generate()}><CheckCircle2 size={15} /> {running ? "Gerando..." : written ? "Gerar de novo" : "Gerar"}</button>

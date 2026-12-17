@@ -2,6 +2,7 @@
 // A tela envia os arquivos; o Claude (pelo conector MCP) lê as páginas e devolve os DADOS; a tela monta o PDF no papel timbrado.
 
 import { generationState, type GenerationProgress } from "../shared/generation";
+import { caseCost } from "./generation-cost";
 import { HttpError, json, readJson } from "./http";
 import { normalizePetitionData as normalizeData, PetitionDataError, type PetitionData } from "./initial-petition-data";
 import { audit } from "./repository";
@@ -84,8 +85,10 @@ export async function getInitialCaseData(env: AppEnv, caseId: string) {
   const { progressJson, ...visible } = base;
   let progress: GenerationProgress | null = null;
   try { if (progressJson) progress = JSON.parse(progressJson) as GenerationProgress; } catch { /* sem andamento */ }
+  const cost = await caseCost(env, caseId);
   return {
     ...visible,
+    cost,
     generation: generationState({ requestedAt: base.generationAt, pieceAt: base.readAt, progress, pagesTotal: (files.results ?? []).reduce((sum, file) => sum + file.pages, 0) }),
     files: (files.results ?? []).map((file) => ({ ...file, readPages: (pageRows.results ?? []).filter((page) => page.fileId === file.id).length, pageList: (pageRows.results ?? []).filter((page) => page.fileId === file.id) })),
     petitions: (petitions.results ?? []).map((row) => ({ id: row.id, position: row.position, bankName: row.bankName, bankCnpj: row.bankCnpj, data: JSON.parse(row.dataJson) as PetitionData, causeValueCents: row.causeValueCents, reviewed: Boolean(row.reviewed), updatedAt: row.updatedAt })),

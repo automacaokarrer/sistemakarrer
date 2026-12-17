@@ -58,7 +58,8 @@ describe("botão Gerar da inicial (agente independente)", () => {
 
   it("o conector /mcp/inicial é separado: só as ferramentas da inicial e metadados próprios", async () => {
     expect(INITIAL_TOOLS.every((name) => mcpTools.some((tool) => tool.name === name))).toBe(true);
-    expect(INITIAL_TOOLS.some((name) => CONTESTATION_TOOLS.includes(name))).toBe(false);
+    // A única ferramenta em comum é o medidor de consumo, que serve aos dois agentes; nada da contestação vaza para cá.
+    expect(INITIAL_TOOLS.filter((name) => CONTESTATION_TOOLS.includes(name))).toEqual(["registrar_consumo"]);
     const { env } = await setup(null);
     const denied = await handleMcpRoute(new Request("https://crm.test/mcp/inicial", { method: "POST", body: "{}" }), env);
     expect(denied?.status).toBe(401);
