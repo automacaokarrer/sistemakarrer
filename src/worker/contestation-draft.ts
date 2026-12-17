@@ -18,6 +18,7 @@ export const CLAUDE_SECTIONS: Array<{ id: string; title: string; hint: string }>
   { id: "enderecamento", title: "Endereçamento", hint: "Endereçamento ao juízo, número do processo e partes." },
   { id: "qualificacao_requerida", title: "Qualificação da requerida", hint: "Qualificação da requerida e fundamento legal da contestação." },
   { id: "tempestividade", title: "Da tempestividade", hint: "Termo inicial e prazo, usando {{calc.prazo_inicio}} e {{calc.prazo_final}}. Não afirme que é tempestiva sem esses valores." },
+  { id: "proposta_acordo", title: "Da proposta de acordo", hint: "Proposta objetiva de composição: valor a restituir, em quantas parcelas, de quanto cada uma e quando vence a primeira. Use os valores do cálculo ({{calc.restituicao_contratual}} ou o cenário aplicável); nunca invente número. Diga que a proposta é flexível e, se for o caso, que o sinal pago na contratação foi comissão de corretagem entregue ao corretor, não à requerida." },
   { id: "sintese_fatos", title: "Síntese dos fatos alegados pelo autor", hint: "Resumo fiel do que o autor alega, sem juízo de valor." },
   { id: "realidade_dos_fatos", title: "Da realidade dos fatos", hint: "Histórico do contrato, pagamentos, mora, notificações e rescisão, só com o que os documentos mostram." },
   { id: "conclusao_pedidos", title: "Da conclusão e dos pedidos", hint: "Um pedido para cada tópico usado na peça." },
@@ -194,6 +195,36 @@ const stripHeading = (heading: string, body: string): string => {
 };
 
 /** Modelo (parte fixa do escritório) mais parecido com o caso: mesmo rito e, se houver, mesmo empreendimento. */
+/** Ordem em que a proposta usa os cenários: a tese principal da peça é a contratual; as outras entram se ela não fechar. */
+const SETTLEMENT_PRIORITY: Array<Scenario["id"]> = ["contratual", "art_32a", "arbitrado"];
+
+export interface SettlementProposal { text: string; basis: string; refundCents: number; installments: number }
+
+/**
+ * Proposta de acordo montada a partir do CÁLCULO já conferido: valor a restituir, parcelamento e vencimento.
+ * Sai como rascunho para o advogado conferir — nenhum número é inventado aqui, todos vêm do cenário do cálculo.
+ * Devolve null quando não há cenário fechado: sem número, não existe proposta.
+ */
+export function settlementFromCalc(snapshot: CalcSnapshot, installments: number | null): SettlementProposal | null {
+  const ready = (snapshot.scenarios ?? []).filter((scenario) => scenario.available && !scenario.pending.length && scenario.refundCents > 0);
+  const scenario = SETTLEMENT_PRIORITY.map((id) => ready.find((item) => item.id === id)).find(Boolean) ?? null;
+  if (!scenario) return null;
+  const count = installments && Number.isInteger(installments) && installments >= 1 && installments <= 240 ? installments : 15;
+  const parts = splitInstallments(scenario.refundCents, count);
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  const parcela = count === 1
+    ? `em parcela única de ${formatBRL(first)}`
+    : `em ${count} (${count}) parcelas mensais e sucessivas de ${formatBRL(first)}${last !== first ? `, sendo a última de ${formatBRL(last)}` : ""}`;
+  const text = [
+    "A requerida, com o propósito de encerrar o litígio de forma consensual, apresenta proposta de composição amigável, com a resolução do contrato objeto da lide e a devolução parcelada dos valores pagos pela parte autora.",
+    `O valor ora ofertado foi apurado com base nos pagamentos comprovados nos autos, segundo ${scenario.title}.`,
+    `Propõe a requerida a restituição de ${formatBRL(scenario.refundCents)}, a ser paga ${parcela}, vencendo a primeira 15 (quinze) dias após a homologação do acordo e as seguintes a cada 30 (trinta) dias.`,
+    "A proposta é flexível e pode ser ajustada em audiência de conciliação.",
+  ].join("\n\n");
+  return { text, basis: scenario.title, refundCents: scenario.refundCents, installments: count };
+}
+
 export function pickStyle(styles: StyleExample[], rite: string | null, empreendimento: string | null): StyleExample | null {
   const norm = (value: string | null) => (value ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
   let best: { style: StyleExample; score: number } | null = null;
@@ -201,7 +232,10 @@ export function pickStyle(styles: StyleExample[], rite: string | null, empreendi
     const score = (rite && style.rito === rite ? 2 : 0) + (empreendimento && norm(style.empreendimento) === norm(empreendimento) ? 1 : 0);
     if (!best || score > best.score) best = { style, score };
   }
-  return best?.style ?? null;
+  // Sem rito identificado nos documentos, nenhum modelo pode ser escolhido: o primeiro da lista é de Juizado,
+  // e usá-lo num rito comum colocaria a Lei 9.099 numa peça de vara cível. Melhor não ter texto-base do que ter o errado.
+  if (!best || best.score === 0) return null;
+  return best.style;
 }
 
 export function assembleDraft(input: AssembleInput): AssembledDraft {
@@ -237,7 +271,19 @@ export function assembleDraft(input: AssembleInput): AssembledDraft {
   sections.push(fromClaude("enderecamento", "Endereçamento", "enderecamento", false));
   sections.push(fromClaude("qualificacao_requerida", "Qualificação da requerida", "qualificacao_requerida", false));
   sections.push(fromClaude("tempestividade", "DA TEMPESTIVIDADE"));
-  if (data.strategy.settlement?.trim()) sections.push(build("proposta_acordo", "DA PROPOSTA DE ACORDO", "advogado", data.strategy.settlement));
+  // Proposta de acordo, em ordem de preferência: texto do advogado > texto escrito pelo Claude > gerada do cálculo.
+  // Sem nenhum dos três (cálculo incompleto), a seção não entra: proposta sem número não serve para protocolar.
+  if (data.strategy.settlement?.trim()) {
+    sections.push(build("proposta_acordo", "DA PROPOSTA DE ACORDO", "advogado", data.strategy.settlement));
+  } else if (draft.claude.proposta_acordo) {
+    sections.push(fromClaude("proposta_acordo", "DA PROPOSTA DE ACORDO", "proposta_acordo"));
+  } else {
+    const proposal = settlementFromCalc(snapshot, data.calc.installments ?? null);
+    if (proposal) sections.push(build("proposta_acordo", "DA PROPOSTA DE ACORDO", "sistema", proposal.text, {
+      state: "rascunho",
+      warning: `Proposta montada pelo cálculo (${proposal.basis}), em ${proposal.installments}x. Confira o valor e o parcelamento com o cliente antes de protocolar.`,
+    }));
+  }
   sections.push(fromClaude("sintese_fatos", "SÍNTESE DOS FATOS ALEGADOS PELO AUTOR"));
 
   const blockSection = (key: string): DraftSection => {

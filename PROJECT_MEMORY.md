@@ -1,3 +1,32 @@
+## 17/12/2026 — PUBLICADO: proposta de acordo na contestação e correção da escolha de modelo
+
+**Versão no ar: `0e2946ea-b684-43c4-b6d0-8d0ed70f1955`.** Sem migration. Autorizado pelo responsável, que quer a Dra. Karine usando isso pelo conector dela assim que voltar.
+
+**Por que a peça não servia para "só protocolar":** faltava a PROPOSTA DE ACORDO com números. Conferido no caso real (único em produção, "Teste 2" = Rafaela Brilhante × DNA, processo 0106022-96.2026.8.04.1000, o MESMO do PDF da Dra. Karine). A peça gerada tem 19 seções e é mais detalhada que o documento dela — cobre a cronologia inteira (cobrança de 13/04/2026 com as falas no WhatsApp, notificação de 19/06, esclarecimentos de 11/08, rescisão de 25/08 pela Cláusula Sexta "B", parcelas 53 a 57) — mas **nenhuma seção com valor ofertado e parcelamento**: só uma preliminar genérica dizendo que a requerida está disposta a compor.
+
+Causa encontrada no código, em dois lugares:
+1. `CLAUDE_SECTIONS` (`contestation-draft.ts`) não tinha `proposta_acordo`, embora os modelos de estilo tenham o texto da seção. A montagem só criava a seção se o ADVOGADO digitasse o texto à mão (`data.strategy.settlement`) — ninguém digitou.
+2. `PIECE_RULES` (`contestation-piece.ts`), que é o que o conector entrega ao Claude, listava a ordem da peça **sem** a proposta de acordo.
+
+O que mudou:
+- Nova função pura `settlementFromCalc`: monta a proposta a partir do CÁLCULO já conferido — valor do cenário, parcelamento via `splitInstallments` e vencimento (primeira 15 dias após a homologação, as seguintes a cada 30). Prioriza o cenário **contratual** (tese principal da peça), cai para art. 32-A e depois arbitrado. **Sem cenário fechado, devolve null: proposta sem número não entra.**
+- Montagem passou a ter três fontes, nesta ordem: texto do advogado > texto escrito pelo Claude > gerada do cálculo (marcada como rascunho, com aviso nomeando o cenário e o parcelamento usados).
+- `proposta_acordo` entrou em `CLAUDE_SECTIONS` com orientação de conteúdo.
+- `PIECE_RULES`: a proposta entrou na ordem da peça (depois da tempestividade, antes da síntese) e ganhou a regra 3.1 — valor, parcelas, vencimento, "proposta é flexível", esclarecimento de que o sinal foi corretagem entregue ao corretor, soma das parcelas igual ao total e **nunca inventar número**.
+- **Defeito corrigido em `pickStyle`:** sem rito identificado nos documentos, ele caía silenciosamente no PRIMEIRO modelo da lista, que é de **Juizado** — uma ação de rito comum sairia com a Lei 9.099 como base. Agora, sem nenhuma correspondência, não devolve modelo nenhum (melhor sem texto-base do que com o errado).
+
+Detalhe de precisão: o documento da Dra. Karine propõe 15 × R$ 2.020,64 para um total de R$ 30.309,69, o que soma R$ 30.309,60 (9 centavos a menos). A montagem automática fecha a conta exata (14 × R$ 2.020,64 + última de R$ 2.020,73), e há teste provando que a soma das parcelas é igual ao total ofertado.
+
+**DIVERGÊNCIA DE FATO, aguardando o escritório:** a peça do sistema afirma contrato assinado em **21/10/2019** (nº 416/2019) e diz expressamente que a data da inicial ("21 de novembro de 2019") está errada; o documento da Dra. Karine diz **19 de novembro de 2019**. Levantado ao responsável; **não usei o documento dela como modelo enquanto isso não for resolvido**, para não ensinar o agente a repetir data errada.
+
+Como isso chega à Dra. Karine: o botão "Gerar" dispara uma tarefa do Claude na nuvem que lê o caso pelo conector restrito `/mcp/contestacao` e segue exatamente essas regras; se ela pedir direto no Claude dela, o caminho é o mesmo. Para gravar a peça, a conexão precisa de **"Permitir ações"** ligado (`contestacao_salvar_peca` exige `allowActions`).
+
+Validação: **13 testes novos** (`contestation-settlement.test.ts`), incluindo a conta do caso real, a prioridade entre cenários, a recusa a propor sem número, o padrão de 15 parcelas e a garantia de que `pickStyle` não cai mais no modelo de Juizado. Suíte: **128 arquivos, 780 testes, tudo passando.**
+
+Rollback: `wrangler rollback 5e49c4c4-8185-412b-8dc7-ba677f50b3e0`.
+
+Pendente desta frente: as 5 ferramentas do conector pedidas pelo responsável (prazos dela, tarefas por membro, criar tarefa, concluir tarefa, mensagem no chat interno).
+
 ## 17/12/2026 — Início da frente AGENTES: levantamento (nada alterado)
 
 Responsável encerrou as intimações e abriu duas frentes na página Agentes: (1) o agente de **contestação e cálculo**, com o modelo da Dra. Karine substituindo/corrigindo o atual ("esse modelo de agora não está 100% viável"); (2) o **conector**, para a Dra. Karine pedir tarefas ao Claude e ele executar no sistema.
