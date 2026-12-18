@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { ANALYSIS_RULES, mcpAccessoryReadFile, mcpAccessoryRecordUsage, mcpAccessorySaveData, mcpAccessorySubmissions } from "./accessory-agent";
+import { ANALYSIS_RULES, mcpAccessorySearch, mcpAccessoryReadFile, mcpAccessoryRecordUsage, mcpAccessorySaveData, mcpAccessorySubmissions } from "./accessory-agent";
 import { ASSESSORIA_INSTRUCTIONS, ASSESSORIA_TOOLS } from "./mcp";
 import { mcpTools } from "./mcp-tools";
 import type { AppEnv, SessionUser } from "./types";
@@ -277,5 +277,43 @@ describe("um arquivo com vários processos", () => {
   it("o método manda chamar uma vez por PROCESSO, não por arquivo", () => {
     expect(ANALYSIS_RULES.join(" ")).toMatch(/UMA vez PARA CADA PROCESSO/);
     expect(ANALYSIS_RULES.join(" ")).toMatch(/vinculado a todos os cards/);
+  });
+});
+
+/**
+ * O agente tem de juntar documento no card que JÁ EXISTE, inclusive de envio anterior — era o furo que o
+ * responsável apontou: "vem a documentação daquele cliente, ele tem que colocar tudo no card certo".
+ */
+describe("documento de processo que já existe", () => {
+  it("junta no card de outro envio e faz o card voltar a aparecer na lista", async () => {
+    const { sqlite, env } = setup();
+    // um envio ANTERIOR, com o processo já cadastrado pela advogada (sai da lista)
+    sqlite.prepare("INSERT INTO accessory_submissions (id, link_id, company_id, status, idempotency_key) VALUES ('antigo', 'link', 'emp', 'registered_and_moved', 'i-antigo')").run();
+    sqlite.prepare("INSERT INTO accessory_process_cards (id, submission_id, company_id, status, normalized_cnj, process_id, title) VALUES ('card-antigo', 'antigo', 'emp', 'registered_and_moved', '00323169520268040001', 'proc-1', 'Caso antigo')").run();
+    // agora chega documento novo do MESMO processo, em envio novo
+    const answer = await mcpAccessorySaveData(env, user, {
+      envio_id: "env1", arquivo_id: "img", numero_do_processo: "0032316-95.2026.8.04.0001",
+      dados: { tipo_documento: "AR", prazo: "15 dias" },
+    }) as { card_id: string; card_ja_existia: string | null };
+    expect(answer.card_id).toBe("card-antigo");          // juntou no card certo
+    expect(answer.card_ja_existia).toMatch(/envio anterior/);
+    // e o card volta a aparecer, senão a intimação nova ficaria invisível
+    expect(sqlite.prepare("SELECT needs_attention AS n FROM accessory_process_cards WHERE id = 'card-antigo'").get()).toEqual({ n: 1 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_card_files WHERE card_id = 'card-antigo'").get()).toEqual({ n: 1 });
+  });
+
+  it("a procura encontra o card pelo número e pelo nome do cliente", async () => {
+    const { sqlite, env } = setup();
+    sqlite.prepare("INSERT INTO accessory_process_cards (id, submission_id, company_id, normalized_cnj, title) VALUES ('c1', 'env1', 'emp', '00323169520268040001', 'Caso')").run();
+    sqlite.prepare("INSERT INTO accessory_extracted_fields (id, card_id, field_key, raw_value) VALUES ('f1', 'c1', 'parte_nome', 'Rebeca Torres Evangelista')").run();
+    const porNumero = await mcpAccessorySearch(env, { numero_do_processo: "0032316-95.2026.8.04.0001" }) as { cards_da_assessoria: unknown[] };
+    expect(porNumero.cards_da_assessoria).toHaveLength(1);
+    const porNome = await mcpAccessorySearch(env, { nome: "rebeca" }) as { cards_da_assessoria: Array<{ cliente: string }> };
+    expect(porNome.cards_da_assessoria[0].cliente).toBe("Rebeca Torres Evangelista");
+    await expect(mcpAccessorySearch(env, {})).rejects.toThrow(/numero_do_processo ou o nome/);
+  });
+
+  it("o método manda procurar antes de gravar", () => {
+    expect(ANALYSIS_RULES.join(" ")).toMatch(/ANTES de gravar, chame assessoria_procurar/);
   });
 });

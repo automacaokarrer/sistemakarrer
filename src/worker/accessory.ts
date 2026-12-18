@@ -455,12 +455,15 @@ export async function listAccessoryProcessCards(env: AppEnv, url: URL): Promise<
       (SELECT COUNT(*) FROM accessory_submission_files f WHERE f.submission_id = card.submission_id
         AND f.status = 'stored' AND f.drive_file_id IS NOT NULL) AS filesInDrive,
       (SELECT r.status FROM accessory_analysis_runs r WHERE r.submission_id = card.submission_id
-        ORDER BY r.started_at DESC LIMIT 1) AS analysisStatus
+        ORDER BY r.started_at DESC LIMIT 1) AS analysisStatus,
+      card.needs_attention AS needsAttention
     FROM accessory_process_cards card
     LEFT JOIN contacts contact ON contact.id = card.contact_id
     LEFT JOIN accessory_companies company ON company.id = card.company_id
-    WHERE card.status <> 'registered_and_moved'
-    ORDER BY card.updated_at DESC, card.id DESC
+    -- Card ja cadastrado some da lista, MENOS quando chega documento novo nele (needs_attention): uma intimacao
+    -- nova de um processo antigo nao pode ficar invisivel.
+    WHERE (card.status <> 'registered_and_moved' OR card.needs_attention = 1)
+    ORDER BY card.needs_attention DESC, card.updated_at DESC, card.id DESC
     LIMIT ?1`).bind(limit).all();
   return json({ cards: result.results ?? [] });
 }

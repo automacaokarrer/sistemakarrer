@@ -83,7 +83,7 @@ describe("limite mensal por agente", () => {
     await expect(reserveGeneration(env, user, "inicial", "c9")).rejects.toThrow(/limite de 3 gerações do mês/);
     const data = await (await adminOverview(env)).json() as { status: { agents: Array<{ agent: string; limit: number | null; blocked: boolean }> } };
     // usedQuota (só o que consumiu vaga da cota) existe ao lado de used (tudo que o agente gerou no mês)
-    expect(data.status.agents).toEqual([{ agent: "inicial", limit: null, used: 1, usedQuota: 1, credit: 0, remaining: null, blocked: false }, { agent: "contestacao", limit: null, used: 2, usedQuota: 2, credit: 0, remaining: null, blocked: false }]);
+    expect(data.status.agents).toEqual([{ agent: "inicial", limit: null, used: 1, usedQuota: 1, credit: 0, remaining: null, blocked: false }, { agent: "contestacao", limit: null, used: 2, usedQuota: 2, credit: 0, remaining: null, blocked: false }, { agent: "assessoria", limit: null, used: 0, usedQuota: 0, credit: 0, remaining: null, blocked: false }]);
   });
 });
 

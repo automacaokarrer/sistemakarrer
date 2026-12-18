@@ -66,6 +66,18 @@ export async function deleteAccessoryTrigger(env: AppEnv, user: SessionUser): Pr
 export async function fireAccessoryAnalysis(env: AppEnv, submissionId: string, send: typeof fetch = fetch): Promise<{ ok: boolean; detail: string }> {
   const config = await trigger(env);
   if (!config) return { ok: false, detail: "Gatilho da Assessoria não cadastrado." };
+  // Reserva a vaga do mes (ou o credito) ANTES de disparar, igual ao botao Gerar da inicial e da contestacao.
+  // Sem vaga e sem credito, nao dispara: e o limite de 60 analises/mes que o responsavel definiu.
+  let usageId: string | null = null;
+  try {
+    const { reserveGeneration } = await import("./generation-quota");
+    usageId = await reserveGeneration(env, { id: null, name: "Assessoria" } as unknown as SessionUser, "assessoria", submissionId);
+  } catch (reason) {
+    const detail = reason instanceof Error ? reason.message.slice(0, 300) : "Limite de analises atingido.";
+    await env.DB.prepare("INSERT INTO accessory_analysis_runs (id, submission_id, status, error_message, finished_at) VALUES (?1, ?2, 'failed', ?3, ?4)")
+      .bind(crypto.randomUUID(), submissionId, detail, new Date().toISOString(), ).run();
+    return { ok: false, detail };
+  }
   const runId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO accessory_analysis_runs (id, submission_id, status) VALUES (?1, ?2, 'queued')").bind(runId, submissionId).run();
   try {
@@ -79,6 +91,7 @@ export async function fireAccessoryAnalysis(env: AppEnv, submissionId: string, s
       const detail = response.status === 401 ? "O Claude recusou o token da tarefa da Assessoria." : `A tarefa respondeu ${response.status}.`;
       await env.DB.prepare("UPDATE accessory_analysis_runs SET status = 'failed', error_message = ?1, finished_at = ?2 WHERE id = ?3")
         .bind(detail, new Date().toISOString(), runId).run();
+      await (await import("./generation-quota")).releaseGeneration(env, usageId); // nao chegou ao Claude: devolve a vaga
       return { ok: false, detail };
     }
     const body = await response.json().catch(() => ({})) as { claude_code_session_url?: string };
@@ -89,6 +102,7 @@ export async function fireAccessoryAnalysis(env: AppEnv, submissionId: string, s
     const detail = reason instanceof Error ? reason.message.slice(0, 300) : "Falha desconhecida ao disparar.";
     await env.DB.prepare("UPDATE accessory_analysis_runs SET status = 'failed', error_message = ?1, finished_at = ?2 WHERE id = ?3")
       .bind(detail, new Date().toISOString(), runId).run();
+    await (await import("./generation-quota")).releaseGeneration(env, usageId);
     return { ok: false, detail };
   }
 }

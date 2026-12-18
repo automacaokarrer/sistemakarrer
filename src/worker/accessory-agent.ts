@@ -38,6 +38,7 @@ export const ANALYSIS_RULES = [
   "3) Chame assessoria_salvar_dados UMA vez PARA CADA PROCESSO que o arquivo trouxer — normalmente uma vez por arquivo, mas um mesmo documento (um AR com vários processos, por exemplo) pode cobrir MAIS DE UM processo, e aí você chama uma vez por processo, cada uma com o seu numero_do_processo e com as partes daquele processo. É o número do processo que separa os cards, e o arquivo fica vinculado a todos os cards que saírem dele.",
   "3.1) QUEM É QUEM, e isto é regra fixa do escritório: `parte_nome` é SEMPRE a pessoa física cliente da empresa que enviou os documentos — quem comprou o lote e aparece como AUTOR na ação. `contraparte_nome` é a empresa (a requerida, ex.: DNA Empreendimentos, Paraíso dos Lagos). Nunca inverta: é o `parte_nome` que nomeia a pasta do cliente no Google Drive, dentro da pasta da empresa, e é por ele que a advogada acha o caso.",
   "3.1.1) UM NOME SÓ em `parte_nome`, porque ele vira o nome de uma pasta: havendo mais autores, ponha o PRIMEIRO que aparece no documento ali e os demais em `outras_partes`, separados por ponto e vírgula. Vale o mesmo para `contraparte_nome`: a requerida principal nele, as demais em `outras_partes`.",
+  "3.0) ANTES de gravar, chame assessoria_procurar com o numero_do_processo (ou com o nome do cliente, se não houver número): se o escritório já tem card ou processo daquele caso, você grava com o MESMO número e o sistema junta o documento no card existente, em vez de criar um card paralelo que alguém teria de juntar na mão depois. Achando processo já cadastrado, diga isso em pontos_a_conferir.",
   "3.1.2) UM DADO POR CAMPO. Não junte duas datas, dois números ou duas informações no mesmo campo com texto explicativo no meio. `data_documento` é a data em que o documento foi expedido; se a decisão tem data diferente, isso vai no campo `decisao` ou em `pontos_a_conferir`. Data sempre no formato DD/MM/AAAA, com o ano de quatro dígitos, mesmo que o documento abrevie.",
   "3.2) TRAGA TUDO o que o documento tiver, não só o básico: número e classe do processo, tribunal, comarca, vara, as duas partes com documento, tipo de documento, valores, o PRAZO (em dias e por extenso, dizendo de quando conta), a DECISÃO do juiz, o nome do juiz, multa fixada, a data do documento e a data de RECEBIMENTO — inclusive quando ela estiver escrita à mão, porque é dela que o prazo costuma correr.",
   "4) NUNCA invente dado. Campo que não está no documento fica de fora — não preencha com suposição, não deduza CPF por nome, não complete número de processo. O que estiver ilegível ou duvidoso vai em pontos_a_conferir.",
@@ -145,6 +146,36 @@ function cleanCnj(value: unknown): string | null {
   return digits.length === 20 ? digits : null;
 }
 
+
+/**
+ * Procura processo ou cliente que JÁ EXISTE no escritório, para o agente juntar o documento no lugar certo em vez
+ * de criar card paralelo. Olha os cards da Assessoria e também os processos já cadastrados no sistema.
+ */
+export async function mcpAccessorySearch(env: AppEnv, args: Record<string, unknown>): Promise<unknown> {
+  const cnj = typeof args.numero_do_processo === "string" ? args.numero_do_processo.replace(/\D/g, "") : "";
+  const nome = typeof args.nome === "string" ? args.nome.trim() : "";
+  if (!cnj && !nome) throw new HttpError("Informe o numero_do_processo ou o nome para procurar.", 422);
+  const cards = cnj
+    ? await env.DB.prepare(`SELECT c.id, c.normalized_cnj AS cnj, c.title, c.status, c.process_id AS processoId,
+        (SELECT COALESCE(NULLIF(TRIM(f.normalized_value), ''), NULLIF(TRIM(f.raw_value), '')) FROM accessory_extracted_fields f
+          WHERE f.card_id = c.id AND f.field_key = 'parte_nome') AS cliente
+        FROM accessory_process_cards c WHERE c.normalized_cnj = ?1 LIMIT 5`).bind(cnj).all()
+    : await env.DB.prepare(`SELECT c.id, c.normalized_cnj AS cnj, c.title, c.status, c.process_id AS processoId,
+        COALESCE(NULLIF(TRIM(f.normalized_value), ''), NULLIF(TRIM(f.raw_value), '')) AS cliente
+        FROM accessory_process_cards c JOIN accessory_extracted_fields f ON f.card_id = c.id AND f.field_key = 'parte_nome'
+        WHERE LOWER(COALESCE(f.normalized_value, f.raw_value)) LIKE LOWER('%' || ?1 || '%') LIMIT 5`).bind(nome).all();
+  // Processos já cadastrados no sistema: se o documento é de um deles, a advogada não precisa cadastrar de novo.
+  const processos = cnj
+    ? await env.DB.prepare("SELECT id, cnj_number AS numero, title AS titulo FROM legal_processes WHERE REPLACE(REPLACE(REPLACE(cnj_number, '.', ''), '-', ''), '/', '') = ?1 LIMIT 5")
+        .bind(cnj).all()
+    : { results: [] };
+  return {
+    cards_da_assessoria: cards.results ?? [],
+    processos_ja_cadastrados: processos.results ?? [],
+    orientacao: "Achando card do mesmo processo, grave com o MESMO numero_do_processo: o sistema junta no card existente. Achando processo já cadastrado, registre isso em pontos_a_conferir para a advogada saber que o documento é de um caso em andamento.",
+  };
+}
+
 /** Grava os dados lidos de UM arquivo: separa por processo (CNJ) e monta o card. */
 export async function mcpAccessorySaveData(env: AppEnv, user: SessionUser, args: Record<string, unknown>): Promise<unknown> {
   const submissionId = typeof args.envio_id === "string" ? args.envio_id : "";
@@ -182,9 +213,19 @@ export async function mcpAccessorySaveData(env: AppEnv, user: SessionUser, args:
   //   4) senão, card novo.
   const parteNome = fields.find((item) => item.chave === "parte_nome")?.valor ?? "";
   let cardId: string | null = null;
+  let cardDeOutroEnvio = false;
   if (cnj) {
-    cardId = (await env.DB.prepare("SELECT id FROM accessory_process_cards WHERE submission_id = ?1 AND normalized_cnj = ?2")
-      .bind(submissionId, cnj).first<{ id: string }>())?.id ?? null;
+    // Primeiro no PRÓPRIO envio; depois em TODA a Assessoria, porque documento de um processo que já existe pode
+    // chegar num envio novo (a DNA manda um AR hoje de um processo que ela mandou mês passado). Sem isto, nascia
+    // um card paralelo e a equipe tinha de juntar na mão.
+    const own = await env.DB.prepare("SELECT id FROM accessory_process_cards WHERE submission_id = ?1 AND normalized_cnj = ?2")
+      .bind(submissionId, cnj).first<{ id: string }>();
+    if (own) cardId = own.id;
+    else {
+      const other = await env.DB.prepare("SELECT id FROM accessory_process_cards WHERE normalized_cnj = ?1 ORDER BY created_at LIMIT 1")
+        .bind(cnj).first<{ id: string }>();
+      if (other) { cardId = other.id; cardDeOutroEnvio = true; }
+    }
   }
   if (!cardId && !cnj && parteNome) {
     cardId = (await env.DB.prepare(`SELECT c.id FROM accessory_process_cards c
@@ -230,6 +271,12 @@ export async function mcpAccessorySaveData(env: AppEnv, user: SessionUser, args:
       .bind(crypto.randomUUID(), cardId, points.join(" · ").slice(0, 2_000), fileId, now));
   }
   await env.DB.batch(statements);
+  if (cardDeOutroEnvio) {
+    // Card de processo que a advogada já pode ter cadastrado some da lista. Chegando documento novo nele, ele tem
+    // de voltar a aparecer: senão uma intimação nova de um processo antigo fica invisível.
+    await env.DB.prepare("UPDATE accessory_process_cards SET needs_attention = 1, updated_at = ?1 WHERE id = ?2")
+      .bind(now, cardId).run();
+  }
   await env.DB.prepare(`UPDATE accessory_analysis_runs SET files_analyzed = files_analyzed + 1, fields_saved = fields_saved + ?1
     WHERE id = (SELECT id FROM accessory_analysis_runs WHERE submission_id = ?2 ORDER BY started_at DESC LIMIT 1)`)
     .bind(fields.length, submissionId).run().catch(() => undefined);
@@ -254,6 +301,7 @@ export async function mcpAccessorySaveData(env: AppEnv, user: SessionUser, args:
   return {
     ok: true, envio_id: submissionId, arquivo_id: fileId, card_id: cardId, campos_gravados: fields.length,
     pontos_a_conferir: points.length,
+    card_ja_existia: cardDeOutroEnvio ? "Este documento foi juntado ao card que já existia deste processo, de um envio anterior." : null,
     drive: drive ? `Arquivos movidos para a pasta "${drive.pasta}" (${drive.movidos}).` : clientName ? "Drive não respondeu agora; o sistema tenta de novo sozinho." : "Sem parte_nome: os arquivos ficam em 'Sem identificação' até o cliente ser identificado.",
     proximo_passo: "Se ainda houver arquivo neste envio, leia e grave o próximo; terminando todos, chame assessoria_registrar_consumo.",
   };

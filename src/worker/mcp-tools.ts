@@ -4,7 +4,7 @@ import { mcpPieceInstructions, mcpReadModel, mcpSavePiece , mcpSavePiecePart, mc
 // Nenhuma ferramenta altera intimações, processos, tarefas ou conversas, e nenhuma envia mensagem a clientes.
 
 import { getApiHubSecret } from "./api-hub-secrets";
-import { ANALYSIS_FIELDS, ANALYSIS_RULES, mcpAccessoryReadFile, mcpAccessoryRecordUsage, mcpAccessorySaveData, mcpAccessorySubmissions } from "./accessory-agent";
+import { ANALYSIS_FIELDS, ANALYSIS_RULES, mcpAccessorySearch, mcpAccessoryReadFile, mcpAccessoryRecordUsage, mcpAccessorySaveData, mcpAccessorySubmissions } from "./accessory-agent";
 import { mcpInitialCases, mcpReadInitialFile, mcpSaveInitialPetitions } from "./initial-agent";
 import { mcpContestCases, mcpMinutaData, mcpReadContestFile, mcpSaveContestData, mcpSaveMinuta } from "./contestation-agent";
 import { CLAUDE_SECTION_IDS } from "./contestation-draft";
@@ -439,6 +439,19 @@ export const mcpTools: McpToolDefinition[] = [
         arquivo_id: { type: "string", description: "Id do arquivo, como veio em assessoria_envios." },
       },
       required: ["envio_id", "arquivo_id"],
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "assessoria_procurar",
+    title: "Procurar processo ou cliente que já existe",
+    description: "Procura, pelo número do processo ou pelo nome, se o escritório já tem card da Assessoria ou processo cadastrado daquele caso. Chame ANTES de gravar: achando, você grava com o mesmo número e o documento é juntado no card existente, em vez de criar um card paralelo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        numero_do_processo: { type: "string", description: "CNJ, com ou sem pontuação." },
+        nome: { type: "string", description: "Nome do cliente, quando não houver número de processo." },
+      },
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -1117,6 +1130,7 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
       const { summary, blocks } = await mcpAccessoryReadFile(env, args);
       return { ...summary, __content: blocks };
     }
+    case "assessoria_procurar": return mcpAccessorySearch(env, args);
     case "assessoria_salvar_dados":
       if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
       return mcpAccessorySaveData(env, user, args);

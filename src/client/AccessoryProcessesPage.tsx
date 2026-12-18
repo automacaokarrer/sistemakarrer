@@ -31,6 +31,7 @@ type AccessoryCard = {
   unpreparedFiles?: number;
   filesInDrive?: number;
   analysisStatus?: string | null;
+  needsAttention?: number;
 };
 
 type AccessoryCardDetail = AccessoryCard & {
@@ -299,6 +300,7 @@ function AccessoryCardItem({ card, onOpen, onDelete }: { card: AccessoryCard; on
       {Number(card.filesInDrive ?? 0) > 0 && <span className="accessory-pill drive" title="Cópia guardada no Google Drive"><FolderOpen size={12} /> no Drive</span>}
       {analisando && <span className="accessory-pill analisando"><LoaderCircle size={12} className="spin" /> analisando</span>}
       {semPreparo && <span className="accessory-pill pendente" title="O documento precisa ser preparado para a leitura automática"><AlertCircle size={12} /> preparar</span>}
+      {Number(card.needsAttention ?? 0) > 0 && <span className="accessory-pill novo" title="Chegou documento novo num processo que já estava cadastrado"><AlertCircle size={12} /> documento novo</span>}
       {pontos > 0 && <span className="accessory-pill conferir" title="Abra o card para ler cada ponto"><AlertCircle size={12} /> {pontos} a conferir</span>}
     </div>
 

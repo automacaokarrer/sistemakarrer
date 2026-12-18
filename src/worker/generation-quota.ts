@@ -14,9 +14,9 @@ import { loadPrices, usageStats } from "./generation-cost";
 import { sendText } from "./zapi";
 import type { AppEnv, SessionUser } from "./types";
 
-export type GenerationAgent = "inicial" | "contestacao";
+export type GenerationAgent = "inicial" | "contestacao" | "assessoria";
 
-interface Billing { monthlyLimit: number; pixKey: string | null; pixHolder: string | null; defaultUnits: number; defaultAmountCents: number | null; limitInicial: number | null; limitContestacao: number | null; creditPriceCents: number; creditsPerGeneration: number }
+interface Billing { monthlyLimit: number; pixKey: string | null; pixHolder: string | null; defaultUnits: number; defaultAmountCents: number | null; limitInicial: number | null; limitContestacao: number | null; limitAssessoria: number | null; creditPriceCents: number; creditsPerGeneration: number }
 interface OrderRow { id: string; status: "requested" | "awaiting_payment" | "paid" | "cancelled"; requestedBy: string | null; requestedByName: string | null; requestedAt: string; units: number | null; credits: number | null; amountCents: number | null; quotedAt: string | null; paidAt: string | null; notes: string | null; agent: GenerationAgent | null }
 
 export const QUOTA_PREFIX = "LIMITE DE GERAÇÕES";
@@ -26,9 +26,10 @@ export function currentPeriod(date: Date = new Date()): string { return manausDa
 async function billing(env: AppEnv): Promise<Billing> {
   const row = await env.DB.prepare(`SELECT monthly_limit AS monthlyLimit, pix_key AS pixKey, pix_holder AS pixHolder, default_units AS defaultUnits,
       default_amount_cents AS defaultAmountCents, monthly_limit_inicial AS limitInicial, monthly_limit_contestacao AS limitContestacao,
+      monthly_limit_assessoria AS limitAssessoria,
       credit_price_cents AS creditPriceCents, credits_per_generation AS creditsPerGeneration
     FROM generation_billing WHERE id = 1`).first<Billing>();
-  const settings = row ?? { monthlyLimit: 125, pixKey: null, pixHolder: null, defaultUnits: 70, defaultAmountCents: null, limitInicial: 75, limitContestacao: 50, creditPriceCents: 150, creditsPerGeneration: 7 };
+  const settings = row ?? { monthlyLimit: 125, pixKey: null, pixHolder: null, defaultUnits: 70, defaultAmountCents: null, limitInicial: 75, limitContestacao: 50, limitAssessoria: 60, creditPriceCents: 150, creditsPerGeneration: 7 };
   // Nunca deixar o preço por geração em zero: dividir por ele é o que diz quantas peças o crédito paga.
   return { ...settings, creditsPerGeneration: settings.creditsPerGeneration > 0 ? settings.creditsPerGeneration : 7, creditPriceCents: settings.creditPriceCents > 0 ? settings.creditPriceCents : 150 };
 }
@@ -65,8 +66,8 @@ export async function quotaStatus(env: AppEnv, includePix = true) {
   const countBy = (name: GenerationAgent, source?: string): number => (perAgentRows.results ?? [])
     .filter((row) => row.agent === name && (source === undefined || row.source === source))
     .reduce((sum, row) => sum + Number(row.n ?? 0), 0);
-  const agents = (["inicial", "contestacao"] as const).map((name) => {
-    const limit = name === "inicial" ? settings.limitInicial : settings.limitContestacao;
+  const agents = (["inicial", "contestacao", "assessoria"] as const).map((name) => {
+    const limit = name === "inicial" ? settings.limitInicial : name === "assessoria" ? settings.limitAssessoria : settings.limitContestacao;
     const used = countBy(name);                    // tudo que o agente gerou no mês: é o que a tela mostra
     const usedQuota = countBy(name, "monthly");    // só o que consumiu vaga da cota: é o que decide o bloqueio
     const free = limit === null ? null : Math.max(0, limit - usedQuota);
@@ -90,7 +91,7 @@ export async function quotaStatus(env: AppEnv, includePix = true) {
 export async function reserveGeneration(env: AppEnv, user: SessionUser, agent: GenerationAgent, caseId: string): Promise<string> {
   const status = await quotaStatus(env, false);
   const own = status.agents.find((item) => item.agent === agent);
-  const label = agent === "inicial" ? "Inicial" : "Contestação";
+  const label = agent === "inicial" ? "Inicial" : agent === "assessoria" ? "análise da Assessoria" : "Contestação";
   // O teto do próprio agente vale mesmo havendo saldo no limite geral: é o que segura o custo de quem gera caro.
   if (own?.blocked) throw new HttpError(`${QUOTA_PREFIX} ATINGIDO: o limite de ${own.limit} gerações mensais da ${label} acabou. Peça ao administrador para ajustar o limite ou liberar crédito.`, 402);
   if (status.blocked) throw new HttpError(`${QUOTA_PREFIX} ATINGIDO: o limite de ${status.limit} gerações do mês acabou e não há crédito extra. Peça mais crédito ao administrador para continuar.`, 402);
@@ -177,7 +178,7 @@ export async function adminOverview(env: AppEnv): Promise<Response> {
 }
 
 export async function saveBilling(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
-  const input = await readJson<{ monthlyLimit?: unknown; pixKey?: unknown; pixHolder?: unknown; defaultUnits?: unknown; defaultAmountCents?: unknown; priceInputCents?: unknown; priceCacheWriteCents?: unknown; priceCacheReadCents?: unknown; priceOutputCents?: unknown; usdBrlCents?: unknown; limitInicial?: unknown; limitContestacao?: unknown; creditPriceCents?: unknown; creditsPerGeneration?: unknown }>(request);
+  const input = await readJson<{ monthlyLimit?: unknown; pixKey?: unknown; pixHolder?: unknown; defaultUnits?: unknown; defaultAmountCents?: unknown; priceInputCents?: unknown; priceCacheWriteCents?: unknown; priceCacheReadCents?: unknown; priceOutputCents?: unknown; usdBrlCents?: unknown; limitInicial?: unknown; limitContestacao?: unknown; limitAssessoria?: unknown; creditPriceCents?: unknown; creditsPerGeneration?: unknown }>(request);
   const limit = Number(input.monthlyLimit);
   if (!Number.isInteger(limit) || limit < 0 || limit > 100_000) throw new HttpError("Informe o limite mensal (0 a 100.000).", 422);
   const text = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "") || null;
@@ -205,11 +206,13 @@ export async function saveBilling(request: Request, env: AppEnv, user: SessionUs
   const perGeneration = input.creditsPerGeneration === null || input.creditsPerGeneration === undefined || input.creditsPerGeneration === "" ? now.creditsPerGeneration : credits(input.creditsPerGeneration);
   await env.DB.prepare(`UPDATE generation_billing SET monthly_limit = ?1, pix_key = ?2, pix_holder = ?3, default_units = ?4, default_amount_cents = ?5, updated_at = ?6,
       price_input_cents = ?7, price_cache_write_cents = ?8, price_cache_read_cents = ?9, price_output_cents = ?10, usd_brl_cents = ?11,
-      monthly_limit_inicial = ?12, monthly_limit_contestacao = ?13, credit_price_cents = ?14, credits_per_generation = ?15 WHERE id = 1`)
+      monthly_limit_inicial = ?12, monthly_limit_contestacao = ?13, credit_price_cents = ?14, credits_per_generation = ?15,
+      monthly_limit_assessoria = ?16 WHERE id = 1`)
     .bind(limit, text(input.pixKey, 300), text(input.pixHolder, 120), units(input.defaultUnits ?? 70), amount, new Date().toISOString(),
       price(input.priceInputCents, "Preço de entrada", current.inputCents), price(input.priceCacheWriteCents, "Preço de cache gravado", current.cacheWriteCents),
       price(input.priceCacheReadCents, "Preço de cache lido", current.cacheReadCents), price(input.priceOutputCents, "Preço de saída", current.outputCents), rate,
-      agentLimit(input.limitInicial, "Limite da Inicial"), agentLimit(input.limitContestacao, "Limite da Contestação"), creditPrice, perGeneration).run();
+      agentLimit(input.limitInicial, "Limite da Inicial"), agentLimit(input.limitContestacao, "Limite da Contestação"), creditPrice, perGeneration,
+      agentLimit(input.limitAssessoria, "Limite da Assessoria")).run();
   await audit(env, user, "generation_billing.save", "generation_billing", "1", { monthlyLimit: limit });
   return adminOverview(env);
 }

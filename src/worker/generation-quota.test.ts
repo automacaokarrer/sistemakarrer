@@ -28,8 +28,8 @@ const fired = (status = 200) => (async () => status === 200 ? Response.json({ cl
 describe("limite mensal de gerações", () => {
   it("começa em 150, conta cada geração e trava no limite; devolver a vaga libera de novo", async () => {
     const { env, user } = await setup();
-    expect(await quotaStatus(env)).toMatchObject({ limit: 125, used: 0, remaining: 125, blocked: false, creditsPerGeneration: 7, creditPriceCents: 150 });
-    await saveBilling(body({ monthlyLimit: 3, defaultUnits: 70, limitInicial: "", limitContestacao: "" }), env, user);
+    expect(await quotaStatus(env)).toMatchObject({ limit: 185, used: 0, remaining: 185, blocked: false, creditsPerGeneration: 7, creditPriceCents: 150 });
+    await saveBilling(body({ monthlyLimit: 3, defaultUnits: 70, limitInicial: "", limitContestacao: "", limitAssessoria: "" }), env, user);
     const ids: string[] = [];
     for (let n = 0; n < 3; n += 1) ids.push(await reserveGeneration(env, user, n % 2 ? "contestacao" : "inicial", "c1"));
     expect(await quotaStatus(env)).toMatchObject({ used: 3, remaining: 0, blocked: true, low: false });
@@ -40,7 +40,7 @@ describe("limite mensal de gerações", () => {
 
   it("o botão Gerar trava sem mexer no caso e sem chamar o Claude; falha no disparo devolve a vaga", async () => {
     const { sqlite, env, user } = await setup();
-    await saveBilling(body({ monthlyLimit: 1, defaultUnits: 70, limitInicial: "", limitContestacao: "" }), env, user);
+    await saveBilling(body({ monthlyLimit: 1, defaultUnits: 70, limitInicial: "", limitContestacao: "", limitAssessoria: "" }), env, user);
     let calls = 0;
     const counting = (async () => { calls += 1; return Response.json({}); }) as unknown as typeof fetch;
     await expect(generateInitial(env, user, "c1", fired(401))).rejects.toThrow(/recusou o token/);
@@ -55,7 +55,7 @@ describe("limite mensal de gerações", () => {
 
   it("pedido de crédito avisa o administrador uma vez; o Pix só aparece depois do pacote; pagar libera as gerações extras", async () => {
     const { sqlite, env, user } = await setup();
-    await saveBilling(body({ monthlyLimit: 1, defaultUnits: 70, limitInicial: "", limitContestacao: "", pixKey: "pix@karrer.com.br", pixHolder: "Karrer Advocacia" }), env, user);
+    await saveBilling(body({ monthlyLimit: 1, defaultUnits: 70, limitInicial: "", limitContestacao: "", limitAssessoria: "", pixKey: "pix@karrer.com.br", pixHolder: "Karrer Advocacia" }), env, user);
     await reserveGeneration(env, user, "inicial", "c1");
     const sent: Array<{ phone: string; text: string }> = [];
     const send = (async (_env: AppEnv, phone: string, text: string) => { sent.push({ phone, text }); return "id"; }) as never;
@@ -87,7 +87,7 @@ describe("limite mensal de gerações", () => {
 
   it("administrador libera crédito direto, cancela pedido e exige a chave Pix antes de cobrar", async () => {
     const { env, user } = await setup();
-    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 70, limitInicial: "", limitContestacao: "" }), env, user);
+    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 70, limitInicial: "", limitContestacao: "", limitAssessoria: "" }), env, user);
     const requested = await (await requestCredit(env, user, undefined, (async () => "id") as never)).json() as { order: { id: string } };
     await expect(quoteOrder(body({ credits: 70, amountCents: 10_500 }), env, user, requested.order.id)).rejects.toThrow(/chave Pix/);
     await cancelOrder(env, user, requested.order.id);
@@ -105,7 +105,7 @@ describe("carteira de crédito", () => {
 
   it("o crédito comprado é uma carteira só e vale para os dois agentes; cada peça tira 7 créditos", async () => {
     const { env, user } = await setup();
-    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 70, limitInicial: 0, limitContestacao: 0, pixKey: "pix@karrer.com.br", pixHolder: "Karrer Advocacia" }), env, user);
+    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 70, limitInicial: 0, limitContestacao: 0, limitAssessoria: 0, pixKey: "pix@karrer.com.br", pixHolder: "Karrer Advocacia" }), env, user);
     const sent: string[] = [];
     const send = (async (_e: AppEnv, _p: string, text: string) => { sent.push(text); return "id"; }) as never;
     const answer = await (await requestPackage(pedido("pkg-cr-70"), env, user, undefined, send)).json() as { order: { credits: number; status: string } };
@@ -130,7 +130,7 @@ describe("carteira de crédito", () => {
 
   it("saldo que não paga uma peça inteira não libera geração", async () => {
     const { env, user } = await setup();
-    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 70, limitInicial: 0, limitContestacao: 0 }), env, user);
+    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 70, limitInicial: 0, limitContestacao: 0, limitAssessoria: 0 }), env, user);
     await grantCredit(body({ credits: 6, notes: "Sobra" }), env, user);
     const status = await quotaStatus(env);
     expect(status).toMatchObject({ creditBalance: 6, creditGenerations: 0, blocked: true });
@@ -143,7 +143,7 @@ describe("carteira de crédito", () => {
 
   it("peça tirada da conta devolve os créditos à carteira", async () => {
     const { env, user } = await setup();
-    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 70, limitInicial: 0, limitContestacao: 0 }), env, user);
+    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 70, limitInicial: 0, limitContestacao: 0, limitAssessoria: 0 }), env, user);
     await grantCredit(body({ credits: 14, notes: "Duas peças" }), env, user);
     const usageId = await reserveGeneration(env, user, "contestacao", "c1");
     expect(await quotaStatus(env)).toMatchObject({ creditBalance: 7 });
@@ -155,7 +155,7 @@ describe("carteira de crédito", () => {
 
   it("crédito antigo, gravado em gerações, continua valendo 7 créditos por geração", async () => {
     const { sqlite, env, user } = await setup();
-    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 70, limitInicial: 0, limitContestacao: 0 }), env, user);
+    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 70, limitInicial: 0, limitContestacao: 0, limitAssessoria: 0 }), env, user);
     // pedido no formato de antes da carteira: units preenchido, credits em branco
     sqlite.prepare("INSERT INTO generation_credit_orders (id, status, requested_by, units, credits, amount_cents, paid_at) VALUES ('antigo', 'paid', 'u', 3, NULL, 5000, '2026-12-01T00:00:00Z')").run();
     expect(await quotaStatus(env)).toMatchObject({ creditBalance: 21, creditGenerations: 3, blocked: false });
@@ -192,7 +192,7 @@ describe("carteira de crédito", () => {
 describe("a vaga da cota", () => {
   it("descontar uma peça paga pela COTA devolve a vaga, mesmo havendo peças pagas com crédito", async () => {
     const { sqlite, env, user } = await setup();
-    await saveBilling(body({ monthlyLimit: 125, defaultUnits: 70, limitInicial: 3, limitContestacao: 50 }), env, user);
+    await saveBilling(body({ monthlyLimit: 125, defaultUnits: 70, limitInicial: 3, limitContestacao: 50, limitAssessoria: 60 }), env, user);
     await grantCredit(body({ credits: 70, notes: "carteira" }), env, user);
     // 3 pela cota (esgota) e 2 pela carteira
     const ids: string[] = [];
@@ -212,10 +212,10 @@ describe("a vaga da cota", () => {
 
   it("subir a cota do agente libera vaga mesmo com peças já pagas em crédito no mês", async () => {
     const { sqlite, env, user } = await setup();
-    await saveBilling(body({ monthlyLimit: 125, defaultUnits: 70, limitInicial: 75, limitContestacao: 2 }), env, user);
+    await saveBilling(body({ monthlyLimit: 125, defaultUnits: 70, limitInicial: 75, limitContestacao: 2, limitAssessoria: 60 }), env, user);
     await grantCredit(body({ credits: 70, notes: "carteira" }), env, user);
     for (let n = 0; n < 5; n += 1) await reserveGeneration(env, user, "contestacao", "c1"); // 2 cota + 3 crédito
-    await saveBilling(body({ monthlyLimit: 125, defaultUnits: 70, limitInicial: 75, limitContestacao: 6 }), env, user);
+    await saveBilling(body({ monthlyLimit: 125, defaultUnits: 70, limitInicial: 75, limitContestacao: 6, limitAssessoria: 60 }), env, user);
     const agente = (await quotaStatus(env)).agents.find((item) => item.agent === "contestacao")!;
     expect(agente).toMatchObject({ limit: 6, used: 5, usedQuota: 2, blocked: false });
     const novaId = await reserveGeneration(env, user, "contestacao", "c1");

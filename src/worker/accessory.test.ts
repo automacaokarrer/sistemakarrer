@@ -49,6 +49,7 @@ function loadSchema(sqlite: DatabaseSync): void {
   sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0078_accessory_drive_folder.sql"), "utf8"));
   sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0121_accessory_analysis.sql"), "utf8"));
   sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0122_accessory_pages.sql"), "utf8"));
+  sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0123_accessory_card_attention.sql"), "utf8"));
 }
 
 const admin: SessionUser = {
