@@ -1,3 +1,92 @@
+## 18/12/2026 — ENCERRAMENTO DO DIA: o que ficou pendente (versão f64ec805, migrations até 0120)
+
+Pedido do responsável ao encerrar: "grave tudo na memória, por hoje a gente vai encerrar". Estado: commit `e3727a6` na
+branch `juridico-protocolo`, árvore limpa, 876 testes em 133 arquivos, site conferido no navegador real.
+
+**ESPERANDO DECISÃO DELE (não é bug, é regra de negócio):**
+1. **Janela do expediente**: implementei 9h–17h a pedido dele, mas o dado mostra 08h–18h. Uma linha em `business-hours.ts`.
+2. **O que é "atendendo agora"**: a marca `in_progress` nunca é limpa (600 de 813 canais), por isso o rótulo virou
+   "EM ABERTO". Precisa de um critério (mensagem nos últimos X dias? esperando resposta nossa?).
+3. **Painel do Responsável para a Dra. Karine e o Dr. Alysson**: hoje é só para ele, por escolha dele, em validação.
+4. **Juntar os dois relatórios das 8h**: hoje chegam duas mensagens no mesmo minuto para as mesmas três pessoas.
+   Perguntado duas vezes, sem resposta.
+
+**TAREFA DA EQUIPE (não é código):** completar a quantidade de contratos do **ROBERTO DA SILVA COSTA** no card
+(tráfego, assinou 16/10). Feito isso, confirmado e mínimo viram o mesmo número: 61.
+
+**PENDÊNCIAS TÉCNICAS ABERTAS:**
+- **Busca da Assessoria** ainda filtra só os cards já carregados; ele pediu busca no banco. NÃO FEITO.
+- **Ligar os 4 advogados monitorados a usuários do sistema** (AM3779, AM6310, AM18377, AM20259 com `user_id` nulo) —
+  pendência antiga, ele cobrou que "já era para estar resolvido".
+- **Subir o zip do plugin `contestacao-karrer` v2** (ação dele, upload manual).
+- Cosmético: "6 tráfego · 100 Kar…" ainda corta na célula EM ABERTO.
+
+**REGRA CONFIRMADA HOJE sobre contratos:** a fonte da verdade é `contract_events` (`kind='signed'`, somando
+`quantity`), nunca a movimentação de etapa em `audit_logs` — 69 eventos para 47 conversas, 14 movidas mais de uma vez.
+A atendente informa a quantidade ao mudar a etapa (confirmado por ele e pelos dados: dezembro 100% `source='chat'`).
+
+## 18/12/2026 (noite) — EQUIPE E ATENDIMENTO: dado real, horário comercial e a sobreposição (versão f64ec805, commit e3727a6)
+
+**Três pedidos do responsável numa mesma rodada**, todos publicados e conferidos no site real logado como ele:
+
+**1) "Letra cavalada em cima de letra".** O selo "Atendendo N leads" tinha `white-space: nowrap` na coluna do meio
+e transbordava POR CIMA do tempo de resposta, na terceira coluna. O card deixou de ser uma linha só: agora é
+`.arp-head` (foto + nome + presença) em cima e `.arp-numbers` (três células: HOJE / EM ABERTO / 1ª RESPOSTA)
+embaixo, com pílulas `.arp-stages` no rodapé. Nome em até 2 linhas (antes "Alyssonn Antoni…"), grid
+`auto-fill, minmax(min(100%, 268px), 1fr)`. Removidas as regras mortas `.attendant-response-person > span` e
+`.arp-metric`.
+
+**2) Dado real por pessoa** (ele: "não sei quantos leads a Andrezza atendeu no dia, nem o Rodrigo"). `listLeadAttendants`
+(settings.ts) ganhou `repliedToday`/`messagesToday` (conversas distintas e mensagens de saída, `status != 'failed'`,
+`date(created_at,'-4 hours') = hoje`) e `lastLoginAt`/`lastSeenAt`/`lastExitAt`/`lastPage` de `user_login_sessions`.
+Medido no dia: Maninho 47 leads/78 msg, Andrezza 11/22, Rodrigo 9/20.
+
+**ARMADILHA DO "SAIU": a equipe fecha a aba em vez de sair.** Há dezenas de sessões abertas por pessoa e o registro de
+saída quase nunca é preenchido. Regra implementada:
+`lastExitAt: row.lastExitAt && (!row.lastSeenAt || row.lastExitAt >= row.lastSeenAt) ? row.lastExitAt : null` — a tela
+só afirma "Saiu" quando a saída é mesmo a última coisa que aconteceu. Por isso só a Kathllen mostra "Saiu 23/10 às 13h57".
+Não trocar isso por "mostrar sempre o último registro": seria afirmar uma saída que não houve.
+
+**3) DIVERGÊNCIA GRAVE ENTRE DUAS TABELAS (a origem do "106 num canto e 3 no outro").** O card lia de
+`conversation_channels` e o servidor lia de `conversations`; as duas discordam muito: **600 contra 212** com
+`service_status IN ('in_progress','waiting_customer')`. Correção: UMA linha em settings.ts, `FROM conversations` →
+`FROM conversation_channels`. **As duas instâncias NÃO foram mexidas** (Tráfego env-default 572 conversas ·
+Escritório 4582caa4 246 conversas, conferido depois do deploy); ao contrário, o canal é a ÚNICA tabela que sabe de qual
+número o lead veio — a conversa-mãe não tem `instance_ref` —, então foi justamente essa troca que permitiu o card
+mostrar "195 tráfego · 48 Karrer" por pessoa. O responsável se assustou com a palavra "unifiquei" que eu usei: ficou
+registrado que ele quer linguagem precisa aqui, porque os 2 números são o coração da operação.
+
+**Rótulo trocado para "EM ABERTO":** a marca `in_progress` está velha e nunca é limpa (600 de 813 canais). Ninguém
+atende 241 pessoas ao mesmo tempo. PENDENTE DE DECISÃO DELE: o que deve significar "atendendo agora" (ex.: lead com
+mensagem nos últimos X dias, ou esperando resposta nossa).
+
+## 18/12/2026 (noite) — PRIMEIRA RESPOSTA AGORA CONTA SÓ O EXPEDIENTE (versão 957cb820, incluída no commit e3727a6)
+
+**Reclamação do responsável:** "atendimento 109, primeira resposta 24 horas e 25 minutos (...) o sistema não funciona à
+noite (...) tem que contar o horário que começa o atendimento nosso, que é das 9 às 17."
+
+**Ele estava certo e o erro era grave:** o cálculo era diferença de relógio pura, feita em SQL dentro de
+`conversationSelect` (`repository.ts`): `ROUND((julianday(firstReply) - julianday(firstInbound)) * 1440, 2)`. Lead que
+chegava 22h e era respondido 9h marcava 11 horas sem ninguém ter demorado nada.
+
+**Arquivo novo `src/worker/business-hours.ts`** (função pura, 8 testes em `business-hours.test.ts`, inclusive o caso
+exato reclamado "NÃO conta a madrugada"): `BUSINESS_START_HOUR = 9`, `BUSINESS_END_HOUR = 17`, Manaus UTC-4 fixo,
+sábado e domingo fora, soma dia a dia a interseção com a janela, teto de 420 dias. O SQL não calcula mais minutos:
+devolve `firstInboundAt`/`firstReplyAt` e o mapa chama `businessMinutesBetween`.
+
+**Efeito medido ao vivo:** Rodrigo 24h25min → **6h46min**; Andrezza 30h52min → **6h25min**; Cellyne 13h50min →
+**1h53min**; Maninho 9h41min → **57min**; Kariny 1h5min → **41min**.
+
+**AVISO REGISTRADO E NÃO RESOLVIDO:** implementei 9h–17h porque foi o que ele pediu, mas **o dado de produção mostra
+resposta entre 08h e 18h** (desde 1/nov: domingo 1, segunda 711, terça 625, quarta 813, quinta 680, sexta 497, sábado 1
+— fim de semana é ruído, Mon–Fri está certo). Com 9h–17h, resposta dada às 8h20 lê **zero minuto**. Mudar é uma linha em
+`business-hours.ts`. Perguntado a ele, sem resposta ainda.
+
+**Também:** `formatResponseDuration` (api.ts) só mostra decimal abaixo de 10 minutos (14.9 → "15 min", 40.6 → "41 min").
+
+**Testes do dia: 876 em 133 arquivos.** LIÇÃO REGISTRADA: uma falha em bloco de 8 testes logo após editar
+`settings.ts` era disputa de recurso, não regressão — rodar de novo antes de investigar.
+
 ## 18/12/2026 — CONCILIAÇÃO DOS CONTRATOS: o "14 de dezembro" explicado (versão d67ebf9c, commit f9ae647)
 
 **Dúvida do responsável:** "a equipe pode esquecer, tem que levar em consideração os dois valores. Eu tô achando
