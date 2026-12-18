@@ -77,7 +77,7 @@ import { controladoriaProcessMovements, controladoriaStalled, refreshProcessMove
 import { controladoriaAssignees, createControladoriaTasks, undoControladoriaTask } from "./controladoria-task";
 import { controladoriaDatajud, controladoriaOverview, controladoriaPublication, requestDatajudRefresh, requestRedistribution } from "./controladoria";
 import { backfillPublicationAnalysis } from "./publication-analysis";
-import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile, uploadAccessoryPage } from "./accessory";
+import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, listAccessoryUnpreparedFiles, uploadAccessoryFile, uploadAccessoryPage, uploadAccessoryPageInternal } from "./accessory";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
   return json(payload, { status, headers: { "Set-Cookie": cookie } });
@@ -445,6 +445,16 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && pathname === "/api/accessory/ai-credit-request") {
     requireAnyPermission(user, ["accessory", "settings"]);
     return requestAiCredit(request, env, user);
+  }
+  // Preparo retroativo: documentos recebidos antes de 18/12/2026 chegaram sem paginas e o agente nao os le.
+  if (method === "GET" && pathname === "/api/accessory/unprepared-files") {
+    requireAnyPermission(user, ["accessory", "settings"]);
+    return listAccessoryUnpreparedFiles(env);
+  }
+  const accessoryFilePages = routeMatch(pathname, /^\/api\/accessory\/files\/([^/]+)\/pages$/);
+  if (accessoryFilePages && method === "POST") {
+    requireAnyPermission(user, ["accessory", "settings"]);
+    return uploadAccessoryPageInternal(request, env, decodeURIComponent(accessoryFilePages[1]));
   }
   const accessoryDriveFolder = routeMatch(pathname, /^\/api\/accessory\/process-cards\/([^/]+)\/drive-folder$/);
   if (method === "POST" && accessoryDriveFolder) {

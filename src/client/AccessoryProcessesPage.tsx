@@ -218,6 +218,72 @@ function processParties(form: ProcessForm): Array<{ name: string; role: string; 
   return parties;
 }
 
+
+interface UnpreparedFile { id: string; originalName: string; fileSize: number; pages: number }
+
+/**
+ * Preparo retroativo dos documentos recebidos antes de 18/12/2026: eles chegaram sem as páginas preparadas, e o
+ * agente da nuvem não consegue lê-los (a sandbox dele não alcança o nosso domínio, então o texto e a imagem de
+ * cada página precisam chegar prontos). Aqui quem prepara é este navegador, com o mesmo pdf.js da Inicial.
+ * Envio novo já vem preparado pela própria página pública: isto é só para o que ficou para trás.
+ */
+function PrepararDocumentos() {
+  const [files, setFiles] = useState<UnpreparedFile[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
+  const load = useCallback(async () => {
+    try {
+      const result = await api<{ files: UnpreparedFile[] }>("/api/accessory/unprepared-files");
+      setFiles(Array.isArray(result?.files) ? result.files : []);
+    } catch { /* painel opcional */ }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  if (!files.length) return null;
+
+  async function prepare() {
+    setBusy(true);
+    let prontos = 0;
+    try {
+      const { openDocument } = await import("./initialPdf");
+      for (const file of files) {
+        setProgress(`${file.originalName}: baixando...`);
+        const response = await fetch(`/api/accessory/files/${encodeURIComponent(file.id)}?download=1`, { credentials: "include" });
+        if (!response.ok) { setProgress(`${file.originalName}: não foi possível baixar.`); continue; }
+        const blob = await response.blob();
+        const doc = await openDocument(new File([blob], file.originalName, { type: "application/pdf" }), { smallerTextPages: true });
+        try {
+          for (let number = 1; number <= doc.pages; number += 1) {
+            setProgress(`${file.originalName}: página ${number} de ${doc.pages}...`);
+            const page = await doc.page(number);
+            const form = new FormData();
+            form.set("pageNumber", String(number));
+            form.set("totalPages", String(doc.pages));
+            form.set("text", page.text);
+            if (page.image) form.set("image", page.image, `p${number}.jpg`);
+            await fetch(`/api/accessory/files/${encodeURIComponent(file.id)}/pages`, { method: "POST", body: form, credentials: "include" });
+          }
+          prontos += 1;
+        } finally { doc.close(); }
+      }
+      setProgress(`${prontos} de ${files.length} documento(s) preparados. A análise automática já pode lê-los.`);
+      await load();
+    } catch (reason) {
+      setProgress(reason instanceof Error ? reason.message : "Não foi possível preparar os documentos.");
+    } finally { setBusy(false); }
+  }
+
+  return <section className="accessory-prepare-card">
+    <div>
+      <strong>{files.length} documento(s) aguardando preparo para a leitura automática</strong>
+      <small>Chegaram antes do preparo automático. Preparar aqui deixa o agente ler cada página; envio novo já vem pronto.</small>
+      {progress && <small className="accessory-prepare-progress">{progress}</small>}
+    </div>
+    <button type="button" className="primary" onClick={() => void prepare()} disabled={busy}>
+      {busy ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} {busy ? "Preparando..." : "Preparar documentos"}
+    </button>
+  </section>;
+}
+
 export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser: User; contacts: Contact[] }) {
   void currentUser;
   const [cards, setCards] = useState<AccessoryCard[]>([]);
@@ -477,6 +543,7 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
     {notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}
     {cards.some((card) => isCreditProblem(card.errorMessage)) && <AiCreditCard context="Aviso na lista de Processos Assessoria" />}
     <div className="accessory-kpis"><div><span>Cards recebidos</span><strong>{counters.total}</strong><small>Aguardando organização</small></div><div><span>Em validação</span><strong>{counters.review}</strong><small>Prontos para conferência</small></div><div><span>Arquivos recebidos</span><strong>{counters.files}</strong><small>PDFs e imagens vinculados</small></div></div>
+    <PrepararDocumentos />
     <div className="accessory-toolbar"><label><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar cliente, título ou CNJ" /></label><span>{filteredCards.length} {filteredCards.length === 1 ? "card" : "cards"}</span></div>
     {loading ? <div className="card accessory-empty"><LoaderCircle className="spin" size={22} /> Carregando entradas da Assessoria...</div> : filteredCards.length === 0 ? <div className="card accessory-empty"><UploadCloud size={32} /><strong>Nenhuma documentação pendente</strong><p>Quando a Assessoria enviar arquivos pela página pública, o card aparecerá aqui para validação.</p></div> : <div className="accessory-card-grid">{filteredCards.map((card) => <article className="card accessory-intake-card" key={card.id} onClick={() => void openCard(card.id)}><header><span className={`accessory-status accessory-status-${card.status.replaceAll("_", "-")}`}><i />{statusLabel(card.status)}</span><time>{formatDateTime(card.updatedAt)}</time><button type="button" className="icon-button accessory-card-delete" aria-label="Apagar card" title="Apagar card" onClick={(event) => { event.stopPropagation(); void deleteCard(card); }}><Trash2 size={15} /></button></header><div className="accessory-card-icon"><BriefcaseBusiness size={20} /></div><h2>{card.title || `Documentos de ${card.contactName || "cliente"}`}</h2><p className="accessory-card-contact">{card.contactName || "Cliente não identificado"}</p><div className="accessory-card-meta"><span><FileText size={13} /> {card.fileCount} {card.fileCount === 1 ? "arquivo" : "arquivos"}</span><span><ShieldCheck size={13} /> {card.extractedFieldCount} dados extraídos</span></div><footer><span>{card.processId ? "Processo vinculado" : "Aguardando cadastro"}</span><ChevronRight size={16} /></footer></article>)}</div>}
     {detailLoading && <div className="accessory-review-backdrop"><div className="accessory-review-loading"><LoaderCircle className="spin" size={22} /> Abrindo documentação...</div></div>}

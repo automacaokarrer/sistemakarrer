@@ -635,6 +635,36 @@ export async function uploadAccessoryPage(request: Request, env: AppEnv, rawToke
     JOIN accessory_submissions s ON s.id = f.submission_id WHERE f.id = ?1 AND s.link_id = ?2`)
     .bind(fileId, link.id).first<{ id: string }>();
   if (!file) throw new HttpError("Arquivo não encontrado para este link.", 404);
+  return publicJson(request, env, await savePreparedPage(env, fileId, pageNumber, totalPages, form));
+}
+
+/**
+ * Preparo RETROATIVO, pela tela do CRM: os documentos recebidos antes de 18/12/2026 chegaram sem páginas
+ * preparadas, então o agente não consegue lê-los. Aqui quem prepara é o navegador de quem está logado,
+ * com o mesmo pdf.js. Confere permissão em vez de link.
+ */
+export async function uploadAccessoryPageInternal(request: Request, env: AppEnv, fileId: string): Promise<Response> {
+  const form = await request.formData();
+  const pageNumber = Math.trunc(Number(form.get("pageNumber")));
+  const totalPages = Math.trunc(Number(form.get("totalPages")));
+  if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > 2_000) throw new HttpError("Número de página inválido.", 422);
+  if (!Number.isInteger(totalPages) || totalPages < 1 || totalPages > 2_000 || pageNumber > totalPages) throw new HttpError("Total de páginas inválido.", 422);
+  if (!await env.DB.prepare("SELECT 1 FROM accessory_submission_files WHERE id = ?1").bind(fileId).first()) throw new HttpError("Arquivo não encontrado.", 404);
+  return json(await savePreparedPage(env, fileId, pageNumber, totalPages, form));
+}
+
+/** Arquivos que ainda não foram preparados para a leitura automática. */
+export async function listAccessoryUnpreparedFiles(env: AppEnv): Promise<Response> {
+  const rows = await env.DB.prepare(`SELECT f.id, f.original_name AS originalName, f.file_size AS fileSize, f.pages
+    FROM accessory_submission_files f JOIN accessory_submissions s ON s.id = f.submission_id
+    WHERE f.status = 'stored' AND f.mime_type = 'application/pdf' AND f.pages_ready = 0
+      AND s.status <> 'registered_and_moved'
+    ORDER BY f.created_at LIMIT 50`).all();
+  return json({ files: rows.results ?? [] });
+}
+
+/** Grava a página e diz se o arquivo ficou pronto. Compartilhado pela rota pública e pela do CRM. */
+async function savePreparedPage(env: AppEnv, fileId: string, pageNumber: number, totalPages: number, form: FormData): Promise<Record<string, unknown>> {
   const text = typeof form.get("text") === "string" ? String(form.get("text")).replace(/\u0000/g, "").slice(0, 60_000) : "";
   const image = form.get("image");
   let imageKey: string | null = null;
@@ -651,5 +681,5 @@ export async function uploadAccessoryPage(request: Request, env: AppEnv, rawToke
   const ready = Number(done?.n ?? 0) >= totalPages ? 1 : 0;
   await env.DB.prepare("UPDATE accessory_submission_files SET pages = ?1, pages_ready = ?2, updated_at = ?3 WHERE id = ?4")
     .bind(totalPages, ready, new Date().toISOString(), fileId).run();
-  return publicJson(request, env, { ok: true, page: pageNumber, preparadas: Number(done?.n ?? 0), total: totalPages, pronto: ready === 1 });
+  return { ok: true, page: pageNumber, preparadas: Number(done?.n ?? 0), total: totalPages, pronto: ready === 1 };
 }
