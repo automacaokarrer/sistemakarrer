@@ -252,3 +252,30 @@ describe("um card por cliente e por processo", () => {
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_process_cards").get()).toEqual({ n: 1 });
   });
 });
+
+/** Um AR pode trazer vários processos: cada um vira seu card, e o arquivo fica vinculado a todos eles. */
+describe("um arquivo com vários processos", () => {
+  it("vira um card por processo, com o mesmo arquivo vinculado aos dois", async () => {
+    const { sqlite, env } = setup();
+    const um = await mcpAccessorySaveData(env, user, {
+      envio_id: "env1", arquivo_id: "pdf", numero_do_processo: "0032316-95.2026.8.04.0001",
+      dados: { parte_nome: "Rebeca Torres", tipo_documento: "AR" },
+    }) as { card_id: string };
+    const dois = await mcpAccessorySaveData(env, user, {
+      envio_id: "env1", arquivo_id: "pdf", numero_do_processo: "0042316-95.2026.8.04.0001",
+      dados: { parte_nome: "Sergio da Silva", tipo_documento: "AR" },
+    }) as { card_id: string };
+    expect(dois.card_id).not.toBe(um.card_id);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_process_cards").get()).toEqual({ n: 2 });
+    // o MESMO arquivo aparece nos dois cards
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_card_files WHERE file_id = 'pdf'").get()).toEqual({ n: 2 });
+    // e cada card ficou com a sua parte
+    expect(sqlite.prepare("SELECT raw_value AS v FROM accessory_extracted_fields WHERE card_id = ? AND field_key='parte_nome'").get(um.card_id)).toEqual({ v: "Rebeca Torres" });
+    expect(sqlite.prepare("SELECT raw_value AS v FROM accessory_extracted_fields WHERE card_id = ? AND field_key='parte_nome'").get(dois.card_id)).toEqual({ v: "Sergio da Silva" });
+  });
+
+  it("o método manda chamar uma vez por PROCESSO, não por arquivo", () => {
+    expect(ANALYSIS_RULES.join(" ")).toMatch(/UMA vez PARA CADA PROCESSO/);
+    expect(ANALYSIS_RULES.join(" ")).toMatch(/vinculado a todos os cards/);
+  });
+});

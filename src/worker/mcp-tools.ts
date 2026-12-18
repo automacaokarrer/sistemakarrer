@@ -445,7 +445,7 @@ export const mcpTools: McpToolDefinition[] = [
   {
     name: "assessoria_salvar_dados",
     title: "Gravar os dados lidos de um documento",
-    description: "Grava o que você leu em UM arquivo. Chame uma vez por arquivo. TRAGA TUDO o que o documento tiver (prazo, decisão, juiz, multa, datas), não só o básico. Um envio pode trazer documentos de processos diferentes: informe o numero_do_processo de cada um, porque é ele que separa os cards. Campo que não está no documento fica de fora; o que estiver duvidoso vai em pontos_a_conferir.",
+    description: "Grava o que você leu de UM PROCESSO em um arquivo. Chame uma vez para cada processo que o arquivo trouxer: normalmente uma vez por arquivo, mas um documento que cubra vários processos (um AR com vários, por exemplo) exige uma chamada por processo, cada uma com o seu numero_do_processo e as partes daquele processo. TRAGA TUDO o que o documento tiver (prazo, decisão, juiz, multa, datas), não só o básico. Um envio pode trazer documentos de processos diferentes: informe o numero_do_processo de cada um, porque é ele que separa os cards. Campo que não está no documento fica de fora; o que estiver duvidoso vai em pontos_a_conferir.",
     inputSchema: {
       type: "object",
       properties: {
