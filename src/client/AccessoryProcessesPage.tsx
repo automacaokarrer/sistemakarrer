@@ -196,6 +196,13 @@ function formFromCard(card: AccessoryCardDetail): ProcessForm {
     notes: [
       `Recebido via Assessoria ${assessoria}${card.companyCnpj ? ` (CNPJ ${card.companyCnpj})` : ""}.`,
       tipo ? `Tipo de documento: ${tipo}.` : "",
+      // Lidos pelo agente a partir de 18/12/2026: num mandado é isto que mais importa, e antes não tinha onde aparecer.
+      extractedValue(card.extractedFields, ["classe_processual"]) ? `Classe: ${extractedValue(card.extractedFields, ["classe_processual"])}.` : "",
+      extractedValue(card.extractedFields, ["prazo"]) ? `PRAZO: ${extractedValue(card.extractedFields, ["prazo"])}` : "",
+      extractedValue(card.extractedFields, ["data_recebimento"]) ? `Recebido em: ${extractedValue(card.extractedFields, ["data_recebimento"])} (confira a data escrita à mão no documento).` : "",
+      extractedValue(card.extractedFields, ["decisao"]) ? `Decisão: ${extractedValue(card.extractedFields, ["decisao"])}` : "",
+      extractedValue(card.extractedFields, ["multa"]) ? `Multa: ${extractedValue(card.extractedFields, ["multa"])}` : "",
+      extractedValue(card.extractedFields, ["juiz"]) ? `Juiz(a): ${extractedValue(card.extractedFields, ["juiz"])}.` : "",
       resumo ? `Resumo: ${resumo}` : "",
       "Valide os dados extraídos antes de salvar.",
     ].filter(Boolean).join(" "),

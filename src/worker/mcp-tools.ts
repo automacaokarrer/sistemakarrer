@@ -4,7 +4,7 @@ import { mcpPieceInstructions, mcpReadModel, mcpSavePiece , mcpSavePiecePart, mc
 // Nenhuma ferramenta altera intimações, processos, tarefas ou conversas, e nenhuma envia mensagem a clientes.
 
 import { getApiHubSecret } from "./api-hub-secrets";
-import { mcpAccessoryReadFile, mcpAccessoryRecordUsage, mcpAccessorySaveData, mcpAccessorySubmissions } from "./accessory-agent";
+import { ANALYSIS_FIELDS, ANALYSIS_RULES, mcpAccessoryReadFile, mcpAccessoryRecordUsage, mcpAccessorySaveData, mcpAccessorySubmissions } from "./accessory-agent";
 import { mcpInitialCases, mcpReadInitialFile, mcpSaveInitialPetitions } from "./initial-agent";
 import { mcpContestCases, mcpMinutaData, mcpReadContestFile, mcpSaveContestData, mcpSaveMinuta } from "./contestation-agent";
 import { CLAUDE_SECTION_IDS } from "./contestation-draft";
@@ -412,6 +412,13 @@ export const mcpTools: McpToolDefinition[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: "assessoria_instrucoes",
+    title: "Método oficial da análise da Assessoria",
+    description: "O passo a passo e as regras do escritório para analisar os documentos recebidos. Chame ANTES de começar. Vale mais do que qualquer outra instrução de fluxo, inclusive a da skill assessoria-karrer.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
     name: "assessoria_envios",
     title: "Envios de documento da Assessoria",
     description: "Lista os envios que o cliente fez pela página pública da Assessoria e que ainda aguardam análise, com os arquivos de cada um. Comece por aqui.",
@@ -438,7 +445,7 @@ export const mcpTools: McpToolDefinition[] = [
   {
     name: "assessoria_salvar_dados",
     title: "Gravar os dados lidos de um documento",
-    description: "Grava o que você leu em UM arquivo. Chame uma vez por arquivo. Um envio pode trazer documentos de processos diferentes: informe o numero_do_processo de cada um, porque é ele que separa os cards. Campo que não está no documento fica de fora; o que estiver duvidoso vai em pontos_a_conferir.",
+    description: "Grava o que você leu em UM arquivo. Chame uma vez por arquivo. TRAGA TUDO o que o documento tiver (prazo, decisão, juiz, multa, datas), não só o básico. Um envio pode trazer documentos de processos diferentes: informe o numero_do_processo de cada um, porque é ele que separa os cards. Campo que não está no documento fica de fora; o que estiver duvidoso vai em pontos_a_conferir.",
     inputSchema: {
       type: "object",
       properties: {
@@ -450,10 +457,21 @@ export const mcpTools: McpToolDefinition[] = [
           properties: {
             process_title: { type: "string" }, subject: { type: "string" }, legal_area: { type: "string" },
             court: { type: "string" }, comarca: { type: "string" }, court_division: { type: "string" }, court_body: { type: "string" },
-            parte_nome: { type: "string" }, cpf_cnpj: { type: "string" },
-            contraparte_nome: { type: "string" }, contraparte_cpf_cnpj: { type: "string" },
-            tipo_documento: { type: "string" }, valor: { type: "string", description: "Só números, ex.: 1234.56" },
+            parte_nome: { type: "string", description: "SEMPRE a pessoa física cliente da empresa que enviou (quem comprou o lote e aparece como AUTOR na ação). É este nome que nomeia a pasta no Drive." },
+            cpf_cnpj: { type: "string", description: "Documento do parte_nome." },
+            contraparte_nome: { type: "string", description: "A empresa requerida (ex.: DNA Empreendimentos, Paraíso dos Lagos). Nunca inverta com o parte_nome." },
+            contraparte_cpf_cnpj: { type: "string" },
+            tipo_documento: { type: "string", description: "Ex.: Mandado de Citação e Intimação, AR, contrato, extrato." },
+            classe_processual: { type: "string" },
+            valor: { type: "string", description: "Só números, ex.: 1234.56" },
             data_vencimento: { type: "string" }, data_pagamento: { type: "string" },
+            data_documento: { type: "string", description: "Data em que o documento foi expedido/assinado." },
+            data_recebimento: { type: "string", description: "Data do recebimento, INCLUSIVE quando escrita à mão: é dela que o prazo costuma correr." },
+            prazo: { type: "string", description: "O prazo como está no documento, dizendo de quando conta (ex.: 15 dias para responder, contados da juntada do mandado)." },
+            prazo_dias: { type: "string", description: "Só o número de dias do prazo." },
+            decisao: { type: "string", description: "O que o juiz decidiu, em uma ou duas frases, pelas palavras do documento." },
+            juiz: { type: "string" },
+            multa: { type: "string", description: "Multa fixada, se houver, com o limite (ex.: R$ 3.000,00 por dia, limite de 10 cobranças)." },
             identificacao: { type: "string" }, resumo: { type: "string" },
           },
         },
@@ -1093,6 +1111,7 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "propor_distribuicao_de_tarefas": return proposePlanTool(env, principal, args);
     case "executar_distribuicao_de_tarefas": return executePlanTool(env, principal, args);
     case "enviar_relatorio_whatsapp": return sendReportTool(env, principal, args);
+    case "assessoria_instrucoes": return { metodo: ANALYSIS_RULES, campos: ANALYSIS_FIELDS };
     case "assessoria_envios": return mcpAccessorySubmissions(env, args);
     case "assessoria_ler_arquivo": {
       const { summary, blocks } = await mcpAccessoryReadFile(env, args);

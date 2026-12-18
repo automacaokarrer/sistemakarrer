@@ -140,8 +140,58 @@ describe("conector do agente da Assessoria", () => {
     expect(ASSESSORIA_INSTRUCTIONS).toMatch(/vale este conector/i);
     expect(ASSESSORIA_INSTRUCTIONS).toMatch(/NUNCA invente/i);
     // e as regras longas cobrem o que não pode faltar
+    // o método cita as ferramentas de trabalho; não precisa citar a que entrega o próprio método
     const texto = ANALYSIS_RULES.join(" ");
-    for (const name of ASSESSORIA_TOOLS) expect(texto).toContain(name);
+    for (const name of ASSESSORIA_TOOLS.filter((item) => item !== "assessoria_instrucoes")) expect(texto).toContain(name);
     expect(texto).toMatch(/NUNCA invente dado/);
+  });
+});
+
+/**
+ * Decisões do responsável no teste com documento real (18/12/2026): trazer TODOS os dados e arquivar no Drive pelo
+ * nome da cliente da empresa, dentro da pasta dela, para a Dra. Karine conferir.
+ */
+describe("precisão e arquivamento", () => {
+  it("grava também prazo, decisão, juiz, multa e as datas do mandado", async () => {
+    const { sqlite, env } = setup();
+    await mcpAccessorySaveData(env, user, {
+      envio_id: "env1", arquivo_id: "pdf", numero_do_processo: "0133476-85.2025.8.04.1000",
+      dados: {
+        parte_nome: "Rebeca Torres Evangelista", contraparte_nome: "Paraíso dos Lagos Empreendimentos SPE Ltda",
+        classe_processual: "Procedimento Comum Cível", tipo_documento: "Mandado de Citação e Intimação",
+        prazo: "15 dias para responder, contados da juntada do mandado", prazo_dias: "15",
+        decisao: "Tutela de urgência deferida parcialmente para suspender a cobrança",
+        juiz: "Suzi Irlanda Araújo Granja da Silva", multa: "R$ 3.000,00 por dia, limite de 10 cobranças",
+        data_documento: "05/11/2026", data_recebimento: "30/11/2026",
+      },
+    }) as { campos_gravados: number };
+    const gravados = sqlite.prepare("SELECT field_key AS k FROM accessory_extracted_fields ORDER BY field_key").all() as Array<{ k: string }>;
+    const chaves = gravados.map((row) => row.k);
+    for (const esperado of ["prazo", "prazo_dias", "decisao", "juiz", "multa", "data_documento", "data_recebimento", "classe_processual"]) {
+      expect(chaves).toContain(esperado);
+    }
+    // a data escrita à mão é a que faz o prazo correr: precisa chegar como veio
+    expect(sqlite.prepare("SELECT raw_value AS v FROM accessory_extracted_fields WHERE field_key = 'data_recebimento'").get()).toEqual({ v: "30/11/2026" });
+  });
+
+  it("quem é quem: a cliente da empresa vira a pasta do Drive, não a empresa", async () => {
+    const { env } = setup();
+    const answer = await mcpAccessorySaveData(env, user, {
+      envio_id: "env1", arquivo_id: "img",
+      dados: { parte_nome: "Rebeca Torres Evangelista", contraparte_nome: "DNA Empreendimentos Imobiliários" },
+    }) as { drive: string };
+    // sem Drive configurado no teste, a resposta diz que tentará de novo — o que importa é que tentou com a cliente
+    expect(answer.drive).not.toMatch(/Sem identificação/);
+    // e a regra de quem é quem está escrita no método, para o agente não inverter
+    expect(ANALYSIS_RULES.join(" ")).toMatch(/parte_nome. é SEMPRE a pessoa física cliente da empresa/);
+    expect(ANALYSIS_RULES.join(" ")).toMatch(/contraparte_nome. é a empresa/);
+  });
+
+  it("sem o nome da cliente, avisa que o documento fica em 'Sem identificação'", async () => {
+    const { env } = setup();
+    const answer = await mcpAccessorySaveData(env, user, {
+      envio_id: "env1", arquivo_id: "img", dados: { tipo_documento: "AR" },
+    }) as { drive: string };
+    expect(answer.drive).toMatch(/Sem identificação/);
   });
 });

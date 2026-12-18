@@ -18,11 +18,17 @@ export type McpContentBlock = { type: "text"; text: string } | { type: "image"; 
 
 /** Tipos que o Claude lê como imagem direto no bloco. HEIC e PDF vão por link assinado. */
 const INLINE_IMAGE = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-/** Campos que o card entende. Mesma lista que a extração antiga gravava, para a tela não mudar. */
+/**
+ * Campos que o card entende. Os 17 primeiros são os que a extração antiga já gravava (a tela não muda);
+ * os últimos nasceram do teste com documento real de 18/12/2026, que mostrou prazo, decisão, juiz, multa e
+ * data de recebimento no mandado — tudo o que mais importa num documento de citação e que não tinha onde caber.
+ */
 export const ANALYSIS_FIELDS = [
   "process_title", "subject", "legal_area", "court", "comarca", "court_division", "court_body",
   "cpf_cnpj", "parte_nome", "contraparte_nome", "contraparte_cpf_cnpj", "tipo_documento",
   "valor", "data_vencimento", "data_pagamento", "identificacao", "resumo",
+  "classe_processual", "prazo", "prazo_dias", "decisao", "juiz", "multa",
+  "data_documento", "data_recebimento",
 ] as const;
 
 export const ANALYSIS_RULES = [
@@ -30,6 +36,8 @@ export const ANALYSIS_RULES = [
   "1) Chame assessoria_envios para ver os envios aguardando análise, com os arquivos de cada um.",
   "2) Para CADA arquivo, chame assessoria_ler_arquivo. Imagem vem na própria resposta; PDF vem como link assinado de curta duração, que você baixa e lê. Leia o documento INTEIRO antes de gravar.",
   "3) Chame assessoria_salvar_dados UMA vez por arquivo, com o que você de fato leu. Um envio pode ter documentos de processos diferentes: informe o numero_do_processo (CNJ) de cada arquivo, porque é ele que separa os cards.",
+  "3.1) QUEM É QUEM, e isto é regra fixa do escritório: `parte_nome` é SEMPRE a pessoa física cliente da empresa que enviou os documentos — quem comprou o lote e aparece como AUTOR na ação. `contraparte_nome` é a empresa (a requerida, ex.: DNA Empreendimentos, Paraíso dos Lagos). Nunca inverta: é o `parte_nome` que nomeia a pasta do cliente no Google Drive, dentro da pasta da empresa, e é por ele que a advogada acha o caso.",
+  "3.2) TRAGA TUDO o que o documento tiver, não só o básico: número e classe do processo, tribunal, comarca, vara, as duas partes com documento, tipo de documento, valores, o PRAZO (em dias e por extenso, dizendo de quando conta), a DECISÃO do juiz, o nome do juiz, multa fixada, a data do documento e a data de RECEBIMENTO — inclusive quando ela estiver escrita à mão, porque é dela que o prazo costuma correr.",
   "4) NUNCA invente dado. Campo que não está no documento fica de fora — não preencha com suposição, não deduza CPF por nome, não complete número de processo. O que estiver ilegível ou duvidoso vai em pontos_a_conferir.",
   "5) Copie o dado como ele está escrito no documento. Não corrija grafia de nome, não normalize endereço, não converta data de formato: a conferência é do advogado.",
   "6) Valor em reais vai só com os números (ex.: 1234.56), sem 'R$' e sem ponto de milhar.",
@@ -176,9 +184,26 @@ export async function mcpAccessorySaveData(env: AppEnv, user: SessionUser, args:
     WHERE id = (SELECT id FROM accessory_analysis_runs WHERE submission_id = ?2 ORDER BY started_at DESC LIMIT 1)`)
     .bind(fields.length, submissionId).run().catch(() => undefined);
   await audit(env, user, "accessory.agent.save", "accessory_submission", submissionId, { fileId, cardId, fields: fields.length });
+
+  // ARQUIVAMENTO NO DRIVE, agora que o cliente tem nome: os arquivos sobem ao Drive no momento do envio, quando
+  // ainda não se sabe de quem são, e por isso caem em "Sem identificação". Com o parte_nome lido, eles são movidos
+  // para a pasta da cliente DENTRO da pasta da empresa — que é onde a Dra. Karine procura.
+  // Não derruba a gravação se o Drive falhar: o dado já está salvo e o cron de sincronização tenta de novo.
+  const clientName = fields.find((item) => item.chave === "parte_nome")?.valor ?? "";
+  let drive: { pasta: string; movidos: number } | null = null;
+  if (clientName) {
+    try {
+      const { organizeCardFilesInDrive } = await import("./accessory-drive");
+      const result = await organizeCardFilesInDrive(env, cardId, clientName);
+      drive = { pasta: result.clientFolder, movidos: result.moved };
+    } catch (reason) {
+      console.error(JSON.stringify({ event: "accessory.agent.drive_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+    }
+  }
   return {
     ok: true, envio_id: submissionId, arquivo_id: fileId, card_id: cardId, campos_gravados: fields.length,
     pontos_a_conferir: points.length,
+    drive: drive ? `Arquivos movidos para a pasta "${drive.pasta}" (${drive.movidos}).` : clientName ? "Drive não respondeu agora; o sistema tenta de novo sozinho." : "Sem parte_nome: os arquivos ficam em 'Sem identificação' até o cliente ser identificado.",
     proximo_passo: "Se ainda houver arquivo neste envio, leia e grave o próximo; terminando todos, chame assessoria_registrar_consumo.",
   };
 }
