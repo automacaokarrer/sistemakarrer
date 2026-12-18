@@ -4,6 +4,7 @@ import { mcpPieceInstructions, mcpReadModel, mcpSavePiece , mcpSavePiecePart, mc
 // Nenhuma ferramenta altera intimações, processos, tarefas ou conversas, e nenhuma envia mensagem a clientes.
 
 import { getApiHubSecret } from "./api-hub-secrets";
+import { mcpAccessoryReadFile, mcpAccessoryRecordUsage, mcpAccessorySaveData, mcpAccessorySubmissions } from "./accessory-agent";
 import { mcpInitialCases, mcpReadInitialFile, mcpSaveInitialPetitions } from "./initial-agent";
 import { mcpContestCases, mcpMinutaData, mcpReadContestFile, mcpSaveContestData, mcpSaveMinuta } from "./contestation-agent";
 import { CLAUDE_SECTION_IDS } from "./contestation-draft";
@@ -407,6 +408,78 @@ export const mcpTools: McpToolDefinition[] = [
       type: "object",
       properties: { caso_id: { type: "string" }, modelo_usado: { type: "string" } },
       required: ["caso_id"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "assessoria_envios",
+    title: "Envios de documento da Assessoria",
+    description: "Lista os envios que o cliente fez pela página pública da Assessoria e que ainda aguardam análise, com os arquivos de cada um. Comece por aqui.",
+    inputSchema: {
+      type: "object",
+      properties: { apenas_pendentes: { type: "boolean", description: "false lista também os já analisados. Padrão: só os pendentes." } },
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "assessoria_ler_arquivo",
+    title: "Ler um documento do envio",
+    description: "Entrega um documento do envio para você ler. Imagem vem na própria resposta; PDF e HEIC vêm como link assinado de curta duração, que você baixa e lê. Leia o documento inteiro antes de gravar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        envio_id: { type: "string" },
+        arquivo_id: { type: "string", description: "Id do arquivo, como veio em assessoria_envios." },
+      },
+      required: ["envio_id", "arquivo_id"],
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "assessoria_salvar_dados",
+    title: "Gravar os dados lidos de um documento",
+    description: "Grava o que você leu em UM arquivo. Chame uma vez por arquivo. Um envio pode trazer documentos de processos diferentes: informe o numero_do_processo de cada um, porque é ele que separa os cards. Campo que não está no documento fica de fora; o que estiver duvidoso vai em pontos_a_conferir.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        envio_id: { type: "string" },
+        arquivo_id: { type: "string" },
+        numero_do_processo: { type: "string", description: "CNJ do processo deste documento, se houver. Só os números." },
+        dados: {
+          type: "object", description: "Os campos que você leu. Deixe de fora o que não está no documento.",
+          properties: {
+            process_title: { type: "string" }, subject: { type: "string" }, legal_area: { type: "string" },
+            court: { type: "string" }, comarca: { type: "string" }, court_division: { type: "string" }, court_body: { type: "string" },
+            parte_nome: { type: "string" }, cpf_cnpj: { type: "string" },
+            contraparte_nome: { type: "string" }, contraparte_cpf_cnpj: { type: "string" },
+            tipo_documento: { type: "string" }, valor: { type: "string", description: "Só números, ex.: 1234.56" },
+            data_vencimento: { type: "string" }, data_pagamento: { type: "string" },
+            identificacao: { type: "string" }, resumo: { type: "string" },
+          },
+        },
+        pontos_a_conferir: { type: "array", items: { type: "string" }, description: "O que ficou ilegível, duvidoso ou divergente." },
+      },
+      required: ["envio_id", "arquivo_id"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "assessoria_registrar_consumo",
+    title: "Registrar o consumo desta análise",
+    description: "Grava quantos tokens a análise gastou, para o escritório saber o custo real por documento. Chame por ÚLTIMO. Os números saem do SEU arquivo de sessão (.jsonl mais recente em ~/.claude/projects/), somando o usage de todas as mensagens. Não estime: sem conseguir ler o arquivo, NÃO chame esta ferramenta.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        envio_id: { type: "string" },
+        modelo: { type: "string" },
+        entrada: { type: "integer", minimum: 0 },
+        cache_gravado: { type: "integer", minimum: 0 },
+        cache_lido: { type: "integer", minimum: 0 },
+        saida: { type: "integer", minimum: 0 },
+        raciocinio: { type: "integer", minimum: 0 },
+        parcial: { type: "boolean" },
+      },
+      required: ["envio_id"],
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -1020,6 +1093,17 @@ export async function callMcpTool(env: AppEnv, principal: McpPrincipal, name: st
     case "propor_distribuicao_de_tarefas": return proposePlanTool(env, principal, args);
     case "executar_distribuicao_de_tarefas": return executePlanTool(env, principal, args);
     case "enviar_relatorio_whatsapp": return sendReportTool(env, principal, args);
+    case "assessoria_envios": return mcpAccessorySubmissions(env, args);
+    case "assessoria_ler_arquivo": {
+      const { summary, blocks } = await mcpAccessoryReadFile(env, args);
+      return { ...summary, __content: blocks };
+    }
+    case "assessoria_salvar_dados":
+      if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
+      return mcpAccessorySaveData(env, user, args);
+    case "assessoria_registrar_consumo":
+      if (!principal.allowActions) throw new HttpError("As ações estão desativadas nesta conexão. Ligue 'Permitir ações' em API Hub → MCP.", 403);
+      return mcpAccessoryRecordUsage(env, user, args);
     case "inicial_casos": return mcpInitialCases(env, args);
     case "inicial_ler_arquivo": {
       const { summary, blocks } = await mcpReadInitialFile(env, args);
