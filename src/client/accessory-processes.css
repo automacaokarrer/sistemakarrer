@@ -253,3 +253,23 @@
 :root[data-theme="dark"] .accessory-release-toggle:hover { border-color: rgb(212 165 55 / 32%); }
 :root[data-theme="dark"] .accessory-toolbar label { background: rgb(255 255 255 / 3%); border-color: rgb(212 165 55 / 16%); }
 :root[data-theme="dark"] .accessory-toolbar label:focus-within { border-color: rgb(212 165 55 / 55%); }
+
+/* ---- Ajustes apontados em 18/12/2026: cards colados e a bordinha dentro da busca ---- */
+
+/* O painel de cota nao tem margem propria (.gq-panel e compartilhado): aqui ele ganha respiro. */
+.accessory-processes-page .gq-panel { margin: 0 0 16px; }
+.accessory-kpis { margin-top: 0; gap: 16px; }
+
+/*
+ * polish.css tem `input:focus { box-shadow: var(--focus-ring) !important }` global, e era isso que desenhava um
+ * retangulo DENTRO da barra de busca ao clicar. Aqui o anel de foco pertence a barra inteira, nao ao input:
+ * o campo vira texto puro e a barra toda e area de digitacao.
+ */
+.accessory-toolbar label { cursor: text; }
+.accessory-toolbar input,
+.accessory-toolbar input:focus,
+.accessory-toolbar input:focus-visible {
+  width: 100%; border: 0 !important; outline: 0 !important; box-shadow: none !important;
+  background: transparent !important; padding: 0; margin: 0; height: 100%;
+}
+.accessory-toolbar input::placeholder { color: var(--theme-text-faint, #a19689); }
