@@ -1,3 +1,33 @@
+## 18/12/2026 12h30 — A análise por IA da Assessoria está PARADA (sem crédito na OpenAI) + o código da página ESTÁ no repositório
+
+**1) ACHADO: a extração por IA não roda desde pelo menos 12/12.** Os eventos em `api_hub_events` mostram
+`OpenAI respondeu 429: "You have no credits remaining. Add credits to continue using the API"`, com
+"Extração FALHOU: 0 de 2 arquivos, 0 card(s), 0 chamada(s), custo estimado US$ 0.0000". Todos os custos
+registrados são US$ 0,0000 justamente porque nenhuma chamada acontece.
+**Consequência visível:** os arquivos vão para o Drive em `.../2026-12 - Dezembro/Sem identificação`, porque sem
+extração não há nome de cliente para rotular a pasta. O arquivamento funciona; a identificação é que está morta.
+
+**2) RESPOSTA À PERGUNTA DO RESPONSÁVEL (pode usar o plano da OpenAI?): NÃO.** Pesquisado, não chutado:
+assinatura ChatGPT (Plus/Pro) **não cobre uso de API** — a cobrança da API é separada e pré-paga. O Pro tem
+crédito promocional de API, mas é saldo à parte e não cobre o resto. E **não existe equivalente ao disparo da
+tarefa do Claude**: o suporte da OpenAI respondeu na comunidade, em abril/2026, que webhook de entrada não é
+suportado nativamente — um POST não inicia tarefa do Codex; só há gatilho por evento do GitHub. Ressalva honesta:
+quase tudo é fonte de terceiro; o que fecha a questão é a documentação oficial da OpenAI.
+
+**3) CAMINHO RECOMENDADO:** fazer a análise como TAREFA DO CLAUDE, igual aos agentes de inicial e contestação —
+conector restrito + `registrar_consumo`. Roda na assinatura Max, que a medição de hoje provou ter folga enorme
+(a codificação do responsável sozinha já consome 12 a 24 vezes o preço do plano sem encostar no limite), e a
+análise de documento é muito mais leve que uma contestação. Isso zera a dependência da OpenAI e conserta o
+"Sem identificação" de quebra.
+
+**4) CORREÇÃO DO QUE EU DISSE ANTES: o código da página pública ESTÁ neste repositório**, em `accessory-pages/`
+(README.md, _headers, app.js, index.html, styles.css), desde o commit `0604534`. Eu havia procurado uma pasta
+separada em `d:\` e não dentro do próprio projeto. O arquivo local é idêntico ao que está no ar (6.678 bytes,
+mesma linha 3). **O `app.js` não lê token nenhum** (zero ocorrências de token/searchParams/location), embora o
+README da própria pasta diga "O link recebido pelo cliente deve abrir a página com `?token=...`". Ou seja: a
+página foi publicada no modo aberto divergindo do próprio desenho. **O item 2 dá para fechar por completo** — são
+~3 linhas no `app.js` mais a exigência do token no worker. Publicação: Cloudflare Pages, projeto separado.
+
 ## 18/12/2026 12h15 — ASSESSORIA itens 1 e 2 publicados (versões 816f3d1c e 2260a39d)
 
 Responsável mandou implementar agora, começando pelo item 1 (nunca perder documento) e depois o 2.
