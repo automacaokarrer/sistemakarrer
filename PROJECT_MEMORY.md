@@ -1,3 +1,87 @@
+## 18/12/2026 10h30 — MEDIDO o consumo real de codificação + PUBLICADA a carteira de crédito (versão e23d6ef1, migrations até 0120)
+
+**1) A pergunta do responsável:** tendo conta Max e rodando os agentes nas tarefas, qual preço fica viável?
+Ele próprio propôs a régua: a mensalidade deveria pagar praticamente outra conta Max, porque se precisasse
+ele contrataria uma segunda conta e deixaria o cliente usando só ela.
+
+**2) O CUSTO MUDOU DE NATUREZA.** Na assinatura não existe custo por token: existe custo por CONTA.
+Max 5x = US$ 100 × câmbio ~5,73 + 3,5% de IOF = **R$ 594/mês**; Ultra (ex-Max 20x) = US$ 200 ≈ R$ 1.187.
+Então os R$ 19,82 e R$ 4,33 medidos ontem deixaram de ser custo e viraram só REFERÊNCIA DE VALOR.
+(Preço confirmado no site da Anthropic; o Max 20x virou "Ultra" em 30/10/2026, sem mudança de preço.)
+
+**3) O responsável disse que nunca encosta no limite da conta, nem com 3 projetos em paralelo. MEDI E ELE ESTÁ CERTO.**
+Somei o usage dos 38 arquivos de sessão do Claude Code desta máquina (38.663 mensagens únicas, deduplicadas por
+id de mensagem, zero linha inválida), usando a mesma tabela de preço do sistema (`generation-cost.ts`:
+US$ 4 entrada / 5 cache gravado / 0,20 cache lido / 20 saída por milhão):
+
+| Semana | Valor em token | Cache lido |
+|---|---|---|
+| S48 (24-30/nov) | US$ 537,81 — R$ 3.084 | 1,67 bi |
+| S49 (1-7/dez) | US$ 546,81 — R$ 3.136 | 1,63 bi |
+| S50 (8-14/dez) — pico | **US$ 764,40 — R$ 4.383** | 2,73 bi |
+| S51 (15-21/dez, em curso) | US$ 509,36 — R$ 2.921 | 1,80 bi |
+
+Média das últimas 4 semanas: **US$ 589/semana = US$ 2.358/mês (R$ 13.524)**. Dia mais pesado: 10/09, US$ 229.
+Total desde setembro: **US$ 5.016 = R$ 28.763**. Por projeto: crm-bentes-ramos US$ 2.832, SISTEMA KARRER US$ 1.078.
+**Ou seja: ele já consome de 12 a 24 vezes o preço da assinatura todo mês e não encosta no limite.**
+
+**4) A conta que respondeu a pergunta:** 130 iniciais = 130 × US$ 0,80 = **US$ 104/mês**, ou seja **+4,4%** sobre o
+que ele já gasta codificando — 13% de UMA semana de pico. Até 130 contestações seriam US$ 477 (20% do mensal).
+Capacidade sobrando em uma conta: ~900 contestações/mês de valor equivalente. **O volume não é o gargalo.**
+Ressalva: isso mede só as sessões desta máquina; claude.ai, app e tarefas da nuvem não entram, então o real é maior.
+O único risco real não é volume, é coincidência: gerações no mesmo dia em que ele codifica pesado disputam a
+janela de 5 horas. Resolve rodando fora do horário de código.
+
+**5) RISCO DE POLÍTICA, registrado e decidido pelo responsável.** A Política de Uso da Anthropic em vigor desde
+12/11/2026 proíbe revender ou intermediar acesso "através de serviços que roteiam requisições por assinaturas de
+consumidor", e os Termos dizem que os limites de Pro/Max pressupõem uso individual. Vender um serviço jurídico que
+usa o Claude por dentro é diferente de revender acesso, mas "uma conta Max por cliente" é o desenho que a cláusula
+mira. Apontei uma vez; ele decidiu seguir assim. Saída equivalente, se um dia pesar: assentos Team/Enterprise com o
+mesmo modelo de crédito por cima. Precificar pelo custo da API protege nos dois mundos.
+
+**6) MODELO DEFINIDO PELO RESPONSÁVEL E JÁ PUBLICADO:**
+- **7 créditos por peça, R$ 1,50 o crédito = R$ 10,50 a peça**, igual nos dois agentes.
+- **Carteira ÚNICA**: o crédito vale para os dois agentes e o cliente escolhe onde gastar. Ele foi explícito:
+  "o crédito eu não interfiro". Crédito comprado NÃO expira.
+- **Cota incluída que renova todo mês: 75 iniciais + 50 contestações (125 no teto somado).** Individual por agente.
+- Acabou a cota, a peça sai da carteira; sem carteira, o Gerar trava.
+- Isso DESFAZ de propósito a separação por agente da 0119: lá o motivo era preço diferente por agente; com preço
+  único, separar só atrapalharia o cliente.
+- Sem desconto por volume (decisão de manter R$ 1,50 liso); os 5 pacotes são editáveis na tela.
+
+**Publicado (versão e23d6ef1, migration 0120):**
+- `credit_price_cents` e `credits_per_generation` em `generation_billing`; `credits` em `generation_credit_orders`;
+  `credits_spent` em `generation_usage`; pacotes passam a vender créditos.
+- **Quanto cada geração tirou da carteira fica gravado NA PRÓPRIA geração.** Assim, mudar o preço do crédito amanhã
+  não reescreve o passado nem inventa saldo — era a armadilha óbvia de calcular o gasto na hora da leitura.
+- **Backfill** (regra da casa para tabela nova): pedido antigo em `units` vale 7 créditos por geração e geração antiga
+  paga com crédito já nasce com `credits_spent = 7`. Conferido em produção: 0 pedidos existiam, nada a converter.
+- Peça tirada da conta devolve os créditos; saldo que não fecha uma peça inteira não libera geração.
+- Telas: o cliente vê créditos, preço e a estimativa de peças; o administrador vê a carteira, o preço por crédito e
+  por peça, e configura os dois.
+- 5 pacotes: 7 / 70 / 175 / 350 / 700 créditos (1, 10, 25, 50 e 100 peças), todos a R$ 10,50 a peça.
+
+**Cuidado na publicação:** a migration tira a coluna `agent` dos pacotes e o código que estava no ar ainda lia essa
+coluna. Construí ANTES, depois migration e `wrangler deploy` colados, para a janela de erro nas páginas de geração
+ficar em segundos em vez de minutos.
+
+**Validação:** 6 testes novos da carteira (vale para os dois agentes, sobra que não fecha peça, devolução por
+desconto, backfill do formato antigo, pedido duplicado, preço dos 5 pacotes). Suíte: 129 arquivos, **803 testes**.
+Produção conferida por consulta ao D1: cota 125/75/50, crédito a R$ 1,50, 7 por peça, 5 pacotes a R$ 10,50 a peça.
+Site servindo exatamente este build (`index-Cl3_z84V.js`), rotas de cota e de crédito em 401 (auth) e não 500,
+nenhum HTML solto em `assets`. Commit `321e639` enviado ao GitHub na hora.
+
+**PENDÊNCIAS:**
+1. **Definir a mensalidade.** Sugeri R$ 897/mês (cobre a conta Max de R$ 594 com 34% de margem e mostra 32% de
+   desconto contra comprar crédito avulso, já que a cota incluída vale R$ 1.312,50 de tabela). **Não decidida.**
+2. **Atualizar a skill `contestacao-karrer`** — segue proibindo as ferramentas de gravação em partes e travando o
+   paralelismo (de ~8 min para ~3). Continua sendo a pendência técnica principal, herdada de ontem.
+3. **Ver na tela os botões de compra do cliente** — só aparecem com a cota estourada; ainda não fotografados.
+4. Normalizar endereço na inicial (abreviação da operadora, bairro sem acento).
+5. Mais medições de custo por peça: cada número ainda vem de UMA amostra.
+6. Medir a capacidade real da conta: depois de uma geração, ver em Configurações → Uso quanto % do limite semanal
+   ela comeu. Capacidade = 100 ÷ esse %. Decide se uma conta serve 1 cliente ou 3 (margem de R$ 97 ou R$ 397).
+
 ## 18/12/2026 01h15 — FECHAMENTO DA SESSÃO (versão no ar: 672be0cf, migrations até 0119)
 
 Sessão longa, com três frentes concluídas e uma pendente. Tudo publicado, commitado e enviado ao GitHub.
