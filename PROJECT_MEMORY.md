@@ -1,3 +1,40 @@
+## 18/12/2026 — PAINEL DO RESPONSÁVEL no ar (versão 5c743e60, commit b41f873)
+
+**Aprovação do responsável:** "junto do relatório o resumo mensal até o momento, vamos fazer o relatório, mas este
+novo para disparar somente para mim no momento." Feito exatamente assim.
+
+**Arquivo novo: `src/worker/owner-report.ts`.** Os relatórios que já existiam (manhã das 8h, contratos das 16h,
+diário das 17h, parados) **não foram tocados** e continuam indo para a Dra. Karine e o Dr. Alysson. O painel novo é
+paralelo, em validação, e vai **só para `ADMIN_WHATSAPP_PHONE`** (conferido: cadastrado desde 08/12).
+
+**Horário:** 18h de Manaus = 22:00 UTC, dentro da janela `0 10-23 * * *` do `wrangler.jsonc`. Dispara sozinho.
+Também há disparo manual: `POST /api/reports/owner-panel/send`, protegido por `requireOwner`.
+
+**Conteúdo:** contratos assinados de **hoje**, **da semana** e **do mês até agora**, cada faixa com a origem
+(Tráfego × cada número cadastrado em `api_hub_zapi_instances`, pelo `name` real — se ele cadastrar outro número,
+aparece com o nome dele, sem mexer no código); depois jurídico da semana, equipe e atendimento. **Seção sem
+movimento não aparece** e **nenhuma linha passa de 32 caracteres** (teste prende isso), que é onde o WhatsApp quebra
+no celular. Números em bloco monoespaçado para alinhar a coluna; títulos com emoji e negrito em fonte normal.
+
+**Números reais conferidos no D1 em 18/12** (rodei as consultas exatas do relatório antes de publicar): mês
+7 clientes / 12 contratos, todos do tráfego; semana 1/1; jurídico 100 intimações, 395 prazos novos, 235 vencendo em
+7 dias, 9 processos novos; equipe 35 criadas / 51 concluídas / 34 em atraso; atendimento 17 leads novos,
+266 atendidos, 670 mensagens, 2 perdidos.
+
+**Rótulo encurtado:** "Mensagens da equipe" tinha 19 caracteres e era cortado com reticências no bloco; virou
+"Mensagens".
+
+**Descoberta ao conferir destinatários:** `KARINY_WHATSAPP_PHONE` **não está** em `api_hub_secrets` — vem do
+ambiente do Worker, pelo `envValue` de `getApiHubSecret`. **Não é falha:** a tabela de entregas mostra karine e
+alysson com 75 envios cada desde 14/12, último em 18/12. Registrado para não virar alarme falso depois.
+
+**Testes:** 865 passando em 132 arquivos (8 novos em `owner-report.test.ts`, incluindo o que prende o limite de
+32 caracteres e o que garante que seção vazia some).
+
+**Pendente:** ver o painel chegar às 18h e decidir se ele passa a ir também para a Dra. Karine e o Dr. Alysson (hoje
+é só para o responsável, por escolha dele). Continua pendente também a busca da Assessoria consultar o banco, e a
+decisão sobre juntar os dois relatórios das 8h (hoje chegam duas mensagens no mesmo minuto para os três).
+
 ## 18/12/2026 — RELATÓRIOS DE WHATSAPP: a contagem de contratos está inflada (diagnóstico, sem alteração)
 
 **Pedido do responsável:** melhorar o resumo semanal ("tá meia boca, não passa informação real"), destacar os
