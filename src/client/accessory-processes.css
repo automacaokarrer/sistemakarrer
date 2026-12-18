@@ -133,12 +133,12 @@
 /* Preparo retroativo dos documentos recebidos antes do preparo automático (18/12/2026). */
 .accessory-prepare-card {
   display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap;
-  margin: 0 0 14px; padding: 16px 18px; border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  margin: 0 0 14px; padding: 16px 18px; border-radius: 12px;
+  border: 1px solid rgb(212 165 55 / 45%);
+  background: rgb(212 165 55 / 10%);
 }
 .accessory-prepare-card > div { display: flex; flex-direction: column; gap: 4px; min-width: 260px; flex: 1; }
-.accessory-prepare-card strong { font-size: 0.97rem; }
-.accessory-prepare-card small { color: var(--muted); font-size: 0.82rem; }
-.accessory-prepare-progress { color: var(--accent) !important; font-variant-numeric: tabular-nums; }
+.accessory-prepare-card strong { display: block; color: var(--theme-text, #43392f); font-size: 14px; }
+.accessory-prepare-card small { display: block; margin-top: 3px; color: var(--theme-text-muted, #81776c); font-size: 12px; line-height: 1.5; }
+.accessory-prepare-progress { color: rgb(212 165 55) !important; font-variant-numeric: tabular-nums; }
 .accessory-prepare-card button { white-space: nowrap; }

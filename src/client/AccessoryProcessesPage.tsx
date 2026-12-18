@@ -242,33 +242,44 @@ function PrepararDocumentos() {
 
   async function prepare() {
     setBusy(true);
+    setProgress("Iniciando...");
     let prontos = 0;
+    const falhas: string[] = [];
     try {
       const { openDocument } = await import("./initialPdf");
+      // CADA arquivo é independente: antes um erro no primeiro abortava todos os outros.
       for (const file of files) {
-        setProgress(`${file.originalName}: baixando...`);
-        const response = await fetch(`/api/accessory/files/${encodeURIComponent(file.id)}?download=1`, { credentials: "include" });
-        if (!response.ok) { setProgress(`${file.originalName}: não foi possível baixar.`); continue; }
-        const blob = await response.blob();
-        const doc = await openDocument(new File([blob], file.originalName, { type: "application/pdf" }), { smallerTextPages: true });
         try {
-          for (let number = 1; number <= doc.pages; number += 1) {
-            setProgress(`${file.originalName}: página ${number} de ${doc.pages}...`);
-            const page = await doc.page(number);
-            const form = new FormData();
-            form.set("pageNumber", String(number));
-            form.set("totalPages", String(doc.pages));
-            form.set("text", page.text);
-            if (page.image) form.set("image", page.image, `p${number}.jpg`);
-            await fetch(`/api/accessory/files/${encodeURIComponent(file.id)}/pages`, { method: "POST", body: form, credentials: "include" });
-          }
-          prontos += 1;
-        } finally { doc.close(); }
+          setProgress(`${file.originalName}: baixando...`);
+          const response = await fetch(`/api/accessory/files/${encodeURIComponent(file.id)}?download=1`, { credentials: "include" });
+          if (!response.ok) throw new Error(`o sistema respondeu ${response.status} ao baixar`);
+          const blob = await response.blob();
+          if (blob.size < 1_000) throw new Error("o arquivo veio vazio do armazenamento");
+          const doc = await openDocument(new File([blob], file.originalName, { type: "application/pdf" }), { smallerTextPages: true });
+          try {
+            for (let number = 1; number <= doc.pages; number += 1) {
+              setProgress(`${file.originalName}: página ${number} de ${doc.pages}...`);
+              const page = await doc.page(number);
+              const form = new FormData();
+              form.set("pageNumber", String(number));
+              form.set("totalPages", String(doc.pages));
+              form.set("text", page.text);
+              if (page.image) form.set("image", page.image, `p${number}.jpg`);
+              const sent = await fetch(`/api/accessory/files/${encodeURIComponent(file.id)}/pages`, { method: "POST", body: form, credentials: "include" });
+              if (!sent.ok) throw new Error(`o sistema recusou a página ${number} (${sent.status})`);
+            }
+            prontos += 1;
+          } finally { doc.close(); }
+        } catch (reason) {
+          falhas.push(`${file.originalName}: ${reason instanceof Error ? reason.message : "falhou"}`);
+        }
       }
-      setProgress(`${prontos} de ${files.length} documento(s) preparados. A análise automática já pode lê-los.`);
+      setProgress(falhas.length
+        ? `${prontos} de ${files.length} preparado(s). Não deu para preparar: ${falhas.join(" · ")}`
+        : `${prontos} documento(s) preparados. A análise automática já pode lê-los.`);
       await load();
     } catch (reason) {
-      setProgress(reason instanceof Error ? reason.message : "Não foi possível preparar os documentos.");
+      setProgress(`Não foi possível começar: ${reason instanceof Error ? reason.message : "erro desconhecido"}`);
     } finally { setBusy(false); }
   }
 

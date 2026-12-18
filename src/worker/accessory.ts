@@ -659,6 +659,8 @@ export async function listAccessoryUnpreparedFiles(env: AppEnv): Promise<Respons
     FROM accessory_submission_files f JOIN accessory_submissions s ON s.id = f.submission_id
     WHERE f.status = 'stored' AND f.mime_type = 'application/pdf' AND f.pages_ready = 0
       AND s.status <> 'registered_and_moved'
+      -- Arquivo que a exclusao defeituosa destruiu nao tem como ser preparado: nao existe mais no armazenamento.
+      AND COALESCE(f.drive_sync_error, '') <> 'Arquivo ausente no armazenamento.'
     ORDER BY f.created_at LIMIT 50`).all();
   return json({ files: rows.results ?? [] });
 }
