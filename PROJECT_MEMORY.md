@@ -1,3 +1,38 @@
+## 18/12/2026 01h — PUBLICADO: pacotes de crédito por agente (versão 672be0cf)
+
+Pedido do responsável: pacotes prontos (3 de contestação e 3 de inicial) que o cliente compra quando acabam as
+gerações do mês. O cliente vê só quantas peças o pacote gera e o preço — nunca o custo de geração. Ele pede, o
+administrador confirma e o Pix aparece no próprio sistema (ou vai pelo WhatsApp).
+
+**O que já existia (conferido antes de construir):** o fluxo pedido → administrador define → Pix na tela →
+confirmação libera as gerações, com aviso no WhatsApp do administrador. **O que faltava:** os pacotes prontos,
+o crédito separado por agente e o botão de compra.
+
+**Correção de fundo:** o crédito era um balde único de "gerações". Como a contestação custa 4,6× a inicial,
+vender "30 gerações" era apostar no que o cliente escolheria — se gastasse tudo em contestação, o escritório
+pagava para trabalhar. Agora o crédito é POR AGENTE: pacote de contestação não gera inicial.
+
+**Publicado:**
+- `migrations/0119`: tabela `generation_credit_packages` com 6 pacotes semeados e `agent`/`package_id` nos pedidos.
+- Preços de partida (custo medido × margem, com desconto por volume): contestação 5 por R$ 220, 10 por R$ 420,
+  20 por R$ 800 (R$ 44 / R$ 42 / R$ 40 por peça, contra custo de R$ 19,82); inicial 10 por R$ 90, 25 por R$ 215,
+  50 por R$ 400 (R$ 9 / R$ 8,60 / R$ 8, contra custo de R$ 4,33). Tudo editável na tela.
+- Saldo e bloqueio por agente; a reserva só consome crédito depois de acabar a vaga do mês DAQUELE agente.
+- Painel do cliente passou a seguir o limite do agente da página, não o somado — sem isso, com teto por agente,
+  o cliente ficaria travado sem ver os pacotes.
+- API Hub → Créditos: painel "O que o cliente pode comprar", com preço por peça calculado na hora e liga/desliga.
+
+**Validação:** 3 testes novos (compra por agente com bloqueio cruzado, pacote inexistente e pedido duplicado,
+edição pelo administrador). Suíte: 129 arquivos, 800 testes. Site conferido logado: os 6 pacotes aparecem no
+painel do administrador e a API do cliente devolve os pacotes e o estado por agente.
+
+**NÃO CONFERIDO NA TELA:** os botões de compra que o cliente vê só aparecem com o limite estourado. Para vê-los
+eu precisaria baixar o teto em produção por alguns segundos, e o classificador barrou a alteração — corretamente,
+porque mexeria na configuração de produção. A lógica está coberta por testes, mas o visual desses botões ainda
+não foi visto. **Conferir na primeira vez que um limite estourar de verdade.**
+
+**Limites em vigor:** contestação 25/mês, inicial 50/mês, teto geral somado 150.
+
 ## 18/12/2026 00h45 UTC — CONFERÊNCIA da inicial gerada + limites finais + conta dos créditos
 
 **1) A inicial está CORRETA.** Conferi campo a campo contra os documentos do caso (Facta Financeira, 6 arquivos:
