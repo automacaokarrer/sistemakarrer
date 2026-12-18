@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { getContestationCaseData } from "./contestation-agent";
-import { approvePiece, mcpClosePiece, mcpPieceInstructions, mcpReadModel, mcpSavePiece, mcpSavePiecePart, saveContestModel, validatePiece } from "./contestation-piece";
-import { CONTESTATION_TOOLS } from "./mcp";
+import { PIECE_RULES, approvePiece, mcpClosePiece, mcpPieceInstructions, mcpReadModel, mcpSavePiece, mcpSavePiecePart, saveContestModel, validatePiece } from "./contestation-piece";
+import { CONTESTATION_INSTRUCTIONS, CONTESTATION_TOOLS } from "./mcp";
 import { mcpTools } from "./mcp-tools";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -130,5 +130,42 @@ describe("ordem da proposta de acordo na peça", () => {
   it("não inventa numeração em título que não tinha, e aceita peça sem proposta", () => {
     const piece = validatePiece({ secoes: [s(""), s("1. DA TEMPESTIVIDADE"), s("2. DA SÍNTESE"), s("")] });
     expect(piece.sections.map((item) => item.titulo)).toEqual(["", "1. DA TEMPESTIVIDADE", "2. DA SÍNTESE", ""]);
+  });
+});
+
+/**
+ * O paralelismo ficou travado um dia inteiro porque havia DUAS fontes de método e elas discordavam: a skill
+ * (upload da conta, que só muda por upload manual) proibia as ferramentas de gravação em partes, enquanto
+ * PIECE_RULES mandava escrever em paralelo. Como o conector dizia "siga a skill", a skill vencia.
+ * Estes testes prendem a regra: o método oficial é o que o sistema publica, e ele não pode voltar a proibir
+ * a gravação em partes nem a mandar gravar a peça inteira por padrão.
+ */
+describe("o método oficial do agente de contestação", () => {
+  it("manda chamar contestacao_instrucoes e diz que ele vence a skill", () => {
+    expect(CONTESTATION_INSTRUCTIONS).toContain("contestacao_instrucoes");
+    expect(CONTESTATION_INSTRUCTIONS).toMatch(/vale mais|se as duas discordarem/i);
+    expect(CONTESTATION_INSTRUCTIONS).toContain("contestacao-karrer");
+  });
+
+  it("põe a escrita em partes como padrão e a peça inteira só como exceção", () => {
+    expect(CONTESTATION_INSTRUCTIONS).toContain("contestacao_salvar_parte");
+    expect(CONTESTATION_INSTRUCTIONS).toContain("contestacao_fechar_peca");
+    // a peça inteira continua existindo, mas só quando não dá para paralelizar
+    expect(CONTESTATION_INSTRUCTIONS).toMatch(/contestacao_salvar_peca apenas quando|só quando não for possível/i);
+  });
+
+  it("nunca mais proíbe as ferramentas de gravação em partes", () => {
+    const proibicao = /não use as demais ferramentas de gravação/i;
+    expect(CONTESTATION_INSTRUCTIONS).not.toMatch(proibicao);
+    expect(PIECE_RULES.join(" ")).not.toMatch(proibicao);
+  });
+
+  it("PIECE_RULES segue mandando escrever em paralelo e fechar a peça no fim", () => {
+    const texto = PIECE_RULES.join(" ");
+    expect(texto).toContain("EM PARTES, E AO MESMO TEMPO");
+    expect(texto).toContain("contestacao_salvar_parte");
+    expect(texto).toContain("contestacao_fechar_peca");
+    // as cinco partes que contestacao_salvar_parte aceita precisam estar nomeadas no método
+    for (const parte of ["abertura", "proposta", "preliminares", "merito", "conclusao"]) expect(texto).toContain(parte);
   });
 });
