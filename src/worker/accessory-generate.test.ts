@@ -37,7 +37,8 @@ async function setup(comGatilho = true) {
 /** Envio com arquivo que chegou há N minutos. */
 function envio(sqlite: DatabaseSync, id: string, minutosAtras: number) {
   sqlite.prepare("INSERT INTO accessory_submissions (id, link_id, company_id, status, idempotency_key) VALUES (?, 'link', 'emp', 'received', ?)").run(id, "i-" + id);
-  sqlite.prepare("INSERT INTO accessory_submission_files (id, submission_id, storage_key, original_name, mime_type, file_size, sha256, status, created_at) VALUES (?, ?, ?, 'a.pdf', 'application/pdf', 10, ?, 'stored', ?)")
+  // pages_ready = 1: o navegador de quem envia ja preparou as paginas (sem isso a analise nao dispara)
+  sqlite.prepare("INSERT INTO accessory_submission_files (id, submission_id, storage_key, original_name, mime_type, file_size, sha256, status, created_at, pages, pages_ready) VALUES (?, ?, ?, 'a.pdf', 'application/pdf', 10, ?, 'stored', ?, 2, 1)")
     .run("f-" + id, id, "k-" + id, "h-" + id, new Date(Date.now() - minutosAtras * 60_000).toISOString());
 }
 const fired = (status = 200) => (async () => status === 200
@@ -117,5 +118,26 @@ describe("fila da análise", () => {
     expect(sqlite.prepare("SELECT submission_id AS s FROM accessory_analysis_runs").all()).toEqual([{ s: "pendente" }]);
     // e a contagem que a tela mostra conta o mesmo
     expect(await (await getAccessoryTrigger(env)).json()).toMatchObject({ aguardandoAnalise: 0 });
+  });
+});
+
+/** O agente nao le PDF cru: sem as paginas preparadas pelo navegador de quem envia, a analise nao dispara. */
+describe("documento preparado", () => {
+  it("nao dispara enquanto o PDF nao tiver as paginas preparadas", async () => {
+    const { sqlite, env } = await setup();
+    envio(sqlite, "cru", 10);
+    sqlite.prepare("UPDATE accessory_submission_files SET pages = 0, pages_ready = 0 WHERE submission_id = 'cru'").run();
+    expect(await sweepAccessoryAnalyses(env, fired())).toEqual({ fired: 0, failed: 0 });
+    // preparado, dispara
+    sqlite.prepare("UPDATE accessory_submission_files SET pages = 3, pages_ready = 1 WHERE submission_id = 'cru'").run();
+    expect(await sweepAccessoryAnalyses(env, fired())).toEqual({ fired: 1, failed: 0 });
+  });
+
+  it("imagem nao precisa de preparo: dispara direto", async () => {
+    const { sqlite, env } = await setup();
+    sqlite.prepare("INSERT INTO accessory_submissions (id, link_id, company_id, status, idempotency_key) VALUES ('foto', 'link', 'emp', 'received', 'i-foto')").run();
+    sqlite.prepare("INSERT INTO accessory_submission_files (id, submission_id, storage_key, original_name, mime_type, file_size, sha256, status, created_at) VALUES ('f-foto', 'foto', 'k-foto', 'a.jpg', 'image/jpeg', 10, 'h-foto', 'stored', ?)")
+      .run(new Date(Date.now() - 10 * 60_000).toISOString());
+    expect(await sweepAccessoryAnalyses(env, fired())).toEqual({ fired: 1, failed: 0 });
   });
 });

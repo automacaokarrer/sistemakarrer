@@ -613,3 +613,43 @@ export async function cleanupAccessoryOrphans(env: AppEnv, user: SessionUser): P
   await audit(env, user, "accessory.orphans.cleanup", "accessory", "sweep", result);
   return json({ ok: true, ...result });
 }
+
+/** Tamanho máximo da imagem de uma página, igual ao da Inicial. */
+const MAX_PAGE_IMAGE_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Recebe UMA página já preparada pelo navegador de quem envia (texto + imagem), como a Inicial faz.
+ * É o que permite ao agente na nuvem ler o documento pelo MCP, sem precisar baixar nada — a sandbox da tarefa
+ * não alcança o nosso domínio. Rota pública: o cliente que envia não tem login.
+ */
+export async function uploadAccessoryPage(request: Request, env: AppEnv, rawToken: string): Promise<Response> {
+  const link = await activeLink(env, rawToken);
+  const form = await request.formData();
+  const fileId = cleanText(form.get("fileId"), 160, true) ?? "";
+  const pageNumber = Math.trunc(Number(form.get("pageNumber")));
+  const totalPages = Math.trunc(Number(form.get("totalPages")));
+  if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > 2_000) throw new HttpError("Número de página inválido.", 422);
+  if (!Number.isInteger(totalPages) || totalPages < 1 || totalPages > 2_000 || pageNumber > totalPages) throw new HttpError("Total de páginas inválido.", 422);
+  // O arquivo precisa ser deste link: ninguém prepara página de envio alheio.
+  const file = await env.DB.prepare(`SELECT f.id FROM accessory_submission_files f
+    JOIN accessory_submissions s ON s.id = f.submission_id WHERE f.id = ?1 AND s.link_id = ?2`)
+    .bind(fileId, link.id).first<{ id: string }>();
+  if (!file) throw new HttpError("Arquivo não encontrado para este link.", 404);
+  const text = typeof form.get("text") === "string" ? String(form.get("text")).replace(/\u0000/g, "").slice(0, 60_000) : "";
+  const image = form.get("image");
+  let imageKey: string | null = null;
+  if (image && typeof image !== "string") {
+    if (image.size > MAX_PAGE_IMAGE_BYTES) throw new HttpError("Imagem da página grande demais (máximo 2 MB).", 413);
+    imageKey = `accessory-pages/${fileId}/p${pageNumber}.jpg`;
+    await env.MEDIA.put(imageKey, await image.arrayBuffer(), { httpMetadata: { contentType: "image/jpeg" } });
+  }
+  await env.DB.prepare(`INSERT INTO accessory_submission_pages (file_id, page_number, text, image_key) VALUES (?1, ?2, ?3, ?4)
+    ON CONFLICT(file_id, page_number) DO UPDATE SET text = excluded.text, image_key = excluded.image_key`)
+    .bind(fileId, pageNumber, text, imageKey).run();
+  // pages_ready = 1 só quando TODAS as páginas chegaram: é o que libera a análise.
+  const done = await env.DB.prepare("SELECT COUNT(*) AS n FROM accessory_submission_pages WHERE file_id = ?1").bind(fileId).first<{ n: number }>();
+  const ready = Number(done?.n ?? 0) >= totalPages ? 1 : 0;
+  await env.DB.prepare("UPDATE accessory_submission_files SET pages = ?1, pages_ready = ?2, updated_at = ?3 WHERE id = ?4")
+    .bind(totalPages, ready, new Date().toISOString(), fileId).run();
+  return publicJson(request, env, { ok: true, page: pageNumber, preparadas: Number(done?.n ?? 0), total: totalPages, pronto: ready === 1 });
+}

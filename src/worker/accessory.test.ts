@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { cleanupAccessoryOrphans, createAccessoryClientLink, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryFile, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
+import { cleanupAccessoryOrphans, createAccessoryClientLink, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryFile, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile, uploadAccessoryPage } from "./accessory";
 import type { AppEnv, SessionUser } from "./types";
 
 function buildEnv(sqlite: DatabaseSync): AppEnv {
@@ -47,6 +47,7 @@ function loadSchema(sqlite: DatabaseSync): void {
   sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0062_accessory_companies.sql"), "utf8"));
   sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0071_accessory_drive_sync.sql"), "utf8"));
   sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0078_accessory_drive_folder.sql"), "utf8"));
+  sqlite.exec(readFileSync(join(process.cwd(), "migrations", "0122_accessory_pages.sql"), "utf8"));
 }
 
 const admin: SessionUser = {
@@ -330,5 +331,66 @@ describe("validação do arquivo pelos bytes", () => {
     const answer = await envia(env, pdfReal, "application/pdf");
     expect(answer.status).toBe(201);
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_submission_files").get()).toEqual({ n: 1 });
+  });
+});
+
+/**
+ * Preparo das páginas: o agente na nuvem não alcança o nosso domínio, então o navegador de quem envia manda
+ * texto e imagem de cada página. Sem isso o documento chega ao agente e ele não consegue ler.
+ */
+describe("páginas preparadas do documento", () => {
+  function comArquivo() {
+    const sqlite = new DatabaseSync(":memory:");
+    loadSchema(sqlite);
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, 'admin')")
+      .run(admin.id, admin.name, admin.email, "hash", "salt");
+    sqlite.prepare("INSERT INTO accessory_companies (id, legal_name, cnpj, created_by) VALUES ('emp', 'Empresa Ltda', '00000000000191', 'admin-1')").run();
+    sqlite.prepare("INSERT INTO accessory_client_links (id, company_id, token_hash, status, expires_at, created_by) VALUES ('link', 'emp', 'h', 'active', '2099-12-31T23:59:59.999Z', 'admin-1')").run();
+    sqlite.prepare("INSERT INTO accessory_submissions (id, link_id, company_id, status, idempotency_key) VALUES ('sub', 'link', 'emp', 'received', 'idem-1')").run();
+    sqlite.prepare("INSERT INTO accessory_submission_files (id, submission_id, storage_key, original_name, mime_type, file_size, sha256, status) VALUES ('arq', 'sub', 'k1', 'a.pdf', 'application/pdf', 10, 'h1', 'stored')").run();
+    return { sqlite, env: buildEnv(sqlite) };
+  }
+  const manda = (env: AppEnv, page: number, total: number, text: string, comImagem = true) => {
+    const form = new FormData();
+    form.set("fileId", "arq");
+    form.set("pageNumber", String(page));
+    form.set("totalPages", String(total));
+    form.set("text", text);
+    if (comImagem) form.set("image", new Blob([new Uint8Array([1, 2, 3])], { type: "image/jpeg" }), "p.jpg");
+    return uploadAccessoryPage(new Request("https://assessoria.test/api/accessory/intake/pages", { method: "POST", body: form }), env, "");
+  };
+
+  it("guarda texto e imagem e só marca como pronto quando todas as páginas chegam", async () => {
+    const { sqlite, env } = comArquivo();
+    const primeira = await (await manda(env, 1, 3, "MANDADO DE CITACAO")).json() as { pronto: boolean; preparadas: number };
+    expect(primeira).toMatchObject({ pronto: false, preparadas: 1 });
+    expect(sqlite.prepare("SELECT pages_ready AS p FROM accessory_submission_files WHERE id = 'arq'").get()).toEqual({ p: 0 });
+    await manda(env, 2, 3, "segunda");
+    const ultima = await (await manda(env, 3, 3, "terceira")).json() as { pronto: boolean };
+    expect(ultima.pronto).toBe(true);
+    expect(sqlite.prepare("SELECT pages, pages_ready AS pronto FROM accessory_submission_files WHERE id = 'arq'").get()).toEqual({ pages: 3, pronto: 1 });
+    expect(sqlite.prepare("SELECT text, image_key AS img FROM accessory_submission_pages WHERE page_number = 1").get())
+      .toEqual({ text: "MANDADO DE CITACAO", img: "accessory-pages/arq/p1.jpg" });
+  });
+
+  it("reenviar a mesma página substitui, não duplica", async () => {
+    const { sqlite, env } = comArquivo();
+    await manda(env, 1, 1, "primeira versao");
+    await manda(env, 1, 1, "versao corrigida");
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_submission_pages").get()).toEqual({ n: 1 });
+    expect(sqlite.prepare("SELECT text FROM accessory_submission_pages").get()).toEqual({ text: "versao corrigida" });
+  });
+
+  it("recusa página de arquivo que não é deste link, e número de página inválido", async () => {
+    const { sqlite, env } = comArquivo();
+    sqlite.prepare("INSERT INTO accessory_client_links (id, company_id, token_hash, status, expires_at, created_by) VALUES ('outro', 'emp', 'h2', 'active', '2099-12-31T23:59:59.999Z', 'admin-1')").run();
+    sqlite.prepare("INSERT INTO accessory_submissions (id, link_id, company_id, status, idempotency_key) VALUES ('sub2', 'outro', 'emp', 'received', 'idem-2')").run();
+    sqlite.prepare("INSERT INTO accessory_submission_files (id, submission_id, storage_key, original_name, mime_type, file_size, sha256, status) VALUES ('alheio', 'sub2', 'k2', 'b.pdf', 'application/pdf', 10, 'h2', 'stored')").run();
+    const form = new FormData();
+    form.set("fileId", "alheio"); form.set("pageNumber", "1"); form.set("totalPages", "1"); form.set("text", "x");
+    // o link ativo mais recente é 'outro'; mandar para o arquivo de 'sub' (link antigo) tem de falhar
+    await expect(uploadAccessoryPage(new Request("https://assessoria.test/x", { method: "POST", body: form }), env, "token-inexistente")).rejects.toThrow();
+    await expect(manda(env, 0, 1, "x")).rejects.toThrow(/página inválido/);
+    await expect(manda(env, 2, 1, "x")).rejects.toThrow(/Total de páginas inválido/);
   });
 });

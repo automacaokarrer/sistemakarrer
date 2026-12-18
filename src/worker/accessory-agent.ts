@@ -11,7 +11,7 @@
  */
 import { HttpError } from "./http";
 import { costMicros, loadPrices, parseUsage } from "./generation-cost";
-import { audit, signMediaUrl } from "./repository";
+import { audit } from "./repository";
 import type { AppEnv, SessionUser } from "./types";
 
 export type McpContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -63,9 +63,9 @@ export async function mcpAccessorySubmissions(env: AppEnv, args: Record<string, 
     ORDER BY s.created_at DESC LIMIT 20`).all<{ id: string; status: string; clientMessage: string | null; createdAt: string; companyName: string | null; contactName: string | null }>();
   const envios = [];
   for (const row of rows.results ?? []) {
-    const files = await env.DB.prepare(`SELECT id, original_name AS nome, mime_type AS tipo, file_size AS bytes
+    const files = await env.DB.prepare(`SELECT id, original_name AS nome, mime_type AS tipo, file_size AS bytes, pages AS paginas, pages_ready AS preparado
       FROM accessory_submission_files WHERE submission_id = ?1 AND status = 'stored' ORDER BY created_at, id`)
-      .bind(row.id).all<{ id: string; nome: string; tipo: string; bytes: number }>();
+      .bind(row.id).all<{ id: string; nome: string; tipo: string; bytes: number; paginas: number; preparado: number }>();
     envios.push({
       envio_id: row.id, cliente: row.companyName ?? row.contactName ?? "(não identificado)",
       recado_do_cliente: row.clientMessage, recebido_em: row.createdAt, arquivos: files.results ?? [],
@@ -78,9 +78,9 @@ export async function mcpAccessorySubmissions(env: AppEnv, args: Record<string, 
 export async function mcpAccessoryReadFile(env: AppEnv, args: Record<string, unknown>): Promise<{ summary: Record<string, unknown>; blocks: McpContentBlock[] }> {
   const submissionId = typeof args.envio_id === "string" ? args.envio_id : "";
   const fileId = typeof args.arquivo_id === "string" ? args.arquivo_id : "";
-  const file = await env.DB.prepare(`SELECT id, original_name AS nome, mime_type AS mime, storage_key AS storageKey, file_size AS bytes
+  const file = await env.DB.prepare(`SELECT id, original_name AS nome, mime_type AS mime, storage_key AS storageKey, file_size AS bytes, pages
     FROM accessory_submission_files WHERE id = ?1 AND submission_id = ?2 AND status = 'stored'`)
-    .bind(fileId, submissionId).first<{ id: string; nome: string; mime: string; storageKey: string; bytes: number }>();
+    .bind(fileId, submissionId).first<{ id: string; nome: string; mime: string; storageKey: string; bytes: number; pages: number }>();
   if (!file) throw new HttpError("Arquivo não encontrado neste envio. Use assessoria_envios para ver os ids.", 404);
   const mime = (file.mime || "").toLowerCase();
   const blocks: McpContentBlock[] = [];
@@ -96,15 +96,43 @@ export async function mcpAccessoryReadFile(env: AppEnv, args: Record<string, unk
     blocks.push({ type: "image", data: btoa(binary), mimeType: mime });
     return { summary: { envio_id: submissionId, arquivo_id: file.id, arquivo: file.nome, entregue_como: "imagem" }, blocks };
   }
-  // PDF (e HEIC, que o bloco de imagem não aceita): link assinado, válido por 30 minutos.
-  const url = await signMediaUrl(env, file.storageKey, 1_800);
+  // PDF (e HEIC): vai pelas PÁGINAS já preparadas, texto + imagem, dentro da própria resposta.
+  // Link assinado não serve: a sandbox da tarefa na nuvem não alcança o nosso domínio (curl e WebFetch
+  // recusados, 403 no proxy, em 18/12/2026). É assim que a Inicial e a Contestação sempre funcionaram.
+  const start = Math.max(1, Math.trunc(Number(args.pagina_inicial ?? 1)) || 1);
+  const quantity = Math.min(Math.max(Math.trunc(Number(args.quantidade ?? 4)) || 4, 1), 6);
+  const pages = await env.DB.prepare(`SELECT page_number AS n, text, image_key AS imageKey FROM accessory_submission_pages
+    WHERE file_id = ?1 AND page_number >= ?2 AND page_number < ?3 ORDER BY page_number`)
+    .bind(file.id, start, start + quantity).all<{ n: number; text: string; imageKey: string | null }>();
+  const rows = pages.results ?? [];
+  if (!rows.length) {
+    throw new HttpError(file.pages > 0
+      ? `Este arquivo tem ${file.pages} página(s) e não há nenhuma neste intervalo. Comece pela página 1.`
+      : "Este documento ainda não foi preparado para leitura (as páginas são preparadas no navegador de quem envia). Registre em pontos_a_conferir e siga para o próximo arquivo.", 409);
+  }
+  const entregues: number[] = [];
+  for (const page of rows) {
+    entregues.push(page.n);
+    blocks.push({ type: "text", text: `--- ${file.nome} · página ${page.n} de ${file.pages} (arquivo_id=${file.id}) ---\n${page.text.trim() ? `Texto da página:\n${page.text.trim()}` : "(sem texto extraível: leia pela imagem)"}` });
+    if (page.imageKey) {
+      const object = await env.MEDIA.get(page.imageKey);
+      if (object) {
+        const buffer = await object.arrayBuffer();
+        let binary = "";
+        const bytes = new Uint8Array(buffer);
+        for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+        blocks.push({ type: "image", data: btoa(binary), mimeType: "image/jpeg" });
+      }
+    }
+  }
+  const next = start + quantity <= file.pages ? start + quantity : null;
   return {
     summary: {
-      envio_id: submissionId, arquivo_id: file.id, arquivo: file.nome, tipo: mime, bytes: file.bytes,
-      entregue_como: "link", url, validade: "30 minutos",
-      instrucao: "Baixe este link e leia o documento inteiro antes de gravar. O link é de uso único do agente e expira.",
+      envio_id: submissionId, arquivo_id: file.id, arquivo: file.nome, tipo: mime,
+      total_de_paginas: file.pages, paginas_entregues: entregues, proxima_pagina: next, entregue_como: "paginas",
+      instrucao: next ? "Chame de novo com pagina_inicial igual à proxima_pagina até ler o documento inteiro." : "Documento inteiro entregue.",
     },
-    blocks: [],
+    blocks,
   };
 }
 

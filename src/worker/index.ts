@@ -77,7 +77,7 @@ import { controladoriaProcessMovements, controladoriaStalled, refreshProcessMove
 import { controladoriaAssignees, createControladoriaTasks, undoControladoriaTask } from "./controladoria-task";
 import { controladoriaDatajud, controladoriaOverview, controladoriaPublication, requestDatajudRefresh, requestRedistribution } from "./controladoria";
 import { backfillPublicationAnalysis } from "./publication-analysis";
-import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
+import { accessoryCorsOptions, accessoryPublicError, cleanupAccessoryOrphans, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryIntake, getAccessoryFile, getAccessoryProcessCard, organizeAccessoryCardDrive, listAccessoryCompanies, listAccessoryProcessCards, reextractAccessorySubmission, registerAccessoryProcessCard, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile, uploadAccessoryPage } from "./accessory";
 
 function withCookie(payload: unknown, cookie: string, status = 200): Response {
   return json(payload, { status, headers: { "Set-Cookie": cookie } });
@@ -136,7 +136,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   const accessoryIntake = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?$/);
   const accessorySubmission = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?\/submissions$/);
   const accessoryFileUpload = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?\/files$/);
-  if (method === "OPTIONS" && (accessoryIntake || accessorySubmission || accessoryFileUpload)) return accessoryCorsOptions(request, env);
+  const accessoryPageUpload = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?\/pages$/);
+  if (method === "OPTIONS" && (accessoryIntake || accessorySubmission || accessoryFileUpload || accessoryPageUpload)) return accessoryCorsOptions(request, env);
   // Rotas públicas sem login: limite por IP para que ninguém possa inundar o recebimento (cada arquivo custa
   // extração por IA e uma subida ao Drive do escritório). Antes não havia limite nenhum aqui.
   if (method === "GET" && accessoryIntake) {
@@ -146,6 +147,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   if (method === "POST" && accessorySubmission) {
     await consumeHit(env, `accessory-submission:${clientIp(request)}`, 20, 3_600_000);
     return createAccessorySubmission(request, env, accessorySubmission[1] ? decodeURIComponent(accessorySubmission[1]) : "");
+  }
+  if (method === "POST" && accessoryPageUpload) {
+    await consumeHit(env, `accessory-page:${clientIp(request)}`, 600, 3_600_000);
+    return uploadAccessoryPage(request, env, accessoryPageUpload[1] ? decodeURIComponent(accessoryPageUpload[1]) : "");
   }
   if (method === "POST" && accessoryFileUpload) {
     await consumeHit(env, `accessory-file:${clientIp(request)}`, 60, 3_600_000);

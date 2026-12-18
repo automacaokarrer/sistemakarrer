@@ -61,16 +61,29 @@ describe("conector do agente da Assessoria", () => {
     expect((await mcpAccessorySubmissions(env, { apenas_pendentes: false }) as { total: number }).total).toBe(1);
   });
 
-  it("entrega imagem no bloco e PDF por link assinado", async () => {
-    const { env } = setup();
+  it("entrega imagem no bloco e PDF pelas páginas preparadas, sem link nenhum", async () => {
+    const { sqlite, env } = setup();
     await env.MEDIA.put("k-img", new Uint8Array([0xff, 0xd8, 0xff, 0x01]).buffer);
     const imagem = await mcpAccessoryReadFile(env, { envio_id: "env1", arquivo_id: "img" });
     expect(imagem.summary).toMatchObject({ entregue_como: "imagem" });
     expect(imagem.blocks.some((block) => block.type === "image" && block.mimeType === "image/jpeg")).toBe(true);
+
+    // PDF preparado: duas páginas, uma com texto e imagem, outra só com texto
+    sqlite.prepare("UPDATE accessory_submission_files SET pages = 2, pages_ready = 1 WHERE id = 'pdf'").run();
+    sqlite.prepare("INSERT INTO accessory_submission_pages (file_id, page_number, text, image_key) VALUES ('pdf', 1, 'MANDADO DE CITACAO', 'k-p1')").run();
+    sqlite.prepare("INSERT INTO accessory_submission_pages (file_id, page_number, text, image_key) VALUES ('pdf', 2, 'segunda pagina', NULL)").run();
+    await env.MEDIA.put("k-p1", new Uint8Array([0xff, 0xd8, 0xff, 0x02]).buffer);
     const pdf = await mcpAccessoryReadFile(env, { envio_id: "env1", arquivo_id: "pdf" });
-    expect(pdf.summary).toMatchObject({ entregue_como: "link" });
-    expect(String((pdf.summary as { url: string }).url)).toMatch(/^https:\/\/crmkarrer\.com\.br\/api\/media\/signed\/.*exp=\d+.*sig=/);
-    expect(pdf.blocks).toHaveLength(0); // o PDF não vai em base64: o agente baixa pelo link
+    expect(pdf.summary).toMatchObject({ entregue_como: "paginas", total_de_paginas: 2, paginas_entregues: [1, 2], proxima_pagina: null });
+    expect(JSON.stringify(pdf.summary)).not.toMatch(/http/); // nada de link: a sandbox da nuvem não alcança o domínio
+    expect(pdf.blocks.filter((block) => block.type === "image")).toHaveLength(1);
+    expect(pdf.blocks.some((block) => block.type === "text" && block.text.includes("MANDADO DE CITACAO"))).toBe(true);
+    expect(pdf.blocks.some((block) => block.type === "text" && block.text.includes("sem texto extraível"))).toBe(false);
+  });
+
+  it("avisa quando o PDF ainda não foi preparado, em vez de entregar vazio", async () => {
+    const { env } = setup();
+    await expect(mcpAccessoryReadFile(env, { envio_id: "env1", arquivo_id: "pdf" })).rejects.toThrow(/ainda não foi preparado/);
   });
 
   it("avisa quando o arquivo não está mais no armazenamento, em vez de entregar vazio", async () => {

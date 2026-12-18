@@ -103,6 +103,10 @@ export async function sweepAccessoryAnalyses(env: AppEnv, send: typeof fetch = f
       AND NOT EXISTS (SELECT 1 FROM accessory_analysis_runs r WHERE r.submission_id = s.id)
       -- Envio que a advogada ja registrou como processo esta resolvido: reanalisar seria refazer trabalho dela.
       AND s.status <> 'registered_and_moved'
+      -- E TODO arquivo precisa estar pronto para leitura: imagem vai inteira no MCP, PDF depende das paginas
+      -- preparadas pelo navegador de quem envia. Disparar antes disso entrega ao agente arquivo que ele nao le.
+      AND NOT EXISTS (SELECT 1 FROM accessory_submission_files f WHERE f.submission_id = s.id AND f.status = 'stored'
+        AND f.mime_type = 'application/pdf' AND f.pages_ready = 0)
       AND (SELECT MAX(f.created_at) FROM accessory_submission_files f WHERE f.submission_id = s.id) < ?1
     ORDER BY s.created_at LIMIT ?2`)
     .bind(new Date(Date.now() - SETTLE_MINUTES * 60_000).toISOString(), PER_RUN).all<{ id: string }>();
