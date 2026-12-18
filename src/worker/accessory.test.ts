@@ -129,7 +129,8 @@ describe("fundação da Assessoria", () => {
 
       const form = new FormData();
       form.set("submissionId", firstBody.submission.id);
-      form.set("file", new Blob(["documento de teste"], { type: "application/pdf" }), "peticao.pdf");
+      // precisa ser um PDF de verdade: o upload agora confere os primeiros bytes, não o tipo declarado
+      form.set("file", new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]), "documento de teste"], { type: "application/pdf" }), "peticao.pdf");
       const fileResponse = await uploadAccessoryFile(new Request(`https://assessoria.test/api/accessory/intake/${link.token}/files`, { method: "POST", body: form }), env, link.token);
       expect(fileResponse.status).toBe(201);
       expect(await fileResponse.json()).toMatchObject({ deduplicated: false, file: { originalName: "peticao.pdf", mimeType: "application/pdf", status: "stored" } });
@@ -143,7 +144,7 @@ describe("fundação da Assessoria", () => {
       const fileId = (sqlite.prepare("SELECT id FROM accessory_submission_files WHERE submission_id = ?").get(firstBody.submission.id) as { id: string }).id;
       const opened = await getAccessoryFile(env, fileId, new URL(`https://crm.test/api/accessory/files/${fileId}`));
       expect(opened.status).toBe(200);
-      expect(await opened.text()).toBe("documento de teste");
+      expect(await opened.text()).toBe("%PDF-1.7documento de teste");
       expect(opened.headers.get("Content-Disposition")).toBe('inline; filename="peticao.pdf"');
       const downloaded = await getAccessoryFile(env, fileId, new URL(`https://crm.test/api/accessory/files/${fileId}?download=1`));
       expect(downloaded.headers.get("Content-Disposition")).toBe('attachment; filename="peticao.pdf"');
@@ -288,5 +289,46 @@ describe("documento da Assessoria nunca é apagado sem cópia no Drive", () => {
     expect(answer.filesKept).toBe(1);
     expect(answer.aviso).toMatch(/preservados porque ainda não têm cópia/);
     expect(Boolean(await env.MEDIA.get("k1"))).toBe(true);
+  });
+});
+
+/** Item 2 (parcial): o conteúdo precisa provar que é o que diz ser. O tipo declarado é escolhido por quem envia. */
+describe("validação do arquivo pelos bytes", () => {
+  function comLinkAtivo() {
+    const sqlite = new DatabaseSync(":memory:");
+    loadSchema(sqlite);
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, 'admin')")
+      .run(admin.id, admin.name, admin.email, "hash", "salt");
+    sqlite.prepare("INSERT INTO accessory_companies (id, legal_name, cnpj, created_by) VALUES ('emp', 'Empresa Ltda', '00000000000191', 'admin-1')").run();
+    sqlite.prepare("INSERT INTO accessory_client_links (id, company_id, token_hash, status, expires_at, created_by) VALUES ('link', 'emp', 'h', 'active', '2099-12-31T23:59:59.999Z', 'admin-1')").run();
+    sqlite.prepare("INSERT INTO accessory_submissions (id, link_id, company_id, status, idempotency_key) VALUES ('sub', 'link', 'emp', 'received', 'idem-1')").run();
+    return { sqlite, env: buildEnv(sqlite) };
+  }
+  const envia = (env: AppEnv, bytes: number[], type: string, name = "doc.pdf") => {
+    const form = new FormData();
+    form.set("submissionId", "sub");
+    form.set("file", new File([new Uint8Array(bytes)], name, { type }));
+    return uploadAccessoryFile(new Request("https://assessoria.test/api/accessory/intake/files", { method: "POST", body: form }), env, "");
+  };
+
+  it("recusa conteúdo que não é PDF nem imagem, mesmo declarado como PDF", async () => {
+    const { env } = comLinkAtivo();
+    // "<?php ..." rotulado como application/pdf: era isso que entrava antes
+    const lixo = [0x3c, 0x3f, 0x70, 0x68, 0x70, 0x20, 0x65, 0x76, 0x69, 0x6c];
+    await expect(envia(env, lixo, "application/pdf")).rejects.toThrow(/não é um PDF nem uma imagem válida/);
+  });
+
+  it("recusa quando o conteúdo não bate com o tipo declarado", async () => {
+    const { env } = comLinkAtivo();
+    const pngReal = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0];
+    await expect(envia(env, pngReal, "application/pdf")).rejects.toThrow(/o conteúdo é PNG/);
+  });
+
+  it("aceita PDF de verdade", async () => {
+    const { sqlite, env } = comLinkAtivo();
+    const pdfReal = [0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x25];
+    const answer = await envia(env, pdfReal, "application/pdf");
+    expect(answer.status).toBe(201);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_submission_files").get()).toEqual({ n: 1 });
   });
 });

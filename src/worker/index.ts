@@ -137,9 +137,20 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
   const accessorySubmission = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?\/submissions$/);
   const accessoryFileUpload = routeMatch(pathname, /^\/api\/accessory\/intake(?:\/([^/]+))?\/files$/);
   if (method === "OPTIONS" && (accessoryIntake || accessorySubmission || accessoryFileUpload)) return accessoryCorsOptions(request, env);
-  if (method === "GET" && accessoryIntake) return getAccessoryIntake(request, env, accessoryIntake[1] ? decodeURIComponent(accessoryIntake[1]) : "");
-  if (method === "POST" && accessorySubmission) return createAccessorySubmission(request, env, accessorySubmission[1] ? decodeURIComponent(accessorySubmission[1]) : "");
-  if (method === "POST" && accessoryFileUpload) return uploadAccessoryFile(request, env, accessoryFileUpload[1] ? decodeURIComponent(accessoryFileUpload[1]) : "", ctx);
+  // Rotas públicas sem login: limite por IP para que ninguém possa inundar o recebimento (cada arquivo custa
+  // extração por IA e uma subida ao Drive do escritório). Antes não havia limite nenhum aqui.
+  if (method === "GET" && accessoryIntake) {
+    await consumeHit(env, `accessory-intake:${clientIp(request)}`, 120, 3_600_000);
+    return getAccessoryIntake(request, env, accessoryIntake[1] ? decodeURIComponent(accessoryIntake[1]) : "");
+  }
+  if (method === "POST" && accessorySubmission) {
+    await consumeHit(env, `accessory-submission:${clientIp(request)}`, 20, 3_600_000);
+    return createAccessorySubmission(request, env, accessorySubmission[1] ? decodeURIComponent(accessorySubmission[1]) : "");
+  }
+  if (method === "POST" && accessoryFileUpload) {
+    await consumeHit(env, `accessory-file:${clientIp(request)}`, 60, 3_600_000);
+    return uploadAccessoryFile(request, env, accessoryFileUpload[1] ? decodeURIComponent(accessoryFileUpload[1]) : "", ctx);
+  }
 
   // Comando npm run push:github deste computador: autentica com a chave da máquina (não com sessão) e recebe só o GITHUB_TOKEN.
   if (method === "POST" && pathname === "/api/automation/github-token") return (await import("./automation-keys")).automationGitHubToken(request, env);

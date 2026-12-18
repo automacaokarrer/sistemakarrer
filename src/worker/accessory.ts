@@ -12,6 +12,26 @@ const MAX_ACCESSORY_FILES = 20;
 const MAX_ACCESSORY_TOTAL_BYTES = 200 * 1024 * 1024;
 const ACCESSORY_FILE_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
 
+/**
+ * Confere o arquivo pelos PRIMEIROS BYTES, não pelo tipo que o navegador declara — esse o remetente escolhe.
+ * Sem isso, qualquer conteúdo entrava rotulado como "application/pdf" e ia parar no Drive do escritório.
+ */
+function realFileType(buffer: ArrayBuffer): "pdf" | "jpeg" | "png" | "webp" | "heic" | null {
+  const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 16));
+  const starts = (...expected: number[]) => expected.every((byte, index) => bytes[index] === byte);
+  if (starts(0x25, 0x50, 0x44, 0x46)) return "pdf";                 // %PDF
+  if (starts(0xff, 0xd8, 0xff)) return "jpeg";
+  if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "png";
+  // RIFF....WEBP e ....ftypheic/heix/hevc: a marca fica depois dos 4 primeiros bytes.
+  const tag = (at: number, text: string) => text.split("").every((char, index) => bytes[at + index] === char.charCodeAt(0));
+  if (tag(0, "RIFF") && tag(8, "WEBP")) return "webp";
+  if (tag(4, "ftyp") && ["heic", "heix", "hevc", "heim", "heis", "hevm", "mif1", "msf1"].some((brand) => tag(8, brand))) return "heic";
+  return null;
+}
+const TYPE_BY_BRAND: Record<string, string[]> = {
+  pdf: ["application/pdf"], jpeg: ["image/jpeg"], png: ["image/png"], webp: ["image/webp"], heic: ["image/heic", "image/heif"],
+};
+
 type AccessoryLinkRow = {
   id: string;
   contactId: string | null;
@@ -324,6 +344,12 @@ export async function uploadAccessoryFile(request: Request, env: AppEnv, rawToke
   if ((totals?.totalBytes ?? 0) + file.size > MAX_ACCESSORY_TOTAL_BYTES) throw new HttpError(`O envio não pode ultrapassar ${MAX_ACCESSORY_TOTAL_BYTES / 1024 / 1024} MB no total.`, 413);
 
   const buffer = await file.arrayBuffer();
+  // O tipo declarado já passou pelo filtro acima; agora o conteúdo precisa provar que é aquilo mesmo.
+  const brand = realFileType(buffer);
+  if (!brand) throw new HttpError("Este arquivo não é um PDF nem uma imagem válida. Envie o documento original, em PDF, JPG, PNG, WebP ou HEIC.", 422);
+  if (!TYPE_BY_BRAND[brand].includes(file.type.toLowerCase())) {
+    throw new HttpError(`O arquivo foi enviado como ${file.type || "tipo desconhecido"}, mas o conteúdo é ${brand.toUpperCase()}. Envie o documento sem renomear a extensão.`, 422);
+  }
   const sha256 = await bufferHash(buffer);
   const duplicate = await env.DB.prepare(`SELECT id, original_name AS originalName, mime_type AS mimeType, file_size AS fileSize,
       storage_key AS storageKey, status FROM accessory_submission_files
