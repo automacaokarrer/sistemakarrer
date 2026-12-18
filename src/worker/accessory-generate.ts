@@ -29,7 +29,8 @@ export async function getAccessoryTrigger(env: AppEnv): Promise<Response> {
   const row = await env.DB.prepare("SELECT updated_at AS updatedAt FROM accessory_claude_trigger WHERE id = 1").first<{ updatedAt: string }>();
   const pending = await env.DB.prepare(`SELECT COUNT(*) AS n FROM accessory_submissions s
     WHERE EXISTS (SELECT 1 FROM accessory_submission_files f WHERE f.submission_id = s.id AND f.status = 'stored')
-      AND NOT EXISTS (SELECT 1 FROM accessory_analysis_runs r WHERE r.submission_id = s.id)`).first<{ n: number }>();
+      AND NOT EXISTS (SELECT 1 FROM accessory_analysis_runs r WHERE r.submission_id = s.id)
+      AND s.status <> 'registered_and_moved'`).first<{ n: number }>();
   const last = await env.DB.prepare(`SELECT status, started_at AS startedAt, finished_at AS finishedAt, error_message AS error,
       files_analyzed AS files, fields_saved AS fields, cost_usd_micros AS costMicros
     FROM accessory_analysis_runs ORDER BY started_at DESC LIMIT 1`).first();
@@ -100,6 +101,8 @@ export async function sweepAccessoryAnalyses(env: AppEnv, send: typeof fetch = f
   const rows = await env.DB.prepare(`SELECT s.id FROM accessory_submissions s
     WHERE EXISTS (SELECT 1 FROM accessory_submission_files f WHERE f.submission_id = s.id AND f.status = 'stored')
       AND NOT EXISTS (SELECT 1 FROM accessory_analysis_runs r WHERE r.submission_id = s.id)
+      -- Envio que a advogada ja registrou como processo esta resolvido: reanalisar seria refazer trabalho dela.
+      AND s.status <> 'registered_and_moved'
       AND (SELECT MAX(f.created_at) FROM accessory_submission_files f WHERE f.submission_id = s.id) < ?1
     ORDER BY s.created_at LIMIT ?2`)
     .bind(new Date(Date.now() - SETTLE_MINUTES * 60_000).toISOString(), PER_RUN).all<{ id: string }>();

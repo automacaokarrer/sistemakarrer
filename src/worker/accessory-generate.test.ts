@@ -105,3 +105,17 @@ describe("disparo da análise da Assessoria", () => {
     await expect(retryAccessoryAnalysis(env, owner, "nao-existe")).rejects.toThrow(/não encontrado/);
   });
 });
+
+/** Envio que a advogada já registrou como processo não volta para a fila: seria refazer o trabalho dela. */
+describe("fila da análise", () => {
+  it("pula envio que a advogada já registrou como processo", async () => {
+    const { sqlite, env } = await setup();
+    envio(sqlite, "resolvido", 10);
+    sqlite.prepare("UPDATE accessory_submissions SET status = 'registered_and_moved' WHERE id = 'resolvido'").run();
+    envio(sqlite, "pendente", 10);
+    expect(await sweepAccessoryAnalyses(env, fired())).toEqual({ fired: 1, failed: 0 });
+    expect(sqlite.prepare("SELECT submission_id AS s FROM accessory_analysis_runs").all()).toEqual([{ s: "pendente" }]);
+    // e a contagem que a tela mostra conta o mesmo
+    expect(await (await getAccessoryTrigger(env)).json()).toMatchObject({ aguardandoAnalise: 0 });
+  });
+});

@@ -54,10 +54,12 @@ const SUBMISSION_SELECT = `SELECT s.id, s.status, s.client_message AS clientMess
 /** Envios aguardando análise, com os arquivos de cada um. */
 export async function mcpAccessorySubmissions(env: AppEnv, args: Record<string, unknown>): Promise<unknown> {
   const onlyPending = args.apenas_pendentes !== false;
-  // "Aguardando análise" = ainda não tem card com campo nenhum gravado.
+  // "Aguardando análise" = ainda não tem card com campo nenhum gravado E a advogada ainda não registrou como
+  // processo (registered_and_moved): reanalisar o que ela já resolveu seria refazer o trabalho dela.
   const rows = await env.DB.prepare(`${SUBMISSION_SELECT}
     ${onlyPending ? `WHERE NOT EXISTS (SELECT 1 FROM accessory_process_cards c
-        JOIN accessory_extracted_fields f ON f.card_id = c.id WHERE c.submission_id = s.id)` : ""}
+        JOIN accessory_extracted_fields f ON f.card_id = c.id WHERE c.submission_id = s.id)
+        AND s.status <> 'registered_and_moved'` : ""}
     ORDER BY s.created_at DESC LIMIT 20`).all<{ id: string; status: string; clientMessage: string | null; createdAt: string; companyName: string | null; contactName: string | null }>();
   const envios = [];
   for (const row of rows.results ?? []) {
