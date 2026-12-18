@@ -1,4 +1,4 @@
-import { AlertCircle, BriefcaseBusiness, Building2, ChevronRight, FileText, FolderOpen, LoaderCircle, Mail, Phone, Plus, RefreshCw, Search, ShieldCheck, Trash2, UploadCloud, X } from "lucide-react";
+import { AlertCircle, BriefcaseBusiness, Building2, ChevronRight, FileText, FolderOpen, LoaderCircle, Mail, Phone, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UploadCloud, X } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { emptyForm, ProcessFormModal, type LawyerOption, type ParentProcessOption, type ProcessForm, type UserOption } from "./ProcessesPage";
@@ -23,6 +23,14 @@ type AccessoryCard = {
   updatedAt: string;
   fileCount: number;
   extractedFieldCount: number;
+  // Enriquecimento do card: o que a equipe precisa ver sem abrir.
+  clientName?: string | null;
+  documentType?: string | null;
+  deadline?: string | null;
+  pointsToCheck?: string | null;
+  unpreparedFiles?: number;
+  filesInDrive?: number;
+  analysisStatus?: string | null;
 };
 
 type AccessoryCardDetail = AccessoryCard & {
@@ -100,36 +108,15 @@ function formatBytes(value: number): string {
   return `${(value / 1024 / 1024).toFixed(2)} MB`;
 }
 
+/** 20 dígitos viram 0000000-00.0000.0.00.0000, como o sistema mostra em todo lugar. */
+function formatCnj(value: string | null | undefined): string {
+  const d = (value ?? "").replace(/\D/g, "");
+  return d.length === 20 ? `${d.slice(0, 7)}-${d.slice(7, 9)}.${d.slice(9, 13)}.${d.slice(13, 14)}.${d.slice(14, 16)}.${d.slice(16)}` : value ?? "";
+}
+
 function formatCnpj(value: string | null | undefined): string {
   const digits = (value ?? "").replace(/\D/g, "");
   return digits.length === 14 ? `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12)}` : value ?? "";
-}
-
-const AI_CREDIT_PACKAGES = [50, 100, 200];
-const isCreditProblem = (message: string | null | undefined) => /sem crédito/i.test(message ?? "");
-
-/** Cartão de crédito da IA: a equipe escolhe um pacote e o administrador recebe o pedido por e-mail para fazer a recarga. */
-function AiCreditCard({ context }: { context: string }) {
-  const [busy, setBusy] = useState<number | null>(null);
-  const [message, setMessage] = useState<{ text: string; tone: "success" | "error" } | null>(null);
-  async function request(amount: number) {
-    if (busy) return;
-    setBusy(amount);
-    setMessage(null);
-    try {
-      const result = await api<{ emailed?: boolean; alreadyRequested?: boolean; warning?: string }>("/api/accessory/ai-credit-request", { method: "POST", body: JSON.stringify({ amount, context }) });
-      setMessage({
-        text: result.alreadyRequested ? "Você já pediu esse valor há pouco. Aguarde o administrador fazer a recarga." : result.emailed ? "Pedido enviado ao administrador por e-mail. Assim que ele recarregar, use \"Ler documento de novo\"." : "Pedido registrado e a equipe foi avisada no chat interno, mas o e-mail não saiu.",
-        tone: result.emailed || result.alreadyRequested ? "success" : "error",
-      });
-    } catch (reason) {
-      setMessage({ text: reason instanceof Error ? reason.message : "Não foi possível pedir o crédito.", tone: "error" });
-    } finally { setBusy(null); }
-  }
-  return <section className="accessory-credit-card" aria-label="Crédito da IA"><div><strong>A leitura por IA está sem crédito</strong><small>Sem ela os documentos chegam sem nome do cliente, CNJ e dados. Escolha um valor: o administrador recebe o pedido por e-mail e faz a recarga.</small></div>
-    <div className="accessory-credit-options">{AI_CREDIT_PACKAGES.map((amount) => <button type="button" key={amount} className="outline" onClick={() => void request(amount)} disabled={busy !== null}>{busy === amount ? "Enviando..." : `R$ ${amount}`}</button>)}</div>
-    {message && <p className={`accessory-drive-folder-message ${message.tone}`} role={message.tone === "error" ? "alert" : "status"}>{message.text}</p>}
-  </section>;
 }
 
 /** Pasta do cliente no Google Drive: confirma o nome (extraído pela IA ou digitado) e guarda os arquivos nela. */
@@ -168,7 +155,10 @@ function extractedValue(fields: AccessoryCardDetail["extractedFields"], keys: st
 }
 
 function formFromCard(card: AccessoryCardDetail): ProcessForm {
-  const cnjNumber = extractedValue(card.extractedFields, ["cnj", "cnj_number", "numero_cnj"]);
+  // O agente grava o número do processo NO CARD (normalized_cnj), não como campo extraído: sem este fallback o
+  // formulário de cadastro abria com o número vazio, que é justamente o que não pode acontecer.
+  const cnjFromCard = card.normalizedCnj ? formatCnj(card.normalizedCnj) : "";
+  const cnjNumber = extractedValue(card.extractedFields, ["cnj", "cnj_number", "numero_cnj", "numero_do_processo", "processo"]) || cnjFromCard;
   const title = extractedValue(card.extractedFields, ["title", "process_title", "processo_titulo"]) || card.title || "Processo recebido";
   // O "cliente" do processo é a PARTE extraída do documento (ex: Sérgio da Silva),
   // nunca a empresa que enviou pela Assessoria (ex: DNA). A Assessoria aparece como contexto nas notas.
@@ -218,6 +208,44 @@ function processParties(form: ProcessForm): Array<{ name: string; role: string; 
   return parties;
 }
 
+
+
+/**
+ * Card da lista. Enriquecido em 18/12/2026 para mostrar sem precisar abrir: de quem é o documento, que documento
+ * é, o número do processo, o prazo e o que ficou para conferir. Segue a receita visual da casa (ícone 40px em
+ * gradiente, pílulas extraídas do dado, selo de situação, modo escuro pareado).
+ */
+function AccessoryCardItem({ card, onOpen, onDelete }: { card: AccessoryCard; onOpen: () => void; onDelete: () => void }) {
+  const cliente = card.clientName?.trim() || "";
+  const cnj = card.normalizedCnj ? formatCnj(card.normalizedCnj) : "";
+  const prazoDias = card.deadline?.match(/(\d+)\s*dias?/i)?.[1] ?? "";
+  const analisando = card.analysisStatus === "queued" || card.analysisStatus === "running";
+  const semPreparo = Number(card.unpreparedFiles ?? 0) > 0;
+  return <article className="card accessory-intake-card" onClick={onOpen}>
+    <header>
+      <span className={`accessory-status accessory-status-${card.status.replaceAll("_", "-")}`}><i />{statusLabel(card.status)}</span>
+      <time>{formatDateTime(card.updatedAt)}</time>
+      <button type="button" className="icon-button accessory-card-delete" aria-label="Apagar card" title="Apagar card"
+        onClick={(event) => { event.stopPropagation(); onDelete(); }}><Trash2 size={15} /></button>
+    </header>
+    <div className="accessory-card-icon"><BriefcaseBusiness size={20} /></div>
+    <h2>{cliente || card.title || `Documentos de ${card.contactName || "cliente"}`}</h2>
+    <p className="accessory-card-contact">{card.documentType || "Documentação recebida"}{card.contactName ? ` · ${card.contactName}` : ""}</p>
+    <div className="accessory-card-pills">
+      {cnj && <span className="accessory-pill cnj" title="Número do processo"><BriefcaseBusiness size={12} /> {cnj}</span>}
+      {prazoDias && <span className="accessory-pill prazo" title={card.deadline ?? ""}><AlertCircle size={12} /> {prazoDias} dias</span>}
+      {Number(card.filesInDrive ?? 0) > 0 && <span className="accessory-pill drive" title="Cópia guardada no Google Drive"><FolderOpen size={12} /> no Drive</span>}
+      {analisando && <span className="accessory-pill analisando"><LoaderCircle size={12} className="spin" /> analisando</span>}
+      {semPreparo && <span className="accessory-pill pendente" title="O documento precisa ser preparado para a leitura automática"><AlertCircle size={12} /> preparar</span>}
+    </div>
+    {card.pointsToCheck && <p className="accessory-card-check" title={card.pointsToCheck}><AlertCircle size={13} /> {card.pointsToCheck}</p>}
+    <div className="accessory-card-meta">
+      <span><FileText size={13} /> {card.fileCount} {card.fileCount === 1 ? "arquivo" : "arquivos"}</span>
+      <span><ShieldCheck size={13} /> {card.extractedFieldCount} {card.extractedFieldCount === 1 ? "dado lido" : "dados lidos"}</span>
+    </div>
+    <footer><span>{card.processId ? "Processo vinculado" : card.extractedFieldCount > 0 ? "Pronto para cadastrar" : "Aguardando leitura"}</span><ChevronRight size={16} /></footer>
+  </article>;
+}
 
 interface UnpreparedFile { id: string; originalName: string; fileSize: number; pages: number }
 
@@ -365,8 +393,10 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
 
   const counters = useMemo(() => ({
     total: cards.length,
-    review: cards.filter((card) => card.status === "pending_review" || card.status === "ready_to_register").length,
+    // "Pronto para conferir" = o agente ja leu e gravou dado; antes contava status que quase nunca era usado.
+    review: cards.filter((card) => Number(card.extractedFieldCount || 0) > 0 && !card.processId).length,
     files: cards.reduce((sum, card) => sum + Number(card.fileCount || 0), 0),
+    prazos: cards.filter((card) => Boolean(card.deadline)).length,
   }), [cards]);
 
   async function openCard(cardId: string) {
@@ -385,10 +415,11 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
     setRereading(true);
     setNotice(null);
     try {
-      await api(`/api/accessory/submissions/${encodeURIComponent(selected.submissionId)}/extract`, { method: "POST", body: "{}" });
+      // Agente do Claude (a extração antiga era por API paga da OpenAI e foi aposentada).
+      await api(`/api/accessory/submissions/${encodeURIComponent(selected.submissionId)}/analisar`, { method: "POST", body: "{}" });
       setSelected(null);
-      setNotice({ message: "Leitura iniciada. Em instantes, reabra o card para ver os dados extraídos.", tone: "success" });
-      window.setTimeout(() => { void load(); }, 8000);
+      setNotice({ message: "Análise disparada. O agente lê os documentos e preenche o card; reabra em alguns minutos.", tone: "success" });
+      window.setTimeout(() => { void load(); }, 15000);
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível reler o documento.", tone: "error" });
     } finally { setRereading(false); }
@@ -515,12 +546,13 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
       <div className="accessory-hero-copy">
         <span className="eyebrow">Entrada da Assessoria</span>
         <h1>Processos Assessoria</h1>
-        <p>Valide os documentos recebidos, confira os dados extraídos e cadastre o processo no fluxo normal.</p>
+        <p>A Assessoria envia pelo link, o agente lê cada documento e preenche o card. Você confere e cadastra o processo.</p>
         <ol className="accessory-hero-steps" aria-label="Fluxo da Assessoria">
           <li><UploadCloud size={14} /> Assessoria envia</li>
-          <li><ShieldCheck size={14} /> Equipe valida</li>
+          <li><Sparkles size={14} /> Agente lê e preenche</li>
+          <li><ShieldCheck size={14} /> Você confere</li>
           <li><BriefcaseBusiness size={14} /> Processo cadastrado</li>
-          <li><FolderOpen size={14} /> Arquivado no Drive</li>
+          <li><FolderOpen size={14} /> Pasta do cliente no Drive</li>
         </ol>
       </div>
       <div className="accessory-hero-side">
@@ -552,13 +584,12 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
     </div>}
     {showCompanyForm && <div className="accessory-company-backdrop" onMouseDown={(event) => event.target === event.currentTarget && !companyBusy && setShowCompanyForm(false)}><form className="accessory-company-modal" onSubmit={createCompany}><header><div><span className="eyebrow">Cadastro da Assessoria</span><h2><Building2 size={19} /> Nova empresa</h2><p>Esse cadastro será usado para liberar a página pública e receber os documentos.</p></div><button type="button" className="icon-button" onClick={() => setShowCompanyForm(false)} disabled={companyBusy} aria-label="Fechar"><X size={18} /></button></header><div className="accessory-company-grid"><label>Razão social<input value={companyForm.legalName} onChange={(event) => updateCompanyField("legalName", event.target.value)} required placeholder="Nome empresarial completo" /></label><label>Nome fantasia<input value={companyForm.tradeName} onChange={(event) => updateCompanyField("tradeName", event.target.value)} placeholder="Opcional" /></label><label>CNPJ<input value={companyForm.cnpj} onChange={(event) => updateCompanyField("cnpj", maskCnpj(event.target.value))} required inputMode="numeric" placeholder="00.000.000/0000-00" /></label><label>Responsável na empresa<input value={companyForm.responsibleName} onChange={(event) => updateCompanyField("responsibleName", event.target.value)} placeholder="Nome do contato responsável" /></label><label><span><Phone size={12} /> Telefone</span><input value={companyForm.phone} onChange={(event) => updateCompanyField("phone", maskBrazilianPhone(event.target.value))} inputMode="tel" placeholder="(92) 99999-9999" /></label><label><span><Mail size={12} /> E-mail</span><input type="email" value={companyForm.email} onChange={(event) => updateCompanyField("email", event.target.value)} placeholder="contato@empresa.com" /></label></div><footer><button type="button" className="outline" onClick={() => setShowCompanyForm(false)} disabled={companyBusy}>Cancelar</button><button className="primary" disabled={companyBusy}>{companyBusy ? "Salvando..." : "Salvar empresa"}</button></footer></form></div>}
     {notice && <div className={`client-notice ${notice.tone}`} role="status">{notice.message}</div>}
-    {cards.some((card) => isCreditProblem(card.errorMessage)) && <AiCreditCard context="Aviso na lista de Processos Assessoria" />}
-    <div className="accessory-kpis"><div><span>Cards recebidos</span><strong>{counters.total}</strong><small>Aguardando organização</small></div><div><span>Em validação</span><strong>{counters.review}</strong><small>Prontos para conferência</small></div><div><span>Arquivos recebidos</span><strong>{counters.files}</strong><small>PDFs e imagens vinculados</small></div></div>
+    <div className="accessory-kpis"><div><span>Cards recebidos</span><strong>{counters.total}</strong><small>Aguardando cadastro</small></div><div><span>Prontos para conferir</span><strong>{counters.review}</strong><small>O agente já leu e preencheu</small></div><div><span>Com prazo em aberto</span><strong>{counters.prazos}</strong><small>Prazo lido no documento</small></div><div><span>Arquivos recebidos</span><strong>{counters.files}</strong><small>PDFs e imagens vinculados</small></div></div>
     <PrepararDocumentos />
     <div className="accessory-toolbar"><label><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar cliente, título ou CNJ" /></label><span>{filteredCards.length} {filteredCards.length === 1 ? "card" : "cards"}</span></div>
-    {loading ? <div className="card accessory-empty"><LoaderCircle className="spin" size={22} /> Carregando entradas da Assessoria...</div> : filteredCards.length === 0 ? <div className="card accessory-empty"><UploadCloud size={32} /><strong>Nenhuma documentação pendente</strong><p>Quando a Assessoria enviar arquivos pela página pública, o card aparecerá aqui para validação.</p></div> : <div className="accessory-card-grid">{filteredCards.map((card) => <article className="card accessory-intake-card" key={card.id} onClick={() => void openCard(card.id)}><header><span className={`accessory-status accessory-status-${card.status.replaceAll("_", "-")}`}><i />{statusLabel(card.status)}</span><time>{formatDateTime(card.updatedAt)}</time><button type="button" className="icon-button accessory-card-delete" aria-label="Apagar card" title="Apagar card" onClick={(event) => { event.stopPropagation(); void deleteCard(card); }}><Trash2 size={15} /></button></header><div className="accessory-card-icon"><BriefcaseBusiness size={20} /></div><h2>{card.title || `Documentos de ${card.contactName || "cliente"}`}</h2><p className="accessory-card-contact">{card.contactName || "Cliente não identificado"}</p><div className="accessory-card-meta"><span><FileText size={13} /> {card.fileCount} {card.fileCount === 1 ? "arquivo" : "arquivos"}</span><span><ShieldCheck size={13} /> {card.extractedFieldCount} dados extraídos</span></div><footer><span>{card.processId ? "Processo vinculado" : "Aguardando cadastro"}</span><ChevronRight size={16} /></footer></article>)}</div>}
+    {loading ? <div className="card accessory-empty"><LoaderCircle className="spin" size={22} /> Carregando entradas da Assessoria...</div> : filteredCards.length === 0 ? <div className="card accessory-empty"><UploadCloud size={32} /><strong>Nenhuma documentação pendente</strong><p>Quando a Assessoria enviar arquivos pela página pública, o card aparecerá aqui para validação.</p></div> : <div className="accessory-card-grid">{filteredCards.map((card) => <AccessoryCardItem key={card.id} card={card} onOpen={() => void openCard(card.id)} onDelete={() => void deleteCard(card)} />)}</div>}
     {detailLoading && <div className="accessory-review-backdrop"><div className="accessory-review-loading"><LoaderCircle className="spin" size={22} /> Abrindo documentação...</div></div>}
-    {selected && !showForm && <div className="accessory-review-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSelected(null)}><section className="accessory-review-modal" role="dialog" aria-modal="true" aria-labelledby="accessory-review-title"><header><div><span className="eyebrow">Revisão da entrada</span><h2 id="accessory-review-title">{selected.contactName || "Documentação recebida"}</h2><p>{selected.title || "Card de documentação"} · atualizado em {formatDateTime(selected.updatedAt)}</p></div><button className="icon-button" onClick={() => setSelected(null)} aria-label="Fechar"><X size={18} /></button></header><div className="accessory-review-body"><div className="accessory-review-summary"><div><span>Contato</span><strong>{selected.contactName || "Não identificado"}</strong><small>{selected.contactEmail || selected.contactPhone || "Sem contato complementar"}</small></div><div><span>Status</span><strong>{statusLabel(selected.status)}</strong><small>{selected.files.length} arquivos recebidos</small></div></div><section className="accessory-review-section"><header><div><strong>Arquivos recebidos</strong><small>Documentos vinculados a este envio.</small></div><FileText size={19} /></header><ul className="accessory-file-list">{selected.files.map((file) => <li key={file.id}><FileText size={15} /><span><strong>{file.originalName}</strong><small>{file.mimeType} · {formatBytes(file.fileSize)}</small></span><span className="accessory-file-actions"><a className="outline" href={`/api/accessory/files/${encodeURIComponent(file.id)}`} target="_blank" rel="noopener noreferrer">Abrir</a><a className="outline" href={`/api/accessory/files/${encodeURIComponent(file.id)}?download=1`} download={file.originalName}>Baixar</a>{file.driveWebUrl && <a className="outline" href={file.driveWebUrl} target="_blank" rel="noopener noreferrer">Drive</a>}</span></li>)}</ul></section>{isCreditProblem(selected.errorMessage) && <AiCreditCard context={`Card: ${selected.title || selected.id}`} />}<DriveClientFolder key={selected.id} card={selected} onSaved={() => void openCard(selected.id)} /><section className="accessory-review-section"><header><div><strong>Dados extraídos</strong><small>Confira cada informação antes de cadastrar.</small></div><ShieldCheck size={19} /></header>{selected.extractedFields.length ? <div className="accessory-extracted-grid">{selected.extractedFields.map((field) => <div key={field.id}><span>{field.fieldKey}</span><strong>{field.normalizedValue || field.rawValue || "Não informado"}</strong><small>{field.confidence} · {field.reviewStatus}</small></div>)}</div> : <div className="accessory-no-extraction"><AlertCircle size={18} /><span>{selected.errorMessage ? `${selected.errorMessage} ` : "A extração ainda não foi executada para estes arquivos. "}A equipe pode preencher os campos no mesmo modal de cadastro.</span><button type="button" className="outline" onClick={() => void rereadCard()} disabled={rereading}>{rereading ? "Lendo..." : "Ler documento de novo"}</button></div>}</section></div><footer><button className="outline" onClick={() => setSelected(null)}>Voltar</button><button className="primary" onClick={openProcessForm} disabled={selected.status === "registered_and_moved"}><BriefcaseBusiness size={15} /> Validar e cadastrar processo</button></footer></section></div>}
+    {selected && !showForm && <div className="accessory-review-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSelected(null)}><section className="accessory-review-modal" role="dialog" aria-modal="true" aria-labelledby="accessory-review-title"><header><div><span className="eyebrow">Revisão da entrada</span><h2 id="accessory-review-title">{selected.contactName || "Documentação recebida"}</h2><p>{selected.title || "Card de documentação"} · atualizado em {formatDateTime(selected.updatedAt)}</p></div><button className="icon-button" onClick={() => setSelected(null)} aria-label="Fechar"><X size={18} /></button></header><div className="accessory-review-body"><div className="accessory-review-summary"><div><span>Contato</span><strong>{selected.contactName || "Não identificado"}</strong><small>{selected.contactEmail || selected.contactPhone || "Sem contato complementar"}</small></div><div><span>Status</span><strong>{statusLabel(selected.status)}</strong><small>{selected.files.length} arquivos recebidos</small></div></div><section className="accessory-review-section"><header><div><strong>Arquivos recebidos</strong><small>Documentos vinculados a este envio.</small></div><FileText size={19} /></header><ul className="accessory-file-list">{selected.files.map((file) => <li key={file.id}><FileText size={15} /><span><strong>{file.originalName}</strong><small>{file.mimeType} · {formatBytes(file.fileSize)}</small></span><span className="accessory-file-actions"><a className="outline" href={`/api/accessory/files/${encodeURIComponent(file.id)}`} target="_blank" rel="noopener noreferrer">Abrir</a><a className="outline" href={`/api/accessory/files/${encodeURIComponent(file.id)}?download=1`} download={file.originalName}>Baixar</a>{file.driveWebUrl && <a className="outline" href={file.driveWebUrl} target="_blank" rel="noopener noreferrer">Drive</a>}</span></li>)}</ul></section><DriveClientFolder key={selected.id} card={selected} onSaved={() => void openCard(selected.id)} /><section className="accessory-review-section"><header><div><strong>Dados extraídos</strong><small>Confira cada informação antes de cadastrar.</small></div><ShieldCheck size={19} /></header>{selected.extractedFields.length ? <div className="accessory-extracted-grid">{selected.extractedFields.map((field) => <div key={field.id}><span>{field.fieldKey}</span><strong>{field.normalizedValue || field.rawValue || "Não informado"}</strong><small>{field.confidence} · {field.reviewStatus}</small></div>)}</div> : <div className="accessory-no-extraction"><AlertCircle size={18} /><span>{selected.errorMessage ? `${selected.errorMessage} ` : "O agente ainda não leu estes documentos. "}Você pode disparar a análise agora ou preencher os campos no modal de cadastro.</span><button type="button" className="outline" onClick={() => void rereadCard()} disabled={rereading}>{rereading ? "Disparando..." : "Analisar com o agente"}</button></div>}</section></div><footer><button className="outline" onClick={() => setSelected(null)}>Voltar</button><button className="primary" onClick={openProcessForm} disabled={selected.status === "registered_and_moved"}><BriefcaseBusiness size={15} /> Validar e cadastrar processo</button></footer></section></div>}
     {selected && showForm && <ProcessFormModal form={form} setField={setField} lawyers={options.lawyers} users={options.users} contacts={contacts} processes={options.processes} currentProcessId={null} editing={false} saving={saving} draftStatus="idle" draftUpdatedAt={null} draftAvailable={false} onDiscardDraft={() => undefined} onSubmit={submit} onClose={() => setShowForm(false)} />}
   </section>;
 }

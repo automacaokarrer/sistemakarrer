@@ -439,7 +439,23 @@ export async function listAccessoryProcessCards(env: AppEnv, url: URL): Promise<
       company.cnpj AS companyCnpj, card.process_id AS processId, card.status, card.title, card.normalized_cnj AS normalizedCnj,
       card.error_message AS errorMessage, card.created_at AS createdAt, card.updated_at AS updatedAt,
       (SELECT COUNT(*) FROM accessory_card_files cf WHERE cf.card_id = card.id) AS fileCount,
-      (SELECT COUNT(*) FROM accessory_extracted_fields ef WHERE ef.card_id = card.id) AS extractedFieldCount
+      (SELECT COUNT(*) FROM accessory_extracted_fields ef WHERE ef.card_id = card.id) AS extractedFieldCount,
+      -- O que o card precisa mostrar sem ter de ser aberto: de quem e, o que e, o prazo e se ha ponto a conferir.
+      (SELECT COALESCE(NULLIF(TRIM(ef.normalized_value), ''), NULLIF(TRIM(ef.raw_value), '')) FROM accessory_extracted_fields ef
+        WHERE ef.card_id = card.id AND ef.field_key = 'parte_nome') AS clientName,
+      (SELECT COALESCE(NULLIF(TRIM(ef.normalized_value), ''), NULLIF(TRIM(ef.raw_value), '')) FROM accessory_extracted_fields ef
+        WHERE ef.card_id = card.id AND ef.field_key = 'tipo_documento') AS documentType,
+      (SELECT COALESCE(NULLIF(TRIM(ef.normalized_value), ''), NULLIF(TRIM(ef.raw_value), '')) FROM accessory_extracted_fields ef
+        WHERE ef.card_id = card.id AND ef.field_key = 'prazo') AS deadline,
+      (SELECT COALESCE(NULLIF(TRIM(ef.normalized_value), ''), NULLIF(TRIM(ef.raw_value), '')) FROM accessory_extracted_fields ef
+        WHERE ef.card_id = card.id AND ef.field_key = 'validacao_alertas') AS pointsToCheck,
+      (SELECT COUNT(*) FROM accessory_submission_files f WHERE f.submission_id = card.submission_id
+        AND f.status = 'stored' AND f.mime_type = 'application/pdf' AND f.pages_ready = 0
+        AND COALESCE(f.drive_sync_error, '') <> 'Arquivo ausente no armazenamento.') AS unpreparedFiles,
+      (SELECT COUNT(*) FROM accessory_submission_files f WHERE f.submission_id = card.submission_id
+        AND f.status = 'stored' AND f.drive_file_id IS NOT NULL) AS filesInDrive,
+      (SELECT r.status FROM accessory_analysis_runs r WHERE r.submission_id = card.submission_id
+        ORDER BY r.started_at DESC LIMIT 1) AS analysisStatus
     FROM accessory_process_cards card
     LEFT JOIN contacts contact ON contact.id = card.contact_id
     LEFT JOIN accessory_companies company ON company.id = card.company_id
