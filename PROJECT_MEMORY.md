@@ -1,3 +1,95 @@
+## 18/12/2026 11h25 — AUDITORIA GERAL DO SISTEMA + 4 correções publicadas (versão 1a996325)
+
+O responsável pediu verificação geral de integridade, com agentes em paralelo. Rodei 4 frentes de código
+(carteira de crédito, fluxo da contestação em partes, rotas/permissões, migrations/esquema) e cuidei eu mesmo
+do banco de produção, para o acesso a produção ficar num lugar só. **Conferi pessoalmente no código cada achado
+grave antes de repassar** — não aceitei conclusão de agente no fio da palavra, e em dois casos o banco mudou a
+gravidade para menos.
+
+### O que está ÍNTEGRO (verificado, não presumido)
+121 tabelas, 156 MB, nenhuma migration pendente. **Zero órfãos** em todas as relações principais (tarefa↔processo,
+prazo↔intimação, mensagem↔conversa, parte↔processo, geração↔usuário). Carteira consistente: 0 créditos comprados,
+0 gastos, nenhuma linha com origem/crédito incoerentes. Crons de hora em hora; 1.388 eventos do API Hub em 48h
+**todos com sucesso**. Os 4 advogados monitorados com intimação capturada até 21/12 — as 29 falhas da semana são
+do DJEN (autenticação, TLS, HTTP 500) e o cron se recupera sozinho, sem perder intimação.
+**Injeção de SQL: limpa nos 93 pontos de consulta. Os 4 webhooks: todos autenticados** com comparação em tempo
+constante. Senhas (PBKDF2 100k), OAuth do Drive e do MCP (PKCE S256, code de uso único), mídia assinada, upload
+grande, hierarquia Master>Mestre: corretos. **Intimações é o módulo mais bem feito: o único com escopo por
+registro** — pedir o id de outro advogado devolve 403, inclusive pelo MCP. Esquema montado do zero bate com o que
+o código espera (1.572 de 1.591 consultas preparam sem erro), FKs e índices sem órfãos, dinheiro todo em centavos
+com uma convenção só, booleanos e JSON limpos, e os testes carregam as migrations reais (sem drift).
+
+### CORRIGIDO E PUBLICADO HOJE (versão 1a996325, commit 661b45c)
+1. **Peça incompleta publicada como "pronta"** — o pior, porque acontece sozinho. `contestacao_fechar_peca` só
+   conferia 1 parte e 3 seções: morrendo o bloco do mérito, o advogado baixava Word sem mérito e sem pedidos.
+   Agora exige `abertura`, `merito` e `conclusao` e diz quais faltam (`proposta`/`preliminares` seguem opcionais).
+2. **Numeração dos tópicos** — `renumberSections` só rodava quando a proposta de acordo era movida; sem proposta a
+   peça saía com vários "1.". Renumera sempre. **O teste commitado congelava o defeito** (esperava 2→4): corrigido.
+3. **Fechar duas vezes destruía a peça** — o fechamento apagava as partes, então repetir respondia "nenhuma parte
+   gravada" com a peça publicada, e regravar um bloco sobrescrevia a peça com ele sozinho. As partes passam a ser
+   mantidas; em troca, gravar a peça inteira apaga as partes soltas (senão um fechamento depois sobrescreveria).
+4. **A vaga da cota** — a contagem por agente somava cota + crédito: descontar peça paga pela COTA não devolvia a
+   vaga, e subir a cota não liberava nada. Separado em `used` (tela) e `usedQuota` (bloqueio).
+5. **Cancelar a espera** — na contestação devolvia crédito sem conferir nada e **repetia** (cada clique descontava
+   uma geração antiga, devolvendo vaga e crédito de peça já entregue); na Inicial **não devolvia nada**. Simétricos.
+
+Suíte: 129 arquivos, **811 testes** (6 novos, 2 reescritos que afirmavam o comportamento antigo).
+
+### ACHADOS AINDA ABERTOS, por risco real
+**A) Área pública da Assessoria aceita envio SEM TOKEN — e há 1 link ativo até 2099.** O código do link é
+OPCIONAL na regex e, com token vazio, `activeLink` (`accessory.ts:111-122`) devolve *o link ativo mais recente do
+escritório*. Qualquer pessoa da internet envia documento atribuído ao **cliente real** daquele link: até 20
+arquivos de 95 MB por envio, sem limite de envios, cada arquivo disparando extração paga por IA e subindo ao
+**Drive do escritório na pasta do cliente**. Conferi: **nunca foi explorada** (os 5 envios e 9 arquivos batem com
+as 5 liberações legítimas entre 11/11 e 12/12). **Atenção: a página pública de `assessoria.crmkarrer.com.br` é
+outro repositório e pode estar chamando sem código hoje — fechar sem coordenar derruba ela junto.**
+
+**B) `purgeAccessorySubmission` apaga arquivo do R2 e DEPOIS quebra** (`accessory.ts:513`): o batch tem
+`DELETE FROM accessory_process_drafts WHERE submission_id`, e essa coluna **não existe** (a tabela liga por
+`card_id`). Provei montando o esquema: a consulta nem prepara. Como batch do D1 é transação, os arquivos somem do
+R2 de forma irreversível e as linhas continuam apontando para nada. A rota de limpeza de órfãos **nunca
+funcionou**. A linha é redundante — `card_id` já é `ON DELETE CASCADE`. É a única divergência código×esquema do
+sistema inteiro, e escapou porque não há teste de purge/órfãos.
+
+**C) LATENTES — código errado, exposição ZERO hoje (o banco mudou o diagnóstico):**
+- **O MCP ignora a permissão "Agentes".** As ferramentas de leitura recebem só `(env, args)`: não há sujeito para
+  conferir permissão, e as de escrita checam apenas "Permitir ações" (que o próprio usuário liga). Pela web as
+  mesmas telas exigem a permissão. **Mas as 3 conexões MCP ativas são todas do Master**, que já tem tudo liberado.
+  **Vira real no dia em que a equipe for conectada** — que é o plano de "agentes para todos". Corrigir antes.
+- **Módulo "creditos" permitiria trocar a chave Pix de recebimento e liberar crédito para si**, sem a troca de
+  chave ir para a auditoria. **Ninguém tem esse módulo hoje** (conferido usuário a usuário): privilégio latente.
+
+**D) Contagem e exibição:** transporte do MCP corta em 64 KiB contra 300.000 caracteres que o validador promete
+(o caminho "peça inteira" é inviável para peça grande, e devolve 413 sem id correlacionável); `pontos_a_conferir`
+truncados em 80 no fechamento, perdendo justamente os do mérito e da conclusão; corrida sem transação em
+`reserveGeneration` (duas reservas simultâneas gastam o mesmo crédito e a dívida some no `Math.max(0,…)`);
+pacote de crédito não exige múltiplo de 7; câmbio fixo em 5,4 na lista "Últimas gerações".
+
+**E) Fuso e formato de data (frente das migrations):** `publication_actions.done_at` guarda TRÊS formatos e o
+relatório marca como PERDIDO prazo cumprido entre 20h e 23h59 de Manaus — e é esse número que a Controladoria usa
+para cobrar; "últimas 24 horas" do API Hub conta de 24h a 48h conforme a hora do dia; `PATCH` de acesso sem o
+objeto `permissions` **zera as 13 permissões** (sem guard para manager); aba "Crítico" das Intimações conta o dia
+em UTC enquanto o cartão conta em Manaus, e "crítico" tem duas definições diferentes no mesmo arquivo.
+
+**F) Desempenho:** `audit_logs` é a tabela mais escrita (152 pontos de chamada), nunca podada e só com índice em
+`created_at` — abrir conversa faz 2 varreduras completas; relatórios usam `date(col,'-4 hours')`, que **não é
+sargável**, varrendo `messages` inteira; os índices de conversa ficaram na tabela antiga (`conversations`) depois
+que a 0064 migrou a leitura para `conversation_channels`; `DELETE FROM users` dispara ~56 filhas, duas delas
+varrendo `messages` inteira.
+
+### DECISÕES DO RESPONSÁVEL NESTA SESSÃO
+- Corrigir primeiro "a nossa parte": os itens 1 a 5 acima (feito e publicado).
+- **Prazos ficam com os advogados por enquanto** — o sistema entrega tudo; eles conferem até a Controladoria
+  ficar pronta. Os 3.028 prazos sugeridos vencidos e os 98 validados de 3.534 NÃO são tarefa nossa agora.
+- **Ligar advogados a usuários é cobrança antiga dele** ("já era para estar resolvido... como é que eu vou
+  controlar a função desses usuários?"). Os 4 monitorados seguem com `user_id` nulo. **É o próximo item.**
+
+### PRÓXIMO PASSO
+1. Ligar os 4 advogados monitorados a usuários (cobrado explicitamente hoje).
+2. Fechar o token vazio da Assessoria, coordenando com o repositório da página pública.
+3. Corrigir o `purgeAccessorySubmission` (uma linha, e já há dado inconsistente possível no R2).
+4. Passar o usuário às ferramentas MCP dos Agentes, antes de conectar a equipe.
+
 ## 18/12/2026 10h35 — A CAUSA do paralelismo travado: duas fontes de método discordando (commit 26a1c40, publicação pendente)
 
 Ontem a pendência estava escrita como "atualizar a skill". Investigando, a causa é outra e maior: **existiam DUAS
