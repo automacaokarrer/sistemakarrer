@@ -1,3 +1,43 @@
+## 18/12/2026 00h45 UTC — CONFERÊNCIA da inicial gerada + limites finais + conta dos créditos
+
+**1) A inicial está CORRETA.** Conferi campo a campo contra os documentos do caso (Facta Financeira, 6 arquivos:
+duas CCBs, comprovante de residência, docx de dados, RG frente e verso). Sem dados pessoais aqui, por regra:
+- Os 2 contratos saíram certos e **cada um do seu arquivo**, sem mistura. Conferido por busca de texto nas
+  páginas de origem: número do contrato, número da proposta e valor do seguro de cada um só aparecem no PDF
+  correspondente. É o risco clássico desse agente (misturar contratos) e ele passou.
+- Documento de identidade: o número veio da CCB e o agente só o formatou; o órgão emissor veio da imagem do RG,
+  e **o próprio agente avisou** que a CCB indica outro órgão. Divergência real, levantada por ele, não inventada.
+- Endereço copiado LITERALMENTE do comprovante de residência, com a abreviação da operadora e o bairro sem
+  acento. O agente não inventou nada, mas a petição sai com essa grafia: **o advogado precisa normalizar**.
+  Não é erro do agente, é fidelidade ao documento — vale virar regra de normalização depois.
+- **Valor da causa conferido ao centavo.** Fórmula do sistema: soma dos seguros × 2 + R$ 20.000 de dano moral.
+  O valor gravado bate exatamente com a conta.
+- Foro no domicílio da autora, banco com CNPJ e sede corretos: tudo confere.
+
+**2) Limites definidos pelo responsável e já gravados:** contestação **25/mês**, inicial **50/mês**
+(o limite geral de 150 continua como teto somado).
+
+**3) A conta do plano incluso:** 25 × R$ 19,82 = R$ 495,50 + 50 × R$ 4,33 = R$ 216,50 → **R$ 712,00/mês de valor
+em tokens**, acima dos R$ 500 que ele cita como mensalidade. Vale lembrar a diferença: na assinatura ele paga
+valor fixo; os R$ 712 são quanto esse uso valeria se fosse cobrado por token. Serve para precificar o cliente,
+não é uma fatura que vai chegar.
+
+**4) PROBLEMA GRAVE ENCONTRADO NO CRÉDITO:** o pacote padrão cadastrado hoje é **30 gerações por R$ 50,00**, ou
+seja, **R$ 1,67 por geração**, quando uma contestação custa R$ 19,82. **Prejuízo de R$ 18,15 por peça** — 12
+vezes abaixo do custo. Se o cliente comprar esse pacote e gastar tudo em contestação, o escritório paga para
+trabalhar. Precisa ser corrigido antes de vender crédito.
+
+**5) SEGUNDO PROBLEMA, de arquitetura:** o crédito hoje é um balde único de "gerações", sem distinguir agente.
+Como a contestação custa 4,6× a inicial, vender "30 gerações" é apostar no que o cliente vai escolher. Ou o
+preço do pacote assume o agente caro, ou o crédito passa a ser por agente. **Decisão pendente do responsável.**
+
+**Tabela de preço sugerida (custo medido × margem):**
+| Margem | Contestação | Inicial |
+|---|---|---|
+| 50% | R$ 29,73 | R$ 6,50 |
+| 100% | R$ 39,64 | R$ 8,66 |
+| 150% | R$ 49,55 | R$ 10,82 |
+
 ## 18/12/2026 00h30 UTC — MEDIDO O CUSTO DOS DOIS AGENTES + teto de 25 na contestação
 
 **Decisões do responsável:** contestação limitada a **25 peças por mês** (≈ R$ 495,50, que é o que ele paga de
