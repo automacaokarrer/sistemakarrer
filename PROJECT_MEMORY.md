@@ -1,3 +1,27 @@
+## 18/12/2026 14h55 — TAREFA DA ASSESSORIA CRIADA na nuvem (trig_01FkW6RBiwRJ36NgbhBunHVP)
+
+O responsável conectou o conector e eu criei a tarefa daqui mesmo, pela ferramenta RemoteTrigger (descoberta desta
+sessão: dá para listar, criar e atualizar as tarefas na nuvem sem abrir o claude.ai).
+
+**Conector conectado por ele às 17:49 UTC** (confirmado pelo nosso lado: cliente OAuth novo às 17:49:04 e grant às
+17:49:08, já com `allow_actions = 1` — herdado de outra conexão ativa, então não precisou ligar à mão).
+`connector_uuid` do Karrer Assessoria: `10773351-af77-40e9-bf36-dee44c61514f`.
+
+**Tarefa:** `trig_01FkW6RBiwRJ36NgbhBunHVP` — "Karrer - Assessoria (análise de documentos)", modelo
+`claude-opus-5-5`, `effort_level: high` (ele pediu precisão extrema), sem cron (só disparo), ambiente Default,
+ferramentas Bash/Read/Write/Edit/Glob/Grep/WebFetch/WebSearch (o WebFetch é para baixar o PDF do link assinado).
+O prompt é curto e manda chamar `assessoria_instrucoes` antes de tudo — o método inteiro vem do conector.
+Fire URL: `https://api.anthropic.com/v1/claude_code/routines/trig_01FkW6RBiwRJ36NgbhBunHVP/fire`
+
+**ARMADILHA IMPORTANTE, para a próxima vez:** criar a tarefa sem `mcp_connections` faz o servidor anexar TODOS os
+conectores da conta. Vieram 15, inclusive Karrer Atendimento (CRM inteiro), Google Drive, Canva, Figma e o CRM do
+Bentes Ramos. Para um agente que lê documento de terceiro isso é superfície de injeção de prompt com acesso a tudo.
+Corrigi com `update` passando só o Karrer Assessoria. **Sempre passar `mcp_connections` explicitamente.**
+
+**Falta só o token.** A tarefa nasceu com `api_token_hint` vazio; as outras duas têm `sk-ant-oat01-...`. A API de
+tarefas não cria token, então o responsável precisa gerar/copiar na página da tarefa e colar, com a Fire URL, em
+API Hub → Secrets → "Claude · Assessoria (análise de documentos)". É a única etapa que não sai daqui.
+
 ## 18/12/2026 12h30 — A análise por IA da Assessoria está PARADA (sem crédito na OpenAI) + o código da página ESTÁ no repositório
 
 **1) ACHADO: a extração por IA não roda desde pelo menos 12/12.** Os eventos em `api_hub_events` mostram
