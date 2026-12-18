@@ -21,16 +21,21 @@ const RULE = "━━━━━━━━━━━━━━━━━━";
 const COLUMN = 22;
 const LABEL_MAX = 18;
 const MAX_PENDING_NAMES = 4;
+/** Antes de qualquer contrato do escritório; serve só como piso da faixa "desde o início". */
+const SYSTEM_START = "2020-01-01";
 
-export interface OriginTotals { label: string; clients: number; contracts: number }
-export interface PeriodTotals { from: string; to: string; byOrigin: OriginTotals[]; clients: number; contracts: number }
-export interface PendingQuantity { client: string; origin: string }
+export interface OriginTotals { label: string; clients: number; contracts: number; pending: number }
+/** `contracts` é o confirmado (quantidade informada). `pending` são cards na etapa assinado SEM quantidade:
+ *  valem no mínimo 1 contrato cada, então o número real está entre `contracts` e `contracts + pending`. */
+export interface PeriodTotals { from: string; to: string; byOrigin: OriginTotals[]; clients: number; contracts: number; pending: number }
+export interface PendingQuantity { client: string; origin: string; day: string }
 
 export interface OwnerSnapshot {
   reportDate: string;
   today: PeriodTotals;
   week: PeriodTotals;
   month: PeriodTotals;
+  allTime: PeriodTotals;
   legal: { publications: number; deadlines: number; dueSoon: number; newProcesses: number };
   team: { created: number; done: number; overdue: number };
   service: { newLeads: number; attended: number; messages: number; lost: number };
@@ -68,6 +73,33 @@ function block(lines: string[]): string[] { return lines.length ? ["```", ...lin
 
 interface ContractRow { day: string; origin: string; clients: number; contracts: number }
 
+/**
+ * Cards parados na etapa "assinado" sem registro de quantidade: a equipe esqueceu de informar.
+ * Cada um vale no mínimo 1 contrato. A data é a primeira movimentação para "assinado" no histórico.
+ * Fica de fora a pessoa que já tem contrato contado em OUTRO card (o mesmo cliente pode ter card nos dois
+ * números do escritório — hoje é o caso de 1 cliente —, e aí contar de novo inflaria em vez de corrigir.
+ */
+async function pendingRows(env: AppEnv): Promise<PendingQuantity[]> {
+  const rows = await env.DB.prepare(`SELECT COALESCE(NULLIF(ct.name, ''), ct.phone, 'Cliente') AS client,
+      COALESCE(NULLIF(i.name, ''), CASE WHEN cc.instance_ref = 'env-default' THEN 'Tráfego' ELSE 'Outro número' END) AS origin,
+      COALESCE((SELECT date(MIN(a.created_at), '-4 hours') FROM audit_logs a
+        WHERE a.entity_id = cc.id AND json_extract(a.metadata_json, '$.stage') = 'contract_signed'), date(cc.updated_at, '-4 hours')) AS day
+    FROM conversation_channels cc
+    LEFT JOIN api_hub_zapi_instances i ON i.id = cc.instance_ref
+    LEFT JOIN conversations c ON c.id = cc.conversation_id
+    LEFT JOIN contacts ct ON ct.id = COALESCE(cc.contact_id, c.contact_id)
+    WHERE cc.stage = 'contract_signed'
+      AND NOT EXISTS (SELECT 1 FROM contract_events e WHERE e.conversation_id = cc.id AND e.kind = 'signed')
+      AND NOT EXISTS (SELECT 1 FROM conversation_channels outro
+        LEFT JOIN conversations c2 ON c2.id = outro.conversation_id
+        WHERE outro.id != cc.id
+          AND COALESCE(outro.contact_id, c2.contact_id) IS NOT NULL
+          AND COALESCE(outro.contact_id, c2.contact_id) = COALESCE(cc.contact_id, c.contact_id)
+          AND EXISTS (SELECT 1 FROM contract_events e2 WHERE e2.conversation_id = outro.id AND e2.kind = 'signed'))
+    ORDER BY day DESC`).all<PendingQuantity>();
+  return rows.results ?? [];
+}
+
 async function contractRows(env: AppEnv, from: string, to: string): Promise<ContractRow[]> {
   const rows = await env.DB.prepare(`SELECT date(e.created_at, '-4 hours') AS day,
       COALESCE(NULLIF(i.name, ''), CASE WHEN cc.instance_ref = 'env-default' THEN 'Tráfego' ELSE 'Outro número' END) AS origin,
@@ -80,24 +112,33 @@ async function contractRows(env: AppEnv, from: string, to: string): Promise<Cont
   return (rows.results ?? []).map((row) => ({ day: row.day, origin: row.origin, clients: Number(row.clients), contracts: Number(row.contracts) }));
 }
 
-function totalsBetween(rows: ContractRow[], from: string, to: string): PeriodTotals {
-  const inRange = rows.filter((row) => row.day >= from && row.day <= to);
+function totalsBetween(rows: ContractRow[], pending: PendingQuantity[], from: string, to: string): PeriodTotals {
   const byOrigin = new Map<string, OriginTotals>();
-  for (const row of inRange) {
-    const current = byOrigin.get(row.origin) ?? { label: row.origin, clients: 0, contracts: 0 };
-    byOrigin.set(row.origin, { label: row.origin, clients: current.clients + row.clients, contracts: current.contracts + row.contracts });
+  const of = (origin: string) => byOrigin.get(origin) ?? { label: origin, clients: 0, contracts: 0, pending: 0 };
+  for (const row of rows.filter((row) => row.day >= from && row.day <= to)) {
+    const current = of(row.origin);
+    byOrigin.set(row.origin, { ...current, clients: current.clients + row.clients, contracts: current.contracts + row.contracts });
+  }
+  for (const row of pending.filter((row) => row.day >= from && row.day <= to)) {
+    const current = of(row.origin);
+    byOrigin.set(row.origin, { ...current, clients: current.clients + 1, pending: current.pending + 1 });
   }
   const list = [...byOrigin.values()].sort((a, b) => b.contracts - a.contracts || a.label.localeCompare(b.label));
-  return { from, to, byOrigin: list, clients: list.reduce((sum, o) => sum + o.clients, 0), contracts: list.reduce((sum, o) => sum + o.contracts, 0) };
+  return {
+    from, to, byOrigin: list,
+    clients: list.reduce((sum, o) => sum + o.clients, 0),
+    contracts: list.reduce((sum, o) => sum + o.contracts, 0),
+    pending: list.reduce((sum, o) => sum + o.pending, 0),
+  };
 }
 
 export async function loadOwnerSnapshot(env: AppEnv, reportDate: string): Promise<OwnerSnapshot> {
   const weekFrom = weekStartOf(reportDate);
   const monthFrom = monthStartOf(reportDate);
-  const from = monthFrom < weekFrom ? monthFrom : weekFrom;
-  const rows = await contractRows(env, from, reportDate);
+  // Uma consulta só, desde sempre: as faixas (hoje, semana, mês, desde o início) são recortadas em memória.
+  const [rows, pending] = await Promise.all([contractRows(env, SYSTEM_START, reportDate), pendingRows(env)]);
 
-  const [publications, deadlines, dueSoon, newProcesses, tasks, service, lost, pending] = await Promise.all([
+  const [publications, deadlines, dueSoon, newProcesses, tasks, service, lost] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS total FROM judicial_publications WHERE cancelled_at IS NULL AND published_on BETWEEN ?1 AND ?2").bind(weekFrom, reportDate).first<{ total: number }>(),
     env.DB.prepare("SELECT COUNT(*) AS total FROM publication_deadlines WHERE date(created_at, '-4 hours') BETWEEN ?1 AND ?2").bind(weekFrom, reportDate).first<{ total: number }>(),
     env.DB.prepare("SELECT COUNT(*) AS total FROM publication_deadlines WHERE status != 'done' AND due_on BETWEEN ?1 AND ?2").bind(reportDate, addDays(reportDate, 7)).first<{ total: number }>(),
@@ -111,35 +152,35 @@ export async function loadOwnerSnapshot(env: AppEnv, reportDate: string): Promis
         (SELECT COUNT(DISTINCT conversation_id) FROM messages WHERE direction = 'outbound' AND sender_user_id IS NOT NULL AND status != 'failed' AND date(created_at, '-4 hours') BETWEEN ?1 AND ?2) AS attended,
         (SELECT COUNT(*) FROM messages WHERE direction = 'outbound' AND sender_user_id IS NOT NULL AND status != 'failed' AND date(created_at, '-4 hours') BETWEEN ?1 AND ?2) AS messages`).bind(weekFrom, reportDate).first<{ newLeads: number; attended: number; messages: number }>(),
     env.DB.prepare("SELECT COUNT(*) AS total FROM conversation_channels WHERE lost_at IS NOT NULL AND date(lost_at, '-4 hours') BETWEEN ?1 AND ?2").bind(weekFrom, reportDate).first<{ total: number }>(),
-    env.DB.prepare(`SELECT COALESCE(NULLIF(ct.name, ''), ct.phone, 'Cliente') AS client,
-        COALESCE(NULLIF(i.name, ''), CASE WHEN cc.instance_ref = 'env-default' THEN 'Tráfego' ELSE 'Outro número' END) AS origin
-      FROM conversation_channels cc
-      LEFT JOIN api_hub_zapi_instances i ON i.id = cc.instance_ref
-      LEFT JOIN conversations c ON c.id = cc.conversation_id
-      LEFT JOIN contacts ct ON ct.id = COALESCE(cc.contact_id, c.contact_id)
-      WHERE cc.stage = 'contract_signed'
-        AND NOT EXISTS (SELECT 1 FROM contract_events e WHERE e.conversation_id = cc.id AND e.kind = 'signed')
-      ORDER BY cc.updated_at DESC`).all<PendingQuantity>(),
   ]);
 
   return {
     reportDate,
-    today: totalsBetween(rows, reportDate, reportDate),
-    week: totalsBetween(rows, weekFrom, reportDate),
-    month: totalsBetween(rows, monthFrom, reportDate),
+    today: totalsBetween(rows, pending, reportDate, reportDate),
+    week: totalsBetween(rows, pending, weekFrom, reportDate),
+    month: totalsBetween(rows, pending, monthFrom, reportDate),
+    allTime: totalsBetween(rows, pending, SYSTEM_START, reportDate),
     legal: { publications: Number(publications?.total ?? 0), deadlines: Number(deadlines?.total ?? 0), dueSoon: Number(dueSoon?.total ?? 0), newProcesses: Number(newProcesses?.total ?? 0) },
     team: { created: Number(tasks?.created ?? 0), done: Number(tasks?.done ?? 0), overdue: Number(tasks?.overdue ?? 0) },
     service: { newLeads: Number(service?.newLeads ?? 0), attended: Number(service?.attended ?? 0), messages: Number(service?.messages ?? 0), lost: Number(lost?.total ?? 0) },
-    pendingQuantity: (pending.results ?? []).map((row) => ({ client: row.client, origin: row.origin })),
+    pendingQuantity: pending,
   };
 }
 
-/** Bloco de uma faixa de tempo: uma linha por número de origem, e o total só quando há mais de um. */
+/**
+ * Bloco de uma faixa de tempo. Mostra SEMPRE os dois valores quando falta quantidade:
+ * o confirmado (quantidade informada) e o mínimo real (somando 1 por card sem quantidade),
+ * porque a equipe pode esquecer de informar e o confirmado sozinho fica abaixo da realidade.
+ */
 function periodBlock(period: PeriodTotals): string[] {
-  if (!period.contracts) return [row("Nenhum", 0)];
-  const lines = period.byOrigin.map((origin) => row(origin.label, origin.contracts));
-  if (period.byOrigin.length > 1) lines.push(row("Total", period.contracts));
-  if (period.clients !== period.contracts) lines.push(row("Clientes", period.clients));
+  if (!period.contracts && !period.pending) return [row("Nenhum", 0)];
+  const lines = period.byOrigin.filter((origin) => origin.contracts).map((origin) => row(origin.label, origin.contracts));
+  if (period.byOrigin.filter((origin) => origin.contracts).length > 1) lines.push(row("Confirmado", period.contracts));
+  if (period.pending) {
+    lines.push(row("Sem quantidade", `+${period.pending}`));
+    lines.push(row("Mínimo real", period.contracts + period.pending));
+  }
+  if (period.clients && period.clients !== period.contracts) lines.push(row("Clientes", period.clients));
   return lines;
 }
 
@@ -158,6 +199,8 @@ export function buildOwnerMessage(snapshot: OwnerSnapshot): string {
     ...block(periodBlock(snapshot.week)),
     `_no mês até agora (desde ${shortBr(snapshot.month.from)})_`,
     ...block(periodBlock(snapshot.month)),
+    "_desde o início do sistema_",
+    ...block(periodBlock(snapshot.allTime)),
   ];
 
   if (legal.publications || legal.deadlines || legal.dueSoon || legal.newProcesses) {
@@ -189,7 +232,7 @@ export function buildOwnerMessage(snapshot: OwnerSnapshot): string {
   if (snapshot.pendingQuantity.length) {
     const names = snapshot.pendingQuantity.slice(0, MAX_PENDING_NAMES).map((item) => `• ${shorten(item.client, 24)}`);
     if (snapshot.pendingQuantity.length > MAX_PENDING_NAMES) names.push(`• e mais ${snapshot.pendingQuantity.length - MAX_PENDING_NAMES}`);
-    lines.push("", "⚠️ *CONFERIR*", `Na etapa assinado sem a`, `quantidade informada:`, ...names, "_Não entram na contagem._");
+    lines.push("", "⚠️ *FALTA A QUANTIDADE*", "Assinado, mas ninguém", "informou quantos contratos:", ...names, "_Contei 1 para cada. Pode ser_", "_mais: confira no card._");
   }
 
   lines.push("", "_Sistema Karrer_");
