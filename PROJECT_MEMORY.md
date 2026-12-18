@@ -1,3 +1,52 @@
+## 18/12/2026 10h35 — A CAUSA do paralelismo travado: duas fontes de método discordando (commit 26a1c40, publicação pendente)
+
+Ontem a pendência estava escrita como "atualizar a skill". Investigando, a causa é outra e maior: **existiam DUAS
+fontes de método para o agente de contestação, e elas se contradiziam.**
+
+| Fonte | Onde mora | O que mandava |
+|---|---|---|
+| `SKILL.md` passo 6 | upload da conta no claude.ai | "Grave com `contestacao_salvar_peca` (**não use as demais ferramentas de gravação**)" |
+| `PIECE_RULES` (ferramenta `contestacao_instrucoes`) | `src/worker/contestation-piece.ts`, publicado com o sistema | "ESCREVA EM PARTES, E AO MESMO TEMPO" + `contestacao_salvar_parte` + `contestacao_fechar_peca` |
+
+E o fiel da balança era uma terceira linha: `CONTESTATION_INSTRUCTIONS` em `src/worker/mcp.ts` dizia *"siga a skill
+contestacao-karrer e grave a peça completa com `contestacao_salvar_peca`; sem a skill, chame
+`contestacao_instrucoes`"* — ou seja, mandava seguir a fonte errada e só consultava a certa como reserva.
+Resultado: peça em ~8 minutos em vez de ~3, com o código do paralelismo pronto e testado desde ontem.
+
+**Como publicar a skill (dúvida de ontem, RESPONDIDA):** não há caminho por CLI. A skill é um upload da conta
+(marketplace "My Uploads", `plugin_01XtdqS3HbEU7M1zjxQ9d3hi`); `claude plugin` tem install/update/validate/tag,
+mas **não tem upload**. A cópia em `~/.claude/plugins/synced/...` é só espelho e o `manifest.json` de lá rastreia
+hash dos arquivos — **não editar essa cópia**, confundiria a sincronização. Só muda por upload no claude.ai.
+
+**Por isso a correção mudou de lado:** em vez de depender de um upload manual, a AUTORIDADE passou para o lado
+que dá para publicar. `CONTESTATION_INSTRUCTIONS` agora manda chamar `contestacao_instrucoes` ANTES de redigir,
+declara que ele **vence a skill** em caso de divergência, põe a escrita em partes como padrão e deixa
+`contestacao_salvar_peca` só para quando não for possível paralelizar.
+
+**Também criado:** `skills/contestacao-karrer/SKILL.md` no repositório, como **fonte versionada** do método — não
+existia cópia versionada em lugar nenhum, só o upload e o espelho. Corrigido (passos 5 a 9 viraram o fluxo em
+partes) e com a linha de precedência. Os `modelos/*.md` **não entram no repositório de propósito**: são peças reais
+com nome, CPF e número de processo de clientes; ficam só no plugin. `skills/contestacao-karrer/LEIA-ME.md` explica.
+
+**Pacote de upload montado e validado** (`claude plugin validate` passou), com `version: 2.0.0` adicionada ao
+`plugin.json` — antes não havia versão nenhuma, que é justamente o que impedia saber qual versão a nuvem usa.
+Fica em `C:\Users\conta\AppData\Local\Temp\claude\s\912291237900\scratchpad\contestacao-karrer-v2.zip` (pasta
+temporária: se sumir, remontar copiando a pasta do plugin sincronizado e trocando só o `SKILL.md`).
+
+**Validação:** 4 testes novos em `contestation-piece.test.ts` que prendem a regra para não repetir o incidente:
+o conector aponta para `contestacao_instrucoes` e declara precedência; partes são o padrão e a peça inteira é
+exceção; a proibição "não use as demais ferramentas de gravação" nunca mais volta (nem no conector nem em
+`PIECE_RULES`); e as cinco partes aceitas (`abertura`, `proposta`, `preliminares`, `merito`, `conclusao`) estão
+nomeadas no método. Suíte: 129 arquivos, **807 testes**.
+
+**PENDENTE:** `npm run deploy` foi **bloqueado pelo classificador** nesta sessão, então a correção está commitada
+e no GitHub (`26a1c40`) mas **ainda não está no ar**. Não contornei por outro caminho. Enquanto não publicar, o
+conector em produção continua mandando seguir a skill, e a peça continua saindo em ~8 minutos.
+
+**Também pendente:** subir o plugin v2 no claude.ai (tira a contradição na origem) e, depois de publicar, rodar
+uma contestação de teste para confirmar que caiu de ~8 para ~3 minutos e medir o custo com o paralelismo ligado
+(a medição de ontem, R$ 19,82, é do fluxo sequencial; com partes em paralelo o cache lido deve mudar).
+
 ## 18/12/2026 10h30 — MEDIDO o consumo real de codificação + PUBLICADA a carteira de crédito (versão e23d6ef1, migrations até 0120)
 
 **1) A pergunta do responsável:** tendo conta Max e rodando os agentes nas tarefas, qual preço fica viável?
