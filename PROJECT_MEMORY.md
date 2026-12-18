@@ -1,3 +1,47 @@
+## 18/12/2026 — CONCILIAÇÃO DOS CONTRATOS: o "14 de dezembro" explicado (versão d67ebf9c, commit f9ae647)
+
+**Dúvida do responsável:** "a equipe pode esquecer, tem que levar em consideração os dois valores. Eu tô achando
+que em vez de 12 é 14. Como é que você pode ter certeza que não é 14? (...) quantos contratos a gente fechou desde
+quando a gente começou o sistema na questão do tráfego." Preocupação legítima: o confirmado sozinho fica abaixo do
+real se ninguém informar a quantidade.
+
+**O 14 dele existe e eu achei:** em dezembro houve **14 movimentações** para "contrato assinado", com **14 nomes
+diferentes**. Mas **7 são assinatura nova** e **7 são card movido de novo** de quem já tinha assinado em outubro ou
+novembro (Franciomar 13/10, Anderson 13/10, Douglas Henrique 14/10, Josué 19/10, Luciano 23/10, Douglas Diogo 26/10,
+Jacqueline 30/11). Os 7 novos de dezembro: Sarah (1), Claudiana (1), Gleide (2), Rodrigo (1), Rafael (4), Nádia (2),
+Iago (1) = **12 contratos**. **Todos os 14 têm quantidade registrada** — nenhum buraco em dezembro.
+
+**Dezembro veio 100% do chat:** os 7 registros de dezembro têm `source='chat'`, ou seja, a atendente digitou a
+quantidade. O `backfill` cobre só 13/10 a 30/11 (38 registros) e **variou a quantidade** (32 com 1, 4 com 2,
+2 com 3), então não foi um chute de 1 para todos.
+
+**`occurred_on` não ajuda nem atrapalha:** nos 46 registros ele é sempre igual ao `created_at`. Verificado.
+
+**ERRO MEU CORRIGIDO:** eu disse que o HIORAN não tinha nenhum log de auditoria e que o relatório "nunca o
+enxergava". Falso. **O Hioran tem DOIS cards, um em cada número**, ambos na etapa assinado: o do tráfego tem o log
+de 16/10 e tem contrato registrado (quantidade 1, contado); o do escritório não tem nada. Ele é **card duplicado**,
+não contrato faltando — contá-lo inflaria. **5 clientes têm card em mais de um número** (os outros 4 são Adonias e
+gente de casa: Maninho, Dr. Alysson, Kariny), e só o Hioran tem card assinado em dois.
+
+**Falta de quantidade de verdade: 1 só.** **ROBERTO DA SILVA COSTA**, tráfego, assinou em **16/10/2026** (tem o log,
+não tem o registro). O backfill de 13/10–30/11 passou por cima dele.
+
+**DESDE O INÍCIO DO SISTEMA, no tráfego:** **60 contratos confirmados**, **1 sem quantidade** → **mínimo 61**, em
+**47 clientes**. O número do escritório **não gerou contrato próprio**: seu único card assinado é a duplicata do
+Hioran. Ou seja, praticamente tudo nasce do tráfego, como ele suspeitava.
+
+**Mudança no painel (publicada):** cada faixa mostra o **confirmado**, quantos estão **sem quantidade** (+N) e o
+**mínimo real** (confirmado + 1 por card sem quantidade); quem está sem quantidade aparece pelo nome na seção
+"FALTA A QUANTIDADE", com o aviso de que contei 1 e pode ser mais. Quando não falta ninguém, essas linhas **não
+aparecem** (teste prende). Nova faixa **"desde o início do sistema"**. Card sem quantidade de pessoa que já tem
+contrato contado em OUTRO card fica de fora da conta (regra do Hioran) — consulta validada em produção, devolve só
+o Roberto.
+
+**Testes:** 867 em 132 arquivos (10 em `owner-report.test.ts`).
+
+**Próximo passo sugerido ao responsável:** completar a quantidade do Roberto no card, e aí o mínimo e o confirmado
+passam a ser o mesmo número (61).
+
 ## 18/12/2026 — PAINEL DO RESPONSÁVEL no ar (versão 5c743e60, commit b41f873)
 
 **Aprovação do responsável:** "junto do relatório o resumo mensal até o momento, vamos fazer o relatório, mas este
