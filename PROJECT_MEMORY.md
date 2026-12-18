@@ -1,3 +1,42 @@
+## 18/12/2026 00h UTC — TESTE REAL com o medidor ligado: o custo é MUITO maior do que eu estimei
+
+Responsável mandou clicar em Gerar e acompanhar. Disparo às 00:00:37 UTC (21:00 Manaus), peça gravada às
+00:06:20, consumo registrado às 00:06:30. Consumiu 1 geração (3/150). Peça anterior guardada antes.
+
+**1) O MEDIDOR FUNCIONOU — primeira medição real do projeto.** A tarefa leu o próprio arquivo de sessão e chamou
+`registrar_consumo` sozinha, sem ninguém pedir. Números gravados (modelo `claude-opus-5-5`):
+entrada sem cache 41 · **cache gravado 384.512** · **cache lido 4.981.315** · saída 37.527 (raciocínio 10.284).
+**Custo: US$ 3,67 = R$ 19,82.** Marcado como parcial (o último turno não entra), então o real é um pouco maior.
+
+**2) A MINHA ESTIMATIVA ESTAVA ERRADA, E PARA MENOS.** Eu havia calculado US$ 1,30 a 1,80 (R$ 7 a R$ 10).
+O real é **US$ 3,67 — mais que o dobro**. A causa: eu supus 1,36 M de leitura de cache e o real foi **4,98 M**.
+O laço do agente relê o contexto muito mais vezes do que eu assumi. Fica a lição: estimativa de consumo de
+agente não vale para formar preço; só medição.
+**Impacto direto na conta do responsável:** 150 peças × R$ 19,82 = **R$ 2.973/mês**, e não os R$ 1.050 que ele
+temia. O teto da contestação precisa cair bem mais do que parecia.
+
+**3) O PARALELISMO NÃO ENTROU EM AÇÃO, e eu descobri por quê.** A sessão mostrou "Writing the full contestação
+now and saving it to the system": a tarefa escreveu tudo sozinha. Motivo encontrado no arquivo da skill
+(`~/.claude/plugins/synced/.../contestacao-karrer/skills/contestacao-karrer/SKILL.md`, passo 6):
+*"Grave com `contestacao_salvar_peca` (não use as demais ferramentas de gravação)"*.
+A SKILL manda não usar as outras ferramentas de gravação — ou seja, proíbe exatamente `contestacao_salvar_parte`.
+As regras do conector (PIECE_RULES) não vencem a skill, porque é a skill que dita o método.
+**Para o paralelismo funcionar é preciso atualizar a skill**, que é um plugin sincronizado; falta confirmar como
+publicar a nova versão para a tarefa na nuvem enxergar. NADA quebrou: o caminho antigo seguiu funcionando, como
+foi desenhado (regra 3.3).
+
+**4) Tempo melhorou mesmo sem paralelismo: 5 min 43 s** (contra 8 min 40 s em 17/12), com peça equivalente.
+Variação do próprio modelo, não mérito nosso.
+
+**5) A peça saiu completa:** 20 seções, 43.360 caracteres, 20 pontos a conferir, modelo
+`caminho-das-aguas-valdineia.md`. A PROPOSTA DE ACORDO veio, mas desta vez como "3.1", dentro das preliminares,
+em vez de logo após a tempestividade como manda a regra. Ponto a ajustar na ordenação.
+
+**Confirmado na tela:** "Custo medido desta peça: R$ 19,82 (US$ 3.67)" aparece na página Agentes.
+
+**Próximos passos:** (a) atualizar a skill para permitir e mandar escrever em partes; (b) decidir com o
+responsável o novo teto mensal da contestação à luz dos R$ 19,82; (c) corrigir a posição da proposta de acordo.
+
 ## 17/12/2026 — PUBLICADO: contestação escrita em partes, ao mesmo tempo (versão 6f79a5c1)
 
 Objetivo do responsável: cair dos 8 min 40 s para no máximo 2 min 30, **sem trocar de modelo e sem baixar a
