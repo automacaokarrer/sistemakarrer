@@ -16,7 +16,7 @@ export function useTrigger(endpoint = "/api/contestation-claude") {
 
 /** Fire URL e token da tarefa na nuvem de QUEM está logado. O token é só de escrita. */
 export function ClaudeTaskForm({ onSaved, endpoint = "/api/contestation-claude" }: { onSaved?: () => void; endpoint?: string }) {
-  const agent = endpoint.includes("initial") ? "Inicial de venda casada" : "Contestação";
+  const agent = endpoint.includes("initial") ? "Inicial de venda casada" : endpoint.includes("accessory") ? "Assessoria" : "Contestação";
   const { state, load } = useTrigger(endpoint);
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");

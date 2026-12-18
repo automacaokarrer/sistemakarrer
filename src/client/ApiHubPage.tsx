@@ -765,6 +765,7 @@ function SecretsTab({ summary, onNew, onImport, importBusy, onSave, onDelete, bu
       <div className="api-hub-secret-grid">
         <ClaudeTaskCard endpoint="/api/contestation-claude" label="Claude · Contestação" usedFor="Tarefa que o botão Gerar da Contestação dispara. Usa o conector Karrer Contestação e a skill contestacao-karrer." />
         <ClaudeTaskCard endpoint="/api/initial-claude" label="Claude · Inicial de venda casada" usedFor="Tarefa que o botão Gerar da Inicial de venda casada dispara. Usa o conector Karrer Inicial e a skill inicial-venda-casada-karrer." />
+        <ClaudeTaskCard endpoint="/api/accessory-claude" label="Claude · Assessoria (análise de documentos)" usedFor="Tarefa que o SISTEMA dispara sozinho quando o cliente termina de enviar documentos pela página da Assessoria. Lê tudo pelo conector Karrer Assessoria, identifica os dados e arquiva no Drive na pasta da cliente. Ninguém clica em nada." />
       </div>
     </div>}
     {!summary.secrets.length && <div className="api-hub-empty"><KeyRound size={28} /><span>Nenhum secret foi reportado pelo backend.</span></div>}

@@ -388,6 +388,19 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireSettings(user);
     return updateMaintenanceSettings(request, env, user);
   }
+  // Gatilho da tarefa da Assessoria: fica em API Hub -> Secrets, junto dos outros dois agentes.
+  if (pathname === "/api/accessory-claude") {
+    requireApiHubModule(user, "creditos");
+    const agent = await import("./accessory-generate");
+    if (method === "GET") return agent.getAccessoryTrigger(env);
+    if (method === "PUT") { requireOwner(user); return agent.saveAccessoryTrigger(request, env, user); }
+    if (method === "DELETE") { requireOwner(user); return agent.deleteAccessoryTrigger(env, user); }
+  }
+  const accessoryRetry = routeMatch(pathname, /^\/api\/accessory\/submissions\/([^/]+)\/analisar$/);
+  if (accessoryRetry && method === "POST") {
+    requirePermission(user, "accessory");
+    return (await import("./accessory-generate")).retryAccessoryAnalysis(env, user, decodeURIComponent(accessoryRetry[1]));
+  }
   if (method === "GET" && pathname === "/api/accessory/access") {
     requireAnyPermission(user, ["accessory", "settings"]);
     return getAccessoryAccess(env);
@@ -1236,6 +1249,7 @@ export default {
     }
     ctx.waitUntil(ensureDriveWatch(env).catch((reason) => console.error(JSON.stringify({ event: "drive.watch.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
     // Repete o arquivamento da Assessoria no Drive para arquivos que falharam ou ficaram sem extração.
+    ctx.waitUntil(import("./accessory-generate").then((module) => module.sweepAccessoryAnalyses(env)).catch((reason) => console.error(JSON.stringify({ event: "accessory.analysis.sweep_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
     ctx.waitUntil(import("./accessory-drive").then((module) => module.syncAccessoryFilesToDrive(env)).catch((reason) => console.error(JSON.stringify({ event: "accessory.drive.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }))));
   },
 } satisfies ExportedHandler<AppEnv>;
