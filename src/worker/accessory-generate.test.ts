@@ -141,3 +141,33 @@ describe("documento preparado", () => {
     expect(await sweepAccessoryAnalyses(env, fired())).toEqual({ fired: 1, failed: 0 });
   });
 });
+
+/** Análise que não entregou dado pode ser repetida; a que entregou, não. E há teto de tentativas. */
+describe("repetição da análise", () => {
+  it("repete envio cuja análise não gravou nada, e não repete a que gravou", async () => {
+    const { sqlite, env } = await setup();
+    envio(sqlite, "vazia", 10);
+    envio(sqlite, "com-dado", 10);
+    sqlite.prepare("INSERT INTO accessory_analysis_runs (id, submission_id, status, files_analyzed) VALUES ('r1', 'vazia', 'completed', 0)").run();
+    sqlite.prepare("INSERT INTO accessory_analysis_runs (id, submission_id, status, files_analyzed) VALUES ('r2', 'com-dado', 'completed', 2)").run();
+    expect(await sweepAccessoryAnalyses(env, fired())).toEqual({ fired: 1, failed: 0 });
+    expect(sqlite.prepare("SELECT submission_id AS s FROM accessory_analysis_runs WHERE id NOT IN ('r1','r2')").all()).toEqual([{ s: "vazia" }]);
+  });
+
+  it("não repete o que está em andamento nem o que foi cancelado à mão", async () => {
+    const { sqlite, env } = await setup();
+    envio(sqlite, "rodando", 10);
+    envio(sqlite, "cancelado", 10);
+    sqlite.prepare("INSERT INTO accessory_analysis_runs (id, submission_id, status) VALUES ('r3', 'rodando', 'running')").run();
+    sqlite.prepare("INSERT INTO accessory_analysis_runs (id, submission_id, status) VALUES ('r4', 'cancelado', 'cancelled')").run();
+    expect(await sweepAccessoryAnalyses(env, fired())).toEqual({ fired: 0, failed: 0 });
+  });
+
+  it("para de tentar depois de 3 tentativas sem resultado", async () => {
+    const { sqlite, env } = await setup();
+    envio(sqlite, "teimoso", 10);
+    for (const n of [1, 2]) sqlite.prepare("INSERT INTO accessory_analysis_runs (id, submission_id, status, files_analyzed) VALUES (?, 'teimoso', 'failed', 0)").run("t" + n);
+    expect(await sweepAccessoryAnalyses(env, fired())).toEqual({ fired: 1, failed: 0 }); // terceira
+    expect(await sweepAccessoryAnalyses(env, fired())).toEqual({ fired: 0, failed: 0 }); // teto atingido
+  });
+});

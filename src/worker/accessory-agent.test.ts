@@ -208,3 +208,47 @@ describe("precisão e arquivamento", () => {
     expect(answer.drive).toMatch(/Sem identificação/);
   });
 });
+
+/**
+ * Um envio traz documentos de CLIENTES e PROCESSOS diferentes. A regra antiga reaproveitava "qualquer card sem
+ * processo" e, com dois documentos sem CNJ legível, o segundo cliente apagava os dados do primeiro.
+ */
+describe("um card por cliente e por processo", () => {
+  it("dois documentos SEM processo e de clientes diferentes viram cards diferentes", async () => {
+    const { sqlite, env } = setup();
+    // o card vazio que nasce com o envio
+    sqlite.prepare("INSERT INTO accessory_process_cards (id, submission_id, company_id, title) VALUES ('vazio', 'env1', 'emp', 'Documentos de DNA')").run();
+    const um = await mcpAccessorySaveData(env, user, { envio_id: "env1", arquivo_id: "img", dados: { parte_nome: "Rebeca Torres" } }) as { card_id: string };
+    const dois = await mcpAccessorySaveData(env, user, { envio_id: "env1", arquivo_id: "pdf", dados: { parte_nome: "Sergio da Silva" } }) as { card_id: string };
+    expect(um.card_id).toBe("vazio");          // adotou o card vazio do envio
+    expect(dois.card_id).not.toBe(um.card_id); // cliente diferente, card diferente
+    // e os dados de cada um continuam intactos
+    expect(sqlite.prepare("SELECT raw_value AS v FROM accessory_extracted_fields WHERE card_id = ? AND field_key='parte_nome'").get(um.card_id)).toEqual({ v: "Rebeca Torres" });
+    expect(sqlite.prepare("SELECT raw_value AS v FROM accessory_extracted_fields WHERE card_id = ? AND field_key='parte_nome'").get(dois.card_id)).toEqual({ v: "Sergio da Silva" });
+  });
+
+  it("dois documentos do MESMO cliente sem processo ficam no mesmo card", async () => {
+    const { sqlite, env } = setup();
+    sqlite.prepare("INSERT INTO accessory_submission_files (id, submission_id, storage_key, original_name, mime_type, file_size, sha256, status) VALUES ('img2', 'env1', 'k-img2', 'rg.jpg', 'image/jpeg', 10, 'h3', 'stored')").run();
+    const um = await mcpAccessorySaveData(env, user, { envio_id: "env1", arquivo_id: "img", dados: { parte_nome: "Rebeca Torres", tipo_documento: "RG" } }) as { card_id: string };
+    const dois = await mcpAccessorySaveData(env, user, { envio_id: "env1", arquivo_id: "img2", dados: { parte_nome: "REBECA TORRES", tipo_documento: "Comprovante" } }) as { card_id: string };
+    expect(dois.card_id).toBe(um.card_id); // mesmo cliente, mesmo card (maiúscula/minúscula não separa)
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_process_cards").get()).toEqual({ n: 1 });
+  });
+
+  it("dois processos diferentes do mesmo cliente viram cards diferentes", async () => {
+    const { sqlite, env } = setup();
+    const um = await mcpAccessorySaveData(env, user, { envio_id: "env1", arquivo_id: "img", numero_do_processo: "0032316-95.2026.8.04.0001", dados: { parte_nome: "Rebeca Torres" } }) as { card_id: string };
+    const dois = await mcpAccessorySaveData(env, user, { envio_id: "env1", arquivo_id: "pdf", numero_do_processo: "0042316-95.2026.8.04.0001", dados: { parte_nome: "Rebeca Torres" } }) as { card_id: string };
+    expect(dois.card_id).not.toBe(um.card_id);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_process_cards").get()).toEqual({ n: 2 });
+  });
+
+  it("duas folhas do MESMO processo ficam no mesmo card", async () => {
+    const { sqlite, env } = setup();
+    const um = await mcpAccessorySaveData(env, user, { envio_id: "env1", arquivo_id: "img", numero_do_processo: "0032316-95.2026.8.04.0001", dados: { parte_nome: "Rebeca Torres" } }) as { card_id: string };
+    const dois = await mcpAccessorySaveData(env, user, { envio_id: "env1", arquivo_id: "pdf", numero_do_processo: "00323169520268040001", dados: { tipo_documento: "AR" } }) as { card_id: string };
+    expect(dois.card_id).toBe(um.card_id); // mesmo CNJ, com ou sem pontuação
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_process_cards").get()).toEqual({ n: 1 });
+  });
+});

@@ -170,15 +170,33 @@ export async function mcpAccessorySaveData(env: AppEnv, user: SessionUser, args:
   const cnj = cleanCnj(args.numero_do_processo);
   const now = new Date().toISOString();
 
-  // Card: o do mesmo processo, quando houver; senão o card do envio ainda sem processo; senão um novo.
+  // ESCOLHA DO CARD. Um envio traz documentos de CLIENTES e PROCESSOS diferentes, e cada um precisa do seu card.
+  // A regra antiga reaproveitava "qualquer card sem processo", e isso tinha um furo grave: dois documentos SEM CNJ
+  // legível (caso comum) caíam no mesmo card e, como a gravação sobrescreve por chave, o segundo cliente apagava os
+  // dados do primeiro. Agora:
+  //   1) mesmo número de processo -> mesmo card (duas folhas do mesmo processo);
+  //   2) sem processo, mas mesmo cliente -> mesmo card (documentos avulsos da mesma pessoa);
+  //   3) senão, o card VAZIO que nasceu com o envio (o "Documentos de ..."), e só enquanto estiver vazio;
+  //   4) senão, card novo.
+  const parteNome = fields.find((item) => item.chave === "parte_nome")?.valor ?? "";
   let cardId: string | null = null;
   if (cnj) {
     cardId = (await env.DB.prepare("SELECT id FROM accessory_process_cards WHERE submission_id = ?1 AND normalized_cnj = ?2")
       .bind(submissionId, cnj).first<{ id: string }>())?.id ?? null;
   }
+  if (!cardId && !cnj && parteNome) {
+    cardId = (await env.DB.prepare(`SELECT c.id FROM accessory_process_cards c
+      JOIN accessory_extracted_fields f ON f.card_id = c.id AND f.field_key = 'parte_nome'
+      WHERE c.submission_id = ?1 AND c.normalized_cnj IS NULL
+        AND LOWER(TRIM(COALESCE(f.normalized_value, f.raw_value))) = LOWER(TRIM(?2))
+      ORDER BY c.created_at LIMIT 1`).bind(submissionId, parteNome).first<{ id: string }>())?.id ?? null;
+  }
   if (!cardId) {
-    cardId = (await env.DB.prepare("SELECT id FROM accessory_process_cards WHERE submission_id = ?1 AND normalized_cnj IS NULL ORDER BY created_at LIMIT 1")
-      .bind(submissionId).first<{ id: string }>())?.id ?? null;
+    // Só o card ainda SEM NENHUM dado pode ser adotado: tendo dado, ele já é de alguém.
+    cardId = (await env.DB.prepare(`SELECT c.id FROM accessory_process_cards c
+      WHERE c.submission_id = ?1 AND c.normalized_cnj IS NULL
+        AND NOT EXISTS (SELECT 1 FROM accessory_extracted_fields f WHERE f.card_id = c.id)
+      ORDER BY c.created_at LIMIT 1`).bind(submissionId).first<{ id: string }>())?.id ?? null;
   }
   const title = fields.find((item) => item.chave === "process_title")?.valor
     ?? fields.find((item) => item.chave === "identificacao")?.valor ?? file.nome;

@@ -18,6 +18,8 @@ const FIRE_URL = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/tri
 const SETTLE_MINUTES = 5;
 /** Quantos envios o cron dispara por execução, para não estourar o tempo do worker. */
 const PER_RUN = 3;
+/** Quantas vezes um mesmo envio pode ser tentado, para envio problemático não virar laço infinito. */
+const ATTEMPT_CAP = 3;
 
 async function trigger(env: AppEnv): Promise<{ url: string; token: string } | null> {
   const row = await env.DB.prepare("SELECT url_ciphertext AS url, token_ciphertext AS token FROM accessory_claude_trigger WHERE id = 1").first<{ url: string; token: string }>();
@@ -100,7 +102,12 @@ export async function sweepAccessoryAnalyses(env: AppEnv, send: typeof fetch = f
   if (!(await trigger(env))) return { fired: 0, failed: 0 };
   const rows = await env.DB.prepare(`SELECT s.id FROM accessory_submissions s
     WHERE EXISTS (SELECT 1 FROM accessory_submission_files f WHERE f.submission_id = s.id AND f.status = 'stored')
-      AND NOT EXISTS (SELECT 1 FROM accessory_analysis_runs r WHERE r.submission_id = s.id)
+      -- Analise que NAO entregou dado nenhum pode ser repetida: foi o caso das 3 primeiras execucoes, que
+      -- falharam porque o documento ainda nao estava preparado. So nao repete o que esta em andamento, o que
+      -- gravou dado, ou o que ja tentou ATTEMPT_CAP vezes - para um envio problematico nao virar laco infinito.
+      AND NOT EXISTS (SELECT 1 FROM accessory_analysis_runs r WHERE r.submission_id = s.id
+        AND (r.status IN ('queued', 'running') OR r.files_analyzed > 0 OR r.status = 'cancelled'))
+      AND (SELECT COUNT(*) FROM accessory_analysis_runs r WHERE r.submission_id = s.id) < ?3
       -- Envio que a advogada ja registrou como processo esta resolvido: reanalisar seria refazer trabalho dela.
       AND s.status <> 'registered_and_moved'
       -- E TODO arquivo precisa estar pronto para leitura: imagem vai inteira no MCP, PDF depende das paginas
@@ -109,7 +116,7 @@ export async function sweepAccessoryAnalyses(env: AppEnv, send: typeof fetch = f
         AND f.mime_type = 'application/pdf' AND f.pages_ready = 0)
       AND (SELECT MAX(f.created_at) FROM accessory_submission_files f WHERE f.submission_id = s.id) < ?1
     ORDER BY s.created_at LIMIT ?2`)
-    .bind(new Date(Date.now() - SETTLE_MINUTES * 60_000).toISOString(), PER_RUN).all<{ id: string }>();
+    .bind(new Date(Date.now() - SETTLE_MINUTES * 60_000).toISOString(), PER_RUN, ATTEMPT_CAP).all<{ id: string }>();
   const result = { fired: 0, failed: 0 };
   for (const row of rows.results ?? []) {
     const answer = await fireAccessoryAnalysis(env, row.id, send);
