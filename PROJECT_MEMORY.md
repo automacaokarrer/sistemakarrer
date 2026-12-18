@@ -39,9 +39,11 @@ exceção; a proibição "não use as demais ferramentas de gravação" nunca ma
 `PIECE_RULES`); e as cinco partes aceitas (`abertura`, `proposta`, `preliminares`, `merito`, `conclusao`) estão
 nomeadas no método. Suíte: 129 arquivos, **807 testes**.
 
-**PENDENTE:** `npm run deploy` foi **bloqueado pelo classificador** nesta sessão, então a correção está commitada
-e no GitHub (`26a1c40`) mas **ainda não está no ar**. Não contornei por outro caminho. Enquanto não publicar, o
-conector em produção continua mandando seguir a skill, e a peça continua saindo em ~8 minutos.
+**PUBLICADO (versão 3332b3f2).** O `npm run deploy` foi bloqueado pelo classificador na primeira tentativa e o
+responsável liberou em seguida; não contornei por outro caminho. Conferido no artefato publicado: a instrução de
+precedência sobre a skill está lá, a frase "não use as demais ferramentas de gravação" não existe mais no código,
+e `contestacao_salvar_parte`, `contestacao_fechar_peca` e "EM PARTES, E AO MESMO TEMPO" estão presentes. Site em 200
+servindo este build, sem HTML solto em assets.
 
 **Também pendente:** subir o plugin v2 no claude.ai (tira a contradição na origem) e, depois de publicar, rodar
 uma contestação de teste para confirmar que caiu de ~8 para ~3 minutos e medir o custo com o paralelismo ligado
