@@ -11,6 +11,13 @@ import { ATA_DE_SESSAO, ATO_ORDINATORIO_TRF1, AVISO_SIGILO, CNJ_ATA, SENTENCA_CO
 
 vi.mock("./socks-fetch-cf", () => ({ socksFetch: vi.fn(async () => ({ status: 200, body: JSON.stringify({ items: [{ id: 99, siglaTribunal: "TJAM", nomeOrgao: "Vara Única", nomeClasse: "AÇÃO PENAL", tipoComunicacao: "Intimação", dataDisponibilizacao: "2026-11-20", texto: "<p>Intime-se para alegações finais no prazo de 5 dias.</p>" }] }) })) }));
 
+/** Data de Manaus somada de N dias. O sistema conta o prazo pela data de Manaus; entre 00h e 04h UTC a data UTC já virou e a de Manaus não, o que fazia estes testes falharem de madrugada. */
+const manausPlus = (days: number): string => {
+  const base = new Date(`${manausDate()}T12:00:00Z`);
+  base.setUTCDate(base.getUTCDate() + days);
+  return base.toISOString().slice(0, 10);
+};
+
 const ORIGIN = "https://crm.test";
 const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
 
@@ -128,8 +135,8 @@ describe("MCP do CRM: OAuth por usuário", () => {
       sqlite.prepare("INSERT INTO judicial_publications (id, content_hash, cnj_number, tribunal, court_body, procedural_class, published_on, available_on, operational_status, original_text) VALUES (?, ?, ?, 'TJAM', 'Vara Única', ?, ?, ?, 'new', ?)").run(id, id, cnj, cls, today, today, text);
       if (due) sqlite.prepare("INSERT INTO publication_deadlines (id, publication_id, kind, due_on, status) VALUES (?, ?, 'critical', ?, 'suggested')").run(`d-${id}`, id, due);
     };
-    const dueSoon = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-    const dueLater = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10);
+    const dueSoon = manausPlus(1);
+    const dueLater = manausPlus(20);
     add("later", "00012345620268040001", "Intime-se para manifestação no prazo de 15 dias úteis.", dueLater, "PROCEDIMENTO COMUM CÍVEL");
     add("soon", "00006392120268043200", "Intime-se. Prazo de 5 dias.", dueSoon, "AÇÃO PENAL");
     const { tokens } = await connect(env, sqlite, "ana");
@@ -391,8 +398,8 @@ describe("MCP do CRM: OAuth por usuário", () => {
     it("urgência derivada do prazo e meta ideal nunca anterior à publicação", async () => {
       const { sqlite, env, token } = await session();
       addPublication(sqlite, "u-1", "0700000-00.2026.8.04.0001", "Intime-se para manifestação.", { published_on: today, available_on: today });
-      const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
-      const before = new Date(Date.now() - 5 * 86_400_000).toISOString().slice(0, 10);
+      const soon = manausPlus(3);
+      const before = manausPlus(-5);
       sqlite.prepare("INSERT INTO publication_deadlines (id, publication_id, kind, due_on, status) VALUES ('d1', 'u-1', 'critical', ?, 'suggested'), ('d2', 'u-1', 'ideal', ?, 'suggested')").run(soon, before);
       const result = (await callTool(env, token, "intimacoes_do_dia", {})).structuredContent;
       const item = result.intimacoes[0];

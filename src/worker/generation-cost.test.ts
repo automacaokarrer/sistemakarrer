@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PRICES, caseCost, costMicros, loadPrices, mcpRecordUsage, parseUsage, usageStats } from "./generation-cost";
-import { reserveGeneration, saveBilling, adminOverview } from "./generation-quota";
+import { adminOverview, discountGeneration, reserveGeneration, saveBilling } from "./generation-quota";
 import type { AppEnv, SessionUser } from "./types";
 
 function setup() {
@@ -83,5 +83,32 @@ describe("limite mensal por agente", () => {
     await expect(reserveGeneration(env, user, "inicial", "c9")).rejects.toThrow(/limite de 3 gerações do mês/);
     const data = await (await adminOverview(env)).json() as { status: { agents: Array<{ agent: string; limit: number | null; blocked: boolean }> } };
     expect(data.status.agents).toEqual([{ agent: "inicial", limit: null, used: 1, remaining: null, blocked: false }, { agent: "contestacao", limit: null, used: 2, remaining: null, blocked: false }]);
+  });
+});
+
+describe("geração que não contou", () => {
+  it("sai do limite mas continua no custo, porque os tokens foram gastos", async () => {
+    const { sqlite, env, user } = setup();
+    const mes = String((sqlite.prepare("SELECT strftime('%Y-%m', 'now', '-4 hours') AS p").get() as { p: string }).p);
+    for (const id of ["g1", "g2"]) sqlite.prepare(`INSERT INTO generation_usage (id, agent, case_id, user_id, source, period) VALUES ('${id}', 'contestacao', '${id}', 'u', 'monthly', '${mes}')`).run();
+    await mcpRecordUsage(env, user, { caso_id: "g1", saida: 10_000 });
+    await mcpRecordUsage(env, user, { caso_id: "g2", saida: 10_000 });
+    const pedido = () => new Request("https://crm.test/x", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ discount: true, reason: "Peça saiu fora do padrão" }) });
+    await discountGeneration(pedido(), env, user, "g2");
+    const data = await (await adminOverview(env)).json() as { status: { used: number }; usage: { measured: number; discounted: number; costUsd: number } };
+    expect(data.status.used).toBe(1);               // só uma conta no limite
+    expect(data.usage.discounted).toBe(1);
+    expect(data.usage.costUsd).toBeCloseTo(0.4, 4); // mas o custo das duas continua à vista
+  });
+
+  it("desfazer devolve a geração para a contagem", async () => {
+    const { sqlite, env, user } = setup();
+    const mes = String((sqlite.prepare("SELECT strftime('%Y-%m', 'now', '-4 hours') AS p").get() as { p: string }).p);
+    sqlite.prepare(`INSERT INTO generation_usage (id, agent, case_id, user_id, source, period) VALUES ('g1', 'inicial', 'c1', 'u', 'monthly', '${mes}')`).run();
+    const body = (discount: boolean) => new Request("https://crm.test/x", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ discount }) });
+    await discountGeneration(body(true), env, user, "g1");
+    expect(((await (await adminOverview(env)).json()) as { status: { used: number } }).status.used).toBe(0);
+    await discountGeneration(body(false), env, user, "g1");
+    expect(((await (await adminOverview(env)).json()) as { status: { used: number } }).status.used).toBe(1);
   });
 });

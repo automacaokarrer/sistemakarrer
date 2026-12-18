@@ -99,8 +99,9 @@ export function validatePiece(args: Record<string, unknown>, minSections = 3): P
   if (sections.length > 60 || sections.some((item) => item.texto.length > MAX_SECTION) || sections.reduce((sum, item) => sum + item.texto.length, 0) > MAX_PIECE) throw new HttpError("Peça grande demais: reduza ou divida as partes.", 422);
   const gap = sections.find((item) => GAP.test(item.texto) || GAP.test(item.titulo));
   if (gap) throw new HttpError(`A parte "${gap.titulo || gap.texto.slice(0, 40)}" tem lacuna para preencher. Redija sem o dado que falta e registre-o em pontos_a_conferir.`, 422);
+  const ordered = orderSections(sections);
   const points = (Array.isArray(args.pontos_a_conferir) ? args.pontos_a_conferir : []).filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim().slice(0, 1_000)).slice(0, 80);
-  return { sections, points, model: typeof args.modelo_usado === "string" ? args.modelo_usado.slice(0, 200) : null };
+  return { sections: ordered, points, model: typeof args.modelo_usado === "string" ? args.modelo_usado.slice(0, 200) : null };
 }
 
 export async function mcpSavePiece(env: AppEnv, user: SessionUser, args: Record<string, unknown>): Promise<unknown> {
@@ -158,4 +159,39 @@ export async function mcpClosePiece(env: AppEnv, user: SessionUser, args: Record
   await audit(env, user, "contest_case.mcp_close_piece", "contest_case", caseId, { parts: parts.length, sections: piece.sections.length, points: piece.points.length });
   return { ok: true, caso: row.title, partes_juntadas: parts.map((part) => part.key), secoes: piece.sections.length, pontos_a_conferir: piece.points.length,
     proximo_passo: "A peça está pronta na página Agentes → Contestação. Agora chame registrar_consumo." };
+}
+
+/**
+ * A proposta de acordo vem logo depois da tempestividade, como nos modelos do escritório.
+ * Quando o agente a escreve fora de lugar, mover é muito mais barato que mandar reescrever a peça inteira
+ * (uma regravação custa o mesmo que a redação). Depois de mover, a numeração dos tópicos é refeita.
+ */
+export function orderSections(sections: Array<{ titulo: string; texto: string }>): Array<{ titulo: string; texto: string }> {
+  const list = [...sections];
+  const proposal = list.findIndex((item) => /PROPOSTA\s+DE\s+ACORDO/i.test(item.titulo));
+  if (proposal < 0) return list;
+  const summary = list.findIndex((item) => /S[ÍI]NTESE/i.test(item.titulo));
+  if (summary < 0 || proposal < summary) return list;
+  const [moved] = list.splice(proposal, 1);
+  // Vinha como subtópico de outra seção (ex.: "3.1"): na posição nova ela é um tópico de primeiro nível.
+  const promoted = { ...moved, titulo: moved.titulo.replace(/^\d+(?:\.\d+)*\.?\s+/, "1. ") };
+  const timeliness = list.findIndex((item) => /TEMPESTIVIDADE/i.test(item.titulo));
+  list.splice(timeliness >= 0 ? timeliness + 1 : 0, 0, promoted);
+  return renumberSections(list);
+}
+
+/** Refaz "1.", "2.", "3.1" nos títulos que já vinham numerados, mantendo a hierarquia e sem tocar nos sem número. */
+export function renumberSections(sections: Array<{ titulo: string; texto: string }>): Array<{ titulo: string; texto: string }> {
+  let top = 0;
+  let sub = 0;
+  let subSub = 0;
+  return sections.map((item) => {
+    const match = item.titulo.match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?\.?\s+(.*)$/s);
+    if (!match) return item;
+    const [, , second, third, rest] = match;
+    if (third !== undefined) { subSub += 1; return { ...item, titulo: `${top}.${sub}.${subSub} ${rest}` }; }
+    if (second !== undefined) { sub += 1; subSub = 0; return { ...item, titulo: `${top}.${sub} ${rest}` }; }
+    top += 1; sub = 0; subSub = 0;
+    return { ...item, titulo: `${top}. ${rest}` };
+  });
 }

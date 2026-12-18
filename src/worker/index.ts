@@ -171,6 +171,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     if (pathname === "/api/generation-credits" && method === "GET") return quota.adminOverview(env);
     if (pathname === "/api/generation-credits/settings" && method === "PUT") return quota.saveBilling(request, env, user);
     if (pathname === "/api/generation-credits/grant" && method === "POST") return quota.grantCredit(request, env, user);
+    const usageRow = routeMatch(pathname, /^\/api\/generation-credits\/usage\/([^/]+)\/discount$/);
+    if (usageRow && method === "POST") return quota.discountGeneration(request, env, user, usageRow[1]);
     const order = routeMatch(pathname, /^\/api\/generation-credits\/orders\/([^/]+)\/(quote|paid|cancel)$/);
     if (order && method === "POST") {
       const id = decodeURIComponent(order[1]);

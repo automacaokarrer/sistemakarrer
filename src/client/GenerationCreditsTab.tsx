@@ -6,9 +6,10 @@ import "./generation-credits.css";
 
 interface Order { id: string; status: "requested" | "awaiting_payment" | "paid" | "cancelled"; requestedByName: string | null; requestedAt: string; units: number | null; amountCents: number | null; paidAt: string | null; notes: string | null }
 interface Settings { monthlyLimit: number; pixKey: string | null; pixHolder: string | null; defaultUnits: number; defaultAmountCents: number | null; limitInicial: number | null; limitContestacao: number | null }
+interface Recent { id: string; agent: string; caseTitle: string | null; createdAt: string; costMicros: number | null; measuredAt: string | null; discountedAt: string | null; discountReason: string | null }
 interface Prices { inputCents: number; cacheWriteCents: number; cacheReadCents: number; outputCents: number; usdBrlCents: number }
 interface Usage { measured: number; unmeasured: number; tokens: { input: number; cacheWrite: number; cacheRead: number; output: number; thinking: number; total: number }; costUsd: number; costBrl: number; perPieceBrl: { average: number; min: number; max: number } | null }
-interface Overview { status: Quota; settings: Settings; orders: Order[]; byAgent: Array<{ agent: string; n: number }>; byUser: Array<{ name: string; n: number }>; prices: Prices; usage: Usage }
+interface Overview { status: Quota; settings: Settings; orders: Order[]; byAgent: Array<{ agent: string; n: number }>; byUser: Array<{ name: string; n: number }>; prices: Prices; usage: Usage; recent: Recent[] }
 const isOverview = (value: unknown): value is Overview => Boolean(value && typeof value === "object" && Array.isArray((value as Overview).orders) && (value as Overview).status);
 
 const STATUS: Record<Order["status"], string> = { requested: "Aguardando você definir o pacote", awaiting_payment: "Aguardando o Pix", paid: "Pago e liberado", cancelled: "Cancelado" };
@@ -78,6 +79,7 @@ export function GenerationCreditsTab() {
     </section>
 
     <CostPanel usage={data.usage} prices={data.prices} />
+    <RecentPanel rows={data.recent ?? []} busy={busy} onDiscount={(row) => { const voltar = Boolean(row.discountedAt); if (voltar || window.confirm(`Tirar esta geração da conta do mês? O custo continua aparecendo; só a vaga volta.`)) void run(row.id, () => api<unknown>(`/api/generation-credits/usage/${encodeURIComponent(row.id)}/discount`, { method: "POST", body: JSON.stringify({ discount: !voltar }) }), voltar ? "Geração voltou a contar." : "Geração fora da conta do mês."); }} />
     <SettingsPanel settings={settings} busy={busy === "settings"} onSave={(body) => void run("settings", () => api<unknown>("/api/generation-credits/settings", { method: "PUT", body: JSON.stringify(body) }), "Configuração salva.")} />
     <GrantPanel busy={busy === "grant"} onGrant={(units, amountCents, notes) => void run("grant", () => api<unknown>("/api/generation-credits/grant", { method: "POST", body: JSON.stringify({ units, amountCents, notes }) }), "Crédito liberado.")} />
   </div>;
@@ -182,5 +184,22 @@ function CostPanel({ usage, prices }: { usage: Usage; prices: Prices }) {
         </form>
       </>}
     <p className="gc-msg">Preços em vigor: US$ {(prices.inputCents / 100).toFixed(2)} entrada · US$ {(prices.cacheWriteCents / 100).toFixed(2)} cache gravado · US$ {(prices.cacheReadCents / 100).toFixed(2)} cache lido · US$ {(prices.outputCents / 100).toFixed(2)} saída, por milhão de tokens. Câmbio: R$ {(prices.usdBrlCents / 100).toFixed(2)} por dólar.</p>
+  </section>;
+}
+
+/** Últimas gerações, para o administrador tirar da conta a que saiu errada. O custo dela continua à vista. */
+function RecentPanel({ rows, busy, onDiscount }: { rows: Recent[]; busy: string; onDiscount: (row: Recent) => void }) {
+  if (!rows.length) return null;
+  const money = (micros: number | null) => micros === null ? "sem medição" : (micros / 1_000_000 * 5.4).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  return <section className="api-hub-panel">
+    <header><div><span className="eyebrow">Últimas gerações</span><h2>O que entrou na conta</h2>
+      <p>Peça que saiu errada não deve consumir vaga do mês. Tire da contagem aqui: o custo em dinheiro continua aparecendo, porque os tokens foram gastos de qualquer jeito.</p></div><Coins size={24} /></header>
+    <ul className="gc-history">{rows.map((row) => <li key={row.id}>
+      <span className={`gc-chip ${row.discountedAt ? "cancelled" : "paid"}`}>{row.discountedAt ? "Não conta" : "Conta"}</span>
+      <strong>{AGENT[row.agent] ?? row.agent}{row.caseTitle ? ` · ${row.caseTitle}` : ""} · {money(row.costMicros)}</strong>
+      <small>{when(row.createdAt)}{row.discountReason ? ` · ${row.discountReason}` : ""}</small>
+      <button type="button" className="outline" disabled={busy === row.id} onClick={() => onDiscount(row)}>
+        {busy === row.id ? <LoaderCircle className="spin" size={13} /> : null} {row.discountedAt ? "Voltar a contar" : "Não contar"}</button>
+    </li>)}</ul>
   </section>;
 }

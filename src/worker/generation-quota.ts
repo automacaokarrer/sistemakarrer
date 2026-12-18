@@ -38,16 +38,16 @@ async function openOrder(env: AppEnv): Promise<OrderRow | null> {
 export async function quotaStatus(env: AppEnv, includePix = true) {
   const period = currentPeriod();
   const settings = await billing(env);
-  const usedRows = await env.DB.prepare("SELECT source, COUNT(*) AS n FROM generation_usage WHERE period = ?1 GROUP BY source").bind(period).all<{ source: string; n: number }>();
+  const usedRows = await env.DB.prepare("SELECT source, COUNT(*) AS n FROM generation_usage WHERE period = ?1 AND discounted_at IS NULL GROUP BY source").bind(period).all<{ source: string; n: number }>();
   const usedMonthly = Number((usedRows.results ?? []).find((row) => row.source === "monthly")?.n ?? 0);
   const usedCreditMonth = Number((usedRows.results ?? []).find((row) => row.source === "credit")?.n ?? 0);
   const granted = await env.DB.prepare("SELECT COALESCE(SUM(units), 0) AS n FROM generation_credit_orders WHERE status = 'paid'").first<{ n: number }>();
-  const spent = await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_usage WHERE source = 'credit'").first<{ n: number }>();
+  const spent = await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_usage WHERE source = 'credit' AND discounted_at IS NULL").first<{ n: number }>();
   const creditBalance = Math.max(0, Number(granted?.n ?? 0) - Number(spent?.n ?? 0));
   const monthlyRemaining = Math.max(0, settings.monthlyLimit - usedMonthly);
   const remaining = monthlyRemaining + creditBalance;
   // Limite próprio do agente (quando o administrador definiu um): a Inicial e a Contestação custam diferente.
-  const perAgentRows = await env.DB.prepare("SELECT agent, COUNT(*) AS n FROM generation_usage WHERE period = ?1 GROUP BY agent").bind(period).all<{ agent: string; n: number }>();
+  const perAgentRows = await env.DB.prepare("SELECT agent, COUNT(*) AS n FROM generation_usage WHERE period = ?1 AND discounted_at IS NULL GROUP BY agent").bind(period).all<{ agent: string; n: number }>();
   const usedByAgent = (name: GenerationAgent): number => Number((perAgentRows.results ?? []).find((row) => row.agent === name)?.n ?? 0);
   const agents = (["inicial", "contestacao"] as const).map((name) => {
     const limit = name === "inicial" ? settings.limitInicial : settings.limitContestacao;
@@ -133,11 +133,15 @@ export async function adminOverview(env: AppEnv): Promise<Response> {
   const period = currentPeriod();
   const settings = await billing(env);
   const orders = (await env.DB.prepare(`${ORDER_SELECT} ORDER BY o.requested_at DESC LIMIT 40`).all<OrderRow>()).results ?? [];
-  const byAgent = (await env.DB.prepare("SELECT agent, COUNT(*) AS n FROM generation_usage WHERE period = ?1 GROUP BY agent").bind(period).all<{ agent: string; n: number }>()).results ?? [];
-  const byUser = (await env.DB.prepare("SELECT COALESCE(u.name, 'Sem usuário') AS name, COUNT(*) AS n FROM generation_usage g LEFT JOIN users u ON u.id = g.user_id WHERE g.period = ?1 GROUP BY g.user_id ORDER BY n DESC LIMIT 10").bind(period).all<{ name: string; n: number }>()).results ?? [];
+  const byAgent = (await env.DB.prepare("SELECT agent, COUNT(*) AS n FROM generation_usage WHERE period = ?1 AND discounted_at IS NULL GROUP BY agent").bind(period).all<{ agent: string; n: number }>()).results ?? [];
+  const byUser = (await env.DB.prepare("SELECT COALESCE(u.name, 'Sem usuário') AS name, COUNT(*) AS n FROM generation_usage g LEFT JOIN users u ON u.id = g.user_id WHERE g.period = ?1 AND g.discounted_at IS NULL GROUP BY g.user_id ORDER BY n DESC LIMIT 10").bind(period).all<{ name: string; n: number }>()).results ?? [];
   const prices = await loadPrices(env);
   const usage = await usageStats(env, period, prices);
-  return json({ status: await quotaStatus(env), settings, orders, byAgent, byUser, prices, usage });
+  const recent = (await env.DB.prepare(`SELECT g.id, g.agent, g.created_at AS createdAt, g.cost_usd_micros AS costMicros, g.measured_at AS measuredAt,
+      g.discounted_at AS discountedAt, g.discount_reason AS discountReason, COALESCE(c.title, i.title) AS caseTitle
+    FROM generation_usage g LEFT JOIN contest_cases c ON c.id = g.case_id LEFT JOIN initial_cases i ON i.id = g.case_id
+    ORDER BY g.created_at DESC LIMIT 15`).all()).results ?? [];
+  return json({ status: await quotaStatus(env), settings, orders, byAgent, byUser, prices, usage, recent });
 }
 
 export async function saveBilling(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
@@ -217,5 +221,25 @@ export async function grantCredit(request: Request, env: AppEnv, user: SessionUs
   await env.DB.prepare("INSERT INTO generation_credit_orders (id, status, requested_by, units, amount_cents, quoted_at, paid_at, confirmed_by, notes) VALUES (?1, 'paid', ?2, ?3, ?4, ?5, ?5, ?2, ?6)")
     .bind(id, user.id, units(input.units), amount, new Date().toISOString(), typeof input.notes === "string" ? input.notes.trim().slice(0, 300) || "Liberação manual" : "Liberação manual").run();
   await audit(env, user, "generation_credit.grant", "generation_credit_order", id, {});
+  return adminOverview(env);
+}
+
+/**
+ * Geração que não entregou peça boa não consome vaga do mês. O custo em dinheiro continua contado,
+ * porque os tokens foram gastos de qualquer forma: quem decide é o administrador, caso a caso.
+ */
+export async function discountGeneration(request: Request, env: AppEnv, user: SessionUser, id: string): Promise<Response> {
+  const input = await readJson<{ discount?: unknown; reason?: unknown }>(request);
+  const row = await env.DB.prepare("SELECT id, discounted_at AS discountedAt FROM generation_usage WHERE id = ?1").bind(id).first<{ id: string; discountedAt: string | null }>();
+  if (!row) throw new HttpError("Geração não encontrada.", 404);
+  const discount = input.discount !== false;
+  if (discount) {
+    const reason = typeof input.reason === "string" && input.reason.trim() ? input.reason.trim().slice(0, 300) : "Peça gerada fora do padrão";
+    await env.DB.prepare("UPDATE generation_usage SET discounted_at = ?1, discounted_by = ?2, discount_reason = ?3 WHERE id = ?4")
+      .bind(new Date().toISOString(), user.id, reason, id).run();
+  } else {
+    await env.DB.prepare("UPDATE generation_usage SET discounted_at = NULL, discounted_by = NULL, discount_reason = NULL WHERE id = ?1").bind(id).run();
+  }
+  await audit(env, user, discount ? "generation_usage.discount" : "generation_usage.discount_undo", "generation_usage", id, {});
   return adminOverview(env);
 }

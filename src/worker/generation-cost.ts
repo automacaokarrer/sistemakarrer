@@ -107,6 +107,8 @@ export async function mcpRecordUsage(env: AppEnv, user: SessionUser, args: Recor
 export interface UsageStats {
   measured: number;
   unmeasured: number;
+  /** Gerações que não contaram no limite, mas cujo custo saiu do bolso do mesmo jeito. */
+  discounted: number;
   tokens: { input: number; cacheWrite: number; cacheRead: number; output: number; thinking: number; total: number };
   costUsd: number;
   costBrl: number;
@@ -118,17 +120,19 @@ export async function usageStats(env: AppEnv, period: string, prices: TokenPrice
   const row = await env.DB.prepare(`SELECT
       COUNT(measured_at) AS measured,
       SUM(CASE WHEN measured_at IS NULL THEN 1 ELSE 0 END) AS unmeasured,
+      SUM(CASE WHEN discounted_at IS NOT NULL THEN 1 ELSE 0 END) AS discounted,
       COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(cache_write_tokens), 0) AS cacheWrite,
       COALESCE(SUM(cache_read_tokens), 0) AS cacheRead, COALESCE(SUM(output_tokens), 0) AS output,
       COALESCE(SUM(thinking_tokens), 0) AS thinking, COALESCE(SUM(cost_usd_micros), 0) AS micros,
       AVG(cost_usd_micros) AS avgMicros, MIN(cost_usd_micros) AS minMicros, MAX(cost_usd_micros) AS maxMicros
     FROM generation_usage WHERE period = ?1`).bind(period)
-    .first<{ measured: number; unmeasured: number; input: number; cacheWrite: number; cacheRead: number; output: number; thinking: number; micros: number; avgMicros: number | null; minMicros: number | null; maxMicros: number | null }>();
+    .first<{ measured: number; unmeasured: number; discounted: number; input: number; cacheWrite: number; cacheRead: number; output: number; thinking: number; micros: number; avgMicros: number | null; minMicros: number | null; maxMicros: number | null }>();
   const brl = (micros: number) => Number((micros / 1_000_000 * prices.usdBrlCents / 100).toFixed(2));
   const measured = Number(row?.measured ?? 0);
   return {
     measured,
     unmeasured: Number(row?.unmeasured ?? 0),
+    discounted: Number(row?.discounted ?? 0),
     tokens: {
       input: Number(row?.input ?? 0), cacheWrite: Number(row?.cacheWrite ?? 0), cacheRead: Number(row?.cacheRead ?? 0),
       output: Number(row?.output ?? 0), thinking: Number(row?.thinking ?? 0),

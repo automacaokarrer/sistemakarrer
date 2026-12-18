@@ -105,3 +105,30 @@ async function getPiece(env: AppEnv, caseId: string) {
   const row = await env.DB.prepare("SELECT piece_json AS json FROM contest_cases WHERE id = ?1").bind(caseId).first<{ json: string }>();
   return JSON.parse(row!.json) as import("../shared/piece").Piece;
 }
+
+describe("ordem da proposta de acordo na peça", () => {
+  const s = (titulo: string) => ({ titulo, texto: "Texto com tamanho suficiente para valer como seção da peça." });
+
+  it("move a proposta para depois da tempestividade e refaz a numeração", () => {
+    // foi o que o agente entregou no teste real de 18/12: a proposta saiu como 3.1, dentro das preliminares
+    const piece = validatePiece({ secoes: [
+      s(""), s("1. DA TEMPESTIVIDADE"), s("2. DA BREVE SÍNTESE DOS FATOS"), s("3. DAS PRELIMINARES"),
+      s("3.1 PROPOSTA DE ACORDO"), s("3.2 DA IMPUGNAÇÃO À GRATUIDADE"), s("4. DO MÉRITO"), s("4.1 DA REALIDADE DOS FATOS"),
+    ] });
+    expect(piece.sections.map((item) => item.titulo)).toEqual([
+      "", "1. DA TEMPESTIVIDADE", "2. PROPOSTA DE ACORDO", "3. DA BREVE SÍNTESE DOS FATOS",
+      "4. DAS PRELIMINARES", "4.1 DA IMPUGNAÇÃO À GRATUIDADE", "5. DO MÉRITO", "5.1 DA REALIDADE DOS FATOS",
+    ]);
+  });
+
+  it("não mexe quando a proposta já está no lugar certo", () => {
+    const titulos = ["1. DA TEMPESTIVIDADE", "2. PROPOSTA DE ACORDO", "3. DA BREVE SÍNTESE", "4. DO MÉRITO"];
+    const piece = validatePiece({ secoes: titulos.map(s) });
+    expect(piece.sections.map((item) => item.titulo)).toEqual(titulos);
+  });
+
+  it("não inventa numeração em título que não tinha, e aceita peça sem proposta", () => {
+    const piece = validatePiece({ secoes: [s(""), s("1. DA TEMPESTIVIDADE"), s("2. DA SÍNTESE"), s("")] });
+    expect(piece.sections.map((item) => item.titulo)).toEqual(["", "1. DA TEMPESTIVIDADE", "2. DA SÍNTESE", ""]);
+  });
+});
