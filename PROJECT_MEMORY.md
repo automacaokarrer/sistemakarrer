@@ -1,3 +1,39 @@
+## 18/12/2026 11h40 — ASSESSORIA: confirmado que a exclusão JÁ DESTRUIU 5 documentos de um cliente (provado no R2)
+
+O responsável pediu detalhe da questão da Assessoria. Investiguei e o defeito não é só risco: **já causou perda real**.
+
+**A falha:** `purgeAccessorySubmission` (`accessory.ts:502-517`) apaga os arquivos do R2 **num laço, primeiro**, e só
+depois roda o `env.DB.batch([...])`. O lote contém `DELETE FROM accessory_process_drafts WHERE submission_id = ?1`,
+e **essa coluna não existe** — a tabela (`0061_accessory_intake_foundation.sql:106-114`) liga por `card_id`.
+Provado montando o esquema das 120 migrations: a consulta nem prepara (`no such column: submission_id`).
+Como batch do D1 é transação, o lote inteiro é desfeito: **os arquivos somem do R2 de forma irreversível e as
+linhas continuam no banco marcadas `status = 'stored'`, apontando para nada.**
+
+**A prova em produção (18/12):** há **2 envios órfãos** (sem card) — e isso por si só já denuncia o defeito, porque
+`sweepAccessoryOrphans` roda a cada exclusão de card e teria apagado os dois se funcionasse. Dos 9 arquivos da
+Assessoria, conferi um a um contra o bucket `karrer-atendimento-media`, com controle:
+- **envio órfão de 11/11/2026, 5 arquivos (3 PDFs e 2 imagens): os 5 NÃO EXISTEM mais no R2**, e os 5 estão com
+  `drive_sync_status = 'failed'` — ou seja, **também nunca chegaram ao Drive. Estão destruídos, sem cópia.**
+- os 4 arquivos de envios com card: **R2 ok e `drive_sync_status = 'synced'`** (o controle que garante que o método
+  de consulta estava certo — não é falso negativo).
+- o segundo envio órfão (1/12) não tem arquivo nenhum: nada a perder ali.
+
+**Consequência prática:** o cliente daquele envio de 11/11 precisa ser chamado para reenviar os documentos; o
+sistema mostra "stored" e não há arquivo. E o `drive: failed` dos 5 é um segundo problema independente: se a
+sincronização com o Drive tivesse funcionado, haveria cópia e a perda seria zero.
+
+**Rotas atingidas:** `DELETE /api/.../accessory/cards/:id` (excluir card — o primeiro lote já comitou, então o card
+some e a tela recebe erro) e a limpeza de órfãos (`cleanupAccessoryOrphans`), que **nunca funcionou**: zero
+registros de `accessory.orphans.cleanup` na auditoria, contra 13 de `accessory.card.deleted` (último em 16/11).
+
+**Conserto:** apagar a linha do `DELETE ... accessory_process_drafts`, que é **redundante** (`card_id` já é
+`REFERENCES accessory_process_cards(id) ON DELETE CASCADE`), e inverter a ordem — apagar o banco ANTES do R2, para
+que uma falha futura deixe arquivo órfão (recuperável) em vez de linha apontando para arquivo destruído. Falta
+decidir o que fazer com as 5 linhas que ficaram mentindo "stored" e com os 2 envios órfãos. **Aguardando aprovação.**
+
+**Escapou porque não há teste de purge/órfãos** (`grep "orphan|purge" *.test.ts` → zero), embora os testes carreguem
+as migrations reais. Qualquer correção aqui precisa vir com teste.
+
 ## 18/12/2026 11h25 — AUDITORIA GERAL DO SISTEMA + 4 correções publicadas (versão 1a996325)
 
 O responsável pediu verificação geral de integridade, com agentes em paralelo. Rodei 4 frentes de código

@@ -499,20 +499,30 @@ export async function registerAccessoryProcessCard(request: Request, env: AppEnv
   return json({ ok: true, cardId, processId, alreadyRegistered: false });
 }
 
+/**
+ * Apaga um envio e os arquivos dele. ORDEM IMPORTA: primeiro o banco, só depois o R2.
+ *
+ * Antes era o contrário, e havia no lote um `DELETE FROM accessory_process_drafts WHERE submission_id`, coluna que
+ * NÃO existe (a tabela liga por card_id). Como lote do D1 é transação, o lote inteiro era desfeito DEPOIS de os
+ * arquivos já terem sido apagados do R2: em 18/12/2026 isso destruiu 5 documentos de um cliente (envio de 11/11),
+ * que ficaram como linhas marcadas 'stored' apontando para nada, e deixou a limpeza de órfãos sem nunca funcionar.
+ * A linha era redundante: accessory_process_drafts.card_id já é ON DELETE CASCADE de accessory_process_cards.
+ *
+ * Com o banco primeiro, uma falha futura deixa arquivo órfão no R2 (recuperável, e a varredura limpa depois) em
+ * vez de registro apontando para documento destruído.
+ */
 async function purgeAccessorySubmission(env: AppEnv, submissionId: string): Promise<number> {
   const files = await env.DB.prepare("SELECT storage_key AS storageKey FROM accessory_submission_files WHERE submission_id = ?1").bind(submissionId).all<{ storageKey: string }>();
-  let filesRemoved = 0;
-  for (const file of files.results ?? []) {
-    if (file.storageKey) {
-      await env.MEDIA.delete(file.storageKey).catch(() => undefined);
-      filesRemoved++;
-    }
-  }
+  const keys = (files.results ?? []).map((file) => file.storageKey).filter((key): key is string => Boolean(key));
   await env.DB.batch([
     env.DB.prepare("DELETE FROM accessory_submission_files WHERE submission_id = ?1").bind(submissionId),
-    env.DB.prepare("DELETE FROM accessory_process_drafts WHERE submission_id = ?1").bind(submissionId),
     env.DB.prepare("DELETE FROM accessory_submissions WHERE id = ?1").bind(submissionId),
   ]);
+  let filesRemoved = 0;
+  for (const key of keys) {
+    await env.MEDIA.delete(key).catch(() => undefined);
+    filesRemoved++;
+  }
   return filesRemoved;
 }
 

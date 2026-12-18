@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { createAccessoryClientLink, createAccessoryCompany, createAccessorySubmission, getAccessoryAccess, getAccessoryFile, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
+import { cleanupAccessoryOrphans, createAccessoryClientLink, createAccessoryCompany, createAccessorySubmission, getAccessoryAccess, getAccessoryFile, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 import type { AppEnv, SessionUser } from "./types";
 
 function buildEnv(sqlite: DatabaseSync): AppEnv {
@@ -189,5 +189,58 @@ describe("fundação da Assessoria", () => {
       expect(cardsResponse.status).toBe(200);
       expect(await cardsResponse.json()).toMatchObject({ cards: [{ id: "card-pending", title: "Processo pendente" }] });
     } finally { sqlite.close(); }
+  });
+});
+
+/**
+ * Faltava teste de purge/órfãos, e foi por isso que o defeito passou: o lote de exclusão tinha um DELETE numa
+ * coluna inexistente e, como os arquivos do R2 eram apagados ANTES do lote, a transação desfazia o banco e deixava
+ * o documento destruído com a linha intacta. Em 18/12/2026 isso custou 5 documentos de um cliente.
+ */
+describe("exclusão de envio da Assessoria", () => {
+  function comEnvio() {
+    const sqlite = new DatabaseSync(":memory:");
+    loadSchema(sqlite);
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, 'admin')")
+      .run(admin.id, admin.name, admin.email, "hash", "salt");
+    sqlite.prepare("INSERT INTO accessory_companies (id, legal_name, cnpj, created_by) VALUES ('emp', 'Empresa Ltda', '00000000000191', 'admin-1')").run();
+    sqlite.prepare("INSERT INTO accessory_client_links (id, company_id, token_hash, status, expires_at, created_by) VALUES ('link', 'emp', 'h', 'active', '2099-12-31T23:59:59.999Z', 'admin-1')").run();
+    sqlite.prepare("INSERT INTO accessory_submissions (id, link_id, company_id, status, idempotency_key) VALUES ('sub', 'link', 'emp', 'received', 'idem-1')").run();
+    for (const [id, key] of [["f1", "k1"], ["f2", "k2"]]) {
+      sqlite.prepare("INSERT INTO accessory_submission_files (id, submission_id, storage_key, original_name, mime_type, file_size, sha256, status) VALUES (?, 'sub', ?, 'a.pdf', 'application/pdf', 10, ?, 'stored')").run(id, key, id);
+    }
+    return { sqlite, env: buildEnv(sqlite) };
+  }
+  const noArmazenamento = async (env: AppEnv, key: string) => Boolean(await env.MEDIA.get(key));
+  const guardar = async (env: AppEnv) => { await env.MEDIA.put("k1", new Uint8Array([1]).buffer); await env.MEDIA.put("k2", new Uint8Array([2]).buffer); };
+
+  it("limpa envio órfão por completo: some do banco E do armazenamento, sem deixar linha mentindo", async () => {
+    const { sqlite, env } = comEnvio();
+    await guardar(env);
+    const answer = await (await cleanupAccessoryOrphans(env, admin)).json() as { submissionsRemoved: number; filesRemoved: number };
+    expect(answer).toMatchObject({ submissionsRemoved: 1, filesRemoved: 2 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_submissions").get()).toEqual({ n: 0 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_submission_files").get()).toEqual({ n: 0 });
+    expect(await noArmazenamento(env, "k1")).toBe(false);
+    expect(await noArmazenamento(env, "k2")).toBe(false);
+  });
+
+  it("envio COM card não é tocado pela varredura, e o arquivo continua no armazenamento", async () => {
+    const { sqlite, env } = comEnvio();
+    await guardar(env);
+    sqlite.prepare("INSERT INTO accessory_process_cards (id, submission_id, company_id) VALUES ('card', 'sub', 'emp')").run();
+    expect(await (await cleanupAccessoryOrphans(env, admin)).json()).toMatchObject({ submissionsRemoved: 0, filesRemoved: 0 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_submission_files").get()).toEqual({ n: 2 });
+    expect(await noArmazenamento(env, "k1")).toBe(true);
+  });
+
+  it("se o banco falhar, o documento NÃO é destruído: o arquivo continua no armazenamento", async () => {
+    const { env } = comEnvio();
+    await guardar(env);
+    // simula exatamente a falha que existia (coluna inexistente derrubando o lote)
+    (env.DB as unknown as { batch: unknown }).batch = async () => { throw new Error("no such column: submission_id"); };
+    await expect(cleanupAccessoryOrphans(env, admin)).rejects.toThrow(/no such column/);
+    expect(await noArmazenamento(env, "k1")).toBe(true);
+    expect(await noArmazenamento(env, "k2")).toBe(true);
   });
 });
