@@ -314,10 +314,13 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
     if (!window.confirm(`Apagar o card "${card.title || "sem título"}" e os arquivos enviados? Esta ação não pode ser desfeita.`)) return;
     setNotice(null);
     try {
-      await api(`/api/accessory/process-cards/${encodeURIComponent(card.id)}`, { method: "DELETE" });
+      const answer = await api<{ aviso?: string | null; filesKept?: number }>(`/api/accessory/process-cards/${encodeURIComponent(card.id)}`, { method: "DELETE" });
       setCards((prev) => prev.filter((item) => item.id !== card.id));
       if (selected && selected.id === card.id) setSelected(null);
-      setNotice({ message: "Card apagado.", tone: "success" });
+      // Documento sem cópia no Drive não é apagado: quem excluiu precisa saber que ele ficou de pé.
+      setNotice(answer?.aviso
+        ? { message: `Card apagado. ${answer.aviso}`, tone: "success" }
+        : { message: "Card apagado.", tone: "success" });
     } catch (reason) {
       setNotice({ message: reason instanceof Error ? reason.message : "Não foi possível apagar o card.", tone: "error" });
     }

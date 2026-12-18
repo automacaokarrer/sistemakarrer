@@ -511,9 +511,18 @@ export async function registerAccessoryProcessCard(request: Request, env: AppEnv
  * Com o banco primeiro, uma falha futura deixa arquivo órfão no R2 (recuperável, e a varredura limpa depois) em
  * vez de registro apontando para documento destruído.
  */
-async function purgeAccessorySubmission(env: AppEnv, submissionId: string): Promise<number> {
-  const files = await env.DB.prepare("SELECT storage_key AS storageKey FROM accessory_submission_files WHERE submission_id = ?1").bind(submissionId).all<{ storageKey: string }>();
-  const keys = (files.results ?? []).map((file) => file.storageKey).filter((key): key is string => Boolean(key));
+async function purgeAccessorySubmission(env: AppEnv, submissionId: string): Promise<{ filesRemoved: number; filesKept: number }> {
+  const files = await env.DB.prepare("SELECT storage_key AS storageKey, drive_file_id AS driveFileId FROM accessory_submission_files WHERE submission_id = ?1")
+    .bind(submissionId).all<{ storageKey: string | null; driveFileId: string | null }>();
+  const rows = files.results ?? [];
+  // REGRA DE OURO DA ASSESSORIA: documento do cliente nunca é apagado enquanto não houver SEGUNDA cópia.
+  // Sem drive_file_id não há cópia confirmada no Drive, então o envio inteiro fica de pé — apagar só o banco
+  // deixaria o arquivo no R2 sem ninguém para encontrá-lo, e apagar os dois perderia o documento.
+  // Quem destrava é a sincronização (o cron reprocessa `failed` e `syncing` travado): confirmada a cópia,
+  // a varredura seguinte limpa normalmente.
+  const semCopia = rows.filter((row) => !row.driveFileId).length;
+  if (semCopia > 0) return { filesRemoved: 0, filesKept: semCopia };
+  const keys = rows.map((row) => row.storageKey).filter((key): key is string => Boolean(key));
   await env.DB.batch([
     env.DB.prepare("DELETE FROM accessory_submission_files WHERE submission_id = ?1").bind(submissionId),
     env.DB.prepare("DELETE FROM accessory_submissions WHERE id = ?1").bind(submissionId),
@@ -523,20 +532,27 @@ async function purgeAccessorySubmission(env: AppEnv, submissionId: string): Prom
     await env.MEDIA.delete(key).catch(() => undefined);
     filesRemoved++;
   }
-  return filesRemoved;
+  return { filesRemoved, filesKept: 0 };
 }
 
-export async function sweepAccessoryOrphans(env: AppEnv): Promise<{ submissionsRemoved: number; filesRemoved: number }> {
+/**
+ * Limpa os envios que ficaram sem card. Envio cujo documento ainda não tem cópia no Drive é PRESERVADO e
+ * devolvido em `submissionsKept`, para o administrador ver que existe documento aguardando segunda cópia em vez
+ * de a varredura falhar calada. Era isso que faltava: antes ela apagava do R2 sem checar cópia nenhuma.
+ */
+export async function sweepAccessoryOrphans(env: AppEnv): Promise<{ submissionsRemoved: number; filesRemoved: number; submissionsKept: number; filesKept: number }> {
   const orphans = await env.DB.prepare(`
     SELECT s.id AS id FROM accessory_submissions s
     WHERE NOT EXISTS (SELECT 1 FROM accessory_process_cards c WHERE c.submission_id = s.id)
   `).bind().all<{ id: string }>();
-  let filesRemoved = 0;
-  const rows = orphans.results ?? [];
-  for (const row of rows) {
-    filesRemoved += await purgeAccessorySubmission(env, row.id);
+  const result = { submissionsRemoved: 0, filesRemoved: 0, submissionsKept: 0, filesKept: 0 };
+  for (const row of orphans.results ?? []) {
+    const purge = await purgeAccessorySubmission(env, row.id);
+    if (purge.filesKept > 0) { result.submissionsKept++; result.filesKept += purge.filesKept; continue; }
+    result.submissionsRemoved++;
+    result.filesRemoved += purge.filesRemoved;
   }
-  return { submissionsRemoved: rows.length, filesRemoved };
+  return result;
 }
 
 export async function deleteAccessoryProcessCard(env: AppEnv, user: SessionUser, cardId: string): Promise<Response> {
@@ -550,12 +566,20 @@ export async function deleteAccessoryProcessCard(env: AppEnv, user: SessionUser,
     env.DB.prepare("DELETE FROM accessory_card_files WHERE card_id = ?1").bind(cardId),
     env.DB.prepare("DELETE FROM accessory_process_cards WHERE id = ?1").bind(cardId),
   ]);
-  let filesRemoved = 0;
-  if (isLast) filesRemoved = await purgeAccessorySubmission(env, submissionId);
+  // Apagado o card, este envio virou órfão: quem limpa é a varredura, caminho ÚNICO de exclusão. Chamar o purge
+  // aqui também fazia o mesmo arquivo ser contado duas vezes (a varredura reprocessava o mesmo envio em seguida).
   const sweep = await sweepAccessoryOrphans(env);
-  const totalFiles = filesRemoved + sweep.filesRemoved;
-  await audit(env, user, "accessory.card.deleted", "accessory_process_card", cardId, { submissionId, filesRemoved: totalFiles, orphansRemoved: sweep.submissionsRemoved });
-  return json({ ok: true, cardId, submissionId, filesRemoved: totalFiles, submissionRemoved: isLast, orphansRemoved: sweep.submissionsRemoved });
+  const aindaExiste = isLast
+    ? Boolean(await env.DB.prepare("SELECT 1 FROM accessory_submissions WHERE id = ?1").bind(submissionId).first())
+    : true;
+  await audit(env, user, "accessory.card.deleted", "accessory_process_card", cardId, { submissionId, filesRemoved: sweep.filesRemoved, filesKept: sweep.filesKept, orphansRemoved: sweep.submissionsRemoved });
+  return json({
+    ok: true, cardId, submissionId, filesRemoved: sweep.filesRemoved,
+    // Era o último card e o envio continua de pé = o documento foi preservado por não ter cópia no Drive.
+    submissionRemoved: isLast && !aindaExiste, orphansRemoved: sweep.submissionsRemoved,
+    filesKept: sweep.filesKept, submissionsKept: sweep.submissionsKept,
+    aviso: sweep.filesKept > 0 ? `${sweep.filesKept} documento(s) foram preservados porque ainda não têm cópia no Google Drive. Eles serão limpos sozinhos assim que a cópia for confirmada.` : null,
+  });
 }
 
 export async function cleanupAccessoryOrphans(env: AppEnv, user: SessionUser): Promise<Response> {

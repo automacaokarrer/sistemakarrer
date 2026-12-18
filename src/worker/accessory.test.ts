@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { cleanupAccessoryOrphans, createAccessoryClientLink, createAccessoryCompany, createAccessorySubmission, getAccessoryAccess, getAccessoryFile, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
+import { cleanupAccessoryOrphans, createAccessoryClientLink, createAccessoryCompany, createAccessorySubmission, deleteAccessoryProcessCard, getAccessoryAccess, getAccessoryFile, getAccessoryIntake, getAccessoryProcessCard, listAccessoryCompanies, listAccessoryProcessCards, releaseAccessoryAccess, revokeAccessoryAccess, uploadAccessoryFile } from "./accessory";
 import type { AppEnv, SessionUser } from "./types";
 
 function buildEnv(sqlite: DatabaseSync): AppEnv {
@@ -207,7 +207,7 @@ describe("exclusão de envio da Assessoria", () => {
     sqlite.prepare("INSERT INTO accessory_client_links (id, company_id, token_hash, status, expires_at, created_by) VALUES ('link', 'emp', 'h', 'active', '2099-12-31T23:59:59.999Z', 'admin-1')").run();
     sqlite.prepare("INSERT INTO accessory_submissions (id, link_id, company_id, status, idempotency_key) VALUES ('sub', 'link', 'emp', 'received', 'idem-1')").run();
     for (const [id, key] of [["f1", "k1"], ["f2", "k2"]]) {
-      sqlite.prepare("INSERT INTO accessory_submission_files (id, submission_id, storage_key, original_name, mime_type, file_size, sha256, status) VALUES (?, 'sub', ?, 'a.pdf', 'application/pdf', 10, ?, 'stored')").run(id, key, id);
+      sqlite.prepare("INSERT INTO accessory_submission_files (id, submission_id, storage_key, original_name, mime_type, file_size, sha256, status, drive_file_id, drive_sync_status) VALUES (?, 'sub', ?, 'a.pdf', 'application/pdf', 10, ?, 'stored', ?, 'synced')").run(id, key, id, 'drive-' + id);
     }
     return { sqlite, env: buildEnv(sqlite) };
   }
@@ -242,5 +242,51 @@ describe("exclusão de envio da Assessoria", () => {
     await expect(cleanupAccessoryOrphans(env, admin)).rejects.toThrow(/no such column/);
     expect(await noArmazenamento(env, "k1")).toBe(true);
     expect(await noArmazenamento(env, "k2")).toBe(true);
+  });
+});
+
+/** A regra de ouro do item 1: documento sem segunda cópia não é apagado, nem pela varredura nem pela exclusão. */
+describe("documento da Assessoria nunca é apagado sem cópia no Drive", () => {
+  function semCopiaNoDrive() {
+    const sqlite = new DatabaseSync(":memory:");
+    loadSchema(sqlite);
+    sqlite.prepare("INSERT INTO users (id, name, email, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, 'admin')")
+      .run(admin.id, admin.name, admin.email, "hash", "salt");
+    sqlite.prepare("INSERT INTO accessory_companies (id, legal_name, cnpj, created_by) VALUES ('emp', 'Empresa Ltda', '00000000000191', 'admin-1')").run();
+    sqlite.prepare("INSERT INTO accessory_client_links (id, company_id, token_hash, status, expires_at, created_by) VALUES ('link', 'emp', 'h', 'active', '2099-12-31T23:59:59.999Z', 'admin-1')").run();
+    sqlite.prepare("INSERT INTO accessory_submissions (id, link_id, company_id, status, idempotency_key) VALUES ('sub', 'link', 'emp', 'received', 'idem-1')").run();
+    // arquivo ainda SEM cópia no Drive: drive_file_id nulo
+    sqlite.prepare("INSERT INTO accessory_submission_files (id, submission_id, storage_key, original_name, mime_type, file_size, sha256, status, drive_sync_status) VALUES ('f1', 'sub', 'k1', 'a.pdf', 'application/pdf', 10, 'h1', 'stored', 'failed')").run();
+    return { sqlite, env: buildEnv(sqlite) };
+  }
+
+  it("a varredura PRESERVA o envio órfão cujo documento ainda não tem cópia, e diz quantos", async () => {
+    const { sqlite, env } = semCopiaNoDrive();
+    await env.MEDIA.put("k1", new Uint8Array([1]).buffer);
+    const answer = await (await cleanupAccessoryOrphans(env, admin)).json() as { submissionsRemoved: number; submissionsKept: number; filesKept: number };
+    expect(answer).toMatchObject({ submissionsRemoved: 0, submissionsKept: 1, filesKept: 1 });
+    // o documento continua inteiro: linha no banco E arquivo no armazenamento
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM accessory_submission_files").get()).toEqual({ n: 1 });
+    expect(Boolean(await env.MEDIA.get("k1"))).toBe(true);
+  });
+
+  it("confirmada a cópia no Drive, a varredura seguinte limpa normalmente", async () => {
+    const { sqlite, env } = semCopiaNoDrive();
+    await env.MEDIA.put("k1", new Uint8Array([1]).buffer);
+    await cleanupAccessoryOrphans(env, admin); // preservou
+    sqlite.prepare("UPDATE accessory_submission_files SET drive_file_id = 'drive-1', drive_sync_status = 'synced' WHERE id = 'f1'").run();
+    expect(await (await cleanupAccessoryOrphans(env, admin)).json()).toMatchObject({ submissionsRemoved: 1, filesRemoved: 1, submissionsKept: 0 });
+    expect(Boolean(await env.MEDIA.get("k1"))).toBe(false);
+  });
+
+  it("excluir o último card não apaga o documento sem cópia, e avisa quem excluiu", async () => {
+    const { sqlite, env } = semCopiaNoDrive();
+    await env.MEDIA.put("k1", new Uint8Array([1]).buffer);
+    sqlite.prepare("INSERT INTO accessory_process_cards (id, submission_id, company_id) VALUES ('card', 'sub', 'emp')").run();
+    const answer = await (await deleteAccessoryProcessCard(env, admin, "card")).json() as { submissionRemoved: boolean; filesKept: number; aviso: string | null };
+    expect(answer.submissionRemoved).toBe(false);
+    expect(answer.filesKept).toBe(1);
+    expect(answer.aviso).toMatch(/preservados porque ainda não têm cópia/);
+    expect(Boolean(await env.MEDIA.get("k1"))).toBe(true);
   });
 });
