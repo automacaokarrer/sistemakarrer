@@ -1,4 +1,5 @@
 import { HttpError, cleanText, json, normalizePhone, parseByteRange, phoneVariants, readJson } from "./http";
+import { businessMinutesBetween } from "./business-hours";
 import type { AppEnv, SessionUser } from "./types";
 import { quoteSnapshot, type QuotedSnapshot } from "./zapi-incoming";
 import { fetchContactProfilePicture, sendContactCard, sendLinkPreview, sendLocation, sendMedia, sendTextDetailed, type LinkPreviewMessage } from "./zapi";
@@ -43,6 +44,8 @@ interface ConversationRow {
   avatarUrl: string;
   waitingSince: string | null;
   serviceStatus: ServiceStatus;
+  firstInboundAt: string | null;
+  firstReplyAt: string | null;
   firstResponseMinutes: number | null;
   firstResponderId: string | null;
   firstResponderName: string | null;
@@ -114,7 +117,7 @@ function conversationSelect(userId?: string): string {
   ch.unread_count AS unreadCount, ch.online, ch.last_seen_at AS lastSeenAt, ch.waiting_since AS waitingSince, ch.service_status AS serviceStatus, ch.assignee_id AS assigneeId, u.name AS assigneeName,
   ch.luna_autonomous_enabled AS lunaAutonomousEnabled,
   ch.lost_at AS lostAt, ch.lost_reason_code AS lostReasonCode, ch.lost_reason_text AS lostReasonText,
-  ROUND((julianday(firstReply.created_at) - julianday(firstInbound.created_at)) * 1440, 2) AS firstResponseMinutes,
+  firstInbound.created_at AS firstInboundAt, firstReply.created_at AS firstReplyAt,
   firstReply.sender_user_id AS firstResponderId, responder.name AS firstResponderName,
   (SELECT CASE WHEN m.deleted_at IS NOT NULL THEN 'Mensagem apagada' ELSE COALESCE(m.body, CASE WHEN m.type = 'document' AND m.file_name IS NOT NULL AND m.file_name <> '' THEN '📎 ' || m.file_name END) END FROM messages m WHERE m.channel_id = ch.id AND COALESCE(m.kind, '') <> 'notification' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS lastMessage,
   (SELECT m.type FROM messages m WHERE m.channel_id = ch.id AND COALESCE(m.kind, '') <> 'notification' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS lastMessageType,
@@ -225,7 +228,8 @@ export async function listConversations(env: AppEnv, url: URL, user?: SessionUse
   const hasMore = result.results.length > limit;
   const nextCursor = hasMore && last ? `${last.lastMessageAt ?? last.createdAt}|${last.id}` : null;
   return json({
-    conversations: rows.map((row) => ({ ...row, name: row.name ?? row.phone, online: effectiveOnline(row.online, row.lastSeenAt), isGroup: Boolean(row.isGroup), lunaAutonomousEnabled: Boolean(row.lunaAutonomousEnabled), archived: Boolean(row.archived), avatarUrl: `/api/contacts/${row.contactId}/avatar` })),
+    // O tempo de primeira resposta é contado só no expediente (9h-17h, seg-sex): ver business-hours.ts.
+    conversations: rows.map((row) => ({ ...row, name: row.name ?? row.phone, online: effectiveOnline(row.online, row.lastSeenAt), isGroup: Boolean(row.isGroup), lunaAutonomousEnabled: Boolean(row.lunaAutonomousEnabled), archived: Boolean(row.archived), avatarUrl: `/api/contacts/${row.contactId}/avatar`, firstResponseMinutes: businessMinutesBetween(row.firstInboundAt, row.firstReplyAt) })),
     hasMore,
     nextCursor,
   });

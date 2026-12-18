@@ -1,4 +1,5 @@
 import { parseApiHubModules } from "../shared/api-hub-modules";
+import { manausDate } from "./publications";
 import { digest, passwordRecord } from "./auth";
 import { HttpError, cleanText, json, readJson } from "./http";
 import { audit } from "./repository";
@@ -134,20 +135,53 @@ export async function listChatAttendants(env: AppEnv): Promise<Response> {
   return json({ attendants: result.results });
 }
 
+interface LeadAttendantRow {
+  id: string; name: string; avatarKey: string | null; online: number;
+  activeCount: number; waitingCount: number;
+  repliedToday: number; messagesToday: number;
+  lastLoginAt: string | null; lastSeenAt: string | null; lastExitAt: string | null; lastPage: string | null;
+}
+
+/**
+ * Equipe da página de Leads: presença agora, produção do dia e acesso ao sistema.
+ *
+ * A contagem de atendimento vem de `conversation_channels`, não de `conversations`: o card da tela é por canal
+ * (um por número do escritório) e só o canal tem a instância. Contar da conversa-pai fazia o selo discordar do card.
+ *
+ * Sobre "entrou" e "saiu": a equipe fecha a aba em vez de sair, então `ended_at` quase nunca é preenchido
+ * (hoje há dezenas de sessões abertas por pessoa). Por isso devolvemos `lastSeenAt` — a última atividade de
+ * verdade — e só devolvemos `lastExitAt` quando a saída é POSTERIOR à última atividade, ou seja, quando a
+ * pessoa realmente saiu por último em vez de só fechar a janela. Assim a tela não afirma que alguém saiu quando
+ * na verdade a sessão só ficou aberta.
+ */
 export async function listLeadAttendants(env: AppEnv): Promise<Response> {
   const onlineSince = new Date(Date.now() - 6 * 60 * 1000).toISOString();
+  const today = manausDate(new Date());
   const result = await env.DB.prepare(`SELECT u.id, u.name, u.avatar_key AS avatarKey,
     EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id AND s.last_seen_at > ?1 AND s.expires_at > ?2) AS online,
-    COALESCE(work.activeCount, 0) AS activeCount, COALESCE(work.waitingCount, 0) AS waitingCount
+    COALESCE(work.activeCount, 0) AS activeCount, COALESCE(work.waitingCount, 0) AS waitingCount,
+    COALESCE(today.repliedToday, 0) AS repliedToday, COALESCE(today.messagesToday, 0) AS messagesToday,
+    access.lastLoginAt, access.lastSeenAt, access.lastExitAt,
+    (SELECT ls.last_page FROM user_login_sessions ls WHERE ls.user_id = u.id AND ls.last_page IS NOT NULL ORDER BY ls.last_seen_at DESC LIMIT 1) AS lastPage
     FROM users u LEFT JOIN (
       SELECT assignee_id,
         SUM(CASE WHEN service_status = 'in_progress' THEN 1 ELSE 0 END) AS activeCount,
         SUM(CASE WHEN service_status = 'waiting_customer' THEN 1 ELSE 0 END) AS waitingCount
-      FROM conversations WHERE assignee_id IS NOT NULL AND service_status IN ('in_progress', 'waiting_customer')
+      FROM conversation_channels WHERE assignee_id IS NOT NULL AND service_status IN ('in_progress', 'waiting_customer')
       GROUP BY assignee_id
     ) work ON work.assignee_id = u.id
+    LEFT JOIN (
+      SELECT sender_user_id, COUNT(DISTINCT conversation_id) AS repliedToday, COUNT(*) AS messagesToday
+      FROM messages
+      WHERE direction = 'outbound' AND sender_user_id IS NOT NULL AND status != 'failed' AND date(created_at, '-4 hours') = ?3
+      GROUP BY sender_user_id
+    ) today ON today.sender_user_id = u.id
+    LEFT JOIN (
+      SELECT user_id, MAX(started_at) AS lastLoginAt, MAX(last_seen_at) AS lastSeenAt, MAX(ended_at) AS lastExitAt
+      FROM user_login_sessions GROUP BY user_id
+    ) access ON access.user_id = u.id
     ORDER BY u.name COLLATE NOCASE`)
-    .bind(onlineSince, new Date().toISOString()).all<{ id: string; name: string; avatarKey: string | null; online: number; activeCount: number; waitingCount: number }>();
+    .bind(onlineSince, new Date().toISOString(), today).all<LeadAttendantRow>();
   return json({ attendants: result.results.map((row) => ({
     id: row.id,
     name: row.name,
@@ -155,6 +189,13 @@ export async function listLeadAttendants(env: AppEnv): Promise<Response> {
     online: Boolean(row.online),
     activeCount: row.activeCount,
     waitingCount: row.waitingCount,
+    repliedToday: row.repliedToday,
+    messagesToday: row.messagesToday,
+    lastLoginAt: row.lastLoginAt,
+    lastSeenAt: row.lastSeenAt,
+    // Só vale como "saiu" se a saída for depois da última atividade; senão é sessão velha fechada no passado.
+    lastExitAt: row.lastExitAt && (!row.lastSeenAt || row.lastExitAt >= row.lastSeenAt) ? row.lastExitAt : null,
+    lastPage: row.lastPage,
   })) });
 }
 

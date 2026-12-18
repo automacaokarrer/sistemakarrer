@@ -96,7 +96,9 @@ export function formatTime(value: string | null): string {
 export function formatResponseDuration(minutes: number | null): string {
   if (minutes === null || !Number.isFinite(minutes) || minutes < 0) return "—";
   if (minutes < 0.1) return "< 0,1 min";
-  if (minutes < 60) return `${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(minutes)} min`;
+  // Abaixo de 10 minutos a casa decimal informa (4,3 min); acima dela só polui um número que é média (41 min, não 40,6 min).
+  if (minutes < 10) return `${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(minutes)} min`;
+  if (minutes < 60) return `${Math.round(minutes)} min`;
   const totalMinutes = Math.round(minutes);
   return `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}min`;
 }

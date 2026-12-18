@@ -88,6 +88,15 @@ export interface LeadAttendant {
   online: boolean;
   activeCount: number;
   waitingCount: number;
+  /** Leads distintos que a pessoa respondeu hoje, e quantas mensagens mandou. */
+  repliedToday: number;
+  messagesToday: number;
+  /** Último login de verdade (senha), última atividade e última página aberta. */
+  lastLoginAt: string | null;
+  lastSeenAt: string | null;
+  /** Só vem preenchido quando a pessoa realmente saiu por último, em vez de só fechar a aba. */
+  lastExitAt: string | null;
+  lastPage: string | null;
 }
 
 export interface AuthStatus {

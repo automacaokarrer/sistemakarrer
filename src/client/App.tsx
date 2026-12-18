@@ -2076,7 +2076,23 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
     const replies = periodConversations.filter(isFunnel).filter((item) => item.firstResponderId === id && typeof item.firstResponseMinutes === "number" && Number.isFinite(item.firstResponseMinutes) && item.firstResponseMinutes >= 0);
     const average = replies.length ? replies.reduce((total, item) => total + item.firstResponseMinutes!, 0) / replies.length : null;
     const person = teamById.get(id);
-    return { id, name, avatarUrl: person?.avatarUrl ?? null, online: id === currentUserId || Boolean(person?.online), activeCount: person?.activeCount ?? 0, waitingCount: person?.waitingCount ?? 0, average, count: replies.length };
+    // Em atendimento AGORA: não entra no filtro de período, porque "agora" é agora.
+    const nowServing = conversations.filter((item) => item.assigneeId === id && (item.serviceStatus === "in_progress" || item.serviceStatus === "waiting_customer"));
+    const byStage = new Map<string, number>();
+    for (const item of nowServing) byStage.set(item.stage, (byStage.get(item.stage) ?? 0) + 1);
+    const trafego = nowServing.filter((item) => item.instanceRef === "env-default").length;
+    return {
+      id, name, avatarUrl: person?.avatarUrl ?? null,
+      online: id === currentUserId || Boolean(person?.online),
+      activeCount: person?.activeCount ?? 0, waitingCount: person?.waitingCount ?? 0,
+      average, count: replies.length,
+      repliedToday: person?.repliedToday ?? 0, messagesToday: person?.messagesToday ?? 0,
+      lastLoginAt: person?.lastLoginAt ?? null, lastSeenAt: person?.lastSeenAt ?? null,
+      lastExitAt: person?.lastExitAt ?? null, lastPage: person?.lastPage ?? null,
+      serving: nowServing.length,
+      servingTrafego: trafego, servingKarrer: nowServing.length - trafego,
+      servingStages: [...byStage.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4),
+    };
   });
   const contactsById = new Map(contacts.map((contact) => [contact.id, contact]));
   const channelOf = (item: Conversation): "trafego" | "karrer" => item.instanceRef === "env-default" ? "trafego" : "karrer";
@@ -2228,11 +2244,25 @@ function LeadsPage({ currentUserId, conversations, contacts, onOpen, onRefresh, 
         </article>
       </div>
       <section className="attendant-response" aria-label="Tempo médio por atendente">
-        <header><div><h2>Equipe e primeira resposta</h2><p>Presença e atendimento agora · média por lead {period === "all" ? "de todo o período" : `dos últimos ${period} dias`}</p></div><small>{responseByAttendant.filter((person) => person.online).length} online · {responseByAttendant.filter((person) => person.online && person.activeCount > 0).length} atendendo agora</small></header>
+        <header><div><h2>Equipe e atendimento</h2><p>Quem está online, o que cada um fez hoje e em que etapa estão os leads em aberto · a primeira resposta é contada só no expediente (9h às 17h, seg a sex) e a média é {period === "all" ? "de todo o período" : `dos últimos ${period} dias`}</p></div><small>{responseByAttendant.filter((person) => person.online).length} online · {responseByAttendant.filter((person) => person.online && person.activeCount > 0).length} atendendo agora</small></header>
         <div className="attendant-response-list">{responseByAttendant.map((person) => <div className={`attendant-response-person ${attendant === person.id ? "selected" : ""}`} key={person.id}>
-          <Avatar name={person.name} imageUrl={person.avatarUrl} online={person.online} size="sm" />
-          <span><strong>{person.name}</strong><small className="attendant-response-states"><em className={person.online ? "online" : "offline"}><i />{person.online ? "Online" : "Offline"}</em><em className={person.online && person.activeCount ? "busy" : "idle"}>{person.activeCount ? person.online ? `Atendendo ${person.activeCount} ${person.activeCount === 1 ? "lead" : "leads"}` : `${person.activeCount} ${person.activeCount === 1 ? "lead em andamento" : "leads em andamento"}` : person.waitingCount ? `Aguardando ${person.waitingCount} ${person.waitingCount === 1 ? "cliente" : "clientes"}` : "Sem atendimento ativo"}</em></small><small>{person.count ? `${person.count} ${person.count === 1 ? "lead respondido" : "leads respondidos"}` : "Nenhuma resposta no período"}</small></span>
-          <b title="Tempo médio da primeira resposta por lead">{formatResponseDuration(person.average)}</b>
+          <div className="arp-head">
+            <Avatar name={person.name} imageUrl={person.avatarUrl} online={person.online} size="sm" />
+            <span className="arp-identity">
+              <strong title={person.name}>{person.name}</strong>
+              <small className="attendant-response-states">
+                <em className={person.online ? "online" : "offline"}><i />{person.online ? "Online agora" : "Offline"}</em>
+                {person.waitingCount > 0 && <em className="idle">{person.waitingCount} aguardando</em>}
+              </small>
+              <small className="arp-access" title={accessTitle(person)}>{accessLabel(person)}</small>
+            </span>
+          </div>
+          <div className="arp-numbers">
+            <span><small>Hoje</small><b>{person.repliedToday}</b><i>{person.repliedToday === 1 ? "lead" : "leads"}{person.messagesToday ? ` · ${person.messagesToday} msg` : ""}</i></span>
+            <span><small>Em aberto</small><b>{person.serving}</b><i>{person.serving ? [person.servingTrafego ? `${person.servingTrafego} tráfego` : "", person.servingKarrer ? `${person.servingKarrer} Karrer` : ""].filter(Boolean).join(" · ") : "nenhum"}</i></span>
+            <span><small>1ª resposta</small><b className="arp-time" title="Tempo médio até a primeira resposta, contado só no expediente (9h às 17h, segunda a sexta)">{formatResponseDuration(person.average)}</b><i>{person.count ? `${person.count} ${person.count === 1 ? "lead" : "leads"}` : "sem resposta"}</i></span>
+          </div>
+          {person.servingStages.length > 0 && <div className="arp-stages" aria-label="Etapas dos leads em atendimento">{person.servingStages.map(([stage, total]) => <em key={stage}>{leadStageLabel(stage)} <b>{total}</b></em>)}</div>}
         </div>)}</div>
         {!responseByAttendant.length && <p className="attendant-response-empty">Nenhum usuário cadastrado.</p>}
       </section>
@@ -5113,6 +5143,47 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 /** "agora", "há 12 min", "há 3 h", "ontem", "há 4 dias"; acima de 30 dias devolve null (usa a data). */
 /** Mesmo nome que o selo do card mostra (etapa vazia ou desconhecida = Novo contato). */
 function funnelStageLabel(stage: string | null | undefined): string { const value = leadStageValue(stage); return value ? leadStageLabel(value) : "Novo contato"; }
+/** Dia e hora curtos: "18/12 às 07h06". Sem ano, que ocupa espaço e raramente importa aqui. */
+function shortDateTime(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const day = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" }).format(date);
+  const time = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date).replace(":", "h");
+  return `${day} às ${time}`;
+}
+
+interface AttendantAccess { online: boolean; lastLoginAt: string | null; lastSeenAt: string | null; lastExitAt: string | null; lastPage: string | null }
+
+const pageLabel: Record<string, string> = { chat: "Chat", leads: "Leads", clients: "Clientes", tasks: "Tarefas", processes: "Processos", publications: "Intimações", dashboard: "Painel", settings: "Configurações", agents: "Agentes", accessory: "Assessoria", controladoria: "Controladoria", contracts: "Contratos" };
+
+/**
+ * Uma linha só sobre o acesso. Quem está online mostra a atividade; quem não está mostra quando foi visto
+ * pela última vez. "Saiu" só aparece quando a pessoa realmente saiu por último — fechar a aba não conta,
+ * e o servidor já devolve `lastExitAt` em branco nesse caso.
+ */
+function accessLabel(person: AttendantAccess): string {
+  if (person.online) {
+    const page = person.lastPage ? pageLabel[person.lastPage] ?? person.lastPage : null;
+    const seen = relativeContact(person.lastSeenAt);
+    return page ? `Em ${page}${seen && seen !== "agora" ? ` · ${seen}` : ""}` : seen ? `Ativo ${seen}` : "Ativo agora";
+  }
+  if (person.lastExitAt) return `Saiu ${shortDateTime(person.lastExitAt) ?? ""}`.trim();
+  const seen = shortDateTime(person.lastSeenAt);
+  return seen ? `Visto ${seen}` : "Nunca entrou";
+}
+
+/** Tudo o que se sabe do acesso, no title: entrada, atividade e saída. */
+function accessTitle(person: AttendantAccess): string {
+  const parts = [
+    person.lastLoginAt ? `Último login: ${shortDateTime(person.lastLoginAt)}` : "Nunca fez login",
+    person.lastSeenAt ? `Última atividade: ${shortDateTime(person.lastSeenAt)}` : null,
+    person.lastExitAt ? `Saída: ${shortDateTime(person.lastExitAt)}` : null,
+    person.lastPage ? `Última página: ${pageLabel[person.lastPage] ?? person.lastPage}` : null,
+  ].filter(Boolean);
+  return parts.join("\n");
+}
+
 function relativeContact(value: string | null | undefined): string | null {
   if (!value) return null;
   const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60_000);
