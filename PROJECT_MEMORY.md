@@ -1,3 +1,41 @@
+## 18/12/2026 00h30 UTC — MEDIDO O CUSTO DOS DOIS AGENTES + teto de 25 na contestação
+
+**Decisões do responsável:** contestação limitada a **25 peças por mês** (≈ R$ 495,50, que é o que ele paga de
+mensalidade); **peça gerada errada não conta**; e corrigir a posição da proposta de acordo (saiu como "3.1").
+
+**Custo real medido, os dois agentes (preços oficiais do Opus 5.5, câmbio R$ 5,40):**
+
+| Agente | Tempo | Cache lido | Saída | Custo |
+|---|---|---|---|---|
+| Contestação | 5 min 43 s | 4.981.315 | 37.527 | **US$ 3,67 = R$ 19,82** |
+| Inicial (venda casada) | **49 segundos** | 684.650 | 4.648 | **US$ 0,80 = R$ 4,33** |
+
+A inicial custa **4,6× menos** e é 7× mais rápida: ela só extrai dados (o sistema monta o PDF no timbrado),
+enquanto a contestação redige 43 KB de texto jurídico. O responsável tinha razão ao dizer que a inicial saía em
+"40 e poucos segundos" — meu `sleep` de 3 minutos é que passou do ponto, não a geração.
+
+**CONTA QUE PRECISA DE DECISÃO:** 25 contestações = R$ 495,50, ou seja, consomem SOZINHAS quase todo o teto de
+R$ 500. Se a inicial continuar com 150/mês, são mais R$ 650 — o total passaria de R$ 1.145. Ou o teto da inicial
+cai, ou o da contestação cai mais, ou o teto de gasto sobe. **Pendente com o responsável.**
+
+**Publicado (versão 3708233f):**
+- `migrations/0118`: `discounted_at`, `discounted_by`, `discount_reason` em `generation_usage`.
+- Todas as 5 contagens de limite passam a ignorar geração descontada; **o CUSTO continua somando**, porque os
+  tokens foram gastos de qualquer jeito — mostrar o contrário esconderia dinheiro real.
+- Cancelar a espera devolve a vaga sozinho. Antes, uma geração que não entregou peça consumia vaga.
+- API Hub → Créditos: lista das últimas 15 gerações com "Não contar" / "Voltar a contar" e o motivo.
+- Limite da contestação gravado em 25 (inicial segue no limite geral de 150 por enquanto).
+- Proposta de acordo fora de lugar é movida para depois da tempestividade, com a numeração dos tópicos refeita
+  e o subtópico promovido a tópico (ex.: "3.1" vira "2."). Mover custa zero; mandar reescrever custaria outra
+  peça inteira (R$ 19,82), então corrigir na gravação é a opção certa.
+
+**Bug pré-existente corrigido de quebra:** dois testes de `mcp.test.ts` falhavam entre 00h e 04h UTC porque
+montavam as datas em UTC enquanto o sistema conta o prazo pela data de Manaus. Provado com `git worktree` que
+falhavam também no código já commitado, antes das minhas mudanças. Agora usam `manausPlus()`.
+
+**Validação:** 5 testes novos (desconto sai do limite mas fica no custo, desfazer, ordem da proposta, numeração,
+peça sem proposta). Suíte: 129 arquivos, 797 testes. Migration antes do código; site conferido (200).
+
 ## 18/12/2026 00h UTC — TESTE REAL com o medidor ligado: o custo é MUITO maior do que eu estimei
 
 Responsável mandou clicar em Gerar e acompanhar. Disparo às 00:00:37 UTC (21:00 Manaus), peça gravada às
