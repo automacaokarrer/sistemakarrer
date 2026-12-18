@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { encryptApiHubValue } from "./api-hub-secrets";
-import { adminOverview, cancelOrder, grantCredit, markOrderPaid, quoteOrder, quotaStatus, releaseGeneration, requestCredit, reserveGeneration, saveBilling } from "./generation-quota";
+import { adminOverview, cancelOrder, grantCredit, listPackages, markOrderPaid, quoteOrder, quotaStatus, releaseGeneration, requestCredit, requestPackage, reserveGeneration, saveBilling, savePackage } from "./generation-quota";
 import { generateInitial } from "./initial-generate";
 import type { AppEnv, SessionUser } from "./types";
 
@@ -71,7 +71,7 @@ describe("limite mensal de gerações", () => {
     const orderId = first.order!.id;
 
     await expect(markOrderPaid(env, user, orderId)).rejects.toThrow(/Defina o pacote/);
-    await quoteOrder(body({ units: 30, amountCents: 49_000 }), env, user, orderId);
+    await quoteOrder(body({ units: 30, amountCents: 49_000, agent: "contestacao" }), env, user, orderId);
     const awaiting = await quotaStatus(env);
     expect(awaiting.order).toMatchObject({ status: "awaiting_payment", units: 30, amountCents: 49_000 });
     expect(awaiting.pix).toEqual({ key: "pix@karrer.com.br", holder: "Karrer Advocacia" });
@@ -89,13 +89,56 @@ describe("limite mensal de gerações", () => {
     const { env, user } = await setup();
     await saveBilling(body({ monthlyLimit: 0, defaultUnits: 30 }), env, user);
     const requested = await (await requestCredit(env, user, undefined, (async () => "id") as never)).json() as { order: { id: string } };
-    await expect(quoteOrder(body({ units: 10, amountCents: 10_000 }), env, user, requested.order.id)).rejects.toThrow(/chave Pix/);
+    await expect(quoteOrder(body({ units: 10, amountCents: 10_000, agent: "inicial" }), env, user, requested.order.id)).rejects.toThrow(/chave Pix/);
     await cancelOrder(env, user, requested.order.id);
     expect((await quotaStatus(env)).order).toBeNull();
-    await grantCredit(body({ units: 5, notes: "Cortesia" }), env, user);
+    await grantCredit(body({ units: 5, notes: "Cortesia", agent: "contestacao" }), env, user);
     expect(await quotaStatus(env)).toMatchObject({ creditBalance: 5, blocked: false });
     const overview = await (await adminOverview(env)).json() as { orders: Array<{ status: string }>; status: { creditBalance: number } };
     expect(overview.orders.map((order) => order.status).sort()).toEqual(["cancelled", "paid"]);
     await expect(saveBilling(body({ monthlyLimit: -1 }), env, user)).rejects.toThrow(/limite mensal/);
+  });
+});
+
+describe("pacotes de crédito", () => {
+  const pedido = (packageId: string) => new Request("https://crm.test/x", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ packageId }) });
+
+  it("o cliente compra o pacote do agente e o crédito só serve para aquele agente", async () => {
+    const { env, user } = await setup();
+    await saveBilling(body({ monthlyLimit: 0, defaultUnits: 30, limitInicial: 0, limitContestacao: 0, pixKey: "pix@karrer.com.br", pixHolder: "Karrer Advocacia" }), env, user);
+    const sent: string[] = [];
+    const send = (async (_e: AppEnv, _p: string, text: string) => { sent.push(text); return "id"; }) as never;
+    const answer = await (await requestPackage(pedido("pkg-cont-5"), env, user, undefined, send)).json() as { order: { units: number; agent: string; status: string } };
+    expect(answer.order).toMatchObject({ units: 5, agent: "contestacao", status: "requested" });
+    expect(sent[0]).toContain("5 contestações");
+
+    const id = ((await quotaStatus(env)).order!).id;
+    await quoteOrder(body({ units: 5, amountCents: 22_000, agent: "contestacao" }), env, user, id);
+    await markOrderPaid(env, user, id);
+    const status = await quotaStatus(env);
+    expect(status.agents.find((item) => item.agent === "contestacao")).toMatchObject({ credit: 5, blocked: false });
+    // a inicial continua travada: o pacote comprado não serve para ela
+    expect(status.agents.find((item) => item.agent === "inicial")).toMatchObject({ credit: 0, blocked: true });
+    await expect(reserveGeneration(env, user, "inicial", "c9")).rejects.toThrow(/Inicial/);
+    await expect(reserveGeneration(env, user, "contestacao", "c1")).resolves.toBeTruthy();
+    expect((await quotaStatus(env)).agents.find((item) => item.agent === "contestacao")).toMatchObject({ credit: 4 });
+  });
+
+  it("não aceita pacote inexistente nem dois pedidos em aberto", async () => {
+    const { env, user } = await setup();
+    const send = (async () => "id") as never;
+    await expect(requestPackage(pedido("pkg-que-nao-existe"), env, user, undefined, send)).rejects.toThrow(/Pacote não encontrado/);
+    await requestPackage(pedido("pkg-ini-10"), env, user, undefined, send);
+    await expect(requestPackage(pedido("pkg-ini-25"), env, user, undefined, send)).rejects.toThrow(/pedido em aberto/);
+  });
+
+  it("o administrador muda preço e quantidade do pacote", async () => {
+    const { env, user } = await setup();
+    await savePackage(body({ units: 20, amountCents: 75_000 }), env, user, "pkg-cont-20");
+    const pacotes = await listPackages(env);
+    expect(pacotes.find((item) => item.id === "pkg-cont-20")).toMatchObject({ units: 20, amountCents: 75_000 });
+    await savePackage(body({ units: 20, amountCents: 75_000, active: false }), env, user, "pkg-cont-20");
+    expect((await listPackages(env)).some((item) => item.id === "pkg-cont-20")).toBe(false);
+    expect((await listPackages(env, false)).some((item) => item.id === "pkg-cont-20")).toBe(true);
   });
 });

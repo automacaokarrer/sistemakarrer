@@ -33,3 +33,11 @@
 .gq-panel button.outline { border: 1px solid var(--theme-border-strong); background: var(--theme-control); color: var(--theme-text); }
 .gq-panel button:disabled { opacity: .6; cursor: not-allowed; }
 @media (max-width: 720px) { .gq-head { flex-wrap: wrap; } .gq-panel button { width: 100%; } }
+
+/* Pacotes de crédito: o cliente vê quantas peças gera e o preço, nada do custo por trás. */
+.gq-packs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+.gq-pack { display: grid; gap: 4px; padding: 14px 12px; border: 1px solid var(--theme-border); border-radius: 14px; background: var(--theme-surface); cursor: pointer; text-align: left; transition: border-color .15s ease, transform .15s ease, box-shadow .15s ease; }
+.gq-pack:hover:not(:disabled) { border-color: #c8a24a; transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0,0,0,.12); }
+.gq-pack:disabled { opacity: .55; cursor: progress; }
+.gq-pack strong { font-size: 14px; font-weight: 700; color: var(--theme-text); }
+.gq-pack span { font-size: 17px; font-weight: 800; color: #c8a24a; letter-spacing: -.3px; }

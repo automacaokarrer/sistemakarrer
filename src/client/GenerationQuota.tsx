@@ -8,7 +8,9 @@ export interface Quota {
   order: { id: string; status: "requested" | "awaiting_payment"; requestedAt: string; requestedByName: string | null; units: number | null; amountCents: number | null } | null;
   pix: { key: string; holder: string | null } | null;
   /** Limite próprio de cada agente; limit em null = os dois somam no mesmo limite geral. */
-  agents?: Array<{ agent: "inicial" | "contestacao"; limit: number | null; used: number; remaining: number | null; blocked: boolean }>;
+  agents?: Array<{ agent: "inicial" | "contestacao"; limit: number | null; used: number; credit: number; remaining: number | null; blocked: boolean }>;
+  /** Pacotes à venda. O cliente vê só quantas peças geram e o preço. */
+  packages?: Array<{ id: string; agent: "inicial" | "contestacao"; units: number; amountCents: number }>;
 }
 const isQuota = (value: unknown): value is Quota => Boolean(value && typeof value === "object" && typeof (value as Quota).limit === "number" && typeof (value as Quota).remaining === "number");
 export const isQuotaError = (message: string) => /LIMITE DE GERAÇÕES/i.test(message);
@@ -29,13 +31,20 @@ export function useGenerationQuota() {
 }
 
 /** Faixa do saldo, o aviso de limite e o pedido de crédito ao administrador. */
-export function QuotaPanel({ quota, onChange }: { quota: Quota | null; onChange: (next: Quota) => void }) {
+export function QuotaPanel({ quota, onChange, agent }: { quota: Quota | null; onChange: (next: Quota) => void; agent?: "inicial" | "contestacao" }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState(false);
   if (!quota) return null;
-  const share = Math.min(100, Math.round((quota.used / Math.max(1, quota.limit + quota.usedCreditMonth)) * 100));
-  const tone = quota.blocked ? "bad" : quota.low ? "warn" : "ok";
+  const own = agent ? (quota.agents ?? []).find((item) => item.agent === agent) : undefined;
+  // Com teto por agente, o que vale nesta página é o bloqueio deste agente, não o limite somado.
+  const limit = own?.limit ?? quota.limit;
+  const used = own?.used ?? quota.used;
+  const remaining = own ? (own.remaining ?? quota.remaining) : quota.remaining;
+  const blocked = own ? own.blocked : quota.blocked;
+  const low = !blocked && remaining > 0 && remaining <= 10;
+  const share = Math.min(100, Math.round((used / Math.max(1, limit + (own?.credit ?? quota.usedCreditMonth))) * 100));
+  const tone = blocked ? "bad" : low ? "warn" : "ok";
 
   async function request() {
     setBusy(true); setMessage("");
@@ -47,21 +56,40 @@ export function QuotaPanel({ quota, onChange }: { quota: Quota | null; onChange:
     } catch (reason) { setMessage(reason instanceof Error ? reason.message : "Não foi possível avisar o administrador."); }
     finally { setBusy(false); }
   }
+  const packs = (quota.packages ?? []).filter((pack) => !agent || pack.agent === agent);
+  async function buy(packageId: string) {
+    setBusy(true); setMessage("");
+    try {
+      const result = await api<unknown>("/api/generation-quota/package", { method: "POST", body: JSON.stringify({ packageId }) });
+      if (!isQuota(result)) throw new Error("Resposta inesperada ao pedir o pacote.");
+      onChange(result);
+      setMessage((result as Quota & { notified?: boolean }).notified ? "Pedido enviado. O administrador foi avisado no WhatsApp e o Pix aparece aqui." : "Pedido registrado. Avise o administrador para receber o Pix.");
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : "Não foi possível pedir o pacote."); }
+    finally { setBusy(false); }
+  }
   async function copyPix() { if (!quota?.pix) return; try { await navigator.clipboard.writeText(quota.pix.key); setCopied(true); window.setTimeout(() => setCopied(false), 1600); } catch { /* sem permissão */ } }
 
   return <section className={`gq-panel ${tone}`} aria-label="Limite de gerações">
     <div className="gq-head">
-      <span className="gq-icon">{quota.blocked ? <AlertTriangle size={18} /> : <Gauge size={18} />}</span>
-      <div><strong>{quota.blocked ? "Limite de gerações atingido" : "Gerações do mês"}</strong>
-        <small>{quota.blocked ? `As ${quota.limit} gerações de ${quota.period.split("-").reverse().join("/")} acabaram e não há crédito extra.` : `${quota.used} usadas · restam ${quota.remaining}${quota.creditBalance > 0 ? ` (inclui ${quota.creditBalance} de crédito extra)` : ""}`}</small></div>
-      <b className="gq-count">{quota.used}<i>/{quota.limit}</i></b>
+      <span className="gq-icon">{blocked ? <AlertTriangle size={18} /> : <Gauge size={18} />}</span>
+      <div><strong>{blocked ? "Limite de gerações atingido" : "Gerações do mês"}</strong>
+        <small>{blocked ? `As ${limit} gerações de ${quota.period.split("-").reverse().join("/")} acabaram e não há crédito extra.` : `${used} usadas · restam ${remaining}${(own?.credit ?? quota.creditBalance) > 0 ? ` (inclui ${own?.credit ?? quota.creditBalance} de crédito comprado)` : ""}`}</small></div>
+      <b className="gq-count">{used}<i>/{limit}</i></b>
     </div>
-    <div className="gq-bar" role="progressbar" aria-valuemin={0} aria-valuemax={quota.limit} aria-valuenow={Math.min(quota.used, quota.limit)} aria-label="Gerações usadas no mês"><span style={{ width: `${share}%` }} /></div>
-    {quota.low && !quota.blocked && <p className="gq-note">Restam poucas gerações. Peça crédito ao administrador antes de acabar.</p>}
+    <div className="gq-bar" role="progressbar" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.min(used, limit)} aria-label="Gerações usadas no mês"><span style={{ width: `${share}%` }} /></div>
+    {low && !blocked && <p className="gq-note">Restam poucas gerações. Peça crédito ao administrador antes de acabar.</p>}
 
-    {(quota.blocked || quota.order) && <div className="gq-order">
-      {!quota.order && <><p>Para continuar gerando, peça mais crédito. O administrador recebe o aviso no WhatsApp, define o pacote e envia o Pix.</p>
-        <button type="button" className="primary" disabled={busy} onClick={() => void request()}>{busy ? <LoaderCircle className="spin" size={15} /> : <BellRing size={15} />} Avisar o administrador</button></>}
+    {(blocked || quota.order) && <div className="gq-order">
+      {!quota.order && <>
+        {packs.length > 0
+          ? <><p>Escolha um pacote para continuar gerando. O administrador recebe o aviso e envia o Pix aqui mesmo.</p>
+            <div className="gq-packs">{packs.map((pack) => <button key={pack.id} type="button" className="gq-pack" disabled={busy} onClick={() => void buy(pack.id)}>
+              <strong>{pack.units} {pack.agent === "inicial" ? (pack.units === 1 ? "inicial" : "iniciais") : (pack.units === 1 ? "contestação" : "contestações")}</strong>
+              <span>{brl(pack.amountCents)}</span>
+            </button>)}</div></>
+          : <><p>Para continuar gerando, peça mais crédito. O administrador recebe o aviso no WhatsApp, define o pacote e envia o Pix.</p>
+            <button type="button" className="primary" disabled={busy} onClick={() => void request()}>{busy ? <LoaderCircle className="spin" size={15} /> : <BellRing size={15} />} Avisar o administrador</button></>}
+      </>}
       {quota.order?.status === "requested" && <p className="gq-wait"><Hourglass size={16} /> Pedido enviado ao administrador. Assim que ele definir o pacote e o valor, o Pix aparece aqui.</p>}
       {quota.order?.status === "awaiting_payment" && <div className="gq-pay">
         <div><span className="gq-kicker">Pagamento por Pix</span>

@@ -335,7 +335,7 @@ export function InitialAgentPage() {
               <FileText size={16} /><div><strong>{file.fileName}</strong><small>{file.pages} página(s) · {fileSize(file.size)}{file.readPages < file.pages ? ` · ${file.readPages}/${file.pages} lidas` : ""}</small></div>
               <button type="button" onClick={() => void removeFile(file.id)} aria-label={`Remover ${file.fileName}`}><X size={14} /></button>
             </li>)}</ul>}
-            <QuotaPanel quota={quota} onChange={setQuota} />
+            <QuotaPanel agent="inicial" quota={quota} onChange={setQuota} />
             <div className="ia-claude">
               {(() => {
                 const written = Boolean(detail.generationAt) && (detail.readAt ?? "") >= detail.generationAt!;

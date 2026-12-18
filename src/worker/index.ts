@@ -160,10 +160,11 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     await revokeMcpConnection(env, user, decodeURIComponent(mcpRevoke[1]));
     return json({ ok: true });
   }
-  if (pathname === "/api/generation-quota" || pathname === "/api/generation-quota/request") {
+  if (pathname === "/api/generation-quota" || pathname === "/api/generation-quota/request" || pathname === "/api/generation-quota/package") {
     const quota = await import("./generation-quota");
     if (pathname === "/api/generation-quota" && method === "GET") return quota.getQuota(env);
     if (pathname === "/api/generation-quota/request" && method === "POST") { requireInitialAccess(user); return quota.requestCredit(env, user, ctx); }
+    if (pathname === "/api/generation-quota/package" && method === "POST") { requireInitialAccess(user); return quota.requestPackage(request, env, user, ctx); }
   }
   if (pathname === "/api/generation-credits" || pathname.startsWith("/api/generation-credits/")) {
     requireApiHubModule(user, "creditos");
@@ -171,6 +172,8 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     if (pathname === "/api/generation-credits" && method === "GET") return quota.adminOverview(env);
     if (pathname === "/api/generation-credits/settings" && method === "PUT") return quota.saveBilling(request, env, user);
     if (pathname === "/api/generation-credits/grant" && method === "POST") return quota.grantCredit(request, env, user);
+    const pkg = routeMatch(pathname, /^\/api\/generation-credits\/packages\/([^/]+)$/);
+    if (pkg && method === "PUT") return quota.savePackage(request, env, user, pkg[1]);
     const usageRow = routeMatch(pathname, /^\/api\/generation-credits\/usage\/([^/]+)\/discount$/);
     if (usageRow && method === "POST") return quota.discountGeneration(request, env, user, usageRow[1]);
     const order = routeMatch(pathname, /^\/api\/generation-credits\/orders\/([^/]+)\/(quote|paid|cancel)$/);

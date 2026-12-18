@@ -281,7 +281,7 @@ export function ContestationAgentPage() {
               <FileText size={16} /><div><strong>{file.fileName}</strong><small>{docTypeLabel(file.docType)} · {file.pages} página(s) · {fileSize(file.size)}{file.readPages < file.pages ? ` · ${file.readPages}/${file.pages} lidas` : ""}</small></div>
               <button type="button" onClick={() => void removeFile(file.id)} aria-label={`Remover ${file.fileName}`}><X size={14} /></button>
             </li>)}</ul>}
-            <QuotaPanel quota={quota} onChange={setQuota} />
+            <QuotaPanel agent="contestacao" quota={quota} onChange={setQuota} />
             <div className="ia-claude">
               {(() => {
                 const written = detail.piece ? !detail.generationAt || (detail.pieceAt ?? "") >= detail.generationAt : !detail.generationAt && Object.keys(detail.data.draft?.claude ?? {}).length > 0;

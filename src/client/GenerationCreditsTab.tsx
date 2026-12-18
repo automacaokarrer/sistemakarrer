@@ -6,10 +6,11 @@ import "./generation-credits.css";
 
 interface Order { id: string; status: "requested" | "awaiting_payment" | "paid" | "cancelled"; requestedByName: string | null; requestedAt: string; units: number | null; amountCents: number | null; paidAt: string | null; notes: string | null }
 interface Settings { monthlyLimit: number; pixKey: string | null; pixHolder: string | null; defaultUnits: number; defaultAmountCents: number | null; limitInicial: number | null; limitContestacao: number | null }
+interface Package { id: string; agent: "inicial" | "contestacao"; units: number; amountCents: number; position: number; active: number }
 interface Recent { id: string; agent: string; caseTitle: string | null; createdAt: string; costMicros: number | null; measuredAt: string | null; discountedAt: string | null; discountReason: string | null }
 interface Prices { inputCents: number; cacheWriteCents: number; cacheReadCents: number; outputCents: number; usdBrlCents: number }
 interface Usage { measured: number; unmeasured: number; tokens: { input: number; cacheWrite: number; cacheRead: number; output: number; thinking: number; total: number }; costUsd: number; costBrl: number; perPieceBrl: { average: number; min: number; max: number } | null }
-interface Overview { status: Quota; settings: Settings; orders: Order[]; byAgent: Array<{ agent: string; n: number }>; byUser: Array<{ name: string; n: number }>; prices: Prices; usage: Usage; recent: Recent[] }
+interface Overview { status: Quota; settings: Settings; orders: Order[]; byAgent: Array<{ agent: string; n: number }>; byUser: Array<{ name: string; n: number }>; prices: Prices; usage: Usage; recent: Recent[]; packages: Package[] }
 const isOverview = (value: unknown): value is Overview => Boolean(value && typeof value === "object" && Array.isArray((value as Overview).orders) && (value as Overview).status);
 
 const STATUS: Record<Order["status"], string> = { requested: "Aguardando você definir o pacote", awaiting_payment: "Aguardando o Pix", paid: "Pago e liberado", cancelled: "Cancelado" };
@@ -78,6 +79,7 @@ export function GenerationCreditsTab() {
         <small>{order.requestedByName ?? "Liberação manual"} · {when(order.paidAt ?? order.requestedAt)}{order.notes ? ` · ${order.notes}` : ""}</small></li>)}</ul>}
     </section>
 
+    <PackagesPanel rows={data.packages ?? []} busy={busy} onSave={(id, payload) => void run(id, () => api<unknown>(`/api/generation-credits/packages/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(payload) }), "Pacote salvo.")} />
     <CostPanel usage={data.usage} prices={data.prices} />
     <RecentPanel rows={data.recent ?? []} busy={busy} onDiscount={(row) => { const voltar = Boolean(row.discountedAt); if (voltar || window.confirm(`Tirar esta geração da conta do mês? O custo continua aparecendo; só a vaga volta.`)) void run(row.id, () => api<unknown>(`/api/generation-credits/usage/${encodeURIComponent(row.id)}/discount`, { method: "POST", body: JSON.stringify({ discount: !voltar }) }), voltar ? "Geração voltou a contar." : "Geração fora da conta do mês."); }} />
     <SettingsPanel settings={settings} busy={busy === "settings"} onSave={(body) => void run("settings", () => api<unknown>("/api/generation-credits/settings", { method: "PUT", body: JSON.stringify(body) }), "Configuração salva.")} />
@@ -202,4 +204,32 @@ function RecentPanel({ rows, busy, onDiscount }: { rows: Recent[]; busy: string;
         {busy === row.id ? <LoaderCircle className="spin" size={13} /> : null} {row.discountedAt ? "Voltar a contar" : "Não contar"}</button>
     </li>)}</ul>
   </section>;
+}
+
+/** Pacotes que o cliente vê quando o limite acaba. Ele não vê custo nem crédito: só peças e preço. */
+function PackagesPanel({ rows, busy, onSave }: { rows: Package[]; busy: string; onSave: (id: string, body: Record<string, unknown>) => void }) {
+  return <section className="api-hub-panel">
+    <header><div><span className="eyebrow">Pacotes</span><h2>O que o cliente pode comprar</h2>
+      <p>Cada pacote é de um agente só: crédito de contestação não gera inicial. O cliente vê quantas peças o pacote gera e o preço — nunca o custo por trás.</p></div><Coins size={24} /></header>
+    {(["contestacao", "inicial"] as const).map((agent) => <div key={agent} className="gc-packs-group">
+      <h3>{AGENT[agent]}</h3>
+      {rows.filter((row) => row.agent === agent).map((row) => <PackageRow key={row.id} row={row} busy={busy === row.id} onSave={(body) => onSave(row.id, body)} />)}
+    </div>)}
+  </section>;
+}
+
+function PackageRow({ row, busy, onSave }: { row: Package; busy: boolean; onSave: (body: Record<string, unknown>) => void }) {
+  const [units, setUnits] = useState(String(row.units));
+  const [amount, setAmount] = useState(centsToText(row.amountCents));
+  const cents = toCents(amount) ?? 0;
+  const each = Number(units) > 0 ? cents / Number(units) / 100 : 0;
+  return <form className="gc-form gc-pack-row" onSubmit={(event: FormEvent) => { event.preventDefault(); onSave({ units: Number(units), amountCents: toCents(amount), active: row.active === 1 }); }}>
+    <label><span>Peças</span><input type="number" min={1} value={units} onChange={(event) => setUnits(event.target.value)} /></label>
+    <label><span>Preço (R$)</span><input value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" /></label>
+    <p className="gc-msg">{each > 0 ? `${each.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} por peça` : "—"}{row.active === 1 ? "" : " · desligado"}</p>
+    <div className="gc-actions">
+      <button type="submit" className="primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={13} /> : <CheckCircle2 size={13} />} Salvar</button>
+      <button type="button" className="outline" disabled={busy} onClick={() => onSave({ units: Number(units), amountCents: toCents(amount), active: row.active !== 1 })}>{row.active === 1 ? "Desligar" : "Ligar"}</button>
+    </div>
+  </form>;
 }

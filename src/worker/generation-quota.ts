@@ -15,7 +15,7 @@ import type { AppEnv, SessionUser } from "./types";
 export type GenerationAgent = "inicial" | "contestacao";
 
 interface Billing { monthlyLimit: number; pixKey: string | null; pixHolder: string | null; defaultUnits: number; defaultAmountCents: number | null; limitInicial: number | null; limitContestacao: number | null }
-interface OrderRow { id: string; status: "requested" | "awaiting_payment" | "paid" | "cancelled"; requestedBy: string | null; requestedByName: string | null; requestedAt: string; units: number | null; amountCents: number | null; quotedAt: string | null; paidAt: string | null; notes: string | null }
+interface OrderRow { id: string; status: "requested" | "awaiting_payment" | "paid" | "cancelled"; requestedBy: string | null; requestedByName: string | null; requestedAt: string; units: number | null; amountCents: number | null; quotedAt: string | null; paidAt: string | null; notes: string | null; agent: GenerationAgent | null }
 
 export const QUOTA_PREFIX = "LIMITE DE GERAÇÕES";
 
@@ -28,7 +28,7 @@ async function billing(env: AppEnv): Promise<Billing> {
   return row ?? { monthlyLimit: 150, pixKey: null, pixHolder: null, defaultUnits: 30, defaultAmountCents: null, limitInicial: null, limitContestacao: null };
 }
 
-const ORDER_SELECT = `SELECT o.id, o.status, o.requested_by AS requestedBy, u.name AS requestedByName, o.requested_at AS requestedAt, o.units, o.amount_cents AS amountCents, o.quoted_at AS quotedAt, o.paid_at AS paidAt, o.notes
+const ORDER_SELECT = `SELECT o.id, o.status, o.requested_by AS requestedBy, u.name AS requestedByName, o.requested_at AS requestedAt, o.units, o.amount_cents AS amountCents, o.quoted_at AS quotedAt, o.paid_at AS paidAt, o.notes, o.agent
   FROM generation_credit_orders o LEFT JOIN users u ON u.id = o.requested_by`;
 
 async function openOrder(env: AppEnv): Promise<OrderRow | null> {
@@ -41,9 +41,12 @@ export async function quotaStatus(env: AppEnv, includePix = true) {
   const usedRows = await env.DB.prepare("SELECT source, COUNT(*) AS n FROM generation_usage WHERE period = ?1 AND discounted_at IS NULL GROUP BY source").bind(period).all<{ source: string; n: number }>();
   const usedMonthly = Number((usedRows.results ?? []).find((row) => row.source === "monthly")?.n ?? 0);
   const usedCreditMonth = Number((usedRows.results ?? []).find((row) => row.source === "credit")?.n ?? 0);
-  const granted = await env.DB.prepare("SELECT COALESCE(SUM(units), 0) AS n FROM generation_credit_orders WHERE status = 'paid'").first<{ n: number }>();
-  const spent = await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_usage WHERE source = 'credit' AND discounted_at IS NULL").first<{ n: number }>();
-  const creditBalance = Math.max(0, Number(granted?.n ?? 0) - Number(spent?.n ?? 0));
+  // O crédito é por agente: pacote de contestação não paga inicial, porque os custos são muito diferentes.
+  const grantedRows = await env.DB.prepare("SELECT agent, COALESCE(SUM(units), 0) AS n FROM generation_credit_orders WHERE status = 'paid' GROUP BY agent").all<{ agent: string | null; n: number }>();
+  const spentRows = await env.DB.prepare("SELECT agent, COUNT(*) AS n FROM generation_usage WHERE source = 'credit' AND discounted_at IS NULL GROUP BY agent").all<{ agent: string; n: number }>();
+  const creditFor = (name: GenerationAgent): number => Math.max(0,
+    Number((grantedRows.results ?? []).find((row) => row.agent === name)?.n ?? 0) - Number((spentRows.results ?? []).find((row) => row.agent === name)?.n ?? 0));
+  const creditBalance = creditFor("inicial") + creditFor("contestacao");
   const monthlyRemaining = Math.max(0, settings.monthlyLimit - usedMonthly);
   const remaining = monthlyRemaining + creditBalance;
   // Limite próprio do agente (quando o administrador definiu um): a Inicial e a Contestação custam diferente.
@@ -52,13 +55,16 @@ export async function quotaStatus(env: AppEnv, includePix = true) {
   const agents = (["inicial", "contestacao"] as const).map((name) => {
     const limit = name === "inicial" ? settings.limitInicial : settings.limitContestacao;
     const used = usedByAgent(name);
-    return { agent: name, limit, used, remaining: limit === null ? null : Math.max(0, limit - used), blocked: limit !== null && used >= limit };
+    const credit = creditFor(name);
+    const free = limit === null ? null : Math.max(0, limit - used);
+    return { agent: name, limit, used, credit, remaining: free === null ? null : free + credit, blocked: limit !== null && free === 0 && credit === 0 };
   });
   const order = await openOrder(env);
   return {
     period, limit: settings.monthlyLimit, used: usedMonthly + usedCreditMonth, usedMonthly, usedCreditMonth, monthlyRemaining, creditBalance, remaining, blocked: remaining <= 0, low: remaining > 0 && remaining <= 10,
     agents,
-    order: order ? { id: order.id, status: order.status, requestedAt: order.requestedAt, requestedByName: order.requestedByName, units: order.units, amountCents: order.amountCents } : null,
+    packages: await listPackages(env),
+    order: order ? { id: order.id, status: order.status, requestedAt: order.requestedAt, requestedByName: order.requestedByName, units: order.units, amountCents: order.amountCents, agent: order.agent } : null,
     // A chave Pix só aparece para quem precisa pagar: depois que o administrador definiu o pacote e o valor.
     pix: includePix && order?.status === "awaiting_payment" && settings.pixKey ? { key: settings.pixKey, holder: settings.pixHolder } : null,
   };
@@ -73,8 +79,10 @@ export async function reserveGeneration(env: AppEnv, user: SessionUser, agent: G
   if (own?.blocked) throw new HttpError(`${QUOTA_PREFIX} ATINGIDO: o limite de ${own.limit} gerações mensais da ${label} acabou. Peça ao administrador para ajustar o limite ou liberar crédito.`, 402);
   if (status.blocked) throw new HttpError(`${QUOTA_PREFIX} ATINGIDO: o limite de ${status.limit} gerações do mês acabou e não há crédito extra. Peça mais crédito ao administrador para continuar.`, 402);
   const id = crypto.randomUUID();
+  // Enquanto houver vaga do mês para este agente, gasta a vaga; só depois consome o crédito comprado dele.
+  const freeLeft = own ? (own.limit === null ? status.monthlyRemaining : Math.max(0, own.limit - own.used)) : status.monthlyRemaining;
   await env.DB.prepare("INSERT INTO generation_usage (id, agent, case_id, user_id, source, period) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
-    .bind(id, agent, caseId, user.id, status.monthlyRemaining > 0 ? "monthly" : "credit", status.period).run();
+    .bind(id, agent, caseId, user.id, freeLeft > 0 ? "monthly" : "credit", status.period).run();
   return id;
 }
 
@@ -141,7 +149,7 @@ export async function adminOverview(env: AppEnv): Promise<Response> {
       g.discounted_at AS discountedAt, g.discount_reason AS discountReason, COALESCE(c.title, i.title) AS caseTitle
     FROM generation_usage g LEFT JOIN contest_cases c ON c.id = g.case_id LEFT JOIN initial_cases i ON i.id = g.case_id
     ORDER BY g.created_at DESC LIMIT 15`).all()).results ?? [];
-  return json({ status: await quotaStatus(env), settings, orders, byAgent, byUser, prices, usage, recent });
+  return json({ status: await quotaStatus(env), settings, orders, byAgent, byUser, prices, usage, recent, packages: await listPackages(env, false) });
 }
 
 export async function saveBilling(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
@@ -186,12 +194,14 @@ async function loadOrder(env: AppEnv, id: string): Promise<OrderRow> {
 
 /** O administrador define o pacote e o valor: o usuário passa a ver o Pix para pagar. */
 export async function quoteOrder(request: Request, env: AppEnv, user: SessionUser, id: string): Promise<Response> {
-  const input = await readJson<{ units?: unknown; amountCents?: unknown; notes?: unknown }>(request);
+  const input = await readJson<{ units?: unknown; amountCents?: unknown; notes?: unknown; agent?: unknown }>(request);
   const order = await loadOrder(env, id);
+  const agent: GenerationAgent | null = input.agent === "inicial" || input.agent === "contestacao" ? input.agent : order.agent;
+  if (!agent) throw new HttpError("Informe para qual agente é o crédito (inicial ou contestacao).", 422);
   if (order.status !== "requested" && order.status !== "awaiting_payment") throw new HttpError("Este pedido já foi encerrado.", 409);
   if (!(await billing(env)).pixKey) throw new HttpError("Cadastre a chave Pix em Créditos antes de enviar a cobrança.", 422);
-  await env.DB.prepare("UPDATE generation_credit_orders SET status = 'awaiting_payment', units = ?1, amount_cents = ?2, quoted_at = ?3, notes = ?4 WHERE id = ?5")
-    .bind(units(input.units), money(input.amountCents, "Valor"), new Date().toISOString(), typeof input.notes === "string" ? input.notes.trim().slice(0, 300) || null : null, id).run();
+  await env.DB.prepare("UPDATE generation_credit_orders SET status = 'awaiting_payment', units = ?1, amount_cents = ?2, quoted_at = ?3, notes = ?4, agent = ?6 WHERE id = ?5")
+    .bind(units(input.units), money(input.amountCents, "Valor"), new Date().toISOString(), typeof input.notes === "string" ? input.notes.trim().slice(0, 300) || null : null, id, agent).run();
   await audit(env, user, "generation_credit.quote", "generation_credit_order", id, {});
   return adminOverview(env);
 }
@@ -215,11 +225,12 @@ export async function cancelOrder(env: AppEnv, user: SessionUser, id: string): P
 
 /** Liberação direta (Pix recebido sem pedido, cortesia): já nasce paga. */
 export async function grantCredit(request: Request, env: AppEnv, user: SessionUser): Promise<Response> {
-  const input = await readJson<{ units?: unknown; amountCents?: unknown; notes?: unknown }>(request);
+  const input = await readJson<{ units?: unknown; amountCents?: unknown; notes?: unknown; agent?: unknown }>(request);
+  const agent: GenerationAgent = input.agent === "inicial" ? "inicial" : input.agent === "contestacao" ? "contestacao" : (() => { throw new HttpError("Informe o agente do crédito (inicial ou contestacao).", 422); })();
   const id = crypto.randomUUID();
   const amount = input.amountCents === null || input.amountCents === undefined || input.amountCents === "" ? null : money(input.amountCents, "Valor");
-  await env.DB.prepare("INSERT INTO generation_credit_orders (id, status, requested_by, units, amount_cents, quoted_at, paid_at, confirmed_by, notes) VALUES (?1, 'paid', ?2, ?3, ?4, ?5, ?5, ?2, ?6)")
-    .bind(id, user.id, units(input.units), amount, new Date().toISOString(), typeof input.notes === "string" ? input.notes.trim().slice(0, 300) || "Liberação manual" : "Liberação manual").run();
+  await env.DB.prepare("INSERT INTO generation_credit_orders (id, status, requested_by, agent, units, amount_cents, quoted_at, paid_at, confirmed_by, notes) VALUES (?1, 'paid', ?2, ?7, ?3, ?4, ?5, ?5, ?2, ?6)")
+    .bind(id, user.id, units(input.units), amount, new Date().toISOString(), typeof input.notes === "string" ? input.notes.trim().slice(0, 300) || "Liberação manual" : "Liberação manual", agent).run();
   await audit(env, user, "generation_credit.grant", "generation_credit_order", id, {});
   return adminOverview(env);
 }
@@ -241,5 +252,51 @@ export async function discountGeneration(request: Request, env: AppEnv, user: Se
     await env.DB.prepare("UPDATE generation_usage SET discounted_at = NULL, discounted_by = NULL, discount_reason = NULL WHERE id = ?1").bind(id).run();
   }
   await audit(env, user, discount ? "generation_usage.discount" : "generation_usage.discount_undo", "generation_usage", id, {});
+  return adminOverview(env);
+}
+
+// ---------------------------------------------------------------- pacotes de crédito
+
+export interface CreditPackage { id: string; agent: GenerationAgent; units: number; amountCents: number; position: number; active: number }
+
+/** O que o cliente vê: quantas peças o pacote gera e quanto custa. Nunca o custo de geração. */
+export async function listPackages(env: AppEnv, onlyActive = true): Promise<CreditPackage[]> {
+  const rows = await env.DB.prepare(`SELECT id, agent, units, amount_cents AS amountCents, position, active
+    FROM generation_credit_packages ${onlyActive ? "WHERE active = 1" : ""} ORDER BY agent, position`).all<CreditPackage>();
+  return rows.results ?? [];
+}
+
+/** O cliente escolheu um pacote: cria o pedido e avisa o administrador, que confirma e envia o Pix. */
+export async function requestPackage(request: Request, env: AppEnv, user: SessionUser, ctx?: ExecutionContext, send: typeof sendText = sendText): Promise<Response> {
+  const input = await readJson<{ packageId?: unknown }>(request);
+  const id = typeof input.packageId === "string" ? input.packageId : "";
+  const pack = (await listPackages(env)).find((item) => item.id === id);
+  if (!pack) throw new HttpError("Pacote não encontrado.", 404);
+  const existing = await openOrder(env);
+  if (existing) throw new HttpError("Já existe um pedido em aberto. Conclua ou cancele o atual antes de pedir outro.", 409);
+  const orderId = crypto.randomUUID();
+  await env.DB.prepare("INSERT INTO generation_credit_orders (id, requested_by, agent, package_id, units, amount_cents) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+    .bind(orderId, user.id, pack.agent, pack.id, pack.units, pack.amountCents).run();
+  await audit(env, user, "generation_credit.request_package", "generation_credit_order", orderId, { agent: pack.agent, units: pack.units });
+  const phone = await adminPhone(env);
+  let notified = false;
+  if (phone) {
+    const label = pack.agent === "inicial" ? "iniciais" : "contestações";
+    const text = `*Karrer · pedido de crédito*\n${user.name} pediu o pacote de ${pack.units} ${label} por ${(pack.amountCents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}.\nAbra o API Hub → Créditos para enviar o Pix.`;
+    const work = send(env, phone, text).then(async () => { await env.DB.prepare("UPDATE generation_credit_orders SET notified_at = ?1 WHERE id = ?2").bind(new Date().toISOString(), orderId).run(); }).catch((reason) => console.error(JSON.stringify({ event: "generation_credit.notify_failed", reason: reason instanceof Error ? reason.message : "unknown" })));
+    if (ctx) ctx.waitUntil(work); else await work;
+    notified = true;
+  }
+  return json({ ...await quotaStatus(env), notified }, { status: 201 });
+}
+
+/** Administrador ajusta preço, quantidade ou desliga um pacote. */
+export async function savePackage(request: Request, env: AppEnv, user: SessionUser, id: string): Promise<Response> {
+  const input = await readJson<{ units?: unknown; amountCents?: unknown; active?: unknown }>(request);
+  const row = await env.DB.prepare("SELECT id FROM generation_credit_packages WHERE id = ?1").bind(id).first<{ id: string }>();
+  if (!row) throw new HttpError("Pacote não encontrado.", 404);
+  await env.DB.prepare("UPDATE generation_credit_packages SET units = ?1, amount_cents = ?2, active = ?3, updated_at = ?4 WHERE id = ?5")
+    .bind(units(input.units), money(input.amountCents, "Valor do pacote"), input.active === false ? 0 : 1, new Date().toISOString(), id).run();
+  await audit(env, user, "generation_credit_package.save", "generation_credit_package", id, {});
   return adminOverview(env);
 }
