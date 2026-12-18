@@ -215,3 +215,41 @@
 .accessory-card-more { font-style: normal; font-weight: 600; font-size: 0.8em; color: var(--theme-text-muted, #81776c); }
 .accessory-pill.novo { background: rgb(58 92 140 / 14%); border-color: rgb(58 92 140 / 40%); color: #2f4f7a; font-weight: 700; }
 :root[data-theme="dark"] .accessory-pill.novo { background: rgb(108 150 206 / 18%); border-color: rgb(108 150 206 / 38%); color: #a8c6ea; }
+
+/* ---- Redesign de 18/12/2026: alinhamento, busca e o controle de recebimento recolhido ---- */
+
+/* O controle de recebimento e configuracao, nao trabalho do dia: vira uma linha que abre quando precisa. */
+.accessory-release-toggle {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  margin: 0 0 16px; padding: 12px 16px; border-radius: 11px;
+  border: 1px solid var(--theme-border, #e5ddd2); background: var(--theme-surface-raised, #fff);
+  color: var(--theme-text, #3a3129); font-size: 13px; font-weight: 650; cursor: pointer;
+  transition: border-color .18s ease, background .18s ease;
+}
+.accessory-release-toggle:hover { border-color: var(--theme-border-strong, #d4c7b6); }
+.accessory-release-toggle > span { display: inline-flex; align-items: center; gap: 8px; }
+.accessory-release-toggle > small { margin-left: auto; color: var(--theme-text-muted, #81776c); font-weight: 600; }
+.accessory-release-toggle svg.rotated { transform: rotate(90deg); }
+.accessory-release-toggle svg { transition: transform .18s ease; flex: 0 0 auto; }
+
+/* A busca ocupa a largura da grade, em vez de flutuar solta. */
+.accessory-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.accessory-toolbar label {
+  position: relative; display: flex; align-items: center; gap: 9px; flex: 1 1 auto; min-width: 0;
+  padding: 0 12px; height: 42px; border-radius: 11px;
+  border: 1px solid var(--theme-border, #e5ddd2); background: var(--theme-surface-raised, #fff);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.accessory-toolbar label:focus-within { border-color: var(--theme-accent, #d4a537); box-shadow: 0 0 0 3px rgb(212 165 55 / 16%); }
+.accessory-toolbar label > svg:first-child { flex: 0 0 auto; color: var(--theme-text-muted, #81776c); }
+.accessory-toolbar input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 13.5px; color: inherit; }
+.accessory-toolbar > span { flex: 0 0 auto; color: var(--theme-text-muted, #81776c); font-size: 12px; font-variant-numeric: tabular-nums; }
+.accessory-search-clear { width: 24px; height: 24px; flex: 0 0 auto; }
+
+/* A grade acompanha o espaco: 1, 2 ou 3 colunas conforme a tela, sem card esticado sozinho. */
+.accessory-card-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+
+:root[data-theme="dark"] .accessory-release-toggle { background: rgb(255 255 255 / 3%); border-color: rgb(212 165 55 / 16%); color: #ece4d6; }
+:root[data-theme="dark"] .accessory-release-toggle:hover { border-color: rgb(212 165 55 / 32%); }
+:root[data-theme="dark"] .accessory-toolbar label { background: rgb(255 255 255 / 3%); border-color: rgb(212 165 55 / 16%); }
+:root[data-theme="dark"] .accessory-toolbar label:focus-within { border-color: rgb(212 165 55 / 55%); }

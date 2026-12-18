@@ -10,7 +10,7 @@ export interface Quota {
   order: { id: string; status: "requested" | "awaiting_payment"; requestedAt: string; requestedByName: string | null; units: number | null; credits: number | null; amountCents: number | null } | null;
   pix: { key: string; holder: string | null } | null;
   /** Cota mensal de cada agente; limit em null = os dois somam no mesmo limite geral. */
-  agents?: Array<{ agent: "inicial" | "contestacao"; limit: number | null; used: number; usedQuota: number; credit: number; remaining: number | null; blocked: boolean }>;
+  agents?: Array<{ agent: "inicial" | "contestacao" | "assessoria"; limit: number | null; used: number; usedQuota: number; credit: number; remaining: number | null; blocked: boolean }>;
   /** Pacotes à venda, em créditos. A carteira é única: o crédito vale para os dois agentes. */
   packages?: Array<{ id: string; credits: number; amountCents: number }>;
 }
@@ -33,7 +33,7 @@ export function useGenerationQuota() {
 }
 
 /** Faixa do saldo, o aviso de limite e o pedido de crédito ao administrador. */
-export function QuotaPanel({ quota, onChange, agent }: { quota: Quota | null; onChange: (next: Quota) => void; agent?: "inicial" | "contestacao" }) {
+export function QuotaPanel({ quota, onChange, agent }: { quota: Quota | null; onChange: (next: Quota) => void; agent?: "inicial" | "contestacao" | "assessoria" }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState(false);
