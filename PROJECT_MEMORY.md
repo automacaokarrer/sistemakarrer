@@ -1,3 +1,40 @@
+## 18/12/2026 12h15 — ASSESSORIA itens 1 e 2 publicados (versões 816f3d1c e 2260a39d)
+
+Responsável mandou implementar agora, começando pelo item 1 (nunca perder documento) e depois o 2.
+
+**Conferido ANTES de mexer — boa parte já existia e funciona:** o arquivamento no Drive está construído
+(`[raiz do CRM] / Assessoria / AAAA-MM - Mês / Cliente /`, pastas sob demanda com cache em
+`accessory_drive_folders`, trava por arquivo, e `organizeCardFilesInDrive` move para a pasta do cliente depois da
+identificação); a extração por IA já roda sozinha no envio, em segundo plano, e o Drive é chamado logo depois dela
+mesmo se a extração falhar; há cron reprocessando. O reprocessamento está CORRETO: volta a tentar `failed` e
+`syncing` travado, e só exclui em definitivo quem tem o erro "Arquivo ausente no armazenamento" (faz sentido).
+Prova: 4 dos 9 arquivos de produção estão `synced`, com 4 pastas criadas e 2 cards registrados em processo.
+
+**ITEM 1 — REGRA DE OURO publicada (816f3d1c):** nenhum documento sai do R2 enquanto não houver SEGUNDA cópia
+confirmada no Drive (`drive_file_id` preenchido). Se qualquer arquivo do envio estiver sem cópia, o envio INTEIRO
+fica de pé — apagar só o banco deixaria o arquivo no R2 sem ninguém para achá-lo, e apagar os dois perderia o
+documento. `sweepAccessoryOrphans` passou a devolver `submissionsKept`/`filesKept` e a tela avisa ao apagar card.
+A varredura virou o caminho ÚNICO de exclusão: chamar o purge também em `deleteAccessoryProcessCard` fazia o mesmo
+arquivo ser contado DUAS vezes (defeito meu, pego pelo teste).
+
+**ITEM 2 — descoberta que muda o plano:** baixei o `app.js` da página pública e ela chama
+`const intakePath = "/api/accessory/intake"`, **SEM o código do link** (arquivo versionado como `v=20261107-open`).
+Exigir o código derruba a página, e o repositório dela **não está nesta máquina** (procurei em d:\). Então a
+exigência do código fica PENDENTE DE DECISÃO — não contornei. O que deu para fazer no worker, sem quebrar nada,
+foi publicado (2260a39d): limite por IP nas três rotas públicas, que não tinham limite nenhum (120 consultas, 20
+envios, 60 arquivos por hora), e arquivo conferido pelos PRIMEIROS BYTES (%PDF, JPEG, PNG, RIFF/WEBP, marcas ftyp
+de HEIC) em vez do tipo que o navegador declara. Conferido depois de publicar: página pública e rota de
+recebimento seguem em 200.
+
+**Suíte: 129 arquivos, 820 testes** (9 novos nestas duas entregas).
+
+**PRÓXIMO PASSO (decisão do responsável):**
+1. Como atualizar a página pública para mandar o código do link — é o que falta para fechar o item 2 de verdade.
+2. O que fazer com as 5 linhas que mentem 'stored' (envio de 11/11, arquivos destruídos). Com a regra de ouro no
+   ar elas NÃO serão mais apagadas pela varredura (não têm cópia no Drive), então o registro fica preservado
+   sozinho — o que provavelmente é o que ele quer.
+3. Item 3 do plano: passar a análise da IA para tarefa na nuvem (hoje chama a API da OpenAI e paga por documento).
+
 ## 18/12/2026 11h40 — ASSESSORIA: confirmado que a exclusão JÁ DESTRUIU 5 documentos de um cliente (provado no R2)
 
 O responsável pediu detalhe da questão da Assessoria. Investiguei e o defeito não é só risco: **já causou perda real**.
