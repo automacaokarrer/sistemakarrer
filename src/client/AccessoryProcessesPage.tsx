@@ -210,17 +210,79 @@ function processParties(form: ProcessForm): Array<{ name: string; role: string; 
 
 
 
+
+/** Nome em português de cada campo lido, e a ordem em que a advogada espera ler. */
+const FIELD_LABELS: Record<string, string> = {
+  process_title: "Título do processo", cnj: "Número do processo", classe_processual: "Classe processual",
+  subject: "Assunto", legal_area: "Área", court: "Tribunal", comarca: "Comarca",
+  court_division: "Vara", court_body: "Órgão julgador",
+  parte_nome: "Cliente (autor)", cpf_cnpj: "CPF/CNPJ do cliente",
+  contraparte_nome: "Parte contrária", contraparte_cpf_cnpj: "CPF/CNPJ da parte contrária",
+  outras_partes: "Demais partes",
+  tipo_documento: "Tipo de documento", identificacao: "Identificação do documento",
+  data_documento: "Data do documento", data_recebimento: "Data de recebimento",
+  prazo: "Prazo", prazo_dias: "Prazo (dias)", data_vencimento: "Vencimento", data_pagamento: "Pagamento",
+  decisao: "Decisão", juiz: "Juiz(a)", multa: "Multa", valor: "Valor",
+  resumo: "Resumo", validacao_alertas: "Pontos a conferir",
+};
+/** Grupos na ordem de leitura: o prazo primeiro, porque é o que corre. */
+const FIELD_GROUPS: Array<{ title: string; keys: string[] }> = [
+  { title: "Prazo e decisão", keys: ["prazo", "prazo_dias", "data_recebimento", "decisao", "multa", "juiz"] },
+  { title: "Processo", keys: ["cnj", "process_title", "classe_processual", "subject", "legal_area", "court", "court_body", "court_division", "comarca"] },
+  { title: "Partes", keys: ["parte_nome", "cpf_cnpj", "contraparte_nome", "contraparte_cpf_cnpj", "outras_partes"] },
+  { title: "Documento", keys: ["tipo_documento", "identificacao", "data_documento", "valor", "data_vencimento", "data_pagamento", "resumo"] },
+];
+/** Campos de texto longo ocupam a linha inteira; o resto fica em duas colunas. */
+const WIDE_FIELDS = new Set(["decisao", "resumo", "process_title", "validacao_alertas", "prazo", "identificacao"]);
+
+/** Dados lidos pelo agente, em português, agrupados e com os pontos a conferir em lista. */
+function ExtractedData({ fields }: { fields: AccessoryCardDetail["extractedFields"] }) {
+  const byKey = new Map(fields.map((field) => [field.fieldKey, field]));
+  const valueOf = (key: string) => (byKey.get(key)?.normalizedValue || byKey.get(key)?.rawValue || "").trim();
+  const alerts = valueOf("validacao_alertas");
+  // O agente separa os pontos por " · "; vira lista, que é muito mais fácil de conferir item a item.
+  const alertItems = alerts ? alerts.split(/\s+·\s+/).map((item) => item.trim()).filter(Boolean) : [];
+  const shown = new Set<string>(["validacao_alertas"]);
+  const groups = FIELD_GROUPS.map((group) => {
+    const items = group.keys.filter((key) => valueOf(key)).map((key) => { shown.add(key); return key; });
+    return { title: group.title, items };
+  }).filter((group) => group.items.length > 0);
+  // Campo que o agente mandou e que não está em nenhum grupo não pode sumir da tela.
+  const extras = fields.filter((field) => !shown.has(field.fieldKey) && (field.normalizedValue || field.rawValue)).map((field) => field.fieldKey);
+  if (extras.length) groups.push({ title: "Outros dados", items: extras });
+
+  return <div className="accessory-data">
+    {groups.map((group) => <section key={group.title} className="accessory-data-group">
+      <h4>{group.title}</h4>
+      <div className="accessory-data-grid">
+        {group.items.map((key) => <div key={key} className={WIDE_FIELDS.has(key) ? "wide" : ""}>
+          <span>{FIELD_LABELS[key] ?? key.replaceAll("_", " ")}</span>
+          <strong>{valueOf(key)}</strong>
+        </div>)}
+      </div>
+    </section>)}
+    {alertItems.length > 0 && <section className="accessory-data-group accessory-data-alerts">
+      <h4><AlertCircle size={14} /> Pontos a conferir <em>({alertItems.length})</em></h4>
+      <ul>{alertItems.map((item, index) => <li key={index}>{item}</li>)}</ul>
+    </section>}
+  </div>;
+}
+
 /**
  * Card da lista. Enriquecido em 18/12/2026 para mostrar sem precisar abrir: de quem é o documento, que documento
  * é, o número do processo, o prazo e o que ficou para conferir. Segue a receita visual da casa (ícone 40px em
  * gradiente, pílulas extraídas do dado, selo de situação, modo escuro pareado).
  */
 function AccessoryCardItem({ card, onOpen, onDelete }: { card: AccessoryCard; onOpen: () => void; onDelete: () => void }) {
-  const cliente = card.clientName?.trim() || "";
+  // O documento pode trazer mais de um autor; o card mostra o primeiro e avisa quantos faltam, sem virar lista.
+  const nomes = (card.clientName ?? "").split(/\s*[;,]\s*/).map((item) => item.trim()).filter(Boolean);
+  const cliente = nomes[0] ?? "";
+  const maisNomes = nomes.length > 1 ? nomes.length - 1 : 0;
   const cnj = card.normalizedCnj ? formatCnj(card.normalizedCnj) : "";
   const prazoDias = card.deadline?.match(/(\d+)\s*dias?/i)?.[1] ?? "";
   const analisando = card.analysisStatus === "queued" || card.analysisStatus === "running";
   const semPreparo = Number(card.unpreparedFiles ?? 0) > 0;
+  const pontos = card.pointsToCheck ? card.pointsToCheck.split(/\s+·\s+/).filter((item) => item.trim()).length : 0;
   return <article className="card accessory-intake-card" onClick={onOpen}>
     <header>
       <span className={`accessory-status accessory-status-${card.status.replaceAll("_", "-")}`}><i />{statusLabel(card.status)}</span>
@@ -229,7 +291,7 @@ function AccessoryCardItem({ card, onOpen, onDelete }: { card: AccessoryCard; on
         onClick={(event) => { event.stopPropagation(); onDelete(); }}><Trash2 size={15} /></button>
     </header>
     <div className="accessory-card-icon"><BriefcaseBusiness size={20} /></div>
-    <h2>{cliente || card.title || `Documentos de ${card.contactName || "cliente"}`}</h2>
+    <h2>{cliente || card.title || `Documentos de ${card.contactName || "cliente"}`}{maisNomes > 0 && <em className="accessory-card-more"> e mais {maisNomes}</em>}</h2>
     <p className="accessory-card-contact">{card.documentType || "Documentação recebida"}{card.contactName ? ` · ${card.contactName}` : ""}</p>
     <div className="accessory-card-pills">
       {cnj && <span className="accessory-pill cnj" title="Número do processo"><BriefcaseBusiness size={12} /> {cnj}</span>}
@@ -237,8 +299,9 @@ function AccessoryCardItem({ card, onOpen, onDelete }: { card: AccessoryCard; on
       {Number(card.filesInDrive ?? 0) > 0 && <span className="accessory-pill drive" title="Cópia guardada no Google Drive"><FolderOpen size={12} /> no Drive</span>}
       {analisando && <span className="accessory-pill analisando"><LoaderCircle size={12} className="spin" /> analisando</span>}
       {semPreparo && <span className="accessory-pill pendente" title="O documento precisa ser preparado para a leitura automática"><AlertCircle size={12} /> preparar</span>}
+      {pontos > 0 && <span className="accessory-pill conferir" title="Abra o card para ler cada ponto"><AlertCircle size={12} /> {pontos} a conferir</span>}
     </div>
-    {card.pointsToCheck && <p className="accessory-card-check" title={card.pointsToCheck}><AlertCircle size={13} /> {card.pointsToCheck}</p>}
+
     <div className="accessory-card-meta">
       <span><FileText size={13} /> {card.fileCount} {card.fileCount === 1 ? "arquivo" : "arquivos"}</span>
       <span><ShieldCheck size={13} /> {card.extractedFieldCount} {card.extractedFieldCount === 1 ? "dado lido" : "dados lidos"}</span>
@@ -589,7 +652,7 @@ export function AccessoryProcessesPage({ currentUser, contacts }: { currentUser:
     <div className="accessory-toolbar"><label><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar cliente, título ou CNJ" /></label><span>{filteredCards.length} {filteredCards.length === 1 ? "card" : "cards"}</span></div>
     {loading ? <div className="card accessory-empty"><LoaderCircle className="spin" size={22} /> Carregando entradas da Assessoria...</div> : filteredCards.length === 0 ? <div className="card accessory-empty"><UploadCloud size={32} /><strong>Nenhuma documentação pendente</strong><p>Quando a Assessoria enviar arquivos pela página pública, o card aparecerá aqui para validação.</p></div> : <div className="accessory-card-grid">{filteredCards.map((card) => <AccessoryCardItem key={card.id} card={card} onOpen={() => void openCard(card.id)} onDelete={() => void deleteCard(card)} />)}</div>}
     {detailLoading && <div className="accessory-review-backdrop"><div className="accessory-review-loading"><LoaderCircle className="spin" size={22} /> Abrindo documentação...</div></div>}
-    {selected && !showForm && <div className="accessory-review-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSelected(null)}><section className="accessory-review-modal" role="dialog" aria-modal="true" aria-labelledby="accessory-review-title"><header><div><span className="eyebrow">Revisão da entrada</span><h2 id="accessory-review-title">{selected.contactName || "Documentação recebida"}</h2><p>{selected.title || "Card de documentação"} · atualizado em {formatDateTime(selected.updatedAt)}</p></div><button className="icon-button" onClick={() => setSelected(null)} aria-label="Fechar"><X size={18} /></button></header><div className="accessory-review-body"><div className="accessory-review-summary"><div><span>Contato</span><strong>{selected.contactName || "Não identificado"}</strong><small>{selected.contactEmail || selected.contactPhone || "Sem contato complementar"}</small></div><div><span>Status</span><strong>{statusLabel(selected.status)}</strong><small>{selected.files.length} arquivos recebidos</small></div></div><section className="accessory-review-section"><header><div><strong>Arquivos recebidos</strong><small>Documentos vinculados a este envio.</small></div><FileText size={19} /></header><ul className="accessory-file-list">{selected.files.map((file) => <li key={file.id}><FileText size={15} /><span><strong>{file.originalName}</strong><small>{file.mimeType} · {formatBytes(file.fileSize)}</small></span><span className="accessory-file-actions"><a className="outline" href={`/api/accessory/files/${encodeURIComponent(file.id)}`} target="_blank" rel="noopener noreferrer">Abrir</a><a className="outline" href={`/api/accessory/files/${encodeURIComponent(file.id)}?download=1`} download={file.originalName}>Baixar</a>{file.driveWebUrl && <a className="outline" href={file.driveWebUrl} target="_blank" rel="noopener noreferrer">Drive</a>}</span></li>)}</ul></section><DriveClientFolder key={selected.id} card={selected} onSaved={() => void openCard(selected.id)} /><section className="accessory-review-section"><header><div><strong>Dados extraídos</strong><small>Confira cada informação antes de cadastrar.</small></div><ShieldCheck size={19} /></header>{selected.extractedFields.length ? <div className="accessory-extracted-grid">{selected.extractedFields.map((field) => <div key={field.id}><span>{field.fieldKey}</span><strong>{field.normalizedValue || field.rawValue || "Não informado"}</strong><small>{field.confidence} · {field.reviewStatus}</small></div>)}</div> : <div className="accessory-no-extraction"><AlertCircle size={18} /><span>{selected.errorMessage ? `${selected.errorMessage} ` : "O agente ainda não leu estes documentos. "}Você pode disparar a análise agora ou preencher os campos no modal de cadastro.</span><button type="button" className="outline" onClick={() => void rereadCard()} disabled={rereading}>{rereading ? "Disparando..." : "Analisar com o agente"}</button></div>}</section></div><footer><button className="outline" onClick={() => setSelected(null)}>Voltar</button><button className="primary" onClick={openProcessForm} disabled={selected.status === "registered_and_moved"}><BriefcaseBusiness size={15} /> Validar e cadastrar processo</button></footer></section></div>}
+    {selected && !showForm && <div className="accessory-review-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSelected(null)}><section className="accessory-review-modal" role="dialog" aria-modal="true" aria-labelledby="accessory-review-title"><header><div><span className="eyebrow">Revisão da entrada</span><h2 id="accessory-review-title">{selected.contactName || "Documentação recebida"}</h2><p>{selected.title || "Card de documentação"} · atualizado em {formatDateTime(selected.updatedAt)}</p></div><button className="icon-button" onClick={() => setSelected(null)} aria-label="Fechar"><X size={18} /></button></header><div className="accessory-review-body"><div className="accessory-review-summary"><div><span>Contato</span><strong>{selected.contactName || "Não identificado"}</strong><small>{selected.contactEmail || selected.contactPhone || "Sem contato complementar"}</small></div><div><span>Status</span><strong>{statusLabel(selected.status)}</strong><small>{selected.files.length} arquivos recebidos</small></div></div><section className="accessory-review-section"><header><div><strong>Arquivos recebidos</strong><small>Documentos vinculados a este envio.</small></div><FileText size={19} /></header><ul className="accessory-file-list">{selected.files.map((file) => <li key={file.id}><FileText size={15} /><span><strong>{file.originalName}</strong><small>{file.mimeType} · {formatBytes(file.fileSize)}</small></span><span className="accessory-file-actions"><a className="outline" href={`/api/accessory/files/${encodeURIComponent(file.id)}`} target="_blank" rel="noopener noreferrer">Abrir</a><a className="outline" href={`/api/accessory/files/${encodeURIComponent(file.id)}?download=1`} download={file.originalName}>Baixar</a>{file.driveWebUrl && <a className="outline" href={file.driveWebUrl} target="_blank" rel="noopener noreferrer">Drive</a>}</span></li>)}</ul></section><DriveClientFolder key={selected.id} card={selected} onSaved={() => void openCard(selected.id)} /><section className="accessory-review-section"><header><div><strong>Dados extraídos</strong><small>Confira cada informação antes de cadastrar.</small></div><ShieldCheck size={19} /></header>{selected.extractedFields.length ? <ExtractedData fields={selected.extractedFields} /> : <div className="accessory-no-extraction"><AlertCircle size={18} /><span>{selected.errorMessage ? `${selected.errorMessage} ` : "O agente ainda não leu estes documentos. "}Você pode disparar a análise agora ou preencher os campos no modal de cadastro.</span><button type="button" className="outline" onClick={() => void rereadCard()} disabled={rereading}>{rereading ? "Disparando..." : "Analisar com o agente"}</button></div>}</section></div><footer><button className="outline" onClick={() => setSelected(null)}>Voltar</button><button className="primary" onClick={openProcessForm} disabled={selected.status === "registered_and_moved"}><BriefcaseBusiness size={15} /> Validar e cadastrar processo</button></footer></section></div>}
     {selected && showForm && <ProcessFormModal form={form} setField={setField} lawyers={options.lawyers} users={options.users} contacts={contacts} processes={options.processes} currentProcessId={null} editing={false} saving={saving} draftStatus="idle" draftUpdatedAt={null} draftAvailable={false} onDiscardDraft={() => undefined} onSubmit={submit} onClose={() => setShowForm(false)} />}
   </section>;
 }

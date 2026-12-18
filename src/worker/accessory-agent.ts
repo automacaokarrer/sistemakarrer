@@ -28,7 +28,7 @@ export const ANALYSIS_FIELDS = [
   "cpf_cnpj", "parte_nome", "contraparte_nome", "contraparte_cpf_cnpj", "tipo_documento",
   "valor", "data_vencimento", "data_pagamento", "identificacao", "resumo",
   "classe_processual", "prazo", "prazo_dias", "decisao", "juiz", "multa",
-  "data_documento", "data_recebimento",
+  "data_documento", "data_recebimento", "outras_partes",
 ] as const;
 
 export const ANALYSIS_RULES = [
@@ -37,6 +37,8 @@ export const ANALYSIS_RULES = [
   "2) Para CADA arquivo, chame assessoria_ler_arquivo. Imagem vem na própria resposta; PDF vem como link assinado de curta duração, que você baixa e lê. Leia o documento INTEIRO antes de gravar.",
   "3) Chame assessoria_salvar_dados UMA vez por arquivo, com o que você de fato leu. Um envio pode ter documentos de processos diferentes: informe o numero_do_processo (CNJ) de cada arquivo, porque é ele que separa os cards.",
   "3.1) QUEM É QUEM, e isto é regra fixa do escritório: `parte_nome` é SEMPRE a pessoa física cliente da empresa que enviou os documentos — quem comprou o lote e aparece como AUTOR na ação. `contraparte_nome` é a empresa (a requerida, ex.: DNA Empreendimentos, Paraíso dos Lagos). Nunca inverta: é o `parte_nome` que nomeia a pasta do cliente no Google Drive, dentro da pasta da empresa, e é por ele que a advogada acha o caso.",
+  "3.1.1) UM NOME SÓ em `parte_nome`, porque ele vira o nome de uma pasta: havendo mais autores, ponha o PRIMEIRO que aparece no documento ali e os demais em `outras_partes`, separados por ponto e vírgula. Vale o mesmo para `contraparte_nome`: a requerida principal nele, as demais em `outras_partes`.",
+  "3.1.2) UM DADO POR CAMPO. Não junte duas datas, dois números ou duas informações no mesmo campo com texto explicativo no meio. `data_documento` é a data em que o documento foi expedido; se a decisão tem data diferente, isso vai no campo `decisao` ou em `pontos_a_conferir`. Data sempre no formato DD/MM/AAAA, com o ano de quatro dígitos, mesmo que o documento abrevie.",
   "3.2) TRAGA TUDO o que o documento tiver, não só o básico: número e classe do processo, tribunal, comarca, vara, as duas partes com documento, tipo de documento, valores, o PRAZO (em dias e por extenso, dizendo de quando conta), a DECISÃO do juiz, o nome do juiz, multa fixada, a data do documento e a data de RECEBIMENTO — inclusive quando ela estiver escrita à mão, porque é dela que o prazo costuma correr.",
   "4) NUNCA invente dado. Campo que não está no documento fica de fora — não preencha com suposição, não deduza CPF por nome, não complete número de processo. O que estiver ilegível ou duvidoso vai em pontos_a_conferir.",
   "5) Copie o dado como ele está escrito no documento. Não corrija grafia de nome, não normalize endereço, não converta data de formato: a conferência é do advogado.",
@@ -237,7 +239,8 @@ export async function mcpAccessorySaveData(env: AppEnv, user: SessionUser, args:
   // ainda não se sabe de quem são, e por isso caem em "Sem identificação". Com o parte_nome lido, eles são movidos
   // para a pasta da cliente DENTRO da pasta da empresa — que é onde a Dra. Karine procura.
   // Não derruba a gravação se o Drive falhar: o dado já está salvo e o cron de sincronização tenta de novo.
-  const clientName = fields.find((item) => item.chave === "parte_nome")?.valor ?? "";
+  // Mesmo com a regra acima, se vier mais de um nome a pasta usa o PRIMEIRO: nome de pasta não comporta lista.
+  const clientName = (fields.find((item) => item.chave === "parte_nome")?.valor ?? "").split(/\s*[;,]\s*/)[0].trim();
   let drive: { pasta: string; movidos: number } | null = null;
   if (clientName) {
     try {
