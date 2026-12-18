@@ -1,3 +1,37 @@
+## 18/12/2026 01h15 — FECHAMENTO DA SESSÃO (versão no ar: 672be0cf, migrations até 0119)
+
+Sessão longa, com três frentes concluídas e uma pendente. Tudo publicado, commitado e enviado ao GitHub.
+
+**O número que manda em tudo:** pela primeira vez o custo de geração é MEDIDO, não estimado.
+Contestação **R$ 19,82** por peça (5 min 43 s) e inicial **R$ 4,33** (49 segundos). Minha estimativa anterior
+(R$ 7 a R$ 10 para a contestação) estava errada em mais do dobro, porque eu supus 1,36 M de leitura de cache e
+o real foi 4,98 M. **Lição: consumo de agente não se estima para formar preço; mede-se.**
+
+**Entregue hoje:**
+1. Medidor de custo real: a própria tarefa soma o usage do arquivo de sessão do Claude Code e grava por
+   `registrar_consumo`, nos dois agentes. Funcionou de primeira nas duas gerações de teste, sem intervenção.
+2. Limite por agente: contestação 25/mês, inicial 50/mês (teto geral somado segue 150).
+3. Geração errada não conta: cancelar a espera devolve a vaga sozinho e o administrador pode tirar qualquer
+   geração da contagem; o custo dela continua à vista, porque o dinheiro saiu.
+4. Pacotes de crédito por agente, que o cliente compra quando o limite acaba.
+5. Peça escrita em partes (ferramentas prontas e testadas) e a proposta de acordo reposicionada na gravação.
+6. Varredura/intimações, agenda da Controladoria com fuso de Manaus e etiqueta de origem — entregues antes.
+
+**PENDÊNCIAS para a próxima sessão, em ordem:**
+1. **Atualizar a skill `contestacao-karrer`** (plugin sincronizado): o passo 6 dela manda "não usar as demais
+   ferramentas de gravação", o que PROIBE `contestacao_salvar_parte` e impede o paralelismo. Sem isso, a peça
+   continua saindo em ~6 a 9 minutos. Falta descobrir como publicar a nova versão para a tarefa na nuvem.
+2. **Ver na tela os botões de compra do cliente** — só aparecem com o limite estourado; não foram fotografados.
+3. **Decidir o orçamento**: 25 contestações + 50 iniciais = R$ 712/mês de valor em tokens, acima dos R$ 500 que
+   o responsável cita como mensalidade. Lembrar que na assinatura o pagamento é fixo; os R$ 712 são o valor do
+   uso se fosse cobrado por token, e servem para precificar o cliente.
+4. Normalizar endereço na inicial (sai com a abreviação da operadora, ex. bairro sem acento).
+5. Mais medições: cada custo vem de UMA amostra. Com algumas gerações o painel mostra média, mínimo e máximo,
+   e aí os preços dos pacotes podem ser revistos com base real.
+
+**Estado:** migrations até 0119; suíte com 129 arquivos e 800 testes passando; git limpo e em dia com o GitHub
+(branch juridico-protocolo); site conferido logado após cada publicação.
+
 ## 18/12/2026 01h — PUBLICADO: pacotes de crédito por agente (versão 672be0cf)
 
 Pedido do responsável: pacotes prontos (3 de contestação e 3 de inicial) que o cliente compra quando acabam as
