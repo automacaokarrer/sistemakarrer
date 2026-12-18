@@ -1,3 +1,75 @@
+## 18/12/2026 — RELATÓRIOS DE WHATSAPP: a contagem de contratos está inflada (diagnóstico, sem alteração)
+
+**Pedido do responsável:** melhorar o resumo semanal ("tá meia boca, não passa informação real"), destacar os
+contratos fechados, **principalmente os vindos do tráfego** ("de maior importância para mim"), mantendo os
+destinatários (ele, Dra. Karine e Dr. Alysson). Depois perguntou se era preciso verificar também os clientes com
+mais de um contrato.
+
+**Inventário — 4 relatórios, todos para as mesmas 3 pessoas:** `morning-report.ts` (8h, intimações que chegaram),
+`stalled-report.ts` (8h seg-sex, processos parados 30/60/90/180 dias), `contracts-report.ts` (16h diário +
+resumo semanal na sexta), `daily-report.ts` (17h, processos novos, movimentações, tarefas).
+
+**Por que o resumo semanal parece vazio:** ele lê `audit_logs` com `action IN ('conversation.flow.update',
+'lead.stage.update')` e `metadata_json.stage` de contrato. A equipe não usa as etapas de enviado/recebido —
+só **3 `contract_sent` na história** (último 07/12) e **20 `contract_received`** (último 24/11). Os zeros são
+verdadeiros, mas não querem dizer nada.
+
+**O furo maior (medido):** o relatório conta **movimentações de etapa**, não contratos. Em `audit_logs` há
+**69 eventos** de `contract_signed` para apenas **47 conversas distintas** — **14 conversas foram movidas para
+"assinado" mais de uma vez** (36 eventos só delas), então 22 eventos são repetição. Card que sai e volta conta de novo.
+
+**Resposta à pergunta dele (clientes com mais de um contrato): sim, importa.** Em `contract_events` com
+`kind='signed'`: 36 registros com quantidade 1, **7 com 2, 2 com 3 e 1 com 4** — 46 registros somando
+**60 contratos**. E **nenhuma conversa tem mais de um registro de assinatura**: o cliente nunca volta a assinar
+depois; a quantidade extra sempre vem num registro só. O `contracts-report.ts` já usa `SUM(e.quantity)` com
+`COALESCE(...,1)`, então essa parte está certa — o erro está na origem dos eventos.
+
+**As três fontes divergem:** 69 eventos de auditoria · 60 contratos por quantidade · **48 conversas hoje na etapa
+`contract_signed`** (2 delas sem registro em `contract_events`, e nenhum registro fora da etapa).
+
+**Critério correto definido:** contar **cada conversa uma vez**, somando `contract_events.quantity`; conversa na
+etapa assinado sem registro conta 1. Dá **62 contratos** no total.
+
+**Dezembro, recalculado:** o critério de hoje mostra **14**; o real é **7 clientes / 12 contratos** — e
+**os 12 são todos do tráfego**, zero do número do escritório. (Correção: o "14 em dezembro" que eu informei antes
+era movimentação de etapa, não contrato.)
+
+**Atribuição por origem confirmada:** `conversation_channels.instance_ref` identifica o número. `env-default`
+(572 conversas) é a instância do tráfego; `4582caa4-…` é o "Numero do escritório- Karrer" (246). Histórico:
+**69 do tráfego contra 1 do escritório** — praticamente todo contrato nasce do tráfego.
+
+**A semana de 14 a 18/12 teve, e nada disso aparece no relatório:** 106 intimações, 395 prazos criados, 139
+vencendo em 7 dias, 35 tarefas criadas / 51 concluídas / 34 em atraso, 9 processos novos, 5 leads perdidos,
+3 gerações de agente (2 contestações, 1 inicial).
+
+**Formato proposto para o WhatsApp:** emoji e negrito nos títulos de seção (fonte normal) e **bloco monoespaçado só
+para os números**, que é o único jeito de alinhar coluna no WhatsApp. Linha sempre abaixo de 32 caracteres (hoje há
+linha de 46, que quebra feio no celular), sem indentação de 3 espaços, e seção sem movimento não aparece.
+
+**CONFIRMADO PELO RESPONSÁVEL (18/12):** "quando mudamos o estado do lead para contrato assinado colocamos a
+quantidade". Logo `contract_events` é a fonte de verdade — e a verificação confirma: os 46 registros estão **todos**
+na etapa `contract_signed` (nenhum fora), o primeiro é de 13/10/2026 e o último de 14/12/2026.
+
+**Fonte definida: `contract_events` onde `kind='signed'`**, usando `created_at` como data e `quantity` como
+contagem. Resolve os três defeitos de uma vez: não repete movimentação de etapa, já traz a quantidade certa e dá data
+confiável por contrato. Conferido: pelos dois critérios dezembro bate igual — **7 clientes / 12 contratos, todos do
+tráfego**.
+
+**Dia a dia de dezembro (fonte certa):** 02/12 1 cliente/1 contrato · 03/12 1/1 · 04/12 1/2 · 09/12 2/5 · 10/12 1/2 ·
+14/12 1/1. **Semana de 14 a 18/12: 1 cliente / 1 contrato** (o relatório mostrou 2 porque contou uma movimentação
+repetida no dia 15).
+
+**As 2 exceções (etapa assinado sem registro de quantidade), para virarem linha de "conferir" e não sumirem:**
+- **HIORAN LINS DE JESUS** (número do escritório) — está na etapa assinado e **não tem nenhum log de auditoria** de
+  mudança para `contract_signed`, então o relatório de hoje **nunca o enxerga**. A etapa foi definida por um caminho
+  que não registra log.
+- **ROBERTO DA SILVA COSTA** (tráfego) — movido em 16/10/2026, depois do recurso de quantidade já existir (13/10),
+  mas sem registro de quantidade.
+
+**Decisão pendente do responsável:** aprovar o critério de contagem, o formato, e se junto os dois relatórios das 8h
+(hoje chegam duas mensagens no mesmo minuto para as mesmas 3 pessoas). **Nenhuma linha de código alterada até a
+aprovação.**
+
 ## 18/12/2026 14h55 — TAREFA DA ASSESSORIA CRIADA na nuvem (trig_01FkW6RBiwRJ36NgbhBunHVP)
 
 O responsável conectou o conector e eu criei a tarefa daqui mesmo, pela ferramenta RemoteTrigger (descoberta desta

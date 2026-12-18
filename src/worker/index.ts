@@ -60,6 +60,7 @@ import { legalReferralHistory, listLegalReferrals, listLegalTeam, resendProtocol
 import { isDailyReportHour, sendDailyWhatsAppReports } from "./daily-report";
 import { isContractsReportHour, sendContractsReports } from "./contracts-report";
 import { isMorningReportHour, resendMorningReport, sendMorningReports } from "./morning-report";
+import { isOwnerReportHour, sendOwnerReport } from "./owner-report";
 import { contractClientReport, contractsReport, updateContractEvent } from "./contracts";
 import { sendStalledReports } from "./stalled-report";
 import { backfillApiHubContactNames, createApiHubInstance, deleteApiHubSecret, disconnectApiHubInstance, getApiHubEvents, getApiHubInstanceStatus, getApiHubQrCode, getApiHubSummary, handleApiHubWebhook, importApiHubChats, importApiHubEnvSecrets, listApiHubInstances, revealApiHubSecret, saveApiHubSecret, updateApiHubInstance } from "./api-hub";
@@ -690,6 +691,10 @@ async function routeApi(request: Request, env: AppEnv, ctx: ExecutionContext): P
     requireAnyPermission(user, ["controladoria", "settings"]);
     return requestDatajudRefresh(request, env, user, ctx);
   }
+  if (method === "POST" && pathname === "/api/reports/owner-panel/send") {
+    requireOwner(user);
+    return json(await sendOwnerReport(env));
+  }
   if (method === "POST" && pathname === "/api/reports/morning/resend") {
     requireSettings(user);
     const body = await readJson<{ missingOnly?: unknown }>(request).catch(() => ({ missingOnly: false }));
@@ -1250,6 +1255,11 @@ export default {
       })());
     }
     // 16h (Manaus): relatório de CONTRATOS para a Dra. Kariny e o Dr. Alysson — independente da sincronização e do relatório das 17h.
+    if (isOwnerReportHour(controller.scheduledTime)) {
+      ctx.waitUntil(sendOwnerReport(env).catch((reason) => {
+        console.error(JSON.stringify({ event: "owner_whatsapp_report.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));
+      }));
+    }
     if (isContractsReportHour(controller.scheduledTime)) {
       ctx.waitUntil(sendContractsReports(env).catch((reason) => {
         console.error(JSON.stringify({ event: "contracts_whatsapp_report.scheduled_failed", reason: reason instanceof Error ? reason.message : "unknown" }));

@@ -128,7 +128,7 @@ const GUIDES: Record<string, ApiHubSecretGuide> = {
   },
   KARINY_WHATSAPP_PHONE: phone("Dra. Kariny", "relatório diário das 17h, relatório de contratos das 16h e resumo semanal de sexta"),
   THIAGO_WHATSAPP_PHONE: phone("Thiago", "relatório diário automático"),
-  ADMIN_WHATSAPP_PHONE: phone("do Administrador", "relatório das 8h (junto com a Dra. Kariny e o Dr. Alysson)"),
+  ADMIN_WHATSAPP_PHONE: phone("do Administrador", "relatório das 8h (junto com a Dra. Kariny e o Dr. Alysson) e o Painel do Responsável das 18h, que vai só para este número"),
   ALYSSON_WHATSAPP_PHONE: phone("Dr. Alysson", "relatório das 17h, de contratos das 16h e alerta imediato de intimação criminal"),
   API_HUB_ENCRYPTION_KEY: {
     link: null, format: "Chave longa e aleatória (mínimo 32 caracteres), definida no ambiente do Worker.",
