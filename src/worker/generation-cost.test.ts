@@ -82,7 +82,8 @@ describe("limite mensal por agente", () => {
     for (const [id, agent] of [["g1", "contestacao"], ["g2", "inicial"], ["g3", "contestacao"]]) sqlite.prepare(`INSERT INTO generation_usage (id, agent, case_id, user_id, source, period) VALUES ('${id}', '${agent}', 'c', 'u', 'monthly', strftime('%Y-%m', 'now', '-4 hours'))`).run();
     await expect(reserveGeneration(env, user, "inicial", "c9")).rejects.toThrow(/limite de 3 gerações do mês/);
     const data = await (await adminOverview(env)).json() as { status: { agents: Array<{ agent: string; limit: number | null; blocked: boolean }> } };
-    expect(data.status.agents).toEqual([{ agent: "inicial", limit: null, used: 1, credit: 0, remaining: null, blocked: false }, { agent: "contestacao", limit: null, used: 2, credit: 0, remaining: null, blocked: false }]);
+    // usedQuota (só o que consumiu vaga da cota) existe ao lado de used (tudo que o agente gerou no mês)
+    expect(data.status.agents).toEqual([{ agent: "inicial", limit: null, used: 1, usedQuota: 1, credit: 0, remaining: null, blocked: false }, { agent: "contestacao", limit: null, used: 2, usedQuota: 2, credit: 0, remaining: null, blocked: false }]);
   });
 });
 

@@ -58,14 +58,20 @@ export async function quotaStatus(env: AppEnv, includePix = true) {
   const monthlyRemaining = Math.max(0, settings.monthlyLimit - usedMonthly);
   const remaining = monthlyRemaining + creditGenerations;
   // Cota incluída por agente (75 iniciais, 50 contestações): é ela que renova todo mês. O crédito não expira.
-  const perAgentRows = await env.DB.prepare("SELECT agent, COUNT(*) AS n FROM generation_usage WHERE period = ?1 AND discounted_at IS NULL GROUP BY agent").bind(period).all<{ agent: string; n: number }>();
-  const usedByAgent = (name: GenerationAgent): number => Number((perAgentRows.results ?? []).find((row) => row.agent === name)?.n ?? 0);
+  // Separado por origem de propósito: a VAGA da cota só é consumida por geração 'monthly'. Contar as pagas com
+  // crédito junto fazia a vaga não voltar quando o administrador descontava uma peça, e fazia subir a cota não
+  // liberar nada (as peças já pagas em crédito comiam as vagas novas).
+  const perAgentRows = await env.DB.prepare("SELECT agent, source, COUNT(*) AS n FROM generation_usage WHERE period = ?1 AND discounted_at IS NULL GROUP BY agent, source").bind(period).all<{ agent: string; source: string; n: number }>();
+  const countBy = (name: GenerationAgent, source?: string): number => (perAgentRows.results ?? [])
+    .filter((row) => row.agent === name && (source === undefined || row.source === source))
+    .reduce((sum, row) => sum + Number(row.n ?? 0), 0);
   const agents = (["inicial", "contestacao"] as const).map((name) => {
     const limit = name === "inicial" ? settings.limitInicial : settings.limitContestacao;
-    const used = usedByAgent(name);
-    const free = limit === null ? null : Math.max(0, limit - used);
+    const used = countBy(name);                    // tudo que o agente gerou no mês: é o que a tela mostra
+    const usedQuota = countBy(name, "monthly");    // só o que consumiu vaga da cota: é o que decide o bloqueio
+    const free = limit === null ? null : Math.max(0, limit - usedQuota);
     // A carteira é a mesma para os dois: acabou a cota deste agente, o crédito comprado continua valendo aqui.
-    return { agent: name, limit, used, credit: creditGenerations, remaining: free === null ? null : free + creditGenerations, blocked: limit !== null && free === 0 && creditGenerations === 0 };
+    return { agent: name, limit, used, usedQuota, credit: creditGenerations, remaining: free === null ? null : free + creditGenerations, blocked: limit !== null && free === 0 && creditGenerations === 0 };
   });
   const order = await openOrder(env);
   return {
@@ -90,7 +96,7 @@ export async function reserveGeneration(env: AppEnv, user: SessionUser, agent: G
   if (status.blocked) throw new HttpError(`${QUOTA_PREFIX} ATINGIDO: o limite de ${status.limit} gerações do mês acabou e não há crédito extra. Peça mais crédito ao administrador para continuar.`, 402);
   const id = crypto.randomUUID();
   // Enquanto houver vaga do mês para este agente, gasta a vaga; só depois a geração passa a consumir a carteira.
-  const freeLeft = own ? (own.limit === null ? status.monthlyRemaining : Math.max(0, own.limit - own.used)) : status.monthlyRemaining;
+  const freeLeft = own ? (own.limit === null ? status.monthlyRemaining : Math.max(0, own.limit - own.usedQuota)) : status.monthlyRemaining;
   const onCredit = freeLeft <= 0;
   // Quanto saiu da carteira fica gravado aqui: devolver a geração (ou tirá-la da conta) devolve exatamente isso.
   await env.DB.prepare("INSERT INTO generation_usage (id, agent, case_id, user_id, source, period, credits_spent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")

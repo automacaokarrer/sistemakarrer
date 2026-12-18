@@ -48,12 +48,18 @@ export async function deleteMyTrigger(env: AppEnv, user: SessionUser): Promise<R
 
 /** Libera o botão quando a execução acabou sem entregar a peça. Não interrompe a sessão no Claude. */
 export async function cancelGeneration(env: AppEnv, user: SessionUser, caseId: string): Promise<Response> {
-  if (!await env.DB.prepare("SELECT 1 FROM contest_cases WHERE id = ?1").bind(caseId).first()) throw new HttpError("Caso não encontrado.", 404);
+  // Lê o estado ANTES de limpar: sem espera em aberto não há geração a devolver. Sem esta guarda, repetir o
+  // cancelamento descontava uma geração ANTIGA a cada clique, devolvendo vaga e crédito de peças já entregues.
+  const before = await env.DB.prepare("SELECT generation_requested_at AS requestedAt FROM contest_cases WHERE id = ?1").bind(caseId).first<{ requestedAt: string | null }>();
+  if (!before) throw new HttpError("Caso não encontrado.", 404);
   await env.DB.prepare("UPDATE contest_cases SET generation_requested_at = NULL, generation_url = NULL, status = CASE WHEN status = 'awaiting_read' THEN 'draft' ELSE status END, updated_at = datetime('now') WHERE id = ?1").bind(caseId).run();
   // A espera foi cancelada sem peça: a vaga do mês volta, porque geração que não entregou não pode contar.
-  await env.DB.prepare(`UPDATE generation_usage SET discounted_at = ?1, discounted_by = ?2, discount_reason = ?3
-    WHERE id = (SELECT id FROM generation_usage WHERE case_id = ?4 AND discounted_at IS NULL ORDER BY created_at DESC LIMIT 1)`)
-    .bind(new Date().toISOString(), user.id, "Espera cancelada sem peça", caseId).run();
+  // Só a geração DESTA espera é devolvida (created_at >= o disparo), nunca uma anterior já entregue.
+  if (before.requestedAt) {
+    await env.DB.prepare(`UPDATE generation_usage SET discounted_at = ?1, discounted_by = ?2, discount_reason = ?3
+      WHERE id = (SELECT id FROM generation_usage WHERE case_id = ?4 AND discounted_at IS NULL AND created_at >= ?5 ORDER BY created_at DESC LIMIT 1)`)
+      .bind(new Date().toISOString(), user.id, "Espera cancelada sem peça", caseId, before.requestedAt).run();
+  }
   await audit(env, user, "contest_case.generate_cancel", "contest_case", caseId, {});
   return json(await getContestationCaseData(env, caseId));
 }

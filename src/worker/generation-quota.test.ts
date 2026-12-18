@@ -184,3 +184,41 @@ describe("carteira de crédito", () => {
     expect((await listPackages(env, false)).some((item) => item.id === "pkg-cr-350")).toBe(true);
   });
 });
+
+/**
+ * Defeitos achados na auditoria de 18/12/2026, todos sobre a VAGA da cota (o lado do dinheiro já estava certo):
+ * a contagem por agente somava cota + crédito, e o cancelamento da espera devolvia geração antiga a cada clique.
+ */
+describe("a vaga da cota", () => {
+  it("descontar uma peça paga pela COTA devolve a vaga, mesmo havendo peças pagas com crédito", async () => {
+    const { sqlite, env, user } = await setup();
+    await saveBilling(body({ monthlyLimit: 125, defaultUnits: 70, limitInicial: 3, limitContestacao: 50 }), env, user);
+    await grantCredit(body({ credits: 70, notes: "carteira" }), env, user);
+    // 3 pela cota (esgota) e 2 pela carteira
+    const ids: string[] = [];
+    for (let n = 0; n < 5; n += 1) ids.push(await reserveGeneration(env, user, "inicial", "c1"));
+    const antes = (await quotaStatus(env)).agents.find((item) => item.agent === "inicial")!;
+    expect(antes).toMatchObject({ limit: 3, used: 5, usedQuota: 3 });
+    expect(sqlite.prepare("SELECT source, COUNT(*) AS n FROM generation_usage GROUP BY source ORDER BY source").all())
+      .toEqual([{ source: "credit", n: 2 }, { source: "monthly", n: 3 }]);
+    // o administrador tira da conta uma peça paga pela COTA
+    await discountGeneration(body({ discount: true, reason: "saiu errada" }), env, user, ids[0]);
+    const depois = (await quotaStatus(env)).agents.find((item) => item.agent === "inicial")!;
+    expect(depois.usedQuota).toBe(2); // a vaga voltou de verdade
+    // e a próxima peça sai pela cota, de graça, em vez de cobrar mais 7 créditos
+    const novaId = await reserveGeneration(env, user, "inicial", "c1");
+    expect(sqlite.prepare("SELECT source FROM generation_usage WHERE id = ?").get(novaId)).toEqual({ source: "monthly" });
+  });
+
+  it("subir a cota do agente libera vaga mesmo com peças já pagas em crédito no mês", async () => {
+    const { sqlite, env, user } = await setup();
+    await saveBilling(body({ monthlyLimit: 125, defaultUnits: 70, limitInicial: 75, limitContestacao: 2 }), env, user);
+    await grantCredit(body({ credits: 70, notes: "carteira" }), env, user);
+    for (let n = 0; n < 5; n += 1) await reserveGeneration(env, user, "contestacao", "c1"); // 2 cota + 3 crédito
+    await saveBilling(body({ monthlyLimit: 125, defaultUnits: 70, limitInicial: 75, limitContestacao: 6 }), env, user);
+    const agente = (await quotaStatus(env)).agents.find((item) => item.agent === "contestacao")!;
+    expect(agente).toMatchObject({ limit: 6, used: 5, usedQuota: 2, blocked: false });
+    const novaId = await reserveGeneration(env, user, "contestacao", "c1");
+    expect(sqlite.prepare("SELECT source FROM generation_usage WHERE id = ?").get(novaId)).toEqual({ source: "monthly" });
+  });
+});

@@ -70,7 +70,8 @@ describe("contestação escrita em partes", () => {
     const answer = await mcpClosePiece(env, user, { caso_id: "c1", modelo_usado: "caminho-das-aguas.md" }) as Record<string, unknown>;
     expect(answer.secoes).toBe(5);
     const saved = await getPiece(env, "c1");
-    expect(saved.sections.map((section) => section.titulo)).toEqual(["1. DA TEMPESTIVIDADE", "2. PROPOSTA DE ACORDO", "4. DAS PRELIMINARES", "5. DO MÉRITO", "6. DA CONCLUSÃO"]);
+    // a numeração é refeita no fechamento: os blocos chegam numerados a partir de 1 por quem os escreveu
+    expect(saved.sections.map((section) => section.titulo)).toEqual(["1. DA TEMPESTIVIDADE", "2. PROPOSTA DE ACORDO", "3. DAS PRELIMINARES", "4. DO MÉRITO", "5. DA CONCLUSÃO"]);
     expect(saved.points).toEqual(["conferir cálculo"]);
     expect(saved.model).toBe("caminho-das-aguas.md");
   });
@@ -81,9 +82,10 @@ describe("contestação escrita em partes", () => {
     await mcpSavePiecePart(env, user, part("abertura", "Versão corrigida"));
     await mcpSavePiecePart(env, user, part("merito", "5. DO MÉRITO"));
     await mcpSavePiecePart(env, user, part("proposta", "2. PROPOSTA"));
+    await mcpSavePiecePart(env, user, part("conclusao", "6. DOS PEDIDOS"));
     await mcpClosePiece(env, user, { caso_id: "c1" });
     const saved = await getPiece(env, "c1");
-    expect(saved.sections.map((section) => section.titulo)).toEqual(["Versão corrigida", "2. PROPOSTA", "5. DO MÉRITO"]);
+    expect(saved.sections.map((section) => section.titulo)).toEqual(["Versão corrigida", "1. PROPOSTA", "2. DO MÉRITO", "3. DOS PEDIDOS"]);
   });
 
   it("recusa parte desconhecida, lacuna por preencher e fechamento sem partes", async () => {
@@ -93,11 +95,44 @@ describe("contestação escrita em partes", () => {
     await expect(mcpClosePiece(env, user, { caso_id: "c1" })).rejects.toThrow(/Nenhuma parte gravada/);
   });
 
-  it("limpa as partes depois de fechar, para a próxima geração começar limpa", async () => {
+  it("guarda as partes depois de fechar: fechar de novo reconstrói a mesma peça, não a destrói", async () => {
     const { sqlite, env, user } = setup();
-    for (const key of ["abertura", "proposta", "merito"]) await mcpSavePiecePart(env, user, part(key, key));
+    for (const key of ["abertura", "merito", "conclusao"]) await mcpSavePiecePart(env, user, part(key, key));
     await mcpClosePiece(env, user, { caso_id: "c1" });
+    const primeira = await getPiece(env, "c1");
+    // as partes continuam lá: apagá-las tornava o fechamento destrutivo
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM contest_piece_parts").get()).toEqual({ n: 3 });
+    // repetir a chamada (a ferramenta se anuncia idempotente) devolve a MESMA peça, em vez de "nenhuma parte gravada"
+    await mcpClosePiece(env, user, { caso_id: "c1" });
+    expect(await getPiece(env, "c1")).toEqual(primeira);
+    // corrigir um bloco e fechar de novo refaz a peça INTEIRA, não só o bloco corrigido
+    await mcpSavePiecePart(env, user, part("merito", "mérito revisado"));
+    await mcpClosePiece(env, user, { caso_id: "c1" });
+    const terceira = await getPiece(env, "c1");
+    expect(terceira.sections).toHaveLength(3);
+    expect(terceira.sections.map((section) => section.titulo)).toContain("mérito revisado");
+  });
+
+  it("recusa fechar sem as partes obrigatórias e diz quais faltam", async () => {
+    const { env, user } = setup();
+    await mcpSavePiecePart(env, user, part("abertura", "1. DA TEMPESTIVIDADE"));
+    await mcpSavePiecePart(env, user, part("proposta", "2. PROPOSTA DE ACORDO"));
+    // sem mérito e sem pedidos não é contestação: antes isso era publicado como "pronta"
+    await expect(mcpClosePiece(env, user, { caso_id: "c1" })).rejects.toThrow(/Faltam partes obrigatórias.*merito.*conclusao/s);
+    await mcpSavePiecePart(env, user, part("merito", "3. DO MÉRITO"));
+    await expect(mcpClosePiece(env, user, { caso_id: "c1" })).rejects.toThrow(/conclusao/);
+    await mcpSavePiecePart(env, user, part("conclusao", "4. DOS PEDIDOS"));
+    await expect(mcpClosePiece(env, user, { caso_id: "c1" })).resolves.toBeTruthy();
+  });
+
+  it("gravar a peça inteira apaga as partes soltas, para um fechamento posterior não sobrescrevê-la", async () => {
+    const { sqlite, env, user } = setup();
+    await mcpSavePiecePart(env, user, part("abertura", "1. DA TEMPESTIVIDADE"));
+    await mcpSavePiecePart(env, user, part("proposta", "2. PROPOSTA DE ACORDO"));
+    await mcpSavePiece(env, user, { caso_id: "c1", secoes: [{ titulo: "1. DA TEMPESTIVIDADE", texto: "a" }, { titulo: "2. DO MÉRITO", texto: "b" }, { titulo: "3. DOS PEDIDOS", texto: "c" }] });
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM contest_piece_parts").get()).toEqual({ n: 0 });
+    await expect(mcpClosePiece(env, user, { caso_id: "c1" })).rejects.toThrow(/Nenhuma parte gravada/);
+    expect((await getPiece(env, "c1")).sections).toHaveLength(3); // a peça inteira continua lá
   });
 });
 
