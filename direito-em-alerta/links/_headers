@@ -1,0 +1,20 @@
+/*
+  Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://crmkarrer.com.br; form-action 'self' https://wa.me; frame-ancestors 'none'; base-uri 'none'
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+*/
+/pagina.css
+  Cache-Control: no-cache, must-revalidate
+/pagina.js
+  Cache-Control: no-cache, must-revalidate
+/comum/config.js
+  Cache-Control: no-cache, must-revalidate
+/comum/tokens.css
+  Cache-Control: no-cache, must-revalidate
+/imagens/*
+  Cache-Control: public, max-age=604800
+/comum/fontes/*
+  Cache-Control: public, max-age=31536000, immutable

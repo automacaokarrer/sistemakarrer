@@ -1,0 +1,833 @@
+/* Direito em Alerta — página de links.
+   Medidas, cores e textos vêm do Figma (15:8 desktop / 15:9 notebook / 15:10 mobile). */
+
+:root {
+  /* Os frames da página de links usam um azul um pouco mais claro que a landing. */
+  --fundo: #071c2b;
+  --fundo-profundo: #05141f;
+}
+
+/* 01 • Cabeçalho ----------------------------------------------------- */
+
+.cabecalho {
+  background: var(--fundo-profundo);
+}
+
+.cabecalho__conteudo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 81px;
+}
+
+.marca {
+  position: relative;
+  flex: 0 0 auto;
+  width: 106px;
+  height: 76px;
+  overflow: hidden;
+}
+
+.marca img {
+  position: absolute;
+  left: -4.32%;
+  top: -25.76%;
+  width: 108.63%;
+  height: 151.52%;
+  max-width: none;
+  object-fit: contain;
+}
+
+.cabecalho__localizacao {
+  text-align: right;
+}
+
+.cabecalho__alcance {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  line-height: 1.5;
+  color: var(--ouro);
+  text-transform: uppercase;
+}
+
+.cabecalho__nome {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #bac7cd;
+}
+
+/* 02 • Hero ---------------------------------------------------------- */
+
+.hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: clamp(520px, 40vw, 580px);
+  padding-block: 116px 54px;
+  background: var(--fundo);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.hero__foto {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: -30px;
+  width: 100%;
+  height: calc(100% + 60px);
+  z-index: -3;
+}
+
+.hero__foto img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 75% 20%;
+}
+
+.hero__lateral,
+.hero__vinheta,
+.hero__topo {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.hero__lateral {
+  background: linear-gradient(
+    90deg,
+    rgba(7, 28, 43, 0.91) 0%,
+    rgba(7, 28, 43, 0.79) 22%,
+    rgba(7, 28, 43, 0.59) 41%,
+    rgba(7, 28, 43, 0.11) 60%,
+    rgba(7, 28, 43, 0.01) 76%,
+    rgba(7, 28, 43, 0.11) 100%
+  );
+}
+
+.hero__vinheta {
+  background: linear-gradient(180deg, rgba(7, 28, 43, 0) 0%, rgba(7, 28, 43, 0) 68%, rgba(7, 28, 43, 0.25) 87%, rgb(7, 28, 43) 100%);
+}
+
+.hero__topo {
+  background: linear-gradient(180deg, rgba(7, 28, 43, 0.46) 0%, rgba(7, 28, 43, 0) 12%, rgba(7, 28, 43, 0) 100%);
+}
+
+.hero__conteudo {
+  width: 100%;
+}
+
+.hero__mensagem {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 650px;
+}
+
+.hero__marca {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  line-height: 1.25;
+  color: var(--ouro);
+  text-transform: uppercase;
+}
+
+.hero__titulo {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--titulo);
+  font-weight: 600;
+}
+
+.hero__titulo-linha1 {
+  font-size: clamp(38px, calc(38px + 32 * var(--fluido)), 70px);
+  line-height: 0.92;
+  color: #f8f2e6;
+}
+
+.hero__titulo-linha2 {
+  font-size: clamp(40px, calc(40px + 36 * var(--fluido)), 76px);
+  font-style: italic;
+  line-height: 0.92;
+  color: var(--ouro-titulo);
+}
+
+.hero__texto {
+  max-width: 550px;
+  margin-top: 10px;
+  font-size: clamp(15px, calc(15px + 2 * var(--fluido)), 17px);
+  line-height: 1.42;
+  color: #f8f2e6;
+}
+
+.hero__atendimento {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 24px;
+}
+
+.hero__cta {
+  width: min(350px, 100%);
+  min-height: 52px;
+  border-radius: 3px;
+  font-size: 12px;
+  letter-spacing: 0.45px;
+}
+
+/* 03 • Escolha seu assunto ------------------------------------------- */
+
+.assuntos {
+  padding-block: 36px 42px;
+  background: var(--fundo);
+}
+
+.assuntos__introducao {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 22px;
+}
+
+.assuntos__sobretitulo,
+.noticias__sobretitulo {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  line-height: 1.5;
+  color: var(--ouro);
+  text-transform: uppercase;
+}
+
+.assuntos__titulo {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: clamp(34px, calc(34px + 17 * var(--fluido)), 51px);
+  line-height: 0.98;
+  color: var(--ouro-titulo);
+}
+
+.assuntos__linha-fina,
+.noticias__linha-fina {
+  font-size: 15px;
+  line-height: 1.47;
+  color: #bac7cd;
+}
+
+.assuntos__grade {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+.assunto {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(214, 175, 106, 0.38);
+  border-radius: 14px;
+  background: var(--superficie);
+  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.19);
+  overflow: hidden;
+}
+
+.assunto__editorial {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  min-height: 190px;
+  padding: 21px 235px 21px 24px;
+  overflow: hidden;
+}
+
+.assunto__foto {
+  display: block;
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 260px;
+  height: 100%;
+}
+
+.assunto__foto img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.assunto__fusao {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 260px;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    rgb(16, 42, 58) 0%,
+    rgba(16, 42, 58, 0.82) 18%,
+    rgba(16, 42, 58, 0.12) 55%,
+    rgba(16, 42, 58, 0) 100%
+  );
+}
+
+.assunto__texto {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.assunto__categoria {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.05px;
+  line-height: 1.27;
+  color: var(--ouro);
+  text-transform: uppercase;
+}
+
+.assunto__titulo {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: clamp(30px, calc(30px + 10 * var(--fluido)), 40px);
+  line-height: 1;
+  color: var(--ouro-titulo);
+}
+
+.assunto__descricao {
+  font-size: 14px;
+  line-height: 1.4;
+  color: #f8f2e6;
+}
+
+.assunto__acao {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 10px 18px;
+  background-image: var(--degrade-ouro);
+  color: #102331;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.25px;
+  text-align: center;
+  text-decoration: none;
+  text-transform: uppercase;
+  transition: filter 0.2s ease;
+}
+
+.assunto__acao:hover {
+  filter: brightness(1.07);
+}
+
+.icone-link {
+  flex: 0 0 auto;
+}
+
+/* 05 • Notícias ------------------------------------------------------- */
+
+.noticias {
+  padding-block: 45px 41px;
+  background: var(--fundo-profundo);
+}
+
+.noticias__cabecalho {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 18px;
+}
+
+.noticias__apresentacao {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.noticias__titulo {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: clamp(32px, calc(32px + 19 * var(--fluido)), 51px);
+  line-height: 1;
+  color: var(--ouro-titulo);
+}
+
+.noticias__controles {
+  display: flex;
+  gap: 12px;
+}
+
+.noticias__seta {
+  width: 42px;
+  height: 42px;
+  border: 1px solid rgba(121, 112, 82, 0.9);
+  border-radius: 3px;
+  background: var(--fundo-profundo);
+  color: var(--ouro-titulo);
+  font-family: var(--corpo);
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.noticias__seta:hover:not([disabled]) {
+  border-color: var(--ouro);
+}
+
+.noticias__seta[disabled] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.noticias__viewport {
+  overflow: hidden;
+}
+
+.noticias__trilha {
+  display: flex;
+  gap: 16px;
+  transition: transform 0.45s ease;
+}
+
+.noticia {
+  flex: 0 0 calc((100% - 32px) / 3);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(73, 96, 104, 0.75);
+  border-radius: 5px;
+  background: var(--superficie);
+  overflow: hidden;
+}
+
+.noticia__foto {
+  position: relative;
+  height: 154px;
+  background: var(--fundo-profundo);
+}
+
+.noticia__foto img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.noticia__texto {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  padding: 19px;
+}
+
+.noticia__categoria {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  line-height: 1.44;
+  color: var(--ouro);
+  text-transform: uppercase;
+}
+
+.noticia__titulo {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: 30px;
+  line-height: 1.03;
+  color: #f8f2e6;
+}
+
+.noticia__fonte {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--texto-suave);
+}
+
+.noticia__ler {
+  margin-top: auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ouro);
+  text-decoration: none;
+}
+
+.noticia__ler:hover {
+  text-decoration: underline;
+}
+
+.noticia--esqueleto .noticia__foto,
+.noticia--esqueleto .noticia__barra {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 25%, rgba(255, 255, 255, 0.09) 37%, rgba(255, 255, 255, 0.04) 63%);
+  background-size: 400% 100%;
+  animation: esqueleto 1.4s ease infinite;
+}
+
+.noticia--esqueleto .noticia__barra {
+  height: 14px;
+  border-radius: 3px;
+}
+
+.noticia--esqueleto .noticia__barra + .noticia__barra {
+  width: 70%;
+}
+
+@keyframes esqueleto {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+.noticias__rodape {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+
+.noticias__indicadores {
+  display: flex;
+  gap: 8px;
+}
+
+.noticias__indicador {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: #60717b;
+  cursor: pointer;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.noticias__indicador[aria-selected="true"] {
+  width: 24px;
+  background: var(--ouro);
+}
+
+.noticias__estado {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--texto-suave);
+}
+
+.noticias__estado button {
+  padding: 8px 14px;
+  border: 1px solid var(--ouro-borda);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ouro-titulo);
+  font-family: var(--corpo);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* 06 • Sobre e dúvidas ------------------------------------------------ */
+
+.sobre {
+  padding-block: 40px;
+  background: var(--fundo);
+}
+
+.sobre__grade {
+  display: grid;
+  grid-template-columns: 520fr 600fr;
+  gap: 32px;
+  align-items: start;
+}
+
+.sobre__cartao {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 29px;
+  border-radius: 5px;
+  background: #eee0c7;
+}
+
+.sobre__sobretitulo {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  line-height: 1.5;
+  color: #785f38;
+  text-transform: uppercase;
+}
+
+.sobre__titulo {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: clamp(34px, calc(34px + 16 * var(--fluido)), 50px);
+  line-height: 0.98;
+  color: #102331;
+}
+
+.sobre__texto {
+  font-size: 14px;
+  line-height: 1.64;
+  color: #102331;
+}
+
+.sobre__instagram {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: min(330px, 100%);
+  min-height: 52px;
+  border: 1px solid #8b7857;
+  border-radius: 3px;
+  background: var(--fundo-profundo);
+  color: var(--ouro-titulo);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.45px;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.sobre__instagram:hover {
+  border-color: var(--ouro);
+}
+
+.duvidas {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.duvidas__titulo {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: clamp(32px, calc(32px + 14 * var(--fluido)), 46px);
+  line-height: 1;
+  color: var(--ouro-titulo);
+}
+
+.duvida {
+  padding: 14px 18px;
+  border: 1px solid rgba(214, 175, 106, 0.25);
+  border-radius: 9px;
+  background: var(--superficie);
+}
+
+.duvida summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ouro-titulo);
+  cursor: pointer;
+  list-style: none;
+}
+
+.duvida summary::-webkit-details-marker {
+  display: none;
+}
+
+.duvida summary::after {
+  content: "+";
+  flex: 0 0 auto;
+  font-size: 18px;
+  font-weight: 400;
+  color: var(--ouro);
+}
+
+.duvida[open] summary::after {
+  content: "−";
+}
+
+.duvida p {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #f8f2e6;
+}
+
+/* 07 • Rodapé --------------------------------------------------------- */
+
+.rodape {
+  padding-block: 24px 26px;
+  background: var(--fundo-profundo);
+}
+
+.rodape__conteudo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+}
+
+.marca--rodape {
+  width: 104px;
+  height: 76px;
+}
+
+.marca--rodape img {
+  left: -5.36%;
+  width: 110.72%;
+}
+
+.rodape__texto {
+  flex: 1 1 auto;
+}
+
+.rodape__nome {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  line-height: 1.36;
+  color: var(--ouro);
+  text-transform: uppercase;
+}
+
+.rodape__descricao {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #bac7cd;
+}
+
+.rodape__aviso {
+  margin-top: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ouro-titulo);
+}
+
+.rodape__cta {
+  flex: 0 0 auto;
+  width: min(328px, 100%);
+  min-height: 52px;
+  border-radius: 3px;
+  font-size: 12px;
+  letter-spacing: 0.45px;
+}
+
+.acabamento {
+  height: 4px;
+  background-image: var(--degrade-ouro);
+}
+
+/* Respostas por largura ----------------------------------------------- */
+
+@media (max-width: 1200px) {
+  .noticia {
+    flex-basis: calc((100% - 16px) / 2);
+  }
+}
+
+@media (max-width: 1000px) {
+  .assuntos__grade {
+    grid-template-columns: 1fr;
+  }
+
+  .sobre__grade {
+    grid-template-columns: 1fr;
+  }
+
+  .rodape__conteudo {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 760px) {
+  /* No celular o Figma (15:10) mostra a profissional inteira, rosto e dedo
+     preservados, com o texto embaixo e centralizado. */
+  .hero {
+    align-items: flex-end;
+    min-height: 660px;
+    padding-block: 360px 32px;
+    text-align: center;
+  }
+
+  .hero__foto img {
+    object-position: 80% 50%;
+  }
+
+  .hero__mensagem {
+    max-width: none;
+    align-items: center;
+  }
+
+  .hero__texto {
+    margin-inline: auto;
+  }
+
+  .hero__atendimento {
+    align-items: center;
+    margin-top: 18px;
+  }
+
+  .hero__cta {
+    width: 100%;
+  }
+
+  .hero__lateral {
+    background: linear-gradient(
+      180deg,
+      rgba(7, 28, 43, 0.12) 0%,
+      rgba(7, 28, 43, 0.12) 38%,
+      rgba(7, 28, 43, 0.72) 54%,
+      rgb(7, 28, 43) 68%
+    );
+  }
+
+  /* A foto continua à direita do card, como no Figma — não vira faixa em cima. */
+  .assunto__editorial {
+    padding: 18px 46% 18px 18px;
+    min-height: 168px;
+  }
+
+  .assunto__foto,
+  .assunto__fusao {
+    width: 44%;
+  }
+
+  .noticia {
+    flex-basis: 84%;
+  }
+
+  .noticias__cabecalho {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .rodape__conteudo {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+  }
+
+  .rodape__cta {
+    width: 100%;
+  }
+}
+
+/* Notícia sem imagem própria: entra a arte da marca, nunca foto de terceiro. */
+.noticia__foto--marca {
+  object-fit: contain;
+  padding: 28px;
+  opacity: 0.5;
+}

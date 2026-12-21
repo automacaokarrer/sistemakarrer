@@ -1,3 +1,167 @@
+## 21/12/2026 — AS DUAS PÁGINAS CONSTRUÍDAS (local; nada publicado, nada remoto alterado)
+
+**Autorização dele:** "faz logo a página". Instrução de funcionamento dada por ele: **todo botão de contato vai para o
+WhatsApp do CRM**, com uma tabela no servidor para capturar o lead da página e **identificar que a mensagem veio da
+página de vendas**, e os documentos que a pessoa enviar devem **aparecer no chat do CRM**. Notícias: **puxadas da web
+automaticamente, relevantes, principalmente de Manaus**, passando em slide.
+
+**ENDEREÇOS FECHADOS:** `consumidor.crmkarrer.com.br` (landing) e `links.crmkarrer.com.br` (links).
+
+**O QUE FOI CRIADO (só arquivo local, nada no ar):** pasta `direito-em-alerta/` com `consumidor/`, `links/`,
+`comum/` (tokens, fontes, logo, `config.js`) e `originais/` (PNG do Figma, não publicado), mais
+`scripts/paginas-build.mjs`, que copia `comum/` para dentro de cada página e monta `dist-paginas/` (no `.gitignore`).
+Fontes **Cormorant Garamond e Montserrat baixadas e servidas localmente** (548 kB, latin + latin-ext) porque o CSP
+`script-src/style-src 'self'` não aceita Google Fonts nem nada inline. Fotos em WebP com `srcset`.
+
+**NÚMEROS DO WHATSAPP (conferidos no D1 remoto, só leitura):** instância principal (tráfego) `env-default`, telefone
+**559284036203**, conectada — é a usada em todos os botões. A outra, "Numero do escritório- Karrer",
+**559292234973**. O número fica **só** em `comum/config.js`, junto das mensagens que identificam a origem.
+
+**COMO A ORIGEM É IDENTIFICADA HOJE (sem backend):** cada botão abre o `wa.me` com um texto fixo por tema
+("Vim pela página do seguro prestamista…", "…tarifas bancárias", "…hidrômetro", "…apagão"). O formulário, sem
+`ENDPOINT_LEAD`, valida tudo e **leva a pessoa ao WhatsApp com os dados já escritos** em vez de fingir que gravou.
+
+**FIDELIDADE AO FIGMA — o que estava errado e foi corrigido (quatro defeitos reais, achados no navegador):**
+(1) `<picture>` é inline: `width/height` não valiam e a foto saía com 36% da largura ou estourando a seção;
+(2) `.inss__etapa p` (0,1,1) vencia `.inss__numero` (0,1,0) e o número do passo do INSS virava texto de 14px;
+(3) `[hidden]` perdia para `display:flex` do componente e o campo "Qual é o tipo?" aparecia sempre;
+(4) `--respiro-lateral: clamp(20px,5vw,144px)` dava 72px no 1440 em vez de 144 — agora é
+`max(20px, min(144px, (100vw - 1152px)/2))`, com um degrau de `clamp(20px,6.25vw,48px)` abaixo de 1152.
+**Tipografia:** trocado `vw` puro por uma régua única `--fluido: calc((100vw - 390px) / 1050)`, porque o `vw`
+subdimensionava os títulos no tablet (hero saía 38px onde o Figma mostra 56px). Medidas conferidas contra o Figma:
+cabeçalho 1152×94, título do editorial em 778/518/132, foto 864×510, formulário 630, orientação 470, foto da
+conversão 792. **Altura final: 4869 contra 4850 do Figma (0,4%).**
+
+**VERIFICADO NO NAVEGADOR DE VERDADE (Playwright, 1440/1280/768/390):** sem overflow horizontal, sem erro de console
+ou de rede; CTA do hero rola até o formulário; envio vazio mostra 6 erros; telefone sem DDD é barrado; telefone válido
+abre o WhatsApp com nome, cidade, banco e tipo; campo "Outro" aparece ao escolher Outro; FAQ abre e fecha pelo teclado;
+toda imagem com `alt`, todo campo com rótulo, um só `<h1>`. Na página de links: carrossel **escondido** por não haver
+fonte de notícias e botão do Instagram **escondido** por não haver perfil — nada falso no ar.
+
+**O QUE AINDA FALTA (e é dele):** perfil do **Instagram e do Facebook**; e a decisão sobre as três páginas que não
+existem (tarifas, hidrômetro, apagão) — hoje esses cards abrem o WhatsApp com a mensagem do tema.
+
+**PRÓXIMAS FASES, NÃO INICIADAS (dependem de aprovação dele):** (2) criar os dois projetos Pages e os dois CNAMEs
+proxied; (3) no Worker: rota pública do formulário no molde de `/api/accessory/intake*` (`src/worker/index.ts:137`),
+tabela nova para o lead da página com origem, anexo em armazenamento privado **entrando como mensagem no chat do CRM**,
+e o endpoint `/api/noticias` com cache. Enquanto a fase 3 não existe, `ENDPOINT_LEAD` e `ENDPOINT_NOTICIAS` ficam
+vazios no `config.js` e a página se comporta como descrito acima.
+
+## 21/12/2026 — DECISÕES DELE SOBRE AS DUAS PÁGINAS (ainda sem nenhuma alteração feita)
+
+**Endereços, decididos e fechados (responde (a) e (d)):** `consumidor.crmkarrer.com.br` para a **landing de venda
+casada** e `links.crmkarrer.com.br` para a **página de links**. Palavras dele: "a gente não vai criar domínio novo
+(...) vai ter que ser esse aí mesmo por enquanto (...) depois eu vejo o que eu vou fazer". Ou seja: **não insistir em
+domínio próprio** da marca "Direito em Alerta" — a troca fica para quando ele decidir, e não custa nada depois porque
+o projeto Pages não muda quando o CNAME muda.
+
+**Escopo:** as **duas páginas de uma vez**, não uma de cada vez.
+
+**Formulário (responde (c)):** **grava lead no CRM com origem `venda_casada` E dispara WhatsApp**, como o handoff do
+Figma pede — rota pública nova no Worker (molde: `/api/accessory/intake*`, `src/worker/index.ts:137`), anexo em
+armazenamento privado, limite por IP, idempotência.
+
+**Notícias:** ele quer que sejam **puxadas da web automaticamente** (não cadastro manual, não ocultar o carrossel).
+Consequência técnica: endpoint server-side com cache + sanitização, título/categoria/fonte/data e link para a origem;
+**imagem de terceiro não se copia** (o próprio Figma proíbe) — usar imagem da marca como fallback.
+
+## 21/12/2026 — FIGMA RECEBIDO: "DIREITO EM ALERTA" (somente leitura; nada criado ainda)
+
+**O que ele mandou:** o link do Figma `Pgina-de-venda-casada`, nó `28:7` — que não é um layout, e sim uma **prancha
+de handoff escrita por ele para mim** ("DIREITO EM ALERTA / HANDOFF CLAUDE", 4 quadros: arquitetura e identidade,
+landing de venda casada, página de links, entrega e publicação). Ela aponta os layouts reais do mesmo arquivo:
+**venda casada** desktop 1440 `3:2`, tablet 768 `3:3`, mobile 390 `3:4`; **links** desktop 1440 `15:8`,
+notebook 1280 `15:9`, mobile 390 `15:10`. Sessão do MCP do Figma criada; só leitura, nada escrito no Figma.
+
+**A MARCA NÃO É KARRER:** as duas páginas são de **"Direito em Alerta" — "atendimento em todo o Brasil"**, sem nenhuma
+menção a Karrer & Silva. Paleta: fundo `#071C2B`, superfície `#102A3A`, ouro `#D6AF6A`, título claro `#F2DCA6`, texto
+`#F8F2E6`, CTA em gradiente `#F3DFAC → #DAB372 → #AD8046` com texto `#102331`. Tipografia: Cormorant Garamond SemiBold
+(títulos, itálico editorial) + Montserrat (corpo e CTA). Aviso fixo em todas as telas: **"NÃO FAZEMOS EMPRÉSTIMOS"**.
+Isso reabre a decisão (d) de 21/12: `crmkarrer.com.br` tem "crm" e "karrer" na URL e **não combina com a marca**.
+
+**LANDING DE VENDA CASADA (1440 × 4850 no Figma):** header com âncoras + CTA "Solicitar análise"; hero cinematográfico
+(casal de aposentados, foto full bleed integrada ao fundo) com "Seu empréstimo veio com seguro prestamista?";
+faixa dourada com 3 sinais (seguro não solicitado / crédito condicionado / cobrança no contrato); seção "Você tem o
+direito de escolher"; bloco dourado "Venda casada é prática abusiva" (CDC art. 39, I e STJ Tema 972); 3 etapas;
+**guia Meu INSS em 4 passos** (link oficial `meu.inss.gov.br`, sem autenticar, sem pedir senha gov.br) antes do
+formulário; formulário "Solicite uma análise" (nome, WhatsApp com DDD, cidade, banco/financeira, tipo de empréstimo,
+anexo opcional PDF/JPG/PNG, autorização **não** pré-marcada); FAQ com 5 perguntas; rodapé.
+
+**PÁGINA DE LINKS (1440 × 3216):** hero com advogada apontando para a câmera + CTA "Falar no WhatsApp"; 4 cards 2×2
+(seguro prestamista → a landing; tarifas bancárias; cobrança de hidrômetro; apagão de energia); o mesmo guia Meu INSS;
+**carrossel "Notícias do consumidor"** alimentado por feed/API server-side (`/api/noticias` sugerido, com cache,
+3 cards no desktop, 1 + prévia no mobile, autoplay 5s, respeitar prefers-reduced-motion); bloco institucional com
+Instagram; FAQ; rodapé.
+
+**O QUE O HANDOFF EXIGE E O PLANO ESTÁTICO DE 21/12 NÃO COBRE:** ele pede **servidor** — formulário com POST em
+endpoint próprio (nunca segredo no browser), honeypot/rate-limit/idempotência, anexo em armazenamento privado, lead
+gravado no CRM com origem `venda_casada`, encaminhamento ao atendimento WhatsApp e mensagem de boas-vindas por
+integração autorizada, mais o endpoint de notícias. **Cloudflare Pages puro não faz isso.** Precedente que resolve:
+as rotas públicas `/api/accessory/intake*` já existem no Worker (`src/worker/index.ts:137-145`), rodam **antes da
+autenticação** e com `consumeHit` de limite por IP — é exatamente o molde para uma rota pública nova da landing.
+
+**DEPENDÊNCIAS QUE SÓ ELE TEM (o próprio Figma lista em "Dependências a confirmar", quadro `28:81`):** número e link
+oficial do WhatsApp; perfil do Instagram; **as URLs de tarifas bancárias, hidrômetro e apagão — essas três páginas não
+existem** (só o card de seguro prestamista tem destino, que é a landing desta entrega); política de privacidade;
+e **fonte de notícias licenciada** para o carrossel. O próprio handoff proíbe inventar link, notícia ou integração.
+
+**ESTADO:** nenhuma pasta, projeto Pages, DNS, rota ou arquivo criado nesta etapa. A investigação de infraestrutura de
+21/12 (logo abaixo) continua válida e não foi refeita. Aguardando as decisões (a) subdomínio/domínio da página de
+links, (c) lead entra no CRM ou só WhatsApp, (d) domínio público — agora com o agravante da marca "Direito em Alerta" —
+e a lista de destinos reais.
+
+## 21/12/2026 — RELATÓRIO DE AQUISIÇÃO E ATENDIMENTO EM PDF (somente leitura do D1 de produção)
+
+**Pedido do responsável:** relatório completo dos 3 meses desde o início do sistema (tempo de atendimento, quem
+atendeu, contratos do tráfego, quem falta informar contrato, quantos protocolados, quantos faltam, tarefas pendentes em
+seção separada e o tempo entre a pergunta do cliente e o retorno do escritório), em **PDF salvo na pasta**, para
+apresentar a um cliente no mesmo dia. Ele avisou que vai **tirar o arquivo da pasta e depois mandar apagar**.
+
+**Entregue:** `output/Relatorio-Karrer-Aquisicao-e-Atendimento.pdf`, 11 páginas, A4, identidade visual do escritório
+(marrom `#302b27` + dourado `#d4a537`, os mesmos tokens de `accessory-pages/styles.css`). Pasta aberta no Explorer com
+o arquivo selecionado. **Nenhum dado foi alterado**: só `SELECT` no D1 remoto.
+
+**COMO FOI FEITO (serve de receita para o próximo relatório):** os scripts ficaram em `tmp/relatorio/`
+(ignorado pelo git): `sql.mjs` roda cada consulta no D1 remoto e salva JSON, `tempo2.mjs` calcula os tempos,
+`gerar.mjs` monta o HTML e `pdf.mjs` imprime com o Chromium do Playwright. **Duas armadilhas do ambiente, resolvidas:**
+(1) `npx.cmd wrangler d1 execute --command "..."` quebra no Git Bash quando o SQL tem parêntese — a saída é
+`'C:\Program' não é reconhecido`; a solução é chamar `node node_modules/wrangler/bin/wrangler.js` direto, sem o `.cmd`.
+(2) `--file` com `--json` devolve **só o resumo**, nunca as linhas: tem que ser `--command`, uma consulta por chamada.
+(3) Emoji literal dentro do SQL também quebra na linha de comando do Windows — usar `LIKE '%trecho sem emoji%'`.
+
+**NÚMEROS APURADOS (12/09 a 21/12/2026, base real):** 828 atendimentos / 823 pessoas (5 têm cadastro nos dois números);
+leads por mês 166 / 185 / 372 / 105; tráfego 577 (70%) contra 251 do escritório. **Contratos: 60 confirmados em 46
+clientes, mínimo 61**, sendo 41 em outubro, 7 em novembro e 12 em dezembro, **100% pelo número do tráfego**.
+**Protocolo: 44 ações protocoladas em 37 clientes, 5 aguardando, 5 que assinaram e nunca foram encaminhados.**
+Tarefas: 231 abertas, 31 vencidas, 283 concluídas de 524. Média da assinatura ao protocolo: 30 dias (base 43).
+
+**A DESCOBERTA QUE MUDOU O RELATÓRIO — o tempo de resposta depende de como se conta, e a diferença é enorme:**
+- **Qualquer saída conta como resposta:** mediana **5 min** — mas **217 dessas "primeiras respostas" são automáticas**
+  (Luna fora do horário, boas-vindas do WhatsApp Business, "agradece seu contato"). É um número bonito e falso.
+- **Só mensagem enviada pelo CRM (`sender_user_id` não nulo):** mediana **15 min** — mas ignora o que a equipe responde
+  direto do celular, que entra como saída **sem usuário** (2.784 mensagens desde 18/10, misturadas com as automáticas:
+  tem "Bom dia", "Ok" e áudio sem texto junto dos avisos do sistema).
+- **CRITÉRIO ADOTADO — descontando só as 3 automáticas, por texto:** mediana **14 min**, média 2h35, p90 3h10,
+  base 729, **16 atendimentos nunca respondidos**. É o único que responde a pergunta dele ("entre a pergunta do cliente
+  e o retorno do escritório") sem contar robô como atendimento.
+**LIÇÃO: `sender_user_id IS NULL` NÃO é sinônimo de "automático" neste banco.** Quem for medir atendimento de novo tem
+que separar por texto da mensagem, não por autor.
+
+**RESSALVAS REGISTRADAS DENTRO DO PRÓPRIO PDF (ele vai apresentar a cliente, então nada maquiado):** a janela 9h–17h
+faz 90 atendimentos marcarem zero minuto (a decisão 9h–17h x 8h–18h dele continua aberta); a média é puxada por 54
+casos acima de 4h; um encaminhamento tem protocolo anterior ao encaminhamento (resíduo do backfill) e foi excluído da
+média; o número do escritório só passou a ser acompanhado em novembro; e a tarefa com 334 dias de atraso é erro de
+digitação de ano, não tarefa parada.
+
+**ACHADO OPERACIONAL NOVO (ponto cego):** **5 clientes assinaram contrato e nunca foram encaminhados ao Jurídico** —
+DAVI JOSE DA SILVA GOMES, NILDO DANTAS FERREIRA, PAULO RICARDO LOPES DE OLIVEIRA, ROBERTO CESAR PEREIRA SILVA e
+ROBERTO DA SILVA COSTA. Não aparecem como atraso em painel nenhum justamente porque nunca entraram na fila.
+Continua valendo também: **ROBERTO DA SILVA COSTA** sem quantidade de contrato (pendência de 18/12, não resolvida) e
+**HIORAN** com cadastro duplicado nos dois números.
+
+**O PDF NÃO DEVE SER COMMITADO:** está em `output/`, que não está no `.gitignore`, e contém nome de cliente.
+Ele pediu para apagar depois que tirar o arquivo da pasta.
+
 ## 21/12/2026 — INVESTIGAÇÃO (somente leitura): onde colocar a página de links e a página de vendas de consumidor
 
 **Pedido do responsável:** criar uma página de links (link-in-bio) e uma página de vendas de direito do consumidor,

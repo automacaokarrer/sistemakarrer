@@ -1,0 +1,324 @@
+/* Direito em Alerta — identidade visual oficial (fonte: Figma, frame 28:18)
+   Este arquivo é compartilhado pelas duas páginas. Editar só aqui. */
+
+@import url("fontes/fontes.css");
+
+:root {
+  /* Fundos */
+  --fundo: #061721;
+  --fundo-profundo: #04121b;
+  --superficie: #102a3a;
+  --superficie-forma: #102735;
+  --superficie-inss: #091f2d;
+
+  /* Ouro */
+  --ouro: #d5ad68;
+  --ouro-claro: #f3dda8;
+  --ouro-titulo: #f2dca6;
+  --ouro-borda: rgba(214, 175, 106, 0.36);
+  --degrade-ouro: linear-gradient(90deg, #f1da9d 0%, #d9b36f 37%, #c29653 78%, #d9b36f 100%);
+
+  /* Texto */
+  --texto: #f7f2e7;
+  --texto-suave: #bbc5c5;
+  --texto-apoio: #c1cdd1;
+  --texto-placeholder: #9ba9ae;
+  --sobre-ouro: #091c28;
+
+  /* Tipografia */
+  --titulo: "Cormorant Garamond", "Times New Roman", serif;
+  --corpo: "Montserrat", "Segoe UI", system-ui, sans-serif;
+
+  /* Medidas */
+  --largura-conteudo: 1152px;
+  /* Vai de 0px (tela de 390) a 1050px (tela de 1440). Serve de regua para
+     os titulos crescerem exatamente entre o que o Figma mostra num e noutro. */
+  --fluido: calc((100vw - 390px) / 1050);
+  /* Centraliza o conteudo de 1152px com 144px de folga no 1440, como no Figma,
+     e nunca menos de 20px de respiro nas telas pequenas. */
+  --respiro-lateral: max(20px, min(144px, (100vw - 1152px) / 2));
+}
+
+@media (max-width: 1151px) {
+  :root {
+    /* 48px no tablet de 768 e 20px no celular, como nos frames 3:3 e 3:4. */
+    --respiro-lateral: clamp(20px, 6.25vw, 48px);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 110px;
+}
+
+body {
+  margin: 0;
+  background: var(--fundo);
+  color: var(--texto);
+  font-family: var(--corpo);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+a {
+  color: inherit;
+}
+
+h1,
+h2,
+h3,
+p,
+figure,
+ul {
+  margin: 0;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ouro-claro);
+  outline-offset: 3px;
+}
+
+/* Blocos de uso comum ------------------------------------------------ */
+
+.conteudo {
+  width: 100%;
+  max-width: var(--largura-conteudo);
+  margin-inline: auto;
+}
+
+.secao {
+  padding-inline: var(--respiro-lateral);
+}
+
+.sobretitulo {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1.7px;
+  line-height: 1.45;
+  color: var(--ouro);
+  text-transform: uppercase;
+}
+
+.titulo-editorial {
+  font-family: var(--titulo);
+  font-weight: 600;
+  color: var(--ouro-claro);
+  line-height: 1.02;
+}
+
+.botao-ouro {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 14px 26px;
+  border: 0;
+  border-radius: 2px;
+  background-image: var(--degrade-ouro);
+  color: var(--sobre-ouro);
+  font-family: var(--corpo);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: filter 0.2s ease, transform 0.2s ease;
+}
+
+.botao-ouro:hover {
+  filter: brightness(1.07);
+}
+
+.botao-ouro:active {
+  transform: translateY(1px);
+}
+
+.botao-ouro[disabled] {
+  cursor: progress;
+  filter: grayscale(0.35) brightness(0.9);
+}
+
+.aviso-credito {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--ouro-claro);
+  text-transform: uppercase;
+}
+
+.so-leitor-de-tela {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Guia Meu INSS — componente compartilhado (Figma 32:85) -------------- */
+
+.inss {
+  background: var(--superficie-inss);
+  padding-block: clamp(40px, 5vw, 48px);
+}
+
+.inss__bloco {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.inss__titulo {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: clamp(30px, calc(30px + 18 * var(--fluido)), 48px);
+  line-height: 1.05;
+  color: var(--ouro-titulo);
+}
+
+.inss__chamada {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--ouro);
+  text-transform: uppercase;
+}
+
+.inss__linha-fina {
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--texto-apoio);
+}
+
+.inss__etapas {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.inss__etapa {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 18px;
+  border: 1px solid var(--ouro-borda);
+  border-radius: 9px;
+  background: var(--superficie);
+}
+
+.inss__etapa .inss__numero {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: 42px;
+  line-height: 1;
+  color: var(--ouro);
+}
+
+.inss__etapa h3 {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ouro-titulo);
+}
+
+.inss__etapa p {
+  font-size: 14px;
+  line-height: 1.45;
+  color: #f8f2e6;
+}
+
+.inss__atencao {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 19px;
+  border-radius: 8px;
+  background: var(--ouro-titulo);
+  color: #102331;
+}
+
+.inss__atencao strong {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.inss__atencao p {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.inss__botao {
+  width: min(325px, 100%);
+  border-radius: 7px;
+}
+
+.inss__fonte {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--texto-apoio);
+}
+
+@media (max-width: 1000px) {
+  .inss__etapas {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .inss__etapas {
+    grid-template-columns: 1fr;
+  }
+
+  .inss__etapa {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 14px;
+    row-gap: 4px;
+  }
+
+  .inss__etapa .inss__numero {
+    grid-row: span 2;
+    align-self: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
