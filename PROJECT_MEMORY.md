@@ -1,3 +1,84 @@
+## 21/12/2026 — INVESTIGAÇÃO (somente leitura): onde colocar a página de links e a página de vendas de consumidor
+
+**Pedido do responsável:** criar uma página de links (link-in-bio) e uma página de vendas de direito do consumidor,
+cada uma com layout a ser montado por ele no Figma, em subdomínio próprio (`consumidor.<domínio>` citado
+explicitamente), "sem fazer bagunça dentro do CRM". Hipótese dele: um repositório novo no GitHub e um Pages novo na
+Cloudflare para cada uma. **Nada foi alterado nesta etapa** — nenhum arquivo, DNS, projeto Pages, repositório ou dado.
+
+**EVIDÊNCIAS LEVANTADAS (todas conferidas agora):**
+1. **O CRM não ocupa subdomínio nenhum.** `wrangler.jsonc` declara só `crmkarrer.com.br` como `custom_domain`; a API
+   da Cloudflare devolve **zero worker routes na zona** e **um único worker na conta** (`karrer-atendimento`). Logo,
+   qualquer `algo.crmkarrer.com.br` está livre e não passa pelo Worker.
+2. **Já existe precedente funcionando:** a pasta `accessory-pages/` (site estático, versionada no mesmo repositório)
+   é publicada no projeto Pages `karrer-assessoria` e atende `assessoria.crmkarrer.com.br` via **CNAME proxied** para
+   `karrer-assessoria.pages.dev`. Comando usado: `wrangler pages deploy accessory-pages --project-name karrer-assessoria`.
+   `npm run build` (Vite) **não enxerga essa pasta** — o build do CRM e o deploy do Pages são caminhos independentes.
+3. **Zona e DNS:** uma única zona, `crmkarrer.com.br`, ativa. Registros atuais: `assessoria` (CNAME → Pages, proxied),
+   `rsend`/`send` (Resend), MX nulo, SPF/DMARC/DKIM e o AAAA `100::` proxied do apex (Worker).
+4. **Token da Cloudflare: ativo e suficiente.** `wrangler whoami` autentica na conta `d0f5834f…`; o token lista zonas,
+   DNS, Pages e workers, e foi ele que criou o projeto `karrer-assessoria` e o CNAME da assessoria em 7/11. Ou seja,
+   **criar os dois projetos Pages e os dois CNAMEs é possível por aqui**, com aprovação.
+5. **GitHub: criar repositório novo NÃO dá por aqui.** O `GITHUB_TOKEN` do `.env` está **morto** (`GET /user` → 401,
+   confirmado hoje). O token válido fica no API Hub e é **fine-grained com acesso só a `automacaokarrer/sistemakarrer`**
+   (prefixo `github_pat_`), que não cria repositório novo. Além disso `SYSTEM_REPOSITORY` está **fixo no código**
+   (`src/worker/api-hub-github.ts:6`) e `npm run push:github` empurra só para esse repositório. Criar repositório novo
+   depende de ação dele no GitHub (ou de um token novo cadastrado via UI do API Hub).
+
+**ARMADILHA JÁ MAPEADA para a página de vendas:** o `_headers` da assessoria usa CSP estrito com `script-src 'self'`.
+Pixel do Meta, Google Ads/GA4 ou qualquer script de terceiro **são bloqueados** por esse CSP — a página de vendas
+precisa de `_headers` próprio e mais permissivo, nunca reaproveitar o da assessoria. (Em 7/11 esse mesmo CSP já tinha
+derrubado o CSS/JS inline da assessoria; foi resolvido movendo tudo para arquivo externo.)
+
+**PLANO APRESENTADO (aguardando decisão dele):** recomendação de repetir o modelo da assessoria — duas pastas novas no
+mesmo repositório (`links-page/` e `consumidor-page/`), dois projetos Pages novos (`karrer-links`, `karrer-consumidor`)
+e dois CNAMEs proxied, porque o isolamento vem do projeto Pages, não do repositório, e porque repositório separado pode
+ser feito depois sem mexer na Cloudflare. Decisões pendentes dele: (a) nome do subdomínio da página de links;
+(b) repositório separado agora ou depois; (c) se a página de vendas captura lead para dentro do CRM ou só manda para o
+WhatsApp; (d) se o domínio público será mesmo `crmkarrer.com.br` (tem "crm" na URL, visível para o cliente final).
+
+**SITUAÇÃO AO ENCERRAR ESTA ETAPA (decisão dele em 21/12):** "deixa tudo isso aí salvo na memória. Eu vou construir
+primeiras páginas no Figma. E aí depois a gente vem, já quando eu tiver com as páginas prontas, eu vou te decidir o que
+a gente vai fazer." Portanto: **NADA FOI CRIADO** — nenhum projeto Pages, nenhum CNAME, nenhuma pasta, nenhum
+repositório, nenhum arquivo de página. As quatro decisões (a)–(d) continuam **abertas** e são dele. O trabalho está
+parado por escolha dele, esperando os layouts do Figma, **não por bloqueio técnico**.
+
+**AO RETOMAR (quando ele disser que os layouts do Figma estão prontos), não repetir a investigação — ela está acima e
+continua válida. Começar perguntando as decisões (a)–(d) e, com a resposta, seguir as fases:**
+1. Criar os projetos Pages (`wrangler pages project create`) e os CNAMEs proxied; conferir HTTP 200 nos dois endereços
+   antes de ter conteúdo. Só com aprovação explícita dele, por ser alteração remota.
+2. Converter o Figma em HTML/CSS/JS estático nas pastas novas, no padrão de `accessory-pages/` (CSS e JS em arquivo
+   externo, nunca inline, por causa do CSP; assets versionados por `?v=` por causa do cache de 4 h do edge).
+3. `_headers` **próprio** para a página de vendas, liberando o que o pixel exigir — o CSP da assessoria
+   (`script-src 'self'`) bloqueia pixel do Meta, Google Ads e GA4 em silêncio.
+4. Publicar e **conferir no navegador real**, não só por `curl`.
+
+**LEMBRETE PARA NÃO ERRAR DE NOVO:** criar repositório novo no GitHub **não é possível com o token atual** (fine-grained
+preso a `automacaokarrer/sistemakarrer`, e o do `.env` está morto com 401). Se ele escolher repositório separado,
+a criação é ação dele no GitHub, ou token novo cadastrado **pela UI do API Hub** (o classifier bloqueia
+`wrangler secret put`). O Pages e o DNS, esses sim, dá para fazer daqui com o token da Cloudflare.
+
+**DECISÃO DELE EM 21/12 SOBRE A ORDEM E SOBRE O REPOSITÓRIO (responde o item (b); os itens (a), (c) e (d) seguem
+abertos):** "a gente constrói a primeira página lá na Code Page, sobe tudo, faz os domínios tudo certinho. E aí depois
+a gente verifica para criar o repositório." A ordem é essa e **não se inverte**: Cloudflare Pages primeiro, domínio
+funcionando, página no ar; repositório separado **depois**, como etapa própria. Vale porque o projeto Pages não muda
+quando a origem do deploy muda — separar depois não custa nada e não mexe na Cloudflare.
+
+**REGRA QUE ELE QUER DEIXAR VALENDO PARA TODA PÁGINA PÚBLICA (as duas de agora e as futuras):** um **repositório só
+das páginas**, com um **token próprio só dele**, cadastrado como **card novo na UI do API Hub** — "um novo token que vai
+fazer só para essas páginas, vai subir para o repositório só dessas páginas (...) fica separado e fica melhor e não vai
+dar confusão". Ou seja, o token do CRM nunca empurra página pública e o token das páginas nunca abre o CRM.
+
+**O QUE ISSO EXIGE DE CÓDIGO (ainda não feito, dimensionado agora para não improvisar na hora):** hoje o envio ao GitHub
+é de **um repositório só**, fixo. Para atender a regra dele é preciso: (1) um secret novo no API Hub, cadastrado por ele
+pela UI (nunca por `wrangler secret put`, que o classifier bloqueia) — nome sugerido `GITHUB_TOKEN_PAGINAS`;
+(2) `SYSTEM_REPOSITORY` em `src/worker/api-hub-github.ts` deixar de ser constante única e virar um mapa de destinos
+(`sistema` → `automacaokarrer/sistemakarrer`, `paginas` → repositório novo), cada destino com o seu secret;
+(3) `automationGitHubToken` (`src/worker/automation-keys.ts`) aceitar **qual destino** se quer e devolver o par
+token+repositório daquele destino, mantendo a exigência da chave da máquina e o registro em `audit_logs`;
+(4) `scripts/git-push.mjs` aceitar o destino (ex.: `npm run push:github -- --destino paginas`);
+(5) o card do GitHub no API Hub mostrar os dois destinos e a situação de cada token.
+**Nada disso começa sem aprovação dele**, e a ordem continua sendo: página no ar primeiro, repositório depois.
+
 ## 18/12/2026 — ENCERRAMENTO DO DIA: o que ficou pendente (versão f64ec805, migrations até 0120)
 
 Pedido do responsável ao encerrar: "grave tudo na memória, por hoje a gente vai encerrar". Estado: commit `e3727a6` na
