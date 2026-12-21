@@ -1,3 +1,34 @@
+## 21/12/2026 — PUBLICADO: as duas páginas estão no ar (alteração remota feita com autorização dele)
+
+**Autorização:** "pode subir a página (...) eu quero ver como é que a página vai ficar."
+
+**NO AR AGORA:** `https://consumidor.crmkarrer.com.br` (landing de venda casada) e `https://links.crmkarrer.com.br`
+(página de links). Projetos Pages novos `karrer-consumidor` e `karrer-links`, dois **CNAME proxied** criados na zona
+apontando para `karrer-consumidor.pages.dev` e `karrer-links.pages.dev`. O apex, o Worker do CRM e a assessoria
+**não foram tocados**. Commit `02288c7`, enviado ao GitHub por `npm run push:github`.
+
+**ARMADILHA NOVA, ENCONTRADA SÓ NO SITE REAL (anote para as próximas páginas):** em domínio **proxied**, a Cloudflare
+injeta sozinha o script de analytics `static.cloudflareinsights.com/beacon.min.js`, e o CSP `script-src 'self'`
+**bloqueia o próprio script dela** — erro no console e analytics perdido. Nos `.pages.dev` isso não aparece: só no
+domínio próprio. Resolvido liberando `https://static.cloudflareinsights.com` em `script-src` e
+`https://cloudflareinsights.com` em `connect-src`, nos dois `_headers`. **Confirma de novo a regra: conferir no
+navegador de verdade, no endereço final, e não só por `curl` nem só no ambiente local.**
+
+**ORDEM QUE FUNCIONOU (receita para a próxima página):** 1) `wrangler pages project create <nome> --production-branch
+main`; 2) `wrangler pages deploy <pasta> --project-name <nome> --branch main --commit-dirty=true`; 3) `POST
+/accounts/<conta>/pages/projects/<nome>/domains` com o domínio — isso **não cria o DNS**; 4) `POST
+/zones/<zona>/dns_records` com CNAME proxied para `<nome>.pages.dev`. O status do domínio fica "pending" no painel por
+alguns minutos mesmo depois de o endereço já responder 200. **`CLOUDFLARE_DOMAIN` do `.env` está vazio** — usar
+`crmkarrer.com.br` direto. E `. ./.env` quebra no Git Bash (a linha `EMAIL_FROM` tem `<` e `>` sem aspas): ler cada
+variável com `grep '^NOME=' .env | cut -d= -f2-`.
+
+**CONFERIDO NO ENDEREÇO FINAL (Playwright):** fonte Cormorant Garamond aplicada, 5 webfonts carregadas, CSP servido
+corretamente, **sem erro de console, rede ou CSP** nas duas páginas; imagens, fontes, `config.js` e `pagina.js` em 200.
+
+**ESTADO DO CONTEÚDO NO AR:** botões de contato apontam para o WhatsApp 559284036203 com texto que identifica a origem;
+formulário leva ao WhatsApp com os dados preenchidos (sem backend ainda); carrossel de notícias e botão do Instagram
+**escondidos** por falta de fonte real e de perfil. Nada falso no ar.
+
 ## 21/12/2026 — AS DUAS PÁGINAS CONSTRUÍDAS (local; nada publicado, nada remoto alterado)
 
 **Autorização dele:** "faz logo a página". Instrução de funcionamento dada por ele: **todo botão de contato vai para o
