@@ -1,3 +1,64 @@
+## 22/12/2026 — ENCERRAMENTO DO DIA: ESTADO DAS DUAS PÁGINAS E O QUE RETOMAR
+
+**Pedido dele ao encerrar:** "salve tudo que foi feito na memória, amanhã a gente continua".
+
+### O QUE ESTÁ NO AR AGORA (conferido no navegador, não só por curl)
+
+| Endereço | Página | Projeto Pages |
+| --- | --- | --- |
+| `https://consumidor.crmkarrer.com.br` | landing de venda casada (10 seções do Figma + carrossel de notícias) | `karrer-consumidor` |
+| `https://links.crmkarrer.com.br` | página de links (hero, 4 cards, guia Meu INSS, notícias, sobre/dúvidas) | `karrer-links` |
+
+Ambas respondem 200, com **9 notícias (7 de direito bancário, a mais antiga com 15 dias)**, WhatsApp
+**5592984036203**, Instagram e Facebook ligados, sem erro de console. Último commit: **63dd891**, enviado ao GitHub.
+Nada do CRM foi tocado: o Worker, o apex e a página da assessoria continuam como estavam.
+
+### ARQUITETURA, EM UMA FRASE POR PARTE
+
+- `direito-em-alerta/comum/` é o que as duas páginas dividem: `tokens.css` (identidade), `config.js` (todos os
+  destinos), `destinos.js`, `movimento.js` (animações), `noticias.js` + `noticias.css` (carrossel),
+  `noticia.html|css|js` (página da matéria) e `functions/api/noticias.js` (a busca de notícias).
+- `scripts/paginas-build.mjs` monta `dist-paginas/<página>`: copia `comum/` para dentro, move `comum/functions` para
+  a raiz (o Pages só enxerga `functions/` ali), carimba a `VERSAO` na Function e põe `?v=<hash>` em todo css/js.
+- **Publicação:** sempre **de fora da pasta do CRM**, exportando `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID`.
+  De dentro, o wrangler pega a configuração do CRM e **sobe sem as Functions, sem dar erro**.
+
+### O QUE FALTA — a lista de amanhã, na ordem que faz sentido
+
+1. **Rota pública do formulário no Worker** (a única parte do pedido original que não existe): recebe nome, WhatsApp,
+   cidade, banco, tipo e **o contrato anexado**, grava o lead com origem `venda_casada`, guarda o arquivo em
+   armazenamento privado e **joga o documento dentro do chat do CRM**, como ele pediu. Molde pronto:
+   `/api/accessory/intake*` em `src/worker/index.ts:137` (roda antes da autenticação, com limite por IP). Depois é só
+   preencher `ENDPOINT_LEAD` no `config.js`; a página já está escrita para usar.
+2. **Decidir o destino dos cards de tarifas bancárias, hidrômetro e apagão** — hoje abrem o WhatsApp com a mensagem do
+   tema, porque essas páginas não existem.
+3. **Pixel do Meta / Google Ads**, se for anunciar: exige liberar o domínio deles no `_headers` (o CSP bloqueia em
+   silêncio) e refazer a verificação de domínio.
+4. **Domínio próprio da marca**, quando ele decidir: o projeto Pages não muda, troca o CNAME e mantém o antigo
+   redirecionando. O endereço só aparece no `config.js` e no `connect-src` do `_headers`.
+
+### PARA QUEM RETOMAR: AS ARMADILHAS QUE JÁ CUSTARAM TEMPO AQUI
+
+1. Publicar de dentro da pasta do CRM **não sobe as Functions** e não dá erro.
+2. CSS/JS do Pages têm **cache de 4 h** e o `_headers` não derruba isso — por isso o `?v=` no build.
+3. O cache da própria Function faz a lista de notícias **não mudar após o deploy** — por isso a `VERSAO` na chave.
+4. **Três bugs de especificidade CSS** já aconteceram (`.inss__etapa p` x `.inss__numero`, `[hidden]` x `display:flex`,
+   `.noticia__foto img` x `.noticia__foto--marca`). Classe modificadora tem que ser mais específica que a do componente.
+5. `<ol>` tem recuo de 40px do navegador; o reset só zerava `<ul>`.
+6. `<picture>` é inline: sem `display:block` a altura não vale.
+7. Filho animado com `transform: scale` exige `overflow: hidden` no contêiner, senão rasga o layout.
+8. O RSS do Bing devolve **vazio** quando a busca tem parênteses e `OR`.
+9. `. ./.env` quebra no Git Bash (a linha `EMAIL_FROM` tem `<` e `>`); ler variável com `grep '^NOME=' .env | cut -d= -f2-`.
+10. `wrangler pages dev` só roda fora da pasta do CRM e com `compatibility_date` ≤ 2026-09-10.
+
+### COMPROMISSOS DE CONTEÚDO QUE NÃO PODEM SER DESFEITOS SEM FALAR COM ELE
+
+- **Não republicar o texto integral de notícia**: a página da matéria traz resumo, crédito e link para o veículo.
+- **Tom da OAB (Provimento 205/2021)**: sem "vítima", sem "processe", sem promessa de resultado. A ressalva
+  "Conteúdo informativo, sem promessa de resultado" fica em todas as chamadas.
+- **"NÃO FAZEMOS EMPRÉSTIMOS"** aparece no hero, no formulário, na página da matéria e nos dois rodapés.
+- **Nada falso no ar**: sem fonte de notícia o carrossel some; sem perfil o botão da rede some; sem endpoint o
+  formulário leva ao WhatsApp em vez de dizer que gravou.
 ## 22/12/2026 — PÁGINA DA NOTÍCIA FEITA PARA CONVERTER, NOTÍCIA VELHA FORA E ANEXO OBRIGATÓRIO
 
 **Reclamações dele:** a página da notícia "não vira" — o botão em destaque mandava o lead **para fora** (O Antagonista,
