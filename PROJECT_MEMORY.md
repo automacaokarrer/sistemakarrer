@@ -1,3 +1,26 @@
+## 21/12/2026 (noite) — "NENHUMA PÁGINA FOI ATUALIZADA": era cache de 4 h dos arquivos, não deploy perdido
+
+**Reclamação dele:** "nenhuma das páginas foi atualizada na produção".
+
+**INVESTIGAÇÃO (sem supor que era cache do navegador dele):** o HTML servido pelos dois endereços **já era o novo** —
+`comum/noticias.js`, a seção `id="noticias"`, o rodapé novo e o `config.js` com `5592984036203` estavam lá, e a
+API da Cloudflare confirmou que o deploy em produção era o último, com status `success`. Ou seja: **o deploy foi**.
+
+**A CAUSA REAL, e é defeito meu:** o Cloudflare Pages serve CSS e JS com `Cache-Control: max-age=14400` — **4 horas**.
+Quem já tinha aberto a página continuava com o `pagina.css` e o `pagina.js` antigos enquanto recebia o HTML novo.
+Página nova com folha de estilo velha **parece não atualizada**. O `_headers` tinha regra `no-cache` para
+`/pagina.css` e `/pagina.js`, mas o Pages **não aplicou** (serviu `max-age=14400, must-revalidate` mesmo assim), e os
+arquivos novos (`comum/noticias.js`, `destinos.js`, `movimento.js`, `noticias.css`) nem estavam na lista.
+
+**CORREÇÃO DEFINITIVA:** `scripts/paginas-build.mjs` agora versiona **todas** as referências locais de `.css` e `.js`
+do `index.html` com `?v=<sha256 de 8 dígitos do próprio arquivo>`, e também o `@import` das fontes dentro do
+`tokens.css`. Mudou o arquivo, muda o endereço, o navegador baixa na hora. Confirmado no ar: as duas páginas servem
+`pagina.css?v=…`, `comum/noticias.js?v=…` etc. **Esta é a mesma lição da assessoria em 7/11 (cache de 4 h do edge) —
+estava anotada e eu não apliquei nas páginas novas. Toda página pública nova nasce com `?v=` nos arquivos.**
+
+**COMO CONFERIR DEPOIS DE PUBLICAR (passou a ser rotina):** `curl -s <endereço> | grep '?v='` para ver se o HTML
+aponta para a versão nova, e abrir no navegador de verdade. `curl` com 200 não prova nada sobre o que o visitante
+antigo está vendo.
 ## 21/12/2026 (noite) — NOTÍCIAS DE VERDADE, ANIMAÇÕES E O NÚMERO CERTO DO WHATSAPP
 
 **Pedidos dele nesta rodada:** o carrossel de notícias faltava ("cadê a parte das notícias"); notícias **puxadas da web

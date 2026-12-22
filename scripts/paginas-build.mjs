@@ -7,8 +7,9 @@
          node scripts/paginas-build.mjs consumidor (monta só uma)
 */
 
-import { cp, mkdir, rm, readdir, stat } from "node:fs/promises";
+import { cp, mkdir, rm, readdir, stat, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +25,46 @@ async function tamanhoDaPasta(pasta) {
     total += item.isDirectory() ? await tamanhoDaPasta(caminho) : (await stat(caminho)).size;
   }
   return total;
+}
+
+/* O Cloudflare Pages serve CSS e JS com cache de 4 horas. Sem versão no
+   endereço, quem já visitou continua com o arquivo antigo depois do deploy —
+   a página nova com o CSS velho parece "não atualizada". Por isso cada
+   referência local leva ?v= com o resumo do próprio conteúdo: muda o arquivo,
+   muda o endereço, e o navegador busca de novo na hora. */
+async function versionarReferencias(pastaDestino) {
+  const html = path.join(pastaDestino, "index.html");
+  let texto = await readFile(html, "utf8");
+  let trocadas = 0;
+
+  const padrao = /(href|src)="([^"?:]+\.(?:css|js))"/g;
+  const pedacos = [];
+  let fim = 0;
+  for (const achado of texto.matchAll(padrao)) {
+    const [inteiro, atributo, caminho] = achado;
+    const arquivo = path.join(pastaDestino, caminho);
+    if (!existsSync(arquivo)) continue;
+    const resumo = createHash("sha256").update(await readFile(arquivo)).digest("hex").slice(0, 8);
+    pedacos.push(texto.slice(fim, achado.index), `${atributo}="${caminho}?v=${resumo}"`);
+    fim = achado.index + inteiro.length;
+    trocadas += 1;
+  }
+  pedacos.push(texto.slice(fim));
+  texto = pedacos.join("");
+
+  /* O CSS também pede o próprio arquivo de fontes. */
+  const tokens = path.join(pastaDestino, "comum", "tokens.css");
+  if (existsSync(tokens)) {
+    const fontes = path.join(pastaDestino, "comum", "fontes", "fontes.css");
+    if (existsSync(fontes)) {
+      const resumo = createHash("sha256").update(await readFile(fontes)).digest("hex").slice(0, 8);
+      const css = await readFile(tokens, "utf8");
+      await writeFile(tokens, css.replace('@import url("fontes/fontes.css")', `@import url("fontes/fontes.css?v=${resumo}")`));
+    }
+  }
+
+  await writeFile(html, texto);
+  return trocadas;
 }
 
 const pedidas = process.argv.slice(2).filter((arg) => paginas.includes(arg));
@@ -47,8 +88,9 @@ for (const pagina of alvos) {
     await cp(funcoes, path.join(pastaDestino, "functions"), { recursive: true });
     await rm(path.join(pastaDestino, "comum", "functions"), { recursive: true, force: true });
   }
+  const versionadas = await versionarReferencias(pastaDestino);
   const kb = Math.round((await tamanhoDaPasta(pastaDestino)) / 1024);
-  console.log(`✓ ${pagina}: dist-paginas/${pagina} (${kb} kB)`);
+  console.log(`✓ ${pagina}: dist-paginas/${pagina} (${kb} kB, ${versionadas} arquivos versionados)`);
 }
 
 console.log("\nPublicar (só com aprovação do responsável):");
