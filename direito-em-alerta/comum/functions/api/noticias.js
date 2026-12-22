@@ -1,126 +1,165 @@
-/* GET /api/noticias — notícias de direito do consumidor, com peso para Manaus
-   e o Amazonas, lidas de feeds públicos e devolvidas já filtradas e ordenadas.
+/* GET /api/noticias — notícias de direito bancário e de consumo, do jeito que o
+   escritório quer: banco condenado a indenizar, seguro prestamista, consignado,
+   energia e água em Manaus. Roda como Cloudflare Pages Function na própria
+   página (mesma origem, sem CORS, sem tocar no Worker do CRM).
 
-   Roda como Cloudflare Pages Function no próprio projeto da página: mesma
-   origem do site, sem CORS e sem liberar connect-src para fora.
+   Duas origens de material:
+   1) BUSCAS no RSS de notícias do Bing. A busca já define o assunto, então o
+      item entra pelo que foi pesquisado — é o que garante notícia de banco
+      condenado em vez de notícia jurídica genérica. (O Google Notícias foi
+      descartado: ele esconde o endereço do veículo e devolve a mesma imagem
+      genérica para todas as matérias.)
+   2) FEEDS fixos de veículos, que passam por um classificador por palavra.
 
-   Nunca inventa notícia: o que não vier do feed não aparece. Mostramos título,
-   fonte, data e link para a matéria original — a leitura é no site da fonte.
-   `?recarregar=1` pula o cache, para conferir a lista na hora. */
+   Nunca inventa notícia: título, fonte, data e link vêm do feed, e o link leva
+   à matéria original. `?recarregar=1` pula o cache. */
 
-const FONTES = [
-  { nome: "g1 Amazonas", url: "https://g1.globo.com/rss/g1/am/amazonas/", local: true },
-  { nome: "A Crítica", url: "https://www.acritica.com/rss", local: true },
-  { nome: "D24AM", url: "https://d24am.com/feed/", local: true },
-  { nome: "Em Tempo", url: "https://emtempo.com.br/feed/", local: true },
-  { nome: "Amazonas Atual", url: "https://amazonasatual.com.br/feed/", local: true },
-  { nome: "Portal Amazônia", url: "https://portalamazonia.com/feed/", local: true },
-  { nome: "Consultor Jurídico", url: "https://www.conjur.com.br/rss.xml", local: false },
-  { nome: "JOTA", url: "https://www.jota.info/feed", local: false },
-  { nome: "Idec", url: "https://idec.org.br/rss.xml", local: false },
-  { nome: "Consumidor Moderno", url: "https://consumidormoderno.com.br/feed/", local: false },
-  { nome: "Agência Brasil", url: "https://agenciabrasil.ebc.com.br/rss/economia/feed.xml", local: false },
-  { nome: "Agência Brasil", url: "https://agenciabrasil.ebc.com.br/rss/justica/feed.xml", local: false },
-  { nome: "Agência Senado", url: "https://www12.senado.leg.br/noticias/rss", local: false },
-  { nome: "Agência Brasil", url: "https://agenciabrasil.ebc.com.br/rss/geral/feed.xml", local: false },
-];
-
-/* Pontuação do assunto:
-   - `especificos`: termo que sozinho já diz do que a matéria trata (10 pontos);
-   - `combinacoes`: um termo de cada lado valendo quase o mesmo (9 pontos);
-   - `genericos`: palavra ampla demais para decidir sozinha (4 pontos);
-   - `apoio`: soma 2 quando acompanha qualquer um dos acima.
-   Com o bônus de Manaus (+5) e o de recência, a nota mínima para entrar é 11.
-   Na prática: assunto específico entra venha de onde vier; matéria que só diz
-   "consumidor" em termos gerais só entra se for daqui. */
-const ASSUNTOS = [
+const BUSCAS = [
+  /* Buscas simples de propósito: o RSS do Bing devolve vazio quando a consulta
+     tem parênteses e OR. Cada uma vira um pedido próprio, em paralelo. */
   {
     categoria: "Direito bancário",
-    especificos: [
-      "seguro prestamista", "venda casada", "consignado", "juros abusivos", "tarifa bancária",
-      "tarifas bancárias", "cobrança indevida", "cobranças indevidas", "desconto indevido",
-      "descontos indevidos", "superendivida", "fraude bancária", "golpe do empréstimo",
-      "empréstimo não autorizado", "nome negativado", "negativação indevida", "crédito consignado",
-      "empréstimo fraudulento", "revisão de contrato",
-    ],
-    combinacoes: [
-      [
-        ["banco", "financeira", "empréstimo", "consignado", "cartão de crédito", "seguro"],
-        ["abusiv", "indevid", "fraude", "golpe", "indenizaç", "procon", "justiça", "stj", "consumidor"],
-      ],
-    ],
-    genericos: [],
-    apoio: ["banco", "bancár", "financeira", "empréstimo", "inss", "aposentad", "benefício"],
+    peso: 10,
+    termos: '"condenado a indenizar" banco',
+    exigir: [["condenad", "indeniz"], ["banco", "financeira", "bradesco", "itaú", "itau", "santander", "caixa econômica", "nubank", "inter", "c6", "bmg", "pan", "crefisa", "sicredi", "sicoob", "mercantil", "consignado", "cartão", "financiamento", "empréstimo"]],
+  },
+  {
+    categoria: "Direito bancário",
+    peso: 10,
+    termos: '"seguro prestamista"',
+    exigir: [["prestamista"]],
+  },
+  {
+    categoria: "Direito bancário",
+    peso: 10,
+    termos: '"venda casada" banco',
+    exigir: [["venda casada"]],
+  },
+  {
+    categoria: "Direito bancário",
+    peso: 9,
+    termos: '"empréstimo consignado" fraude',
+    exigir: [["consignado"], ["condenad", "indeniz", "justiça", "liminar", "ação civil", "procon", "multa", "decisão", "sentença", "abusiv", "indevid"]],
+  },
+  {
+    categoria: "Direito bancário",
+    peso: 9,
+    termos: 'consignado "descontos indevidos"',
+    exigir: [["consignado", "benefício", "aposentad"], ["indevid", "condenad", "indeniz", "fraude", "golpe"]],
+  },
+  {
+    categoria: "Direito bancário",
+    peso: 9,
+    termos: '"dano moral" banco condenado',
+    exigir: [["dano moral", "condenad", "indeniz"], ["banco", "financeira", "bradesco", "itaú", "itau", "santander", "caixa econômica", "nubank", "inter", "c6", "bmg", "pan", "crefisa", "sicredi", "sicoob", "mercantil", "consignado", "cartão", "financiamento", "empréstimo"]],
+  },
+  {
+    categoria: "Direito bancário",
+    peso: 8,
+    termos: '"tarifas bancárias" justiça',
+    exigir: [["tarifa", "juros"], ["banco", "financeira", "bradesco", "itaú", "itau", "santander", "caixa econômica", "nubank", "inter", "c6", "bmg", "pan", "crefisa", "sicredi", "sicoob", "mercantil", "consignado", "cartão", "financiamento", "empréstimo"]],
   },
   {
     categoria: "Energia elétrica",
-    especificos: [
-      "apagão", "falta de energia", "corte de energia", "conta de luz", "tarifa de energia",
-      "amazonas energia", "fatura de energia", "religação de energia", "bandeira tarifária",
-    ],
-    combinacoes: [
-      [
-        ["energia elétrica", "aneel", "distribuidora de energia"],
-        ["consumidor", "tarifa", "cobrança", "indenizaç", "prejuízo", "justiça"],
-      ],
-    ],
-    genericos: [],
-    apoio: ["energia elétrica", "aneel", "consumidor", "manaus"],
+    peso: 9,
+    local: true,
+    termos: '"Âmbar Energia" justiça',
+    exigir: [["condenad", "indeniz", "justiça", "liminar", "ação civil", "procon", "multa", "decisão", "sentença", "abusiv", "indevid"], ["energia", "luz", "âmbar", "ambar"]],
+  },
+  {
+    categoria: "Energia elétrica",
+    peso: 8,
+    local: true,
+    termos: '"apagão" Manaus energia',
+    exigir: [["apagão", "falta de energia", "condenad", "indeniz", "prejuízo"], ["manaus", "amazonas", "energia"]],
   },
   {
     categoria: "Serviços essenciais",
-    especificos: [
-      "hidrômetro", "conta de água", "falta de água", "corte de água", "águas de manaus",
-      "abastecimento de água", "tarifa de água",
-    ],
-    combinacoes: [
-      [
-        ["saneamento", "água tratada", "esgoto"],
-        ["consumidor", "tarifa", "cobrança", "justiça", "procon"],
-      ],
-    ],
-    genericos: [],
-    apoio: ["consumidor", "manaus", "cobrança"],
+    peso: 9,
+    local: true,
+    termos: '"Águas de Manaus"',
+    exigir: [["condenad", "indeniz", "justiça", "liminar", "ação civil", "procon", "multa", "decisão", "sentença", "abusiv", "indevid"], ["água", "hidrômetro", "saneamento", "esgoto"]],
+  },
+  {
+    categoria: "Serviços essenciais",
+    peso: 9,
+    termos: 'hidrômetro "cobrança indevida"',
+    exigir: [["hidrômetro", "água"], ["indevid", "condenad", "indeniz", "justiça", "procon"]],
   },
   {
     categoria: "Direito do consumidor",
-    especificos: [
-      "direito do consumidor", "direitos do consumidor", "código de defesa do consumidor",
-      "procon", "propaganda enganosa", "produto com defeito", "recall", "dano moral",
-      "cláusula abusiva", "cláusulas abusivas", "prática abusiva", "práticas abusivas",
-      "relação de consumo", "ações de consumo", "defesa do consumidor", "senacon",
-      "golpe do falso advogado", "estelionato",
-    ],
-    combinacoes: [
-      [
-        ["stj", "tribunal", "justiça", "liminar", "sentença", "juiz"],
-        ["consumidor", "indenizaç", "cobrança indevida", "contrato de consumo"],
-      ],
-      [
-        ["golpe", "fraude"],
-        ["consumidor", "banco", "cliente", "vítima"],
-      ],
-    ],
-    genericos: ["consumidor", "consumidores"],
-    apoio: ["stj", "justiça", "procon", "contrato", "cobrança"],
+    peso: 8,
+    local: true,
+    termos: 'Procon Manaus banco',
+    exigir: [["procon", "condenad", "indeniz", "cobrança indevida"], ["banco", "consumidor", "energia", "água", "cobrança"]],
   },
 ];
 
-/* Conteúdo pago, revista de negócios e indicador econômico não são orientação
-   ao consumidor, mesmo usando a palavra. */
-const BLOQUEIOS = [
-  "top of mind", "patrocinad", "publieditorial", "sorteio", "concurso cultural", "horóscopo",
-  "confiança do consumidor", "intenção de consumo", "índice de confiança", "inflação",
-  "marketing", "branding", "experiência do cliente", "varejo", "black friday", "genz",
-  "geração z", "tendências", "ia generativa", "case de sucesso", "data center",
+/* Veículos lidos direto, para não depender de uma fonte só. */
+const FEEDS = [
+  { nome: "Consultor Jurídico", url: "https://www.conjur.com.br/rss.xml", local: false },
+  { nome: "Consumidor Moderno", url: "https://consumidormoderno.com.br/feed/", local: false },
+  { nome: "Idec", url: "https://idec.org.br/rss.xml", local: false },
+  { nome: "JOTA", url: "https://www.jota.info/feed", local: false },
+  { nome: "g1 Amazonas", url: "https://g1.globo.com/rss/g1/am/amazonas/", local: true },
+  { nome: "A Crítica", url: "https://www.acritica.com/rss", local: true },
+  { nome: "D24AM", url: "https://d24am.com/feed/", local: true },
+  { nome: "Amazonas Atual", url: "https://amazonasatual.com.br/feed/", local: true },
 ];
 
-const TERMOS_LOCAIS = ["manaus", "amazonas", "amazonense", "/am/"];
+/* Para os feeds fixos: termo forte do assunto (o item entra) e apoio (soma). */
+const ASSUNTOS = [
+  {
+    categoria: "Direito bancário",
+    peso: 10,
+    fortes: [
+      "seguro prestamista", "venda casada", "consignado", "juros abusivos", "tarifa bancária",
+      "tarifas bancárias", "cobrança indevida", "descontos indevidos", "desconto indevido",
+      "superendivida", "fraude bancária", "negativação indevida", "banco é condenado",
+      "banco condenado", "condenado a indenizar", "condenada a indenizar",
+    ],
+  },
+  {
+    categoria: "Energia elétrica",
+    peso: 9,
+    fortes: ["apagão", "falta de energia", "corte de energia", "conta de luz", "amazonas energia", "âmbar energia", "tarifa de energia"],
+    exigirTambem: ["apagão", "falta de energia", "corte de energia", "condenad", "indeniz", "justiça", "liminar", "procon", "cobrança indevida", "multa", "reajuste", "tarifa"],
+  },
+  {
+    categoria: "Serviços essenciais",
+    peso: 9,
+    fortes: ["hidrômetro", "águas de manaus", "conta de água", "falta de água", "corte de água", "tarifa de água"],
+    exigirTambem: ["falta de água", "corte de água", "condenad", "indeniz", "justiça", "liminar", "procon", "cobrança indevida", "multa", "reajuste", "hidrômetro"],
+  },
+  {
+    categoria: "Direito do consumidor",
+    peso: 7,
+    fortes: [
+      "procon", "código de defesa do consumidor", "direito do consumidor", "propaganda enganosa",
+      "cláusula abusiva", "prática abusiva", "dano moral", "golpe do pix", "golpe bancário",
+    ],
+  },
+];
 
-const LIMITE = 9;
-const NOTA_MINIMA = 10;
+/* Conteúdo pago e revista de negócios não são notícia de direito. */
+const BLOQUEIOS = [
+  "top of mind", "patrocinad", "publieditorial", "sorteio", "concurso cultural", "horóscopo",
+  "confiança do consumidor", "intenção de consumo", "índice de confiança", "marketing",
+  "branding", "experiência do cliente", "black friday", "genz", "geração z", "case de sucesso",
+  "cesta básica", "obras de expansão", "unidades móveis", "manutenção preventiva", "mutirão",
+  "desconto em dívidas", "âmbar facilita", "renegociação", "negociação de dívidas", "feirão",
+];
+
+const TERMOS_LOCAIS = ["manaus", "amazonas", "amazonense"];
+
+/* Trocado pelo build a cada publicação: entra na chave do cache, então versão
+   nova do código nunca responde com a lista guardada pela versão anterior. */
+const VERSAO = "__VERSAO__";
+
+const LIMITE = 12;
 const MINUTOS_DE_CACHE = 30;
 const TEMPO_LIMITE_MS = 8000;
+const DIAS_MAXIMOS = 150;
 
 /* ------------------------------------------------------------ utilidades */
 
@@ -170,6 +209,12 @@ function urlSegura(valor) {
   }
 }
 
+function temAlgum(alvo, termos) {
+  return termos.some(function (termo) {
+    return alvo.includes(termo);
+  });
+}
+
 function imagemDoItem(bloco) {
   const candidatos = [
     pegarAtributo(bloco, "media:content", "url"),
@@ -186,56 +231,13 @@ function imagemDoItem(bloco) {
   return "";
 }
 
-function temAlgum(alvo, termos) {
-  return termos.some(function (termo) {
-    return alvo.includes(termo);
-  });
-}
-
-function classificar(texto) {
-  const alvo = " " + texto.toLowerCase() + " ";
-  if (temAlgum(alvo, BLOQUEIOS)) return { categoria: null, pontos: 0 };
-
-  let melhor = null;
-  let pontos = 0;
-
-  for (const assunto of ASSUNTOS) {
-    let nota = 0;
-    if (temAlgum(alvo, assunto.especificos)) {
-      nota = 10;
-    } else if (
-      assunto.combinacoes.some(function (par) {
-        return temAlgum(alvo, par[0]) && temAlgum(alvo, par[1]);
-      })
-    ) {
-      nota = 9;
-    } else if (temAlgum(alvo, assunto.genericos) && temAlgum(alvo, assunto.apoio)) {
-      /* "consumidor" sozinho não diz nada: só conta com um termo de apoio junto */
-      nota = 4;
-    }
-    if (!nota) continue;
-    if (temAlgum(alvo, assunto.apoio)) nota += 2;
-    if (nota > pontos) {
-      pontos = nota;
-      melhor = assunto.categoria;
-    }
-  }
-
-  return { categoria: melhor, pontos: pontos };
-}
-
-function ehLocal(texto, fonteLocal) {
-  if (fonteLocal) return true;
-  return temAlgum(" " + texto.toLowerCase() + " ", TERMOS_LOCAIS);
-}
-
-async function lerFeed(fonte) {
+async function buscarXml(endereco) {
   const controle = new AbortController();
   const relogio = setTimeout(function () {
     controle.abort();
   }, TEMPO_LIMITE_MS);
   try {
-    const resposta = await fetch(fonte.url, {
+    const resposta = await fetch(endereco, {
       signal: controle.signal,
       headers: {
         /* identificação genérica: nada do escritório vai numa chamada externa */
@@ -244,41 +246,168 @@ async function lerFeed(fonte) {
       },
       cf: { cacheTtl: MINUTOS_DE_CACHE * 60, cacheEverything: true },
     });
-    if (!resposta.ok) return [];
-    const xml = await resposta.text();
-    const blocos = xml.match(/<item[\s>][\s\S]*?<\/item>/gi) || xml.match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
-    return blocos.slice(0, 60).map(function (bloco) {
-      const data = limpar(pegar(bloco, "pubDate")) || limpar(pegar(bloco, "updated")) || limpar(pegar(bloco, "dc:date"));
-      const quando = data ? new Date(data) : null;
-      return {
-        titulo: limpar(pegar(bloco, "title")),
-        url: urlSegura(limpar(pegar(bloco, "link")) || pegarAtributo(bloco, "link", "href")),
-        resumo: limpar(pegar(bloco, "description")).slice(0, 400),
-        imagem: imagemDoItem(bloco),
-        fonte: fonte.nome,
-        fonteLocal: fonte.local,
-        publicadaEm: quando && !isNaN(quando.getTime()) ? quando.toISOString() : null,
-      };
-    });
+    if (!resposta.ok) return "";
+    return await resposta.text();
   } catch (erro) {
-    return [];
+    return "";
   } finally {
     clearTimeout(relogio);
   }
 }
 
+function itensDoXml(xml) {
+  return xml.match(/<item[\s>][\s\S]*?<\/item>/gi) || xml.match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
+}
+
+function quandoSaiu(bloco) {
+  const data = limpar(pegar(bloco, "pubDate")) || limpar(pegar(bloco, "updated")) || limpar(pegar(bloco, "dc:date"));
+  const quando = data ? new Date(data) : null;
+  return quando && !isNaN(quando.getTime()) ? quando.toISOString() : null;
+}
+
+/* ------------------------------------------------- busca no Google Notícias */
+
+async function lerBusca(busca) {
+  const endereco =
+    "https://www.bing.com/news/search?q=" +
+    encodeURIComponent(busca.termos) +
+    "&format=RSS&setmkt=pt-BR&cc=BR&sortbydate=1";
+  const xml = await buscarXml(endereco);
+  if (!xml) return [];
+  return itensDoXml(xml)
+    .slice(0, 20)
+    .map(function (bloco) {
+      /* O link do Bing embrulha o endereço do veículo no parâmetro "url". */
+      const bruto = limpar(pegar(bloco, "link"));
+      let destino = bruto;
+      try {
+        const achado = new URL(bruto).searchParams.get("url");
+        if (achado) destino = achado;
+      } catch (erro) {
+        /* fica o link como veio */
+      }
+
+      /* A miniatura vem em http e com o tamanho em aberto. */
+      let imagem = limpar(pegar(bloco, "News:Image")).replace(/^http:/, "https:");
+      if (imagem) imagem += "&w=760&h=400&c=7";
+
+      return {
+        titulo: limpar(pegar(bloco, "title")),
+        exigir: busca.exigir,
+        url: urlSegura(destino),
+        resumo: limpar(pegar(bloco, "description")).slice(0, 400),
+        imagem: imagem,
+        fonte: limpar(pegar(bloco, "News:Source")) || "",
+        categoria: busca.categoria,
+        peso: busca.peso,
+        local: !!busca.local,
+        publicadaEm: quandoSaiu(bloco),
+      };
+    })
+    .map(function (item) {
+      if (!item.fonte && item.url) {
+        try {
+          item.fonte = new URL(item.url).hostname.replace(/^www\./, "");
+        } catch (erro) {
+          item.fonte = "Imprensa";
+        }
+      }
+      return item;
+    });
+}
+
+/* ------------------------------------------------------ feeds de veículos */
+
+function classificar(texto) {
+  const alvo = " " + texto.toLowerCase() + " ";
+  if (temAlgum(alvo, BLOQUEIOS)) return null;
+  for (const assunto of ASSUNTOS) {
+    if (temAlgum(alvo, assunto.fortes)) return assunto;
+  }
+  return null;
+}
+
+async function lerFeed(feed) {
+  const xml = await buscarXml(feed.url);
+  if (!xml) return [];
+  const saida = [];
+  for (const bloco of itensDoXml(xml).slice(0, 50)) {
+    const titulo = limpar(pegar(bloco, "title"));
+    const resumo = limpar(pegar(bloco, "description")).slice(0, 400);
+    const assunto = classificar(titulo + " " + resumo);
+    if (!assunto) continue;
+    /* Release de concessionária fala do tema sem ser notícia de direito. */
+    if (assunto.exigirTambem && !temAlgum(" " + (titulo + " " + resumo).toLowerCase() + " ", assunto.exigirTambem)) continue;
+    saida.push({
+      titulo: titulo,
+      url: urlSegura(limpar(pegar(bloco, "link")) || pegarAtributo(bloco, "link", "href")),
+      resumo: resumo,
+      imagem: imagemDoItem(bloco),
+      fonte: feed.nome,
+      categoria: assunto.categoria,
+      peso: assunto.peso - 1 /* a busca dirigida tem prioridade sobre o feed */,
+      local: feed.local,
+      publicadaEm: quandoSaiu(bloco),
+    });
+  }
+  return saida;
+}
+
+/* ------------------------------------------------------------- imagem */
+
+/* Feed sem imagem é comum. Abrimos a página da notícia e lemos a imagem que o
+   próprio site publica para compartilhamento (og:image) — a mesma que apareceria
+   ao mandar o link no WhatsApp. */
+async function completarImagem(noticia) {
+  if (noticia.imagem) return;
+  const controle = new AbortController();
+  const relogio = setTimeout(function () {
+    controle.abort();
+  }, 5000);
+  try {
+    const pagina = await fetch(noticia.url, {
+      signal: controle.signal,
+      headers: {
+        /* a página da notícia só entrega og:image para quem se apresenta como
+           navegador; com User-Agent de leitor de RSS vem sem imagem */
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "pt-BR,pt;q=0.9",
+      },
+      cf: { cacheTtl: MINUTOS_DE_CACHE * 60, cacheEverything: true },
+    });
+    if (!pagina.ok) return;
+    /* Não dá para ler só o começo: no Google Notícias a tag og:image aparece
+       lá no fim da página, depois de 600 kB de HTML. */
+    const inicio = (await pagina.text()).slice(0, 1500000);
+    const achado =
+      inicio.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+      inicio.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i) ||
+      inicio.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i);
+    if (!achado) return;
+    let imagem = urlSegura(semEntidades(achado[1]));
+    noticia.imagem = imagem;
+  } catch (erro) {
+    /* sem imagem mesmo: o card usa a arte da marca */
+  } finally {
+    clearTimeout(relogio);
+  }
+}
+
+/* --------------------------------------------------------------- rota */
+
 export async function onRequestGet(contexto) {
   const endereco = new URL(contexto.request.url);
   const cache = caches.default;
-  const chave = new Request(endereco.origin + "/api/noticias", { method: "GET" });
-  const pularCache = endereco.searchParams.get("recarregar") === "1";
+  const chave = new Request(endereco.origin + "/api/noticias?v=" + VERSAO, { method: "GET" });
 
-  if (!pularCache) {
+  if (endereco.searchParams.get("recarregar") !== "1") {
     const guardada = await cache.match(chave);
     if (guardada) return guardada;
   }
 
-  const listas = await Promise.all(FONTES.map(lerFeed));
+  const listas = await Promise.all([].concat(BUSCAS.map(lerBusca), FEEDS.map(lerFeed)));
   const agora = Date.now();
   const vistos = new Set();
   const escolhidas = [];
@@ -286,38 +415,26 @@ export async function onRequestGet(contexto) {
   for (const lista of listas) {
     for (const item of lista) {
       if (!item.titulo || !item.url) continue;
-
-      /* O termo tem que estar no título ou no resumo: endereço de matéria não
-         diz do que ela trata — slug com "agua" já trouxe notícia fora do tema. */
-      const texto = item.titulo + " " + item.resumo;
-      const classe = classificar(texto);
-      if (!classe.categoria) continue;
+      const titulo = " " + item.titulo.toLowerCase() + " ";
+      if (temAlgum(titulo, BLOQUEIOS)) continue;
+      /* O Google casa a busca de forma frouxa e devolve release de empresa
+         junto com decisão judicial. O título precisa trazer o termo do assunto
+         para a notícia entrar. */
+      if (item.exigir && !item.exigir.every(function (grupo) { return temAlgum(titulo, grupo); })) continue;
 
       const chaveItem = item.url.replace(/[?#].*$/, "").toLowerCase();
-      const tituloChave = item.titulo.toLowerCase().slice(0, 60);
+      const tituloChave = item.titulo.toLowerCase().slice(0, 55);
       if (vistos.has(chaveItem) || vistos.has(tituloChave)) continue;
 
-      const dias = item.publicadaEm ? (agora - new Date(item.publicadaEm).getTime()) / 86400000 : 30;
-      if (dias > 45) continue;
-
-      let nota = classe.pontos;
-      if (ehLocal(texto + " " + item.url, item.fonteLocal)) nota += 5;
-      nota += Math.max(0, 8 - dias) / 2;
-      if (nota < NOTA_MINIMA) continue;
+      const dias = item.publicadaEm ? (agora - new Date(item.publicadaEm).getTime()) / 86400000 : 60;
+      if (dias > DIAS_MAXIMOS) continue;
 
       vistos.add(chaveItem);
       vistos.add(tituloChave);
 
-      escolhidas.push({
-        id: chaveItem,
-        titulo: item.titulo.length > 120 ? item.titulo.slice(0, 117) + "…" : item.titulo,
-        categoria: classe.categoria,
-        imagem: item.imagem,
-        url: item.url,
-        fonte: item.fonte,
-        publicadaEm: item.publicadaEm,
-        nota: nota,
-      });
+      const ehLocal = item.local || temAlgum(titulo, TERMOS_LOCAIS);
+      item.nota = item.peso + (ehLocal ? 3 : 0) + Math.max(0, 30 - dias) / 10;
+      escolhidas.push(item);
     }
   }
 
@@ -326,17 +443,39 @@ export async function onRequestGet(contexto) {
     return new Date(b.publicadaEm || 0) - new Date(a.publicadaEm || 0);
   });
 
-  const noticias = escolhidas.slice(0, LIMITE).map(function (item) {
-    delete item.nota;
-    return item;
-  });
+  /* Teto por assunto: sem isso um tema com muita notícia no dia ocupa o
+     carrossel inteiro e some com o direito bancário, que é o foco. */
+  const porCategoria = {};
+  const noticias = escolhidas
+    .filter(function (item) {
+      porCategoria[item.categoria] = (porCategoria[item.categoria] || 0) + 1;
+      return porCategoria[item.categoria] <= 4;
+    })
+    .slice(0, LIMITE);
+  await Promise.all(noticias.map(completarImagem));
 
-  const resposta = new Response(JSON.stringify({ noticias: noticias, atualizadoEm: new Date().toISOString() }), {
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "public, max-age=" + MINUTOS_DE_CACHE * 60,
-    },
-  });
+  const resposta = new Response(
+    JSON.stringify({
+      noticias: noticias.map(function (item) {
+        return {
+          id: item.url.replace(/[?#].*$/, "").toLowerCase(),
+          titulo: item.titulo.length > 120 ? item.titulo.slice(0, 117) + "…" : item.titulo,
+          categoria: item.categoria,
+          imagem: item.imagem,
+          url: item.url,
+          fonte: item.fonte,
+          publicadaEm: item.publicadaEm,
+        };
+      }),
+      atualizadoEm: new Date().toISOString(),
+    }),
+    {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=" + MINUTOS_DE_CACHE * 60,
+      },
+    }
+  );
 
   /* Só guarda quando deu resultado: feed fora do ar não congela a página. */
   if (noticias.length) contexto.waitUntil(cache.put(chave, resposta.clone()));

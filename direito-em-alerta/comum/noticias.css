@@ -248,10 +248,12 @@
   background: linear-gradient(135deg, #0a2131 0%, #102a3a 55%, #0a2131 100%);
 }
 
-.noticia__foto--marca {
+/* Precisa ser mais específico que .noticia__foto img, senão o object-fit
+   do card vence e a arte da marca aparece cortada. */
+.noticia__foto img.noticia__foto--marca {
   object-fit: contain;
-  padding: 44px;
-  opacity: 0.22;
+  padding: 34px;
+  opacity: 0.26;
 }
 
 @media (max-width: 1200px) {

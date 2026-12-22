@@ -349,11 +349,38 @@
   background: var(--fundo);
 }
 
-.sobre__grade {
+/* Duas colunas com o mesmo topo e o mesmo fundo: o título das dúvidas vai
+   para uma linha própria em cima, e o cartão creme estica até a altura da
+   coluna de perguntas (sem `align-items: start`, que era o que desalinhava). */
+.sobre__bloco {
   display: grid;
   grid-template-columns: 520fr 600fr;
-  gap: 32px;
-  align-items: start;
+  grid-template-areas:
+    "rotulo titulo"
+    "cartao duvidas";
+  column-gap: 32px;
+  row-gap: 14px;
+  align-items: end;
+}
+
+.sobre__sobretitulo--fora {
+  grid-area: rotulo;
+  align-self: end;
+  padding-bottom: 10px;
+}
+
+.sobre__bloco > .duvidas__titulo {
+  grid-area: titulo;
+}
+
+.sobre__bloco > .sobre__cartao {
+  grid-area: cartao;
+  align-self: stretch;
+}
+
+.sobre__bloco > .duvidas {
+  grid-area: duvidas;
+  align-self: stretch;
 }
 
 .sobre__cartao {
@@ -540,8 +567,18 @@
     grid-template-columns: 1fr;
   }
 
-  .sobre__grade {
+  .sobre__bloco {
     grid-template-columns: 1fr;
+    grid-template-areas:
+      "rotulo"
+      "cartao"
+      "titulo"
+      "duvidas";
+    row-gap: 16px;
+  }
+
+  .sobre__sobretitulo--fora {
+    padding-bottom: 0;
   }
 
   .rodape__conteudo {

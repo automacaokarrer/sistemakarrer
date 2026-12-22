@@ -88,6 +88,15 @@ for (const pagina of alvos) {
     await cp(funcoes, path.join(pastaDestino, "functions"), { recursive: true });
     await rm(path.join(pastaDestino, "comum", "functions"), { recursive: true, force: true });
   }
+  /* A Function carrega a própria versão: o cache de notícias é por versão do
+     código, então publicar já invalida o que estava guardado. */
+  const funcao = path.join(pastaDestino, "functions", "api", "noticias.js");
+  if (existsSync(funcao)) {
+    const texto = await readFile(funcao, "utf8");
+    const marca = createHash("sha256").update(texto.replace("__VERSAO__", "")).digest("hex").slice(0, 10);
+    await writeFile(funcao, texto.replace("__VERSAO__", marca));
+  }
+
   const versionadas = await versionarReferencias(pastaDestino);
   const kb = Math.round((await tamanhoDaPasta(pastaDestino)) / 1024);
   console.log(`✓ ${pagina}: dist-paginas/${pagina} (${kb} kB, ${versionadas} arquivos versionados)`);

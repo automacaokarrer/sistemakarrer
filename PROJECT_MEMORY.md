@@ -1,3 +1,56 @@
+## 22/12/2026 (madrugada) — NOTÍCIAS DE BANCO CONDENADO: Bing no lugar do Google, e o alinhamento do bloco "Sobre"
+
+**O que ele pediu, nesta ordem:** notícia **de banco condenado, direito bancário** (reclamou que vieram "umas leis,
+nada a ver"); **Justiça condenando a Âmbar/Amazonas Energia e a Águas de Manaus** (cobrança indevida, hidrômetro);
+carrossel com notícia suficiente para **deslizar**; e o bloco "Sobre + Dúvidas comuns" **alinhado**, com o título fora
+da coluna e as duas caixas do mesmo tamanho.
+
+**POR QUE O GOOGLE NOTÍCIAS FOI DESCARTADO (testado, não suposto):** o RSS de busca
+(`news.google.com/rss/search?q=…`) traz ótima relevância, mas (1) o link é um **redirecionamento cifrado** do Google —
+o id em base64 **não decodifica mais** para o endereço do veículo; (2) a página de destino **não traz o link do
+veículo** no HTML (só JavaScript); e (3) o `og:image` dela é **a mesma imagem genérica para todas as matérias**
+(conferido em 4 notícias diferentes: idêntico). Resultado: links do Google e todos os cards com a mesma foto.
+
+**O QUE RESOLVEU — RSS de notícias do Bing:** `https://www.bing.com/news/search?q=…&format=RSS&setmkt=pt-BR&cc=BR&
+sortbydate=1`. Ele devolve **o endereço real do veículo** no parâmetro `url` do link, o nome do veículo em
+`<News:Source>` e uma **miniatura própria** em `<News:Image>` (vem em `http`, trocar para `https` e acrescentar
+`&w=760&h=400&c=7`). **ARMADILHA: o Bing devolve RSS vazio quando a busca tem parênteses e `OR`** — as buscas
+precisam ser simples, no formato `"termo entre aspas" palavra`.
+
+**AS 12 BUSCAS (medidas uma a uma antes de entrar):** "condenado a indenizar" banco (9) · "seguro prestamista" (10) ·
+"venda casada" banco (4) · "empréstimo consignado" fraude (9) · consignado "descontos indevidos" (11) · "dano moral"
+banco condenado (9) · "tarifas bancárias" justiça (2) · "Âmbar Energia" justiça (8) · "apagão" Manaus energia (12) ·
+"Águas de Manaus" (11) · hidrômetro "cobrança indevida" (8) · Procon Manaus banco (3). **Não funcionam:** "banco
+condenado" consumidor, "Âmbar Energia" Procon, "Amazonas Energia" condenada, "Águas de Manaus" justiça — devolvem 0.
+
+**COMO A RELEVÂNCIA É GARANTIDA:** cada busca exige **grupos de termos no título** (um de cada grupo). Ex.: a de banco
+condenado exige um de [condenad, indeniz] **e** um de [banco, bradesco, itaú, nubank, consignado…]. Sem isso entrava
+"Estado é condenado a indenizar ex-vereador". Os feeds de veículos (Conjur, g1 AM, A Crítica, D24AM, Idec, Consumidor
+Moderno, JOTA, Amazonas Atual) passam por classificador e, em energia/água, exigem termo de decisão ou de problema —
+foi o que tirou **release da concessionária** ("obras de expansão", "unidades móveis", "Âmbar Facilita 80% de
+desconto"), que antes ocupava o carrossel inteiro. Há teto de **4 notícias por assunto** e bônus de Manaus de +3
+(era +5, que afogava o direito bancário).
+
+**RESULTADO NO AR: 9 notícias, todas com foto própria e link do veículo** — "Banco é condenado a indenizar aposentado
+por empréstimo não contratado" (Metro 1), "Banco Mercantil é condenado por cobrar juros de 778% ao ano" (Estadão MT),
+"Justiça Federal manda Âmbar Energia suspender substituição…", "MP-AM apura apagão", "Aposentado contrata consignado
+e encontra seguro prestamista que não pediu" (O Antagonista). Com 9 itens o carrossel **desliza** e as setas voltam.
+
+**OUTRA ARMADILHA, DO CACHE DA PRÓPRIA FUNCTION:** publicar código novo **não troca** a lista: a resposta antiga fica
+30 min no Cache API e a produção continuava mostrando as 3 notícias velhas. Agora o build carimba `VERSAO` (resumo do
+próprio arquivo) **dentro da chave do cache** — versão nova de código nunca responde com lista guardada pela anterior.
+Para conferir na hora, `?recarregar=1`.
+
+**IMAGEM DA NOTÍCIA — duas lições:** (1) a tag `og:image` do Google fica **depois de 600 kB de HTML**, e eu lia só os
+primeiros 60 kB (por isso "veio sem imagem"); (2) `.noticia__foto img` (0,1,1) vencia `.noticia__foto--marca` (0,1,0)
+e a arte de reserva aparecia **cortada** — o seletor precisa ser `.noticia__foto img.noticia__foto--marca`.
+**É o terceiro bug de especificidade CSS neste projeto** (antes: `.inss__etapa p` x `.inss__numero`, `[hidden]` x
+`display:flex`). Ao criar classe modificadora, conferir se a regra do componente é mais específica.
+
+**BLOCO "SOBRE + DÚVIDAS" (pedido dele, com print):** o `align-items: start` deixava as duas colunas de alturas
+diferentes e o título "Dúvidas comuns" comia o topo da coluna da direita. Agora é um grid de áreas
+(`"rotulo titulo" / "cartao duvidas"`): o rótulo "Direito em Alerta" e o título ficam numa linha própria em cima, e as
+duas caixas esticam juntas. Medido no navegador: cartão 403..794 e dúvidas 401..792.
 ## 21/12/2026 (noite) — "NENHUMA PÁGINA FOI ATUALIZADA": era cache de 4 h dos arquivos, não deploy perdido
 
 **Reclamação dele:** "nenhuma das páginas foi atualizada na produção".
