@@ -5,7 +5,7 @@
 window.DA_CONFIG = {
   /* WhatsApp de atendimento. Número da instância principal do CRM (tráfego).
      Formato E.164 sem sinais, como o wa.me exige. */
-  WHATSAPP_NUMERO: "559284036203",
+  WHATSAPP_NUMERO: "5592984036203",
 
   /* Mensagem inicial de cada botão. O texto identifica de onde veio o contato:
      é por ele que o CRM reconhece o lead da página. Não alterar sem alinhar
@@ -20,11 +20,12 @@ window.DA_CONFIG = {
 
   /* Perfis oficiais. Enquanto estiverem vazios, o botão correspondente
      não é exibido — nunca apontar para link inventado. */
-  INSTAGRAM_URL: "",
-  FACEBOOK_URL: "",
+  INSTAGRAM_URL: "https://www.instagram.com/direitoemalertaam/",
+  FACEBOOK_URL: "https://www.facebook.com/direitoemalertaam",
 
   /* Destinos dos temas da página de links. Vazio = o card abre o WhatsApp
      com a mensagem do tema acima, em vez de um link que não existe. */
+  LINK_PAGINA_DE_LINKS: "https://links.crmkarrer.com.br/",
   LINK_SEGURO_PRESTAMISTA: "https://consumidor.crmkarrer.com.br/",
   LINK_TARIFAS_BANCARIAS: "",
   LINK_HIDROMETRO: "",
@@ -37,5 +38,6 @@ window.DA_CONFIG = {
   /* Backend. Enquanto vazio, o formulário continua funcionando: ele monta a
      mensagem e manda a pessoa para o WhatsApp, sem fingir que gravou lead. */
   ENDPOINT_LEAD: "",
-  ENDPOINT_NOTICIAS: "",
+  /* Pages Function da própria página de links (mesma origem). */
+  ENDPOINT_NOTICIAS: "/api/noticias",
 };

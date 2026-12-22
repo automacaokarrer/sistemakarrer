@@ -86,11 +86,13 @@ h2,
 h3,
 p,
 figure,
-ul {
+ul,
+ol {
   margin: 0;
 }
 
-ul {
+ul,
+ol {
   padding: 0;
   list-style: none;
 }
@@ -297,6 +299,10 @@ ul {
     grid-template-columns: 1fr;
   }
 
+  .inss__botao {
+    width: 100%;
+  }
+
   .inss__etapa {
     display: grid;
     grid-template-columns: auto 1fr;
@@ -320,5 +326,69 @@ ul {
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Movimento ------------------------------------------------------------
+   Tudo aqui fica dentro de `prefers-reduced-motion: no-preference`: quem
+   pediu menos movimento no sistema recebe a página parada, sem perder nada. */
+
+.botao-ouro,
+.inss__botao {
+  position: relative;
+  overflow: hidden;
+}
+
+/* Brilho que atravessa o botão quando o ponteiro passa. */
+.botao-ouro::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 25%, rgba(255, 255, 255, 0.45) 50%, transparent 75%);
+  transform: translateX(-130%);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .botao-ouro:hover::after,
+  .botao-ouro:focus-visible::after {
+    animation: brilho-do-botao 0.85s ease;
+  }
+
+  @keyframes brilho-do-botao {
+    to {
+      transform: translateX(130%);
+    }
+  }
+
+  /* Entrada: o bloco sobe e aparece quando entra na tela. */
+  .revelar {
+    opacity: 0;
+    transform: translateY(20px);
+    transition: opacity 0.65s cubic-bezier(0.22, 0.61, 0.36, 1), transform 0.65s cubic-bezier(0.22, 0.61, 0.36, 1);
+    transition-delay: var(--atraso, 0ms);
+  }
+
+  .revelar.revelado {
+    opacity: 1;
+    transform: none;
+  }
+
+  .inss__etapa {
+    transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+  }
+
+  .inss__etapa:hover {
+    transform: translateY(-4px);
+    border-color: var(--ouro);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3);
+  }
+}
+
+/* Sem JavaScript, ou com movimento reduzido, nada fica invisível. */
+@media (prefers-reduced-motion: reduce) {
+  .revelar {
+    opacity: 1;
+    transform: none;
   }
 }

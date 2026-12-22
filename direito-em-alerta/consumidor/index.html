@@ -23,6 +23,7 @@
     <link rel="icon" href="imagens/favicon.png" type="image/png" />
     <link rel="preload" as="image" href="imagens/hero-1440.webp" imagesrcset="imagens/hero-640.webp 640w, imagens/hero-960.webp 960w, imagens/hero-1440.webp 1440w" />
     <link rel="stylesheet" href="comum/tokens.css" />
+    <link rel="stylesheet" href="comum/noticias.css" />
     <link rel="stylesheet" href="pagina.css" />
   </head>
   <body>
@@ -366,6 +367,32 @@
           </div>
         </div>
       </section>
+      <!-- 10 • Notícias do consumidor (preenchido pelo servidor; some quando não há dado) -->
+      <section class="noticias secao" id="noticias" aria-labelledby="noticias-titulo" hidden>
+        <div class="conteudo">
+          <div class="noticias__cabecalho">
+            <div class="noticias__apresentacao">
+              <p class="noticias__sobretitulo">Informação e atualidades</p>
+              <h2 class="noticias__titulo" id="noticias-titulo">Notícias do consumidor</h2>
+              <p class="noticias__linha-fina">Acompanhe as novidades sobre seus direitos.</p>
+            </div>
+            <div class="noticias__controles">
+              <button class="noticias__seta" type="button" data-passo="-1" aria-label="Notícia anterior">‹</button>
+              <button class="noticias__seta" type="button" data-passo="1" aria-label="Próxima notícia">›</button>
+            </div>
+          </div>
+
+          <div class="noticias__viewport" tabindex="0" role="region" aria-label="Carrossel de notícias" aria-live="polite">
+            <ul class="noticias__trilha" data-trilha></ul>
+          </div>
+
+          <div class="noticias__rodape">
+            <div class="noticias__indicadores" data-indicadores role="tablist" aria-label="Escolher notícia"></div>
+          </div>
+
+          <p class="noticias__estado" data-estado-noticias role="status" hidden></p>
+        </div>
+      </section>
     </main>
 
     <!-- 10 • Rodapé -->
@@ -378,12 +405,23 @@
           <p class="rodape__nome">Direito em Alerta</p>
           <p class="rodape__descricao">Atendimento em todo o Brasil</p>
           <p class="rodape__aviso">Não fazemos empréstimos. Cada caso exige análise individual.</p>
+          <nav class="rodape__contatos" aria-label="Contato e outros assuntos">
+            <a data-rede="instagram" href="#" hidden>Instagram</a>
+            <a data-rede="facebook" href="#" hidden>Facebook</a>
+            <a data-pagina="links" href="#" hidden>Outros assuntos do consumidor</a>
+          </nav>
         </div>
+        <a class="botao-ouro rodape__cta" data-whatsapp="venda_casada" href="#analise">
+          Falar no WhatsApp <span aria-hidden="true">→</span>
+        </a>
       </div>
     </footer>
     <div class="acabamento" aria-hidden="true"></div>
 
     <script src="comum/config.js"></script>
+    <script src="comum/movimento.js" defer></script>
+    <script src="comum/destinos.js" defer></script>
+    <script src="comum/noticias.js" defer></script>
     <script src="pagina.js"></script>
   </body>
 </html>

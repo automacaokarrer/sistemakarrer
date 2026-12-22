@@ -1,3 +1,59 @@
+## 21/12/2026 (noite) — NOTÍCIAS DE VERDADE, ANIMAÇÕES E O NÚMERO CERTO DO WHATSAPP
+
+**Pedidos dele nesta rodada:** o carrossel de notícias faltava ("cadê a parte das notícias"); notícias **puxadas da web
+automaticamente, principalmente de Manaus**; **animação** nos cards; no celular o botão do Meu INSS fora da largura do
+card; os **cards do INSS desalinhados** do resto (mandou print do desktop); e, por fim, **os mesmos números, links,
+animações e notícias também na página de vendas**.
+
+**NÚMERO DO WHATSAPP ESTAVA ERRADO — e ele foi quem corrigiu:** o banco (`api_hub_legacy_status`) guarda
+`559284036203`, que é o **formato antigo, sem o nono dígito**. O número real é **5592984036203** (92 98403-6203).
+Todo `wa.me` da página apontava para número incompleto. **Lição: número vindo do D1 pode estar em formato antigo;
+conferir com o responsável antes de usar em link público.** Perfis confirmados por ele e testados (200):
+`instagram.com/direitoemalertaam` e `facebook.com/direitoemalertaam`.
+
+**DESALINHAMENTO DOS CARDS DO INSS — causa real:** a lista de passos é um `<ol>` e o `tokens.css` só zerava o
+`padding` do `<ul>`. O navegador aplicava `padding-inline-start: 40px` e empurrava os quatro cards para a direita,
+desalinhando do título e da caixa dourada. Corrigido zerando `ul, ol`. **No celular**, o botão "Acessar Meu INSS"
+passou a ocupar 100% da largura do card. Conferido no navegador: título, etapas, aviso e botão agora partem todos do
+mesmo ponto (24..366 no celular, 144..1296 no desktop).
+
+**NOTÍCIAS: `/api/noticias` como Cloudflare Pages Function** (`direito-em-alerta/comum/functions/api/noticias.js`),
+publicada **dentro do próprio projeto Pages** de cada página — mesma origem, sem CORS e sem tocar no Worker do CRM.
+Lê 14 feeds RSS públicos (g1 Amazonas, A Crítica, D24AM, Em Tempo, Amazonas Atual, Portal Amazônia, Conjur, JOTA,
+Idec, Consumidor Moderno, Agência Brasil economia/justiça/geral, Agência Senado), cacheia 30 min e aceita
+`?recarregar=1` para conferir na hora. **Feeds que NÃO funcionam (testados): Migalhas, STJ, Procon/Senacon, Anatel,
+TJAM, Proteste, Portal do Holanda, AM Post, Radar Amazônico (403/404).**
+
+**COMO A RELEVÂNCIA É DECIDIDA (três tentativas até acertar):** termo **específico** do assunto vale 10
+("seguro prestamista", "consignado", "hidrômetro", "apagão", "procon", "dano moral"…); **combinação** de dois lados
+vale 9 (ex.: banco + abusivo); palavra **genérica** ("consumidor") vale 4 e **só conta se vier com termo de apoio**;
+Manaus/Amazonas soma 5; recência soma até 4; entra com nota ≥ 10. Há **bloqueio** para conteúdo pago e revista de
+negócios ("top of mind", "marketing", "varejo", "confiança do consumidor"…). O termo tem que estar **no título ou no
+resumo** — casar pelo endereço da matéria trazia notícia fora do tema. **Resultado honesto de hoje: 3 notícias
+realmente de consumidor.** Com 3 itens no desktop o carrossel não desliza, e as setas e bolinhas **somem** em vez de
+ficar desabilitadas. Imagem de terceiro que não carrega cai para a arte da marca, discreta.
+
+**ARMADILHA SÉRIA DO DEPLOY (custou um deploy mudo):** `wrangler pages deploy` **rodando de dentro da pasta do CRM
+não publica as Functions** — ele pega a configuração redirecionada `dist/karrer_atendimento/wrangler.json`, sobe só os
+arquivos e **não mostra erro**; `/api/noticias` passa a devolver o HTML da página. A publicação correta é **de fora da
+pasta do projeto**, e aí é preciso exportar `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID` na mão, porque fora da
+pasta o wrangler cai numa conta pessoal diferente (`Thiagotaz2005@gmail.com`). **Sinal de que deu certo na saída:
+"Compiled Worker successfully" e "Uploading Functions bundle".** O mesmo vale para `wrangler pages dev`, que de dentro
+do projeto quebra por causa do Durable Object `ChatRoom` e exige `compatibility_date` ≤ 2026-09-10 no runtime local.
+
+**ANIMAÇÕES (pedido dele de "negócio diferenciado"):** entrada dos blocos ao rolar (`comum/movimento.js`, com
+`IntersectionObserver`, atraso escalonado e a classe aplicada **pelo JS**, para que sem JavaScript nada fique
+invisível); brilho atravessando os botões dourados no hover; card de assunto sobe com sombra e a foto dá leve zoom;
+ícone do botão desliza; cards do INSS e de notícia sobem no hover; foco do formulário ganha halo dourado. **Tudo
+dentro de `prefers-reduced-motion: no-preference`.**
+
+**CÓDIGO COMPARTILHADO (para as duas páginas serem iguais):** `comum/destinos.js` (WhatsApp, temas, redes e link da
+outra página), `comum/noticias.js` (carrossel) e `comum/noticias.css`. A landing ganhou a mesma seção de notícias,
+os contatos no rodapé (Instagram, Facebook, "Outros assuntos" → página de links) e o botão de WhatsApp.
+
+**CONFERIDO NO AR, nos dois endereços e nos dois tamanhos:** 3 notícias carregando de `/api/noticias`, WhatsApp com o
+número novo, Instagram visível, sem overflow e **sem erro de console**.
+
 ## 21/12/2026 — PUBLICADO: as duas páginas estão no ar (alteração remota feita com autorização dele)
 
 **Autorização:** "pode subir a página (...) eu quero ver como é que a página vai ficar."

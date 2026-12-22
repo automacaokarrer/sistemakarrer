@@ -1083,3 +1083,84 @@
     display: none;
   }
 }
+
+/* Movimento dos blocos da landing ------------------------------------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .sinal {
+    transition: transform 0.25s cubic-bezier(0.22, 0.61, 0.36, 1), box-shadow 0.25s ease;
+  }
+
+  .sinal:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 14px 28px rgba(0, 0, 0, 0.32);
+  }
+
+  .etapa__detalhe {
+    transition: border-color 0.25s ease;
+  }
+
+  .etapa:hover .etapa__detalhe {
+    border-color: var(--ouro);
+  }
+
+  .campo input,
+  .campo select,
+  .anexo__rotulo {
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .campo input:focus,
+  .campo select:focus {
+    box-shadow: 0 0 0 3px rgba(214, 175, 106, 0.18);
+  }
+
+  .faq__item summary::after {
+    transition: transform 0.2s ease;
+  }
+
+  .faq__item summary:hover::after {
+    transform: scale(1.15);
+  }
+}
+
+/* Contato e outras páginas no rodapé ---------------------------------- */
+
+.rodape__contatos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 12px;
+}
+
+.rodape__contatos a {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ouro-claro);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(243, 221, 168, 0.35);
+  padding-bottom: 2px;
+  transition: border-color 0.2s ease;
+}
+
+.rodape__contatos a:hover {
+  border-color: var(--ouro-claro);
+}
+
+.rodape__cta {
+  flex: 0 0 auto;
+  width: min(300px, 100%);
+  min-height: 52px;
+  font-size: 12px;
+}
+
+/* A seção de notícias usa o azul profundo da landing. */
+.noticias {
+  background: var(--fundo-profundo);
+}
+
+@media (max-width: 760px) {
+  .rodape__cta {
+    width: 100%;
+  }
+}

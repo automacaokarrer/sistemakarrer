@@ -40,6 +40,13 @@ for (const pagina of alvos) {
   await mkdir(pastaDestino, { recursive: true });
   await cp(pastaOrigem, pastaDestino, { recursive: true });
   await cp(path.join(origem, "comum"), path.join(pastaDestino, "comum"), { recursive: true });
+  /* As Pages Functions ficam em comum/functions e valem para as duas páginas:
+     o Cloudflare Pages só enxerga functions/ na raiz da pasta publicada. */
+  const funcoes = path.join(origem, "comum", "functions");
+  if (existsSync(funcoes)) {
+    await cp(funcoes, path.join(pastaDestino, "functions"), { recursive: true });
+    await rm(path.join(pastaDestino, "comum", "functions"), { recursive: true, force: true });
+  }
   const kb = Math.round((await tamanhoDaPasta(pastaDestino)) / 1024);
   console.log(`✓ ${pagina}: dist-paginas/${pagina} (${kb} kB)`);
 }

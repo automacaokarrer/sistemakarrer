@@ -1,5 +1,5 @@
 /*
-  Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self' https://static.cloudflareinsights.com; font-src 'self'; img-src 'self' data:; connect-src 'self' https://crmkarrer.com.br https://cloudflareinsights.com; form-action 'self' https://wa.me; frame-ancestors 'none'; base-uri 'none'
+  Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self' https://static.cloudflareinsights.com; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://crmkarrer.com.br https://cloudflareinsights.com; form-action 'self' https://wa.me; frame-ancestors 'none'; base-uri 'none'
   Referrer-Policy: strict-origin-when-cross-origin
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
