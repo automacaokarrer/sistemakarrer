@@ -254,6 +254,9 @@
   top: 0;
   width: 260px;
   height: 100%;
+  /* Sem isto, o zoom do hover empurra a borda da foto para fora da moldura e
+     aparece um corte vertical no meio do card. */
+  overflow: hidden;
 }
 
 .assunto__foto img {

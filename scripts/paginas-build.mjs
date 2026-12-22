@@ -32,8 +32,10 @@ async function tamanhoDaPasta(pasta) {
    a página nova com o CSS velho parece "não atualizada". Por isso cada
    referência local leva ?v= com o resumo do próprio conteúdo: muda o arquivo,
    muda o endereço, e o navegador busca de novo na hora. */
-async function versionarReferencias(pastaDestino) {
-  const html = path.join(pastaDestino, "index.html");
+async function versionarReferencias(pastaDestino, relativo = "index.html") {
+  const html = path.join(pastaDestino, relativo);
+  if (!existsSync(html)) return 0;
+  const pastaDoHtml = path.dirname(html);
   let texto = await readFile(html, "utf8");
   let trocadas = 0;
 
@@ -42,7 +44,7 @@ async function versionarReferencias(pastaDestino) {
   let fim = 0;
   for (const achado of texto.matchAll(padrao)) {
     const [inteiro, atributo, caminho] = achado;
-    const arquivo = path.join(pastaDestino, caminho);
+    const arquivo = path.resolve(pastaDoHtml, caminho);
     if (!existsSync(arquivo)) continue;
     const resumo = createHash("sha256").update(await readFile(arquivo)).digest("hex").slice(0, 8);
     pedacos.push(texto.slice(fim, achado.index), `${atributo}="${caminho}?v=${resumo}"`);
@@ -97,7 +99,8 @@ for (const pagina of alvos) {
     await writeFile(funcao, texto.replace("__VERSAO__", marca));
   }
 
-  const versionadas = await versionarReferencias(pastaDestino);
+  const versionadas =
+    (await versionarReferencias(pastaDestino)) + (await versionarReferencias(pastaDestino, path.join("comum", "noticia.html")));
   const kb = Math.round((await tamanhoDaPasta(pastaDestino)) / 1024);
   console.log(`✓ ${pagina}: dist-paginas/${pagina} (${kb} kB, ${versionadas} arquivos versionados)`);
 }

@@ -460,6 +460,7 @@ export async function onRequestGet(contexto) {
         return {
           id: item.url.replace(/[?#].*$/, "").toLowerCase(),
           titulo: item.titulo.length > 120 ? item.titulo.slice(0, 117) + "…" : item.titulo,
+          resumo: item.resumo && item.resumo.length > 260 ? item.resumo.slice(0, 257) + "…" : item.resumo || "",
           categoria: item.categoria,
           imagem: item.imagem,
           url: item.url,

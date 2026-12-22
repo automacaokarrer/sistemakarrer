@@ -1,0 +1,239 @@
+/* Direito em Alerta — página da notícia. Mesma identidade das duas páginas. */
+
+:root {
+  --fundo: #071c2b;
+  --fundo-profundo: #05141f;
+}
+
+.pagina-noticia {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+}
+
+.pagina-noticia main {
+  flex: 1 1 auto;
+}
+
+/* Cabeçalho ----------------------------------------------------------- */
+
+.cabecalho-materia {
+  background: var(--fundo-profundo);
+  border-bottom: 1px solid rgba(214, 175, 106, 0.16);
+}
+
+.cabecalho-materia__conteudo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 81px;
+}
+
+.marca-materia {
+  position: relative;
+  display: block;
+  width: 106px;
+  height: 76px;
+  overflow: hidden;
+}
+
+.marca-materia img {
+  position: absolute;
+  left: -4.32%;
+  top: -25.76%;
+  width: 108.63%;
+  height: 151.52%;
+  max-width: none;
+  object-fit: contain;
+}
+
+.voltar {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: var(--ouro-titulo);
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.voltar:hover {
+  color: var(--ouro);
+}
+
+/* Matéria -------------------------------------------------------------- */
+
+.materia {
+  padding-block: clamp(32px, 5vw, 64px);
+  background: var(--fundo);
+}
+
+.materia__corpo {
+  max-width: 820px;
+}
+
+.materia__categoria {
+  display: inline-block;
+  padding: 6px 12px;
+  border: 1px solid var(--ouro-borda);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  color: var(--ouro);
+  text-transform: uppercase;
+}
+
+.materia__titulo {
+  margin-top: 18px;
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: clamp(32px, calc(32px + 24 * var(--fluido)), 56px);
+  line-height: 1.04;
+  color: var(--ouro-titulo);
+}
+
+.materia__credito {
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--texto-suave);
+}
+
+.materia__credito strong {
+  color: var(--texto);
+}
+
+.materia__figura {
+  margin: 26px 0 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--superficie);
+}
+
+/* A miniatura do buscador às vezes vem com faixa branca em volta; o corte
+   em proporção fixa evita a moldura branca no meio da página escura. */
+.materia__figura img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.materia__resumo {
+  margin-top: 26px;
+  font-size: clamp(16px, calc(16px + 2 * var(--fluido)), 18px);
+  line-height: 1.62;
+  color: var(--texto);
+}
+
+.materia__fonte-aviso {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: 26px;
+  padding: 20px;
+  border: 1px solid rgba(72, 96, 107, 0.6);
+  border-radius: 8px;
+  background: var(--superficie);
+}
+
+.materia__fonte-aviso p {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--texto-suave);
+}
+
+.materia__botao-fonte {
+  border-radius: 4px;
+}
+
+.materia__subtitulo {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: clamp(26px, calc(26px + 10 * var(--fluido)), 36px);
+  line-height: 1.1;
+  color: var(--ouro-titulo);
+}
+
+.materia__orientacao {
+  margin-top: 40px;
+}
+
+.materia__orientacao p {
+  margin-top: 12px;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--texto);
+}
+
+.materia__ressalva {
+  font-size: 12px !important;
+  color: var(--texto-suave) !important;
+}
+
+.materia__atendimento {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: 36px;
+  padding: clamp(20px, 3vw, 30px);
+  border: 1px solid var(--ouro-borda);
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(16, 42, 58, 0.95) 0%, rgba(7, 28, 43, 0.95) 100%);
+}
+
+.materia__atendimento p {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--texto);
+}
+
+.materia__botao-whatsapp {
+  min-height: 54px;
+  border-radius: 4px;
+}
+
+.materia__estado {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 18px;
+  padding-block: 40px;
+  color: var(--texto-suave);
+}
+
+/* Rodapé --------------------------------------------------------------- */
+
+.rodape-materia {
+  padding-block: 28px;
+  background: var(--fundo-profundo);
+}
+
+.rodape-materia__nome {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  color: var(--ouro);
+  text-transform: uppercase;
+}
+
+.rodape-materia__descricao {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #bac7cd;
+}
+
+.rodape-materia__aviso {
+  margin-top: 6px;
+  max-width: 620px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--texto-suave);
+}
+
+.acabamento {
+  height: 4px;
+  background-image: var(--degrade-ouro);
+}

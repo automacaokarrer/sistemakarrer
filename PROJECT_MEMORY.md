@@ -1,3 +1,39 @@
+## 22/12/2026 — PÁGINA DA NOTÍCIA NO NOSSO SITE, CARD COM RESUMO E O HOVER QUE QUEBRAVA
+
+**Pedidos dele (com print):** o card de assunto **quebrava no meio** ao passar o mouse; o card de notícia devia ter
+**manchete e um resumo**; e clicar devia abrir **a notícia dentro do nosso site**, com um botão de WhatsApp do tipo
+"se você também foi vítima, envie seu contrato" — **sem quebrar regra da OAB**.
+
+**O QUE EU DISSE A ELE, E VALE COMO REGRA:** **não republicamos o texto integral da matéria.** O texto é do veículo;
+copiar é uso indevido de obra de terceiro. A página nossa traz manchete, resumo curto (o que o buscador fornece),
+crédito da fonte, data, foto, **link para a matéria completa no site da fonte**, a orientação do escritório e o canal
+de atendimento. Está escrito na própria página: "Este é um resumo. A matéria completa é do veículo que a publicou".
+
+**OAB (Provimento 205/2021) — como o texto foi escrito:** nada de "vítima", "processe", "receba sua indenização".
+O título do bloco é **"Passou por situação parecida?"**, o convite é para **falar com a equipe e enviar documentos**,
+e há ressalva fixa: *"Conteúdo informativo, sem promessa de resultado: cada caso depende dos documentos e da decisão
+do Judiciário"*, além de "Não fazemos empréstimos" e "Cada caso exige análise individual".
+
+**ARQUIVOS NOVOS:** `comum/noticia.html`, `comum/noticia.css`, `comum/noticia.js` — valem para as duas páginas. O
+endereço é `/comum/noticia?materia=<id>` (**sem `.html`**: o Pages responde 308 na versão com extensão). A página lê a
+lista de `/api/noticias` e encontra o item pelo id, que é a própria URL da matéria. Quando a notícia já saiu da lista,
+mostra aviso e botão de voltar — não quebra. Orientação por assunto (bancário, energia, água, consumidor) escrita no
+`noticia.js`, e o botão de WhatsApp usa a mensagem do tema, mantendo a identificação da origem do lead.
+
+**O CARD DE NOTÍCIA** agora tem categoria, manchete (26px, clicável), **resumo em 3 linhas** (`-webkit-line-clamp`),
+fonte • data e "Ler notícia →" — tudo apontando para a nossa página, não mais direto para o jornal. O `resumo` passou
+a sair no JSON de `/api/noticias` (260 caracteres).
+
+**O HOVER QUE QUEBRAVA O CARD:** o zoom da foto (`scale(1.06)`) empurrava a borda da imagem **para fora** dos 260px do
+`.assunto__foto`, e o degradê de fusão (que tem exatamente 260px) deixava de cobri-la — aparecia um corte vertical no
+meio do card. Resolvido com `overflow: hidden` no `.assunto__foto`. **Regra: sempre que um filho for animado com
+`transform: scale`, o contêiner precisa recortar.**
+
+**MINIATURA DO BUSCADOR COM FAIXA BRANCA:** na página da matéria a imagem do Bing aparecia com moldura branca no meio
+do fundo escuro. Resolvido com `aspect-ratio: 16/9` + `object-fit: cover` na figura.
+
+**CONFERIDO NO AR (links e consumidor, desktop e celular):** 9 notícias com resumo, clique abrindo a nossa página da
+matéria com título, fonte, foto, link do veículo e WhatsApp, sem erro de console e sem overflow.
 ## 22/12/2026 (madrugada) — NOTÍCIAS DE BANCO CONDENADO: Bing no lugar do Google, e o alinhamento do bloco "Sobre"
 
 **O que ele pediu, nesta ordem:** notícia **de banco condenado, direito bancário** (reclamou que vieram "umas leis,

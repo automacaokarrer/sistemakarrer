@@ -94,8 +94,10 @@
 }
 
 .noticia__foto {
+  display: block;
   position: relative;
   height: 154px;
+  overflow: hidden;
   background: var(--fundo-profundo);
 }
 
@@ -125,9 +127,27 @@
 .noticia__titulo {
   font-family: var(--titulo);
   font-weight: 600;
-  font-size: 30px;
-  line-height: 1.03;
+  font-size: 26px;
+  line-height: 1.08;
   color: #f8f2e6;
+}
+
+.noticia__titulo a {
+  text-decoration: none;
+}
+
+.noticia__titulo a:hover {
+  color: var(--ouro-titulo);
+}
+
+.noticia__resumo {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--texto-suave);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .noticia__fonte {

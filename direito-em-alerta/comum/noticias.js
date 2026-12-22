@@ -94,17 +94,21 @@
       var imagem = urlSegura(noticia.imagem);
       var link = urlSegura(noticia.url);
       var fonte = [noticia.fonte, dataLegivel(noticia.publicadaEm)].filter(Boolean).join(" • ");
+      /* O card leva para a nossa própria página da notícia, não direto para o
+         site do jornal: lá o leitor vê o resumo, o crédito da fonte, o link da
+         matéria completa e o canal de atendimento. */
+      /* sem .html: o Pages redireciona a versão com extensão */
+      var endereco = "comum/noticia?materia=" + encodeURIComponent(noticia.id || link);
       /* Nada de style= nem onerror= no HTML: o CSP da página bloqueia atributo
          inline, e já derrubou página nossa antes. Tudo por classe e listener. */
       item.innerHTML =
-        '<div class="noticia__foto"></div>' +
+        '<a class="noticia__foto" href="' + escapar(endereco) + '" tabindex="-1" aria-hidden="true"></a>' +
         '<div class="noticia__texto">' +
         (noticia.categoria ? '<p class="noticia__categoria">' + escapar(noticia.categoria) + "</p>" : "") +
-        '<h3 class="noticia__titulo">' + escapar(noticia.titulo) + "</h3>" +
+        '<h3 class="noticia__titulo"><a href="' + escapar(endereco) + '">' + escapar(noticia.titulo) + "</a></h3>" +
+        (noticia.resumo ? '<p class="noticia__resumo">' + escapar(noticia.resumo) + "</p>" : "") +
         (fonte ? '<p class="noticia__fonte">' + escapar(fonte) + "</p>" : "") +
-        (link
-          ? '<a class="noticia__ler" href="' + escapar(link) + '" target="_blank" rel="noopener noreferrer external">Ler notícia ↗</a>'
-          : "") +
+        '<a class="noticia__ler" href="' + escapar(endereco) + '">Ler notícia <span aria-hidden="true">→</span></a>' +
         "</div>";
 
       var caixaFoto = item.querySelector(".noticia__foto");
