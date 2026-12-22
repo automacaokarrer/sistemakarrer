@@ -98,9 +98,6 @@ const BUSCAS = [
 /* Veículos lidos direto, para não depender de uma fonte só. */
 const FEEDS = [
   { nome: "Consultor Jurídico", url: "https://www.conjur.com.br/rss.xml", local: false },
-  { nome: "Consumidor Moderno", url: "https://consumidormoderno.com.br/feed/", local: false },
-  { nome: "Idec", url: "https://idec.org.br/rss.xml", local: false },
-  { nome: "JOTA", url: "https://www.jota.info/feed", local: false },
   { nome: "g1 Amazonas", url: "https://g1.globo.com/rss/g1/am/amazonas/", local: true },
   { nome: "A Crítica", url: "https://www.acritica.com/rss", local: true },
   { nome: "D24AM", url: "https://d24am.com/feed/", local: true },
@@ -131,14 +128,6 @@ const ASSUNTOS = [
     fortes: ["hidrômetro", "águas de manaus", "conta de água", "falta de água", "corte de água", "tarifa de água"],
     exigirTambem: ["falta de água", "corte de água", "condenad", "indeniz", "justiça", "liminar", "procon", "cobrança indevida", "multa", "reajuste", "hidrômetro"],
   },
-  {
-    categoria: "Direito do consumidor",
-    peso: 7,
-    fortes: [
-      "procon", "código de defesa do consumidor", "direito do consumidor", "propaganda enganosa",
-      "cláusula abusiva", "prática abusiva", "dano moral", "golpe do pix", "golpe bancário",
-    ],
-  },
 ];
 
 /* Conteúdo pago e revista de negócios não são notícia de direito. */
@@ -148,6 +137,8 @@ const BLOQUEIOS = [
   "branding", "experiência do cliente", "black friday", "genz", "geração z", "case de sucesso",
   "cesta básica", "obras de expansão", "unidades móveis", "manutenção preventiva", "mutirão",
   "desconto em dívidas", "âmbar facilita", "renegociação", "negociação de dívidas", "feirão",
+  /* "voltou ao normal" não é notícia de direito do consumidor */
+  "restabelecid", "normalizado", "volta ao normal",
 ];
 
 const TERMOS_LOCAIS = ["manaus", "amazonas", "amazonense"];
@@ -159,7 +150,7 @@ const VERSAO = "__VERSAO__";
 const LIMITE = 12;
 const MINUTOS_DE_CACHE = 30;
 const TEMPO_LIMITE_MS = 8000;
-const DIAS_MAXIMOS = 150;
+const DIAS_MAXIMOS = 30; /* notícia velha não entra: ele cobrou uma de 95 dias */
 
 /* ------------------------------------------------------------ utilidades */
 
@@ -287,9 +278,10 @@ async function lerBusca(busca) {
         /* fica o link como veio */
       }
 
-      /* A miniatura vem em http e com o tamanho em aberto. */
-      let imagem = limpar(pegar(bloco, "News:Image")).replace(/^http:/, "https:");
-      if (imagem) imagem += "&w=760&h=400&c=7";
+      /* A miniatura vem em http. Sem pedir tamanho: quando se pede largura e
+         altura, o buscador devolve a foto com faixa branca em volta. O corte
+         fica por conta do CSS. */
+      const imagem = limpar(pegar(bloco, "News:Image")).replace(/^http:/, "https:");
 
       return {
         titulo: limpar(pegar(bloco, "title")),
@@ -423,14 +415,30 @@ export async function onRequestGet(contexto) {
       if (item.exigir && !item.exigir.every(function (grupo) { return temAlgum(titulo, grupo); })) continue;
 
       const chaveItem = item.url.replace(/[?#].*$/, "").toLowerCase();
-      const tituloChave = item.titulo.toLowerCase().slice(0, 55);
-      if (vistos.has(chaveItem) || vistos.has(tituloChave)) continue;
+      /* O mesmo fato sai em vários veículos com títulos parecidos (três
+         matérias do mesmo apagão, por exemplo). A assinatura são as cinco
+         maiores palavras do título, em ordem. */
+      const assinatura = item.titulo
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9 ]/g, " ")
+        .split(/\s+/)
+        .filter(function (palavra) {
+          return palavra.length > 4;
+        })
+        .sort()
+        .slice(0, 5)
+        .join("-");
+      if (vistos.has(chaveItem) || (assinatura && vistos.has(assinatura))) continue;
 
-      const dias = item.publicadaEm ? (agora - new Date(item.publicadaEm).getTime()) / 86400000 : 60;
+      /* Sem data não dá para saber se é velha: fica de fora. */
+      if (!item.publicadaEm) continue;
+      const dias = (agora - new Date(item.publicadaEm).getTime()) / 86400000;
       if (dias > DIAS_MAXIMOS) continue;
 
       vistos.add(chaveItem);
-      vistos.add(tituloChave);
+      if (assinatura) vistos.add(assinatura);
 
       const ehLocal = item.local || temAlgum(titulo, TERMOS_LOCAIS);
       item.nota = item.peso + (ehLocal ? 3 : 0) + Math.max(0, 30 - dias) / 10;
@@ -445,11 +453,17 @@ export async function onRequestGet(contexto) {
 
   /* Teto por assunto: sem isso um tema com muita notícia no dia ocupa o
      carrossel inteiro e some com o direito bancário, que é o foco. */
+  const TETO = {
+    "Direito bancário": 7,
+    "Energia elétrica": 2,
+    "Serviços essenciais": 2,
+    "Direito do consumidor": 1,
+  };
   const porCategoria = {};
   const noticias = escolhidas
     .filter(function (item) {
       porCategoria[item.categoria] = (porCategoria[item.categoria] || 0) + 1;
-      return porCategoria[item.categoria] <= 4;
+      return porCategoria[item.categoria] <= (TETO[item.categoria] || 2);
     })
     .slice(0, LIMITE);
   await Promise.all(noticias.map(completarImagem));

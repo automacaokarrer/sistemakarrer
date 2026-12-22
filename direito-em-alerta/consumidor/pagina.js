@@ -116,9 +116,14 @@
     return (bytes / (1024 * 1024)).toFixed(1).replace(".", ",") + " MB";
   }
 
-  function conferirAnexos() {
+  function conferirAnexos(exigindo) {
     if (!campoArquivo || !campoArquivo.files) return true;
     var arquivos = Array.prototype.slice.call(campoArquivo.files);
+    if (exigindo && !arquivos.length) {
+      /* Sem contrato não há análise: o anexo é o filtro do atendimento. */
+      mostrarErro("arquivo", "Anexe o contrato, a apólice ou o comprovante da cobrança.");
+      return false;
+    }
     var total = 0;
     for (var i = 0; i < arquivos.length; i += 1) {
       var arquivo = arquivos[i];
@@ -206,7 +211,7 @@
       ok = false;
     }
 
-    if (!conferirAnexos()) ok = false;
+    if (!conferirAnexos(true)) ok = false;
 
     if (!ok) {
       var primeiro = formulario.querySelector('[aria-invalid="true"]');
@@ -241,7 +246,8 @@
       "Tipo de empréstimo: " + textoDoTipo(valores),
     ];
     if (campoArquivo && campoArquivo.files && campoArquivo.files.length) {
-      linhas.push("Tenho " + campoArquivo.files.length + " documento(s) para enviar por aqui.");
+      linhas.push("");
+      linhas.push("Vou anexar " + campoArquivo.files.length + " documento(s) aqui na conversa.");
     }
     return linhas.join("\n");
   }
@@ -316,7 +322,7 @@
       /* Sem backend configurado a página não finge que gravou o lead:
          leva a pessoa ao WhatsApp com os dados já escritos. */
       if (abrirWhatsApp(valores)) {
-        avisar("Abrimos o WhatsApp com seus dados preenchidos. É só enviar a mensagem e anexar os documentos por lá.", "ok");
+        avisar("Abrimos o WhatsApp com seus dados preenchidos. Envie a mensagem e anexe o contrato na conversa — é o documento que a equipe precisa para analisar.", "ok");
       }
       return;
     }

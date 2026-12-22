@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Notícia — Direito em Alerta</title>
-    <meta name="description" content="Resumo da notícia, crédito da fonte e orientação ao consumidor. Direito em Alerta." />
+    <meta name="description" content="Entenda o caso, veja se a mesma coisa aconteceu com você e fale com a nossa equipe. Direito em Alerta." />
     <meta name="robots" content="noindex, follow" />
     <meta name="theme-color" content="#071c2b" />
     <link rel="icon" href="../imagens/favicon.png" type="image/png" />
@@ -26,7 +26,7 @@
         <p class="materia__categoria" data-categoria></p>
         <h1 class="materia__titulo" data-titulo></h1>
         <p class="materia__credito">
-          Publicado por <strong data-fonte></strong><span data-data></span>
+          <span data-fonte></span><span data-data></span>
         </p>
 
         <figure class="materia__figura" data-figura hidden>
@@ -35,35 +35,47 @@
 
         <p class="materia__resumo" data-resumo></p>
 
-        <div class="materia__fonte-aviso">
-          <p>
-            Este é um resumo. A matéria completa é do veículo que a publicou e está no site dele — não reproduzimos o
-            texto aqui.
-          </p>
-          <a class="botao-ouro materia__botao-fonte" data-link-original href="#" target="_blank" rel="noopener noreferrer external">
-            Ler a matéria completa <span aria-hidden="true">↗</span>
+        <!-- Ação principal: falar com a equipe. -->
+        <aside class="chamada chamada--topo">
+          <div class="chamada__texto">
+            <p class="chamada__titulo" data-chamada-titulo>Aconteceu o mesmo com você?</p>
+            <p class="chamada__linha">Envie o contrato ou o extrato e a nossa equipe confere com você, sem compromisso.</p>
+          </div>
+          <a class="botao-ouro chamada__botao" data-whatsapp href="#">
+            Enviar meus documentos <span aria-hidden="true">→</span>
           </a>
-        </div>
+        </aside>
 
-        <section class="materia__orientacao" aria-labelledby="orientacao-titulo">
-          <h2 class="materia__subtitulo" id="orientacao-titulo">O que isso pode significar para você</h2>
-          <p data-orientacao></p>
+        <section class="materia__bloco" aria-labelledby="mostra-titulo">
+          <h2 class="materia__subtitulo" id="mostra-titulo">O que esse caso mostra</h2>
+          <ul class="lista-marcada" data-mostra></ul>
+        </section>
+
+        <section class="materia__bloco" aria-labelledby="conferir-titulo">
+          <h2 class="materia__subtitulo" id="conferir-titulo">Confira no seu caso</h2>
+          <ul class="lista-conferir" data-conferir></ul>
           <p class="materia__ressalva">
             Conteúdo informativo, sem promessa de resultado: cada caso depende dos documentos e da decisão do Judiciário.
           </p>
         </section>
 
-        <section class="materia__atendimento" aria-labelledby="atendimento-titulo">
-          <h2 class="materia__subtitulo" id="atendimento-titulo">Passou por situação parecida?</h2>
-          <p>
-            Se a sua situação se parece com a desta notícia, você pode falar com a nossa equipe e enviar o contrato, o
-            extrato ou a conta para entender os seus direitos.
+        <!-- Ação principal repetida no fim da leitura. -->
+        <aside class="chamada chamada--fim">
+          <p class="chamada__titulo">Fale com a nossa equipe</p>
+          <p class="chamada__linha">
+            Mande uma mensagem com o seu contrato, o extrato do benefício ou a conta. A análise é feita por advogado e
+            você recebe o retorno pelo WhatsApp.
           </p>
-          <a class="botao-ouro materia__botao-whatsapp" data-whatsapp="venda_casada" href="#">
-            Falar com a equipe no WhatsApp <span aria-hidden="true">→</span>
+          <a class="botao-ouro chamada__botao chamada__botao--grande" data-whatsapp href="#">
+            Falar no WhatsApp agora <span aria-hidden="true">→</span>
           </a>
           <p class="aviso-credito">Não fazemos empréstimos.</p>
-        </section>
+        </aside>
+
+        <p class="materia__fonte-credito">
+          Resumo da matéria publicada por <strong data-fonte-rodape></strong>. O texto completo é do veículo e está no
+          site dele: <a data-link-original href="#" target="_blank" rel="noopener noreferrer external">ver matéria original</a>.
+        </p>
       </article>
 
       <div class="conteudo materia__estado" data-estado>
@@ -84,7 +96,6 @@
     <div class="acabamento" aria-hidden="true"></div>
 
     <script src="config.js"></script>
-    <script src="destinos.js" defer></script>
     <script src="noticia.js" defer></script>
   </body>
 </html>

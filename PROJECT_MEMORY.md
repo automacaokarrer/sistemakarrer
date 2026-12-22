@@ -1,3 +1,37 @@
+## 22/12/2026 — PÁGINA DA NOTÍCIA FEITA PARA CONVERTER, NOTÍCIA VELHA FORA E ANEXO OBRIGATÓRIO
+
+**Reclamações dele:** a página da notícia "não vira" — o botão em destaque mandava o lead **para fora** (O Antagonista,
+Metro 1) em vez de trazer para o nosso WhatsApp; e continuava entrando **notícia fora do direito bancário e velha**
+(ele apontou uma de 95 dias e a do Idec sobre escolas). Depois pediu também que o **anexo do contrato** no formulário
+deixasse de ser opcional.
+
+**PÁGINA DA NOTÍCIA — nova ordem, pensada para o clique no nosso botão:** manchete, foto, resumo, **chamada de
+atendimento logo abaixo do resumo** ("Encontrou cobrança parecida no seu empréstimo?" + botão *Enviar meus
+documentos*), depois "O que esse caso mostra" (3 pontos) e "Confira no seu caso" (4 perguntas de checagem), e no fim
+uma **segunda chamada grande** ("Fale com a nossa equipe" + *Falar no WhatsApp agora*). O link do veículo virou
+**uma linha de crédito discreta de 12px no rodapé do texto** — continua existindo porque usamos manchete e resumo
+dele, mas não disputa mais atenção com o nosso botão. Os textos de cada assunto (bancário, energia, água, consumidor)
+estão no `comum/noticia.js`, em `ASSUNTOS`.
+
+**FILTRO DE NOTÍCIA — o que mudou para não entrar mais lixo:**
+- **Prazo de 30 dias** (era 150) e **notícia sem data não entra** (antes assumia 60 dias e passava).
+- **Fora os feeds de pauta genérica** (Idec, JOTA, Consumidor Moderno): sobraram Conjur e os quatro de Manaus.
+- **Categoria genérica "Direito do consumidor" saiu do classificador dos feeds** — era por ela que entrava pauta sem
+  relação com banco, energia ou água.
+- **Teto por assunto:** bancário 7, energia 2, água 2, consumidor 1 — antes eram 4 para cada e o apagão ocupava tudo.
+- **Deduplicação por assinatura do título** (as cinco maiores palavras, ordenadas): três matérias do mesmo apagão em
+  veículos diferentes viravam três cards.
+- Bloqueios novos: "restabelecid", "normalizado", "volta ao normal" (matéria de "voltou tudo ao normal" não é notícia
+  de direito).
+- **Resultado no ar: 9 notícias, 7 de direito bancário, a mais antiga com 15 dias.**
+
+**IMAGEM DA NOTÍCIA:** pedir `&w=760&h=400` ao buscador devolvia a foto **com faixa branca** em volta (12% de branco
+medido). Sem parâmetro de tamanho a imagem vem 700x466 com 8%, e o corte fica no CSS (`aspect-ratio` + `cover`).
+
+**ANEXO AGORA É OBRIGATÓRIO no formulário da landing**, a pedido dele: "sem contrato eu não analiso nada" e serve de
+**filtro de curioso**. O rótulo virou "Anexar contrato · obrigatório", com a razão escrita embaixo ("Sem o documento
+não é possível analisar o seu caso"), `required` no campo e validação própria. Enquanto não existe backend, o envio
+abre o WhatsApp com os dados preenchidos e o aviso instrui a **anexar o contrato na conversa**.
 ## 22/12/2026 — PÁGINA DA NOTÍCIA NO NOSSO SITE, CARD COM RESUMO E O HOVER QUE QUEBRAVA
 
 **Pedidos dele (com print):** o card de assunto **quebrava no meio** ao passar o mouse; o card de notícia devia ter

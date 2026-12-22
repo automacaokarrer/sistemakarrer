@@ -311,10 +311,11 @@
 
               <div class="anexo">
                 <label class="anexo__rotulo" for="arquivo">
-                  <span class="anexo__titulo">＋ Anexar contrato (opcional)</span>
-                  <span class="anexo__formatos">PDF, foto ou comprovante de cobrança</span>
+                  <span class="anexo__titulo">＋ Anexar contrato <span class="anexo__obrigatorio">obrigatório</span></span>
+                  <span class="anexo__formatos">PDF ou foto do contrato, da apólice ou do comprovante da cobrança</span>
+                  <span class="anexo__motivo">Sem o documento não é possível analisar o seu caso.</span>
                 </label>
-                <input id="arquivo" name="arquivo" type="file" accept="application/pdf,image/jpeg,image/png" multiple />
+                <input id="arquivo" name="arquivo" type="file" accept="application/pdf,image/jpeg,image/png" multiple required />
                 <ul class="anexo__lista" data-lista-anexos></ul>
                 <p class="campo__erro" data-erro-de="arquivo" role="alert" hidden></p>
               </div>

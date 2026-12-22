@@ -126,28 +126,6 @@
   color: var(--texto);
 }
 
-.materia__fonte-aviso {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
-  margin-top: 26px;
-  padding: 20px;
-  border: 1px solid rgba(72, 96, 107, 0.6);
-  border-radius: 8px;
-  background: var(--superficie);
-}
-
-.materia__fonte-aviso p {
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--texto-suave);
-}
-
-.materia__botao-fonte {
-  border-radius: 4px;
-}
-
 .materia__subtitulo {
   font-family: var(--titulo);
   font-weight: 600;
@@ -168,31 +146,9 @@
 }
 
 .materia__ressalva {
+  margin-top: 18px;
   font-size: 12px !important;
   color: var(--texto-suave) !important;
-}
-
-.materia__atendimento {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
-  margin-top: 36px;
-  padding: clamp(20px, 3vw, 30px);
-  border: 1px solid var(--ouro-borda);
-  border-radius: 10px;
-  background: linear-gradient(135deg, rgba(16, 42, 58, 0.95) 0%, rgba(7, 28, 43, 0.95) 100%);
-}
-
-.materia__atendimento p {
-  font-size: 15px;
-  line-height: 1.6;
-  color: var(--texto);
-}
-
-.materia__botao-whatsapp {
-  min-height: 54px;
-  border-radius: 4px;
 }
 
 .materia__estado {
@@ -236,4 +192,138 @@
 .acabamento {
   height: 4px;
   background-image: var(--degrade-ouro);
+}
+
+/* Chamada de atendimento — é a ação principal da página ------------------ */
+
+.chamada {
+  margin-top: 30px;
+  padding: clamp(20px, 2.6vw, 28px);
+  border: 1px solid var(--ouro-borda);
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(16, 42, 58, 0.96) 0%, rgba(7, 28, 43, 0.96) 100%);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.28);
+}
+
+.chamada--topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px;
+  flex-wrap: wrap;
+}
+
+.chamada__titulo {
+  font-family: var(--titulo);
+  font-weight: 600;
+  font-size: clamp(24px, calc(24px + 8 * var(--fluido)), 32px);
+  line-height: 1.1;
+  color: var(--ouro-titulo);
+}
+
+.chamada__linha {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--texto);
+}
+
+.chamada__botao {
+  flex: 0 0 auto;
+  min-height: 54px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.chamada--fim {
+  margin-top: 40px;
+  text-align: left;
+}
+
+.chamada--fim .chamada__botao {
+  margin-top: 18px;
+}
+
+.chamada__botao--grande {
+  width: min(380px, 100%);
+  min-height: 60px;
+  font-size: 14px;
+}
+
+.chamada--fim .aviso-credito {
+  margin-top: 12px;
+}
+
+/* Blocos de conteúdo ---------------------------------------------------- */
+
+.materia__bloco {
+  margin-top: 40px;
+}
+
+.lista-marcada,
+.lista-conferir {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.lista-marcada li,
+.lista-conferir li {
+  position: relative;
+  padding-left: 30px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--texto);
+}
+
+.lista-marcada li::before {
+  content: "—";
+  position: absolute;
+  left: 0;
+  color: var(--ouro);
+}
+
+.lista-conferir li::before {
+  content: "✓";
+  position: absolute;
+  left: 0;
+  font-weight: 700;
+  color: var(--ouro);
+}
+
+/* Crédito da fonte: discreto, no fim do texto --------------------------- */
+
+.materia__fonte-credito {
+  margin-top: 34px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--texto-suave);
+}
+
+.materia__fonte-credito strong {
+  color: var(--texto-suave);
+  font-weight: 600;
+}
+
+.materia__fonte-credito a {
+  color: var(--texto-suave);
+  text-decoration: underline;
+}
+
+.materia__fonte-credito a:hover {
+  color: var(--ouro-titulo);
+}
+
+@media (max-width: 680px) {
+  .chamada--topo {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .chamada__botao {
+    width: 100%;
+  }
 }

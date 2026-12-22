@@ -1164,3 +1164,24 @@
     width: 100%;
   }
 }
+
+/* Anexo obrigatório: o contrato é o que permite a análise. */
+.anexo__obrigatorio {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(214, 175, 106, 0.18);
+  color: var(--ouro-claro);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  vertical-align: 2px;
+}
+
+.anexo__motivo {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ouro-claro);
+}
